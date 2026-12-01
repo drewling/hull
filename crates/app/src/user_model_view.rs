@@ -18,23 +18,23 @@ fn profile_change_error_copy(error: ProfileChangeError, change: ProfileChange) -
     let update = matches!(change, ProfileChange::Rewrite);
     match error {
         ProfileChangeError::Closing => "Hull is closing. Reopen it to retry.".to_owned(),
-        ProfileChangeError::Runtime(_) => "Couldn’t change the profile. Try again.".to_owned(),
-        ProfileChangeError::RebuildRoute(_) if forgotten => {
+        ProfileChangeError::Runtime => "Couldn’t change the profile. Try again.".to_owned(),
+        ProfileChangeError::RebuildRoute if forgotten => {
             "Evidence forgotten. Connect a provider or check provider settings, then update the profile.".to_owned()
         }
-        ProfileChangeError::Rebuild(_) if forgotten => {
+        ProfileChangeError::Rebuild if forgotten => {
             "Evidence forgotten. The profile could not be updated. Check it before trying Update now.".to_owned()
         }
-        ProfileChangeError::RebuildRoute(_) if update => {
+        ProfileChangeError::RebuildRoute if update => {
             "Couldn’t update the profile. Check provider settings.".to_owned()
         }
-        ProfileChangeError::Rebuild(_) if update => {
+        ProfileChangeError::Rebuild if update => {
             "Couldn’t update the profile. Try again.".to_owned()
         }
-        ProfileChangeError::RebuildRoute(_) => {
+        ProfileChangeError::RebuildRoute => {
             "Learning resumed. Couldn’t update the profile. Check provider settings.".to_owned()
         }
-        ProfileChangeError::Rebuild(_) => {
+        ProfileChangeError::Rebuild => {
             "Learning resumed. Couldn’t update the profile.".to_owned()
         }
         ProfileChangeError::ExecutorStopped => {
