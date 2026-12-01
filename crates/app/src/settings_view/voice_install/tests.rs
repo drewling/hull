@@ -303,14 +303,44 @@ async fn download_progress_is_a_named_determinate_control(test_cx: &mut gpui::Te
 }
 
 #[gpui::test]
-async fn install_failure_offers_retry(test_cx: &mut gpui::TestAppContext) {
+async fn compact_install_failure_keeps_retry_visible_and_keyboard_reachable(
+    test_cx: &mut gpui::TestAppContext,
+) {
     let root = tempfile::tempdir().unwrap();
     let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.simulate_resize(gpui::size(px(360.), px(480.)));
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
         });
-        assert_eq!(view.read(cx).copy().2, Some("Retry"));
+    });
+    assert!(
+        labels(window)
+            .iter()
+            .any(|label| label == "Couldn’t install voice model.")
+    );
+    window.update(|window, cx| window.focus_next(cx));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let retry = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap();
+        assert_eq!(retry.focused(), Some(true));
+        let bounds = retry.bounds();
+        assert!(
+            bounds.left() >= px(0.) && bounds.right() <= px(360.),
+            "{bounds:?}"
+        );
+        assert!(
+            bounds.top() >= px(0.) && bounds.bottom() <= px(480.),
+            "{bounds:?}"
+        );
+        assert!(
+            view.read(cx).task.is_none(),
+            "focus must not start a download"
+        );
     });
 }
 
