@@ -209,6 +209,7 @@ pub(crate) struct DialogProps {
     overlay_closable: bool,
     pub(crate) overlay_visible: bool,
     keyboard: bool,
+    confirm_on_enter: bool,
     entrance: DialogEntrance,
 }
 
@@ -220,6 +221,7 @@ impl Default for DialogProps {
             max_width: None,
             overlay: true,
             keyboard: true,
+            confirm_on_enter: true,
             overlay_visible: false,
             close_button: true,
             overlay_closable: true,
@@ -253,6 +255,9 @@ impl BaseDialogRoot {
     }
     fn close_on_escape(self, value: bool) -> Self {
         map_base_root!(self, close_on_escape(value))
+    }
+    fn confirm_on_enter(self, value: bool) -> Self {
+        map_base_root!(self, confirm_on_enter(value))
     }
     fn close_on_backdrop_press(self, value: bool) -> Self {
         match self {
@@ -517,6 +522,12 @@ impl Dialog {
         self
     }
 
+    /// Controls default Enter confirmation independently of Escape.
+    pub fn confirm_on_enter(mut self, value: bool) -> Self {
+        self.props.confirm_on_enter = value;
+        self
+    }
+
     /// Sets how the dialog enters, defaulting to [`DialogEntrance::SlideDown`].
     ///
     /// This controls the surface and backdrop together. Reduced motion skips
@@ -670,6 +681,7 @@ impl RenderOnce for Dialog {
                             )
                             .focus_handle(self.focus_handle.clone())
                             .close_on_escape(self.props.keyboard)
+                            .confirm_on_enter(self.props.confirm_on_enter)
                             .close_on_backdrop_press(self.props.overlay_closable)
                             .dismiss_below_y(TITLE_BAR_HEIGHT)
                             .when(self.props.overlay, |this| {

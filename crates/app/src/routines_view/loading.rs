@@ -73,6 +73,7 @@ impl RoutinesView {
         }
         self.editor_open = true;
         self.focus_title_after_open = true;
+        self.open_editor_dialog(window, cx);
         cx.notify();
     }
 

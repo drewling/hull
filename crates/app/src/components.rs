@@ -31,15 +31,6 @@ pub(crate) fn dialog_close_action(
     })
 }
 
-pub(crate) fn view_dialog_footer(
-    theme: crate::theme::Theme,
-) -> gpui_component::dialog::DialogFooter {
-    gpui_component::dialog::DialogFooter::new()
-        .border_color(theme.border)
-        .px(px(crate::theme::spacing::LG))
-        .py(px(crate::theme::spacing::LG))
-}
-
 pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
     button: T,
     theme: crate::theme::Theme,

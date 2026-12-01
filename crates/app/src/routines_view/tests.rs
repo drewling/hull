@@ -999,6 +999,21 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
         })
     });
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let date = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Date"))
+            .expect("date field")
+            .bounds();
+        let clip = view.read(cx).editor_scroll.bounds();
+        assert!(
+            date.top() >= clip.top() && date.bottom() <= clip.bottom(),
+            "Date remains visible at the supported minimum: {date:?}, {clip:?}"
+        );
+    });
+    // Stress the popup's clipping behavior below the app's supported minimum height.
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(400.)));
     window.simulate_keystrokes("enter");
     let partial_delta = window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -1042,8 +1057,12 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
             "partially visible date keeps calendar open"
         );
     });
+    let body_wheel = window.update(|_, cx| {
+        let clip = view.read(cx).editor_scroll.bounds();
+        gpui::point(clip.right() - gpui::px(2.), clip.top() + gpui::px(10.))
+    });
     window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(140.), gpui::px(220.)),
+        position: body_wheel,
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
         ..Default::default()
     });
@@ -1055,14 +1074,20 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !items.iter().any(|item| item.label() == Some("‹")),
-            "calendar closes after date leaves the editor viewport"
-        );
         let date = items
             .iter()
             .find(|item| item.label() == Some("Date"))
             .expect("date field");
+        let clip = view.read(cx).editor_scroll.bounds();
+        assert!(
+            date.bounds().top() >= clip.bottom(),
+            "Date must be fully outside the editor viewport: {:?}, {clip:?}",
+            date.bounds()
+        );
+        assert!(
+            !items.iter().any(|item| item.label() == Some("‹")),
+            "calendar closes after date leaves the editor viewport"
+        );
         assert!(
             !date.visible(),
             "dismissal must not scroll the clipped field back into view: {:?}",
@@ -2374,6 +2399,7 @@ async fn refreshing_routines_discards_a_late_page_two(test_cx: &mut gpui::TestAp
     reason = "Exercises the first routine's mounted authoring and Store persistence path on a fresh Store."
 )]
 async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
     use std::collections::HashMap;
 
     use hull_core::{ProjectId, SeatId};
@@ -2410,14 +2436,21 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
         project,
         "Fresh routine test",
     );
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        super::RoutinesView::new(
-            data,
-            HashMap::from([(seat, ("Worker".to_owned(), None))]),
-            window,
-            cx,
-        )
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".to_owned(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = slot.borrow().clone().unwrap();
     window.update(|window, cx| window.draw(cx).clear(cx));
     wait_for_routine_view_idle(window, &view).await;
 
@@ -2457,6 +2490,7 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
 async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    use gpui::AppContext as _;
     use hull_core::{ProjectId, SeatId};
     use hull_runtime::Runtime;
     use std::collections::HashMap;
@@ -2487,14 +2521,21 @@ async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
         project,
         "Scratch",
     );
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        super::RoutinesView::new(
-            data,
-            HashMap::from([(seat, ("Worker".to_owned(), None))]),
-            window,
-            cx,
-        )
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".to_owned(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = slot.borrow().clone().unwrap();
     window.update(|window, cx| window.draw(cx).clear(cx));
     wait_for_routine_view_idle(window, &view).await;
     window.update(|window, cx| {
@@ -3086,7 +3127,15 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
     window.update(|window, cx| {
         view.update(cx, |view, cx| view.review_conflict_draft(window, cx));
     });
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Save routine") && item.visible()),
+            "Review draft must mount the editor dialog"
+        );
+    });
     let restored = window.update(|_, cx| {
         let view = view.read(cx);
         (

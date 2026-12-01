@@ -79,6 +79,7 @@ pub(crate) struct RoutinesView {
     conflict_draft: Option<ConflictDraft>,
     edit_base_state: EditBaseState,
     editor_open: bool,
+    editor_dialog: Option<(FocusHandle, Rc<()>)>,
     focus_title_after_open: bool,
     editor_focus: FocusHandle,
     editor_scroll: gpui::ScrollHandle,
@@ -349,6 +350,7 @@ enum PendingCommand {
 
 #[derive(Clone)]
 struct PendingAuthor {
+    editor_intent: Option<Rc<()>>,
     selection: ProjectSelection,
     request: CommandId,
     instruction: String,
@@ -483,6 +485,7 @@ impl RoutinesView {
             conflict_draft: None,
             edit_base_state: EditBaseState::Current,
             editor_open: false,
+            editor_dialog: None,
             focus_title_after_open: false,
             editor_focus: cx.focus_handle(),
             editor_scroll: gpui::ScrollHandle::new(),
@@ -532,6 +535,10 @@ impl RoutinesView {
             use crate::toast_stack::ToastWindowExt as _;
             window.remove_toast::<Self>(cx);
             self.editor_open = false;
+            if let Some((owner, _)) = self.editor_dialog.take() {
+                use gpui_component::WindowExt as _;
+                window.close_owned_dialog(&owner, cx);
+            }
             self.editing = None;
             self.instruction_load_task = None;
             self.instruction_failure = None;
