@@ -1,5 +1,83 @@
 use super::*;
 
+type SaveFailureContext = (
+    Option<Rc<()>>,
+    Option<PendingCommand>,
+    Option<CommandId>,
+    Option<Rc<()>>,
+);
+
+pub(super) fn show_save_error(
+    view: gpui::WeakEntity<RoutinesView>,
+    selection: ProjectSelection,
+    (failure, command, author, stale): SaveFailureContext,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    use crate::toast_stack::ToastWindowExt as _;
+    let local = view
+        .update(cx, |view, cx| {
+            stale.as_ref().is_some_and(|stale| {
+                view.selection == selection
+                    && view.editor_open
+                    && view
+                        .editor_dialog
+                        .as_ref()
+                        .is_some_and(|(owner, _)| owner.is_some())
+                    && view
+                        .stale_save_failure
+                        .as_ref()
+                        .is_some_and(|live| Rc::ptr_eq(live, stale))
+            }) || failure.as_ref().is_some_and(|failure| {
+                view.selection == selection
+                    && view.editor_open
+                    && view
+                        .editor_dialog
+                        .as_ref()
+                        .is_some_and(|(owner, _)| owner.is_some())
+                    && !view.mutation_busy
+                    && view
+                        .save_failure
+                        .as_ref()
+                        .is_some_and(|current| Rc::ptr_eq(current, failure))
+                    && view.pending_command == command
+                    && view.pending_author.as_ref().map(|author| author.request) == author
+                    && view.editor_retry_matches(cx)
+            })
+        })
+        .unwrap_or(false);
+    if local {
+        window.remove_toast::<RoutinesView>(cx);
+        return;
+    }
+    let notification = crate::toast_stack::Notice::error()
+        .id::<RoutinesView>()
+        .message("Couldn’t save routine.");
+    let notification = if let Some(failure) = failure {
+        notification.action(move |_, cx| {
+            let view = view.clone();
+            let notification = cx.weak_entity();
+            let command = command.clone();
+            let failure = failure.clone();
+            crate::theme::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
+                let admitted = view
+                    .update(cx, |view, cx| {
+                        view.retry_save(selection, (&failure, &command, author), cx)
+                    })
+                    .unwrap_or(false);
+                if admitted {
+                    notification
+                        .update(cx, |notice, cx| notice.dismiss(window, cx))
+                        .ok();
+                }
+            })
+        })
+    } else {
+        notification
+    };
+    window.push_toast(notification, cx);
+}
+
 impl RoutinesView {
     fn owns_editor_dialog(&self, intent: &Rc<()>, owner: &FocusHandle) -> bool {
         self.editor_dialog
