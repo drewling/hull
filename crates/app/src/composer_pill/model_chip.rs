@@ -1,9 +1,7 @@
 //! Anchored model picker using the same cached-menu lifecycle as the workspace switcher.
 use crate::theme::ActiveHullTheme as _;
 use gpui::{Anchor, AnyElement, Context, Focusable, Window, div, prelude::*, px};
-use gpui_component::{
-    FocusableExt as _, Icon, IconName, Sizable, button::Button, popover::Popover,
-};
+use gpui_component::{FocusableExt as _, Icon, IconName, button::Button, popover::Popover};
 use std::rc::Rc;
 
 use super::focus::{ModelFocusTarget, UnavailablePickerPolicy, model_focus_target};
