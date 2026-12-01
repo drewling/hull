@@ -212,7 +212,7 @@ impl TranscriptView {
         {
             find.results.pending_query_reveal.remove(&id);
         }
-        if matches == find.results.matches && !rebuilt && pending_match.is_none() {
+        if matches == find.results.matches && !rebuilt {
             return;
         }
         let selected = find.results.matches.get(find.results.selected);
