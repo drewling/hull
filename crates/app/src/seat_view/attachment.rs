@@ -179,6 +179,7 @@ impl SeatView {
                     self.target.project,
                     self.target.seat,
                     Arc::new(attachment),
+                    self.schedule_selected,
                 );
             }
             Err(error) => self.attachment_error_toast(error.message(), false, window, cx),
