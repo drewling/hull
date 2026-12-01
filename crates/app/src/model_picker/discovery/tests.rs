@@ -350,6 +350,10 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
             .iter()
             .any(|snapshot| snapshot.label() == Some("Retry"))
     );
+    window.update(|window, cx| {
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
     assert!((0..32).any(|_| {
         window.simulate_keystrokes("tab");
         window.update(|window, cx| {
