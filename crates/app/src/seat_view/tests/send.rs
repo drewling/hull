@@ -1410,6 +1410,87 @@ fn seat_stop_test_route() -> Route {
 }
 
 #[gpui::test]
+async fn effort_save_failure_stays_until_dismissed_and_retries_only_current_value(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let clock = test_cx.executor();
+    let fixture = HullChatResponseFixture::new();
+    let (_target, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, cx| view.route_effort(cx).is_some())
+        .await;
+    let path = fixture.root.path().join("provider-routes.json");
+    let original = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"invalid synthetic configuration").unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("retain draft".to_owned(), window, cx)
+            });
+            let (route, _) = view.route_effort(cx).unwrap();
+            view.save_effort(route, Some(hull_runtime::ProviderEffort::High), window, cx);
+        });
+    });
+    window
+        .condition(&view, |view, _| {
+            view.effort_retry.is_some() && view.effort_task.is_none()
+        })
+        .await;
+    clock.advance_clock(std::time::Duration::from_secs(12));
+    window.run_until_parked();
+    let dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t save reasoning effort."))
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.label() == Some("Retry saving effort"))
+        );
+        items
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, gpui::Modifiers::default());
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    std::fs::write(&path, original).unwrap();
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(view.read(cx).editor.read(cx).value(), "retain draft");
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry saving effort"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(retry, gpui::Modifiers::default());
+    window
+        .condition(&view, |view, cx| {
+            view.effort_task.is_none()
+                && view.effort_retry.is_none()
+                && view
+                    .route_effort(cx)
+                    .is_some_and(|(_, value)| value == Some(hull_runtime::ProviderEffort::High))
+        })
+        .await;
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "retain draft"));
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn hull_chat_enter_on_empty_draft_does_not_insert_newline_or_send(
     test_cx: &mut gpui::TestAppContext,
 ) {

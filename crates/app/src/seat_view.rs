@@ -616,6 +616,7 @@ impl SeatView {
             self.pending_sent_drafts.clear();
             self.failed_sent_drafts.clear();
             self.dismiss_provider_recovery_toast(cx);
+            self.dismiss_effort_retry_toast(cx);
             self.target = target;
             self.context_usage = hull_runtime::ContextUsageState::Unknown;
             self.message_task = None;
@@ -815,6 +816,7 @@ impl SeatView {
         }
         if active {
             self.unread = false;
+            self.restore_effort_retry_toast(cx);
             self.update_command_suggestions(cx);
         } else {
             self.command_task = None;
