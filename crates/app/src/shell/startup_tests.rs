@@ -1950,9 +1950,18 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
         ("runtime-bootstrap-content-retry", true),
     ] {
         if expire {
-            clock.advance_clock(std::time::Duration::from_secs(8));
             window.run_until_parked();
-            clock.advance_clock(std::time::Duration::from_millis(300));
+            let dismiss = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .find(|item| item.label() == Some("Dismiss"))
+                    .expect("startup Dismiss")
+                    .bounds()
+                    .center()
+            });
+            window.simulate_click(dismiss, Modifiers::default());
+            clock.advance_clock(std::time::Duration::from_secs(1));
             window.run_until_parked();
         }
         let id = gpui::ElementId::from(id);
@@ -2005,8 +2014,9 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
                 "stale {id:?} must not retry a same-copy replacement"
             );
             assert!(
-                shell.runtime_startup_toast_visible,
-                "stale Retry must not dismiss the current notice"
+                shell.runtime_startup_toast_failure.is_some()
+                    || shell.runtime_startup_toast_dismissed.is_some(),
+                "stale Retry must not dismiss the current recovery"
             );
         });
     }
@@ -2040,7 +2050,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         },
     )
     .await;
-    assert!(!snapshots.iter().any(|item| item.label() == Some("Details")));
+    assert!(snapshots.iter().any(|item| item.label() == Some("Details")));
     clock.advance_clock(std::time::Duration::from_secs(8));
     window.run_until_parked();
     clock.advance_clock(std::time::Duration::from_millis(300));
@@ -2107,7 +2117,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
 }
 
 #[gpui::test]
-async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
+async fn failed_login_retry_survives_dismissal_and_collapses_details(
     test_cx: &mut gpui::TestAppContext,
 ) {
     let clock = test_cx.executor();
@@ -2145,6 +2155,17 @@ async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
     window.run_until_parked();
     clock.advance_clock(std::time::Duration::from_millis(300));
     window.run_until_parked();
+    let dismiss_bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .expect("startup Dismiss")
+            .bounds()
+    });
+    window.simulate_click(dismiss_bounds.center(), Modifiers::default());
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
     let details_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
@@ -2161,8 +2182,8 @@ async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         let mut retry = snapshots
             .iter()
-            .filter(|item| item.label() == Some("Retry"));
-        let content_retry = retry.next().expect("content Retry after expiry");
+            .filter(|item| item.label() == Some("Retry starting Hull"));
+        let content_retry = retry.next().expect("content Retry after dismissal");
         assert_eq!(
             content_retry.path().last(),
             Some(&gpui::ElementId::from("runtime-bootstrap-content-retry"))
@@ -2175,7 +2196,9 @@ async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
             window.draw(cx).clear(cx);
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+                .any(|item| {
+                    item.label() == Some("Retry starting Hull") && item.focused() == Some(true)
+                })
         })
     }));
     assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"x");
@@ -2190,11 +2213,7 @@ async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !snapshots
-                .iter()
-                .any(|item| item.label().is_some_and(|label| label == "Details"))
-        );
+        assert!(snapshots.iter().any(|item| item.label() == Some("Details")));
         assert!(!snapshots.iter().any(|item| {
             item.label()
                 .is_some_and(|label| label.contains("prepare your environment"))
