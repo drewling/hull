@@ -999,6 +999,21 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
         })
     });
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let date = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Date"))
+            .expect("date field")
+            .bounds();
+        let clip = view.read(cx).editor_scroll.bounds();
+        assert!(
+            date.top() >= clip.top() && date.bottom() <= clip.bottom(),
+            "Date remains visible at the supported minimum: {date:?}, {clip:?}"
+        );
+    });
+    // Stress the popup's clipping behavior below the app's supported minimum height.
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(400.)));
     window.simulate_keystrokes("enter");
     let partial_delta = window.update(|window, cx| {
         window.draw(cx).clear(cx);
