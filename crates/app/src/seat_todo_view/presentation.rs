@@ -131,6 +131,9 @@ fn render_plan_continuation(
         this.load_more(window, cx);
     }));
     if plan.continuation_error.is_some() {
+        if view.feedback_visible {
+            return None;
+        }
         return Some(
             action
                 .label("Retry loading more")

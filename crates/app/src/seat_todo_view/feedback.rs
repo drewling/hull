@@ -21,6 +21,7 @@ impl SeatTodoView {
 
     pub(super) fn clear_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.remove_toast1::<Self>(("work-plan", cx.entity_id()), cx);
+        self.feedback_visible = false;
         self.toast_scope = ToastScope::new(cx);
     }
 
@@ -47,6 +48,8 @@ impl SeatTodoView {
             return;
         }
         self.announced_failure = Some(failure.clone());
+        self.feedback_visible = true;
+        cx.notify();
         let target = self.target;
         let dismiss_failure = failure.clone();
         let dismiss_cursor = cursor.clone();
@@ -54,6 +57,7 @@ impl SeatTodoView {
         let retry_view = cx.weak_entity();
         let scope = self.toast_scope.clone();
         let dismiss_scope = scope.clone();
+        let retry_scope = scope.clone();
         window.push_toast(
             Notice::error()
                 .id1::<Self>(("work-plan", cx.entity_id()))
@@ -69,17 +73,21 @@ impl SeatTodoView {
                     let focused = dismiss_scope.focus().contains_focused(window, cx);
                     dismiss_view
                         .update(cx, |view, cx| {
-                            if view.target == target
-                                && view.popup_open
-                                && view.matches_failure(&dismiss_failure, &dismiss_cursor)
-                                && focused
+                            if view.target != target
+                                || !view.popup_open
+                                || !view.matches_failure(&dismiss_failure, &dismiss_cursor)
                             {
+                                return;
+                            }
+                            view.feedback_visible = false;
+                            if focused {
                                 if dismiss_cursor.is_some() {
                                     view.continuation_focus.focus(window, cx);
                                 } else {
                                     view.retry_focus.focus(window, cx);
                                 }
                             }
+                            cx.notify();
                         })
                         .ok();
                 })
@@ -87,6 +95,7 @@ impl SeatTodoView {
                     let view = retry_view.clone();
                     let failure = failure.clone();
                     let cursor = cursor.clone();
+                    let scope = retry_scope.clone();
                     crate::theme::toast_retry("work-plan-toast-retry").on_click(
                         move |_, window, cx| {
                             view.update(cx, |view, cx| {
@@ -96,6 +105,13 @@ impl SeatTodoView {
                                     || view.load_task.is_some()
                                 {
                                     return;
+                                }
+                                if scope.focus().contains_focused(window, cx) {
+                                    if cursor.is_some() {
+                                        view.plan_scroll_focus.focus(window, cx);
+                                    } else {
+                                        view.close_focus.focus(window, cx);
+                                    }
                                 }
                                 if cursor.is_some() {
                                     view.load_more(window, cx);
