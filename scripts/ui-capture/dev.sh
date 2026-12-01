@@ -167,6 +167,10 @@ shot|recording)
     fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
+    if [[ ${HULL_CAPTURE_MCP_ROWS:-} == 1 ]]; then
+      printf '%s\n' '{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/mcp","enabled":false}}}' > "$DATA/mcp.json"
+    fi
+    unset HULL_CAPTURE_MCP_ROWS
     if [[ ${HULL_CAPTURE_BACKUP_NOTICE:-} == 1 ]]; then
       python3 - "$DATA/hull.sqlite" <<'PYTHON'
 import sqlite3, sys
