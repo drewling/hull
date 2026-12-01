@@ -381,26 +381,38 @@ impl RoutinesView {
             let selection = self.selection;
             let command = self.pending_command.clone();
             let author = self.pending_author.as_ref().map(|author| author.request);
-            content = content.child(error_state(
-                "routine-mutation-retry",
-                error.to_string(),
-                self.mutation_busy || (command.is_none() && author.is_none()),
-                cx.listener(move |this, _, _, cx| {
-                    if this.selection == selection
-                        && this
-                            .mutation_error
-                            .as_ref()
-                            .is_some_and(|current| std::rc::Rc::ptr_eq(current, &error))
-                        && this.revision_conflict.is_none()
-                        && !this.mutation_busy
-                        && this.pending_command == command
-                        && this.pending_author.as_ref().map(|author| author.request) == author
-                    {
-                        this.retry_command(cx);
-                    }
-                }),
-                cx,
-            ));
+            let recovery_only = command.is_some();
+            let disabled = self.mutation_busy || (command.is_none() && author.is_none());
+            let message = error.to_string();
+            let retry = cx.listener(move |this, _, _, cx| {
+                if this.selection == selection
+                    && this
+                        .mutation_error
+                        .as_ref()
+                        .is_some_and(|current| std::rc::Rc::ptr_eq(current, &error))
+                    && this.revision_conflict.is_none()
+                    && !this.mutation_busy
+                    && this.pending_command == command
+                    && this.pending_author.as_ref().map(|author| author.request) == author
+                {
+                    this.retry_command(cx);
+                }
+            });
+            let recovery = if recovery_only {
+                action_button(
+                    "routine-mutation-retry",
+                    ActionVariant::Outline,
+                    ActionSize::Small,
+                )
+                .label("Retry routine change")
+                .disabled(disabled)
+                .on_click(retry)
+                .into_any_element()
+            } else {
+                error_state("routine-mutation-retry", message, disabled, retry, cx)
+                    .into_any_element()
+            };
+            content = content.child(h_flex().w_full().child(recovery));
         } else if self.mutation_busy {
             content = content.child(loading_status("routine-saving", "Saving routine…", cx));
         }
