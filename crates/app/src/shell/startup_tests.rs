@@ -1867,14 +1867,15 @@ async fn startup_retry_keeps_visible_focus_when_host_mismatch_is_immediate(
     });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            items
-                .iter()
-                .any(|item| item.visible() && item.focused() == Some(true)),
-            "Retry must leave keyboard focus on a visible control after immediate failure"
+            view.read(cx).sidebar_toggle_focus.is_focused(window),
+            "Retry must return focus to the sidebar toggle after immediate failure"
         );
     });
+    let bounds = window
+        .debug_bounds("sidebar-toggle")
+        .expect("visible sidebar toggle");
+    assert!(bounds.size.width > gpui::px(0.) && bounds.size.height > gpui::px(0.));
 }
 
 #[gpui::test]
