@@ -896,7 +896,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
             bytes: b"image".to_vec(),
         },
     });
-    let recovered_content = window.update(|window, cx| {
+    window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.editor.update(cx, |editor, cx| {
                 editor.set_value("/review ", window, cx);
@@ -910,6 +910,11 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
                     )
                     .unwrap();
             });
+        });
+    });
+    window.run_until_parked();
+    let recovered_content = window.update(|_, cx| {
+        view.update(cx, |view, cx| {
             let content = view.editor.read(cx).content();
             view.record_pending_sent_draft(
                 target,
