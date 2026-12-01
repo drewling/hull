@@ -112,53 +112,41 @@ fn project_root_recovery_issue_notice(
     cx: &gpui::App,
 ) -> Option<AnyElement> {
     let theme = cx.hull_theme();
-    let missing_path = issue == crate::runtime_data::ProjectRecoveryIssue::MissingRoot
-        && model.root_recovery_path.is_none();
-    let unavailable = !missing_path && model.shows_unavailable_folder_recovery();
-    let notice = if unavailable {
-        crate::components::raised_surface(theme)
-    } else {
-        div()
-    }
-    .flex()
-    .flex_row()
-    .w_full()
-    .items_start()
-    .gap(px(spacing::SM))
-    .when(!unavailable, |notice| {
-        notice.child(
-            Icon::new(IconName::TriangleAlert)
-                .size(px(ICON_SIZE))
-                .text_color(theme.status_waiting),
-        )
-    });
-    if missing_path {
-        return Some(project_root_missing_path_notice(notice, cx));
+    if issue == crate::runtime_data::ProjectRecoveryIssue::MissingRoot
+        && model.root_recovery_path.is_none()
+    {
+        return Some(project_root_missing_path_notice(
+            div()
+                .flex()
+                .items_start()
+                .w_full()
+                .gap(px(spacing::SM))
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size(px(ICON_SIZE))
+                        .text_color(theme.status_waiting),
+                ),
+            cx,
+        ));
     }
     let path = model.root_recovery_path.as_deref()?;
     let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;
     let copy = project_root_recovery_copy(issue)?;
     let result = project_root_recovery_result(model.root_recovery_feedback);
     Some(
-        notice
+        crate::components::raised_surface(theme)
             .id("project-root-recovery-notice")
-            .when(unavailable, |notice| {
-                notice
-                    .mt(px(spacing::LG))
-                    .px(px(spacing::MD))
-                    .py(px(spacing::SM))
-            })
-            .child(project_root_recovery_details(
-                copy,
-                path,
-                result,
-                unavailable,
-                cx,
-            ))
+            .flex()
+            .w_full()
+            .items_start()
+            .gap(px(spacing::SM))
+            .mt(px(spacing::LG))
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .child(project_root_recovery_details(copy, path, result, cx))
             .child(project_root_recovery_retry_button(
                 (model.selection, issue),
                 checking,
-                unavailable,
                 shell,
                 cx,
             ))
@@ -232,7 +220,6 @@ fn project_root_recovery_details(
     (heading, helper): (&'static str, &'static str),
     path: &Path,
     result: Option<&'static str>,
-    unavailable: bool,
     cx: &gpui::App,
 ) -> AnyElement {
     let theme = cx.hull_theme();
@@ -245,18 +232,12 @@ fn project_root_recovery_details(
         .flex()
         .flex_col()
         .gap(px(spacing::XXS))
-        .when(unavailable, |details| {
-            details.line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
-        })
+        .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
         .child(
             div()
                 .text_size(px(BODY_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if unavailable {
-                    theme.status_error
-                } else {
-                    theme.text
-                })
+                .text_color(theme.status_error)
                 .child(heading),
         )
         .child(
@@ -264,7 +245,6 @@ fn project_root_recovery_details(
                 .id("project-root-recovery-path")
                 .min_w_0()
                 .text_size(px(META_SIZE))
-                .when(!unavailable, |path| path.font_family("monospace"))
                 .truncate()
                 .text_color(theme.text_muted)
                 .child(project_root_folder_name(path))
@@ -293,34 +273,17 @@ fn project_root_recovery_details(
 fn project_root_recovery_retry_button(
     (selection, issue): (ProjectSelection, crate::runtime_data::ProjectRecoveryIssue),
     checking: bool,
-    unavailable: bool,
     shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
 ) -> AnyElement {
     crate::components::action_button(
         "retry-project-root-recovery",
-        if unavailable {
-            crate::components::ActionVariant::Primary
-        } else {
-            crate::components::ActionVariant::Secondary
-        },
-        if unavailable {
-            crate::components::ActionSize::Default
-        } else {
-            crate::components::ActionSize::Small
-        },
+        crate::components::ActionVariant::Primary,
+        crate::components::ActionSize::Default,
     )
     .debug_selector(|| "retry-project-root-recovery".to_owned())
-    .label(if checking {
-        "Checking…"
-    } else if unavailable {
-        "Retry"
-    } else {
-        "Try again"
-    })
-    .when(unavailable, |button| {
-        button.w(px(crate::theme::WIDE_RETRY_WIDTH))
-    })
+    .label(if checking { "Checking…" } else { "Retry" })
+    .w(px(crate::theme::WIDE_RETRY_WIDTH))
     .when(checking, |button| {
         button
             .role(gpui::Role::Status)
