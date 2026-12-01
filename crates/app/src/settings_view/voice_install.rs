@@ -35,7 +35,7 @@ pub(super) enum InstallState {
     Installing(InstallPhase),
     /// A stop was requested; the install only counts as stopped once it has actually returned.
     Cancelling,
-    Failed(Arc<()>),
+    Failed(Arc<()>, &'static str),
     FolderKept(PathBuf),
     Incomplete,
     /// The model location is a link, a plain file or a folder whose ownership Hull cannot confirm: left untouched.
@@ -98,11 +98,11 @@ impl VoiceInstall {
     fn start(&mut self, cx: &mut Context<Self>) {
         if !matches!(
             self.state,
-            InstallState::NotInstalled | InstallState::Incomplete | InstallState::Failed(_)
+            InstallState::NotInstalled | InstallState::Incomplete | InstallState::Failed(..)
         ) {
             return;
         }
-        let retrying = matches!(self.state, InstallState::Failed(_));
+        let retrying = matches!(self.state, InstallState::Failed(..));
         let cancellation = CancellationToken::new();
         let (progress, mut phases) = watch::channel(InstallPhase::Downloading { bytes: 0 });
         let root = self.artifact_root.clone();
@@ -158,7 +158,7 @@ impl VoiceInstall {
                 self.cancel(token, keyboard, window, cx);
             }
         } else if match (rendered_state, &self.state) {
-            (InstallState::Failed(rendered), InstallState::Failed(current)) => {
+            (InstallState::Failed(rendered, _), InstallState::Failed(current, _)) => {
                 self.failure_dismissed
                     && self
                         .active
@@ -167,7 +167,7 @@ impl VoiceInstall {
                         .is_some_and(|(active, visit)| Arc::ptr_eq(active, visit))
                     && Arc::ptr_eq(rendered, current)
             }
-            (InstallState::Failed(_), _) | (_, InstallState::Failed(_)) => false,
+            (InstallState::Failed(..), _) | (_, InstallState::Failed(..)) => false,
             (rendered, current) => rendered == current,
         } {
             self.start(cx);
@@ -215,27 +215,42 @@ impl VoiceInstall {
             // Error values can carry local paths or request URLs, so do not log them.
             Ok(Err(_)) => {
                 tracing::warn!("voice model install failed");
-                InstallState::Failed(Arc::new(()))
+                self.failed_state()
             }
             Err(error) => {
                 tracing::warn!(
                     panicked = error.is_panic(),
                     "voice model installer task ended abnormally"
                 );
-                InstallState::Failed(Arc::new(()))
+                self.failed_state()
             }
         };
         self.failure_dismissed = false;
-        if matches!(self.state, InstallState::Failed(_)) {
+        if matches!(self.state, InstallState::Failed(..)) {
             self.sync_failure_toast(cx);
         }
         cx.notify();
     }
 
+    fn failed_state(&self) -> InstallState {
+        use hull_voice::ModelState;
+        let status = if hull_voice::model_installed(&self.artifact_root) {
+            "Model files present"
+        } else {
+            match hull_voice::model_state(&self.artifact_root) {
+                None => "Not installed",
+                Some(ModelState::IncompleteManaged) => "Installation incomplete",
+                Some(ModelState::Foreign) => "Model folder unavailable",
+                Some(ModelState::Complete) => "Model files present",
+            }
+        };
+        InstallState::Failed(Arc::new(()), status)
+    }
+
     pub(super) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if active != self.active.is_some() {
             self.active = active.then(|| Arc::new(()));
-            if matches!(self.state, InstallState::Failed(_)) {
+            if matches!(self.state, InstallState::Failed(..)) {
                 self.sync_failure_toast(cx);
             }
         }
@@ -257,12 +272,12 @@ impl VoiceInstall {
                 .active
                 .as_ref()
                 .is_some_and(|active| Arc::ptr_eq(active, page))
-            && matches!(&self.state, InstallState::Failed(current) if Arc::ptr_eq(current, failure))
+            && matches!(&self.state, InstallState::Failed(current, _) if Arc::ptr_eq(current, failure))
     }
 
     fn show_failure_toast(&self, window: &Window, cx: &mut Context<Self>) {
         let key = ("voice-install-failure", cx.entity_id());
-        let (Some(page), InstallState::Failed(failure), false) =
+        let (Some(page), InstallState::Failed(failure, _), false) =
             (&self.active, &self.state, self.failure_dismissed)
         else {
             window.remove_toast1::<Self>(key, cx);
@@ -325,8 +340,8 @@ impl VoiceInstall {
                 Some("Cancel"),
             ),
             InstallState::Cancelling => ("Cancelling…", "Stopping safely…".into(), None),
-            InstallState::Failed(_) => (
-                "",
+            InstallState::Failed(_, status) => (
+                status,
                 String::new(),
                 self.failure_dismissed.then_some("Retry voice install"),
             ),
@@ -473,19 +488,17 @@ impl VoiceInstall {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Parakeet v3"),
             )
-            .when(!status.is_empty(), |column| {
-                column.child(
-                    div()
-                        .id("voice-model-status")
-                        .role(gpui::Role::Status)
-                        .aria_label(status)
-                        .line_height(px(DETAIL_LINE))
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(status)
-                        .test_support(),
-                )
-            })
+            .child(
+                div()
+                    .id("voice-model-status")
+                    .role(gpui::Role::Status)
+                    .aria_label(status)
+                    .line_height(px(DETAIL_LINE))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(status)
+                    .test_support(),
+            )
             .child(
                 h_flex()
                     .gap(px(spacing::XS))

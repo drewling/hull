@@ -43,7 +43,7 @@ async fn retained_retry_does_not_start_a_later_failed_install(test_cx: &mut gpui
             view.failure_dismissed = true;
             let visit = view.active.clone();
             view.activate((&first_failure, visit.as_ref()), None, false, window, cx);
-            let (InstallState::Failed(current), InstallState::Failed(second)) =
+            let (InstallState::Failed(current, _), InstallState::Failed(second, _)) =
                 (&view.state, &second_failure)
             else {
                 panic!("stale Retry must leave the second failure visible");
@@ -72,7 +72,7 @@ async fn dismissed_retry_accepts_only_the_current_voice_visit(test_cx: &mut gpui
             view.set_active(true, cx);
 
             view.activate((&failure, old_visit.as_ref()), None, false, window, cx);
-            assert!(matches!(view.state, InstallState::Failed(_)));
+            assert!(matches!(view.state, InstallState::Failed(..)));
             assert!(view.task.is_none());
 
             let current_visit = view.active.clone();
@@ -81,6 +81,21 @@ async fn dismissed_retry_accepts_only_the_current_voice_visit(test_cx: &mut gpui
             assert!(view.task.is_some());
         });
     });
+}
+
+#[gpui::test]
+async fn failed_replacement_keeps_incomplete_status(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    model_files(root.path());
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
+        });
+    });
+    let shown = labels(window);
+    assert!(shown.iter().any(|label| label == "Installation incomplete"));
+    assert!(!shown.iter().any(|label| label == "Not installed"));
 }
 
 fn model_files(root: &std::path::Path) -> PathBuf {
@@ -355,7 +370,9 @@ async fn compact_install_failure_keeps_retry_visible_and_keyboard_reachable(
             view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
         });
     });
-    assert!(labels(window).iter().any(|label| label == "Retry"));
+    let shown = labels(window);
+    assert!(shown.iter().any(|label| label == "Retry"));
+    assert!(shown.iter().any(|label| label == "Not installed"));
     let dismiss = window.update(|window, cx| {
         assert_eq!(window.toasts(cx).len(), 1);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
