@@ -219,7 +219,7 @@ impl SeatView {
                     self.clear_submitted_draft(&pending, cx);
                     self.clear_submitted_attachment(&pending);
                 }
-                self.attach_started_run(started, None, cx);
+                self.attach_started_run(started, cx);
             }
             Ok(crate::runtime_data::SeatMessageResult::Compacted) => {
                 self.complete_pending_sent_draft(run, cx);

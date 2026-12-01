@@ -91,7 +91,7 @@ async fn running_tool_activity_is_visible_until_the_tool_finishes(cx: &mut gpui:
     let crate::runtime_data::SeatMessageResult::Started(started) = result else {
         panic!("run must be admitted")
     };
-    window.update(|_, cx| view.update(cx, |view, cx| view.attach_started_run(started, None, cx)));
+    window.update(|_, cx| view.update(cx, |view, cx| view.attach_started_run(started, cx)));
     crate::notification_test_support::wait_for_view(
         window,
         &view,
