@@ -149,6 +149,7 @@ fn configured_add_dialog(
             render_add_content(content, &display, weak_content.clone(), app)
         })
         // Enter activates the focused provider choice; it must not confirm-close this chooser.
+        .confirm_on_enter(false)
         .on_ok(|_, _, _| false)
         .footer(footer)
         .on_close(move |_, window, app| {
