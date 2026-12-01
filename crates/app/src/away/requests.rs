@@ -1,6 +1,6 @@
 use super::*;
 use gpui::{AsyncApp, WeakEntity};
-use hull_core::{Actor, AwayBriefing, SetPresenceInput};
+use hull_core::{Actor, AwayBriefingPage, SetPresenceInput};
 
 /// Where a read chain starts; each stage hands the next one its input.
 pub(super) enum Stage {
@@ -8,6 +8,7 @@ pub(super) enum Stage {
     RetryPolicy,
     Interval,
     Briefing(AwayIntervalId),
+    More(AwayIntervalId, String),
 }
 
 impl AwayView {
@@ -16,6 +17,7 @@ impl AwayView {
             return;
         };
         self.briefing_loading = false;
+        self.page_loading = false;
         self.task = Some(cx.spawn(async move |this, cx| {
             Self::run(this, data, Some(stage), cx).await;
         }));
@@ -60,6 +62,7 @@ impl AwayView {
             interval: Some(interval),
         };
         self.returning = mode == PresenceMode::Present;
+        self.page_loading = false;
         self.work = Work::UpdatingPresence;
         self.status_error = None;
         cx.notify();
@@ -139,6 +142,27 @@ impl AwayView {
         cx.notify();
     }
 
+    pub(super) fn load_more(
+        &mut self,
+        interval: AwayIntervalId,
+        cursor: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.data.is_none()
+            || self.work != Work::Idle
+            || self.briefing_loading
+            || self.page_loading
+            || self.interval.as_ref().map(|value| value.id) != Some(interval)
+            || self.next_cursor.as_deref() != Some(cursor)
+        {
+            return;
+        }
+        self.page_failure = None;
+        self.start(Stage::More(interval, cursor.to_owned()), cx);
+        self.page_loading = true;
+        cx.notify();
+    }
+
     /// Runs one stage at a time on the view; a stale host, or a dropped view, ends the chain.
     async fn run(
         this: WeakEntity<Self>,
@@ -168,12 +192,37 @@ impl AwayView {
                 }
                 Stage::Briefing(interval) => {
                     let briefing = data
-                        .load_away_briefing(interval)
+                        .load_away_briefing_page(interval, None)
                         .await
                         .inspect_err(|error| tracing::warn!(%error, "could not load Away briefing"))
                         .ok();
                     Self::apply(&this, &data, cx, |view, cx| {
                         view.apply_briefing(briefing, cx);
+                        None
+                    })
+                }
+                Stage::More(interval, cursor) => {
+                    let page = data
+                        .load_away_briefing_page(interval, Some(cursor.clone()))
+                        .await
+                        .inspect_err(
+                            |error| tracing::warn!(%error, "could not load more Away briefing"),
+                        )
+                        .ok();
+                    Self::apply(&this, &data, cx, |view, _| {
+                        if view.page_loading
+                            && view.interval.as_ref().map(|value| value.id) == Some(interval)
+                            && view.next_cursor.as_deref() == Some(cursor.as_str())
+                        {
+                            view.page_loading = false;
+                            if let Some(page) = page.filter(|page| page.interval == interval) {
+                                view.items.extend(page.items);
+                                view.next_cursor = page.next_cursor;
+                                view.page_identity = Rc::new(());
+                            } else {
+                                view.page_failure = Some(Rc::new(()));
+                            }
+                        }
                         None
                     })
                 }
@@ -270,7 +319,7 @@ impl AwayView {
         }
     }
 
-    fn apply_briefing(&mut self, briefing: Option<AwayBriefing>, cx: &mut Context<Self>) {
+    fn apply_briefing(&mut self, briefing: Option<AwayBriefingPage>, cx: &mut Context<Self>) {
         self.briefing_loading = false;
         let Some(briefing) = briefing else {
             self.cancel_return();
@@ -279,6 +328,9 @@ impl AwayView {
         };
         self.briefing_loaded = true;
         self.items = briefing.items;
+        self.next_cursor = briefing.next_cursor;
+        self.page_identity = Rc::new(());
+        self.page_failure = None;
         self.briefing_failure = None;
         #[cfg(feature = "offscreen-capture")]
         if cx
@@ -293,7 +345,9 @@ impl AwayView {
             self.fail_briefing(cx);
         }
         self.returning = false;
-        if self.open_on_return.take().is_some() && !self.items.is_empty() {
+        if self.open_on_return.take().is_some()
+            && (!self.items.is_empty() || self.next_cursor.is_some())
+        {
             cx.emit(AwayEvent::ShowBriefing);
         }
     }

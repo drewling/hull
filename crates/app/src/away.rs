@@ -15,6 +15,7 @@ use footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 const AWAY_BADGE_WIDTH: f32 = 112.0;
 
 pub(crate) mod footer;
+mod paging;
 mod rendering;
 mod requests;
 
@@ -89,6 +90,11 @@ pub(crate) struct AwayView {
     briefing_loaded: bool,
     pub(crate) items: Vec<BriefingItem>,
     briefing_loading: bool,
+    next_cursor: Option<String>,
+    page_loading: bool,
+    page_failure: Option<Rc<()>>,
+    page_identity: Rc<()>,
+    page_focus: Option<gpui::FocusHandle>,
     pub(crate) briefing_failure: Option<Rc<()>>,
     /// The user asked to return; cleared when they navigate elsewhere before the return lands.
     returning: bool,
@@ -197,6 +203,10 @@ impl AwayView {
     fn clear_loaded(&mut self) {
         self.interval = None;
         self.briefing_loaded = false;
+        self.next_cursor = None;
+        self.page_loading = false;
+        self.page_failure = None;
+        self.page_identity = Rc::new(());
         self.items.clear();
     }
 

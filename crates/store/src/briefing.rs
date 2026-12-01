@@ -82,13 +82,35 @@ impl Store {
         &self,
         interval: hull_core::AwayIntervalId,
     ) -> Result<AwayBriefing, StoreError> {
+        self.away_briefing(self.local_user_briefing_input(interval)?)
+    }
+
+    /// Reads one page for the local user, reauthorizing the project scope on every request.
+    ///
+    /// # Errors
+    /// Returns an error when the scope, cursor, or briefing cannot be read.
+    pub fn local_user_away_briefing_page(
+        &self,
+        interval: hull_core::AwayIntervalId,
+        cursor: Option<String>,
+    ) -> Result<hull_core::AwayBriefingPage, StoreError> {
+        self.away_briefing_page(AwayBriefingPageInput {
+            briefing: self.local_user_briefing_input(interval)?,
+            cursor,
+        })
+    }
+
+    fn local_user_briefing_input(
+        &self,
+        interval: hull_core::AwayIntervalId,
+    ) -> Result<AwayBriefingInput, StoreError> {
         let authorized_projects = self.with_connection(|connection| {
             let mut statement = connection.prepare("SELECT id FROM projects")?;
             let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
             rows.map(|id| parse_id::<ProjectId>(&id?))
                 .collect::<Result<Vec<_>, _>>()
         })?;
-        self.away_briefing(AwayBriefingInput {
+        Ok(AwayBriefingInput {
             interval,
             authorized_projects,
             include_host: true,

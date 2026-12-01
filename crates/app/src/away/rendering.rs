@@ -66,7 +66,7 @@ impl Render for AwayView {
 }
 
 impl AwayView {
-    fn focus_done_when_pending(
+    pub(super) fn focus_done_when_pending(
         &mut self,
         region: &gpui::FocusHandle,
         window: &mut Window,
@@ -174,7 +174,7 @@ impl AwayView {
     }
 
     fn render_loaded(
-        &self,
+        &mut self,
         mut content: gpui::Div,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -244,9 +244,16 @@ impl AwayView {
         if !self.items.is_empty() {
             content = content.child(sections);
         }
+        if let Some(page) = self.render_page_control(window, cx) {
+            content = content.child(page);
+        }
         if self.briefing_loading {
             content = content.child(briefing_loading(cx));
-        } else if self.items.is_empty() && self.briefing_loaded && self.briefing_failure.is_none() {
+        } else if self.items.is_empty()
+            && self.next_cursor.is_none()
+            && self.briefing_loaded
+            && self.briefing_failure.is_none()
+        {
             content = content.child(div().px(px(spacing::SM)).pt(px(spacing::LG)).child(
                 empty_state(
                     IconName::Inbox,
