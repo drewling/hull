@@ -180,6 +180,8 @@ pub(crate) struct SeatView {
     stop_error: Option<(SeatViewTarget, RunId, String)>,
     composer_error: Option<String>,
     provider_recovery: Option<provider_recovery::Feedback>,
+    provider_recovery_id: std::rc::Rc<()>,
+    provider_toast_failure_id: std::rc::Rc<std::cell::RefCell<std::rc::Rc<()>>>,
     provider_recovery_busy: bool,
     provider_toast: Option<(provider_recovery::Feedback, bool)>,
     provider_recovery_task: Option<Task<()>>,
@@ -519,6 +521,10 @@ impl SeatView {
             stop_error: None,
             composer_error: initial_draft_error,
             provider_recovery,
+            provider_recovery_id: std::rc::Rc::new(()),
+            provider_toast_failure_id: std::rc::Rc::new(std::cell::RefCell::new(std::rc::Rc::new(
+                (),
+            ))),
             provider_recovery_busy: false,
             provider_toast: None,
             provider_recovery_task: None,
@@ -675,9 +681,19 @@ impl SeatView {
         } else if let (Some(todo), Some((project, seat))) = (&self.todo_view, &project_seat) {
             todo.update(cx, |todo, cx| todo.set_target(project, seat, window, cx));
         }
+        let host_changed = !self.data.same_host(&data);
+        let recovery = provider_recovery::load(&data);
+        if target_changed || host_changed || self.provider_recovery != recovery {
+            self.provider_recovery_id = std::rc::Rc::new(());
+        }
+        if host_changed && !target_changed {
+            self.provider_recovery_task = None;
+            self.provider_recovery_busy = false;
+            self.dismiss_provider_recovery_toast(cx);
+        }
         self.data = data;
         self.project_seat = project_seat;
-        self.provider_recovery = provider_recovery::load(&self.data);
+        self.provider_recovery = recovery;
         self.refresh_run_state(cx);
         cx.notify();
         Ok(())
@@ -790,6 +806,7 @@ impl SeatView {
         } else {
             self.command_task = None;
             self.command_registry = None;
+            self.provider_recovery_id = std::rc::Rc::new(());
             self.dismiss_provider_recovery_toast(cx);
             self.dismiss_attachment_retry_toast(cx);
             self.transcript
@@ -1035,7 +1052,7 @@ impl SeatView {
         self.provider_recovery_task = Some(cx.spawn(async move |this, cx| {
             let result = provider_recovery::refresh_provider_settings(data.clone()).await;
             let updated = this.update(cx, |this, cx| {
-                if this.target != target {
+                if this.target != target || !this.data.same_host(&data) {
                     return false;
                 }
                 this.provider_recovery_busy = false;
@@ -1044,6 +1061,7 @@ impl SeatView {
                 {
                     picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
                 }
+                this.provider_recovery_id = std::rc::Rc::new(());
                 this.provider_recovery = Some(match result {
                     Ok(()) => provider_recovery::load(&data)
                         .unwrap_or_else(provider_recovery::refresh_success_feedback),
