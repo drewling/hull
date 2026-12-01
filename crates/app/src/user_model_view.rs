@@ -57,7 +57,7 @@ pub(crate) struct UserModelView {
     busy: bool,
     notice: Option<String>,
     retry_change: Option<Rc<ProfileChange>>,
-    confirmation: bool,
+    confirmation: Option<Rc<u64>>,
     focus: FocusHandle,
     evidence_focus: HashMap<EventId, FocusHandle>,
     evidence_was_focused: HashMap<EventId, std::rc::Rc<std::cell::Cell<bool>>>,
@@ -86,7 +86,7 @@ impl UserModelView {
             busy: false,
             notice: None,
             retry_change: None,
-            confirmation: false,
+            confirmation: None,
             focus: cx.focus_handle().tab_stop(true),
             evidence_focus: HashMap::new(),
             evidence_was_focused: HashMap::new(),
@@ -109,7 +109,7 @@ impl UserModelView {
             self.profile = None;
             self.notice = None;
             self.retry_change = None;
-            self.confirmation = false;
+            self.confirmation = None;
             self.reload(None, cx);
         }
     }
@@ -238,10 +238,15 @@ impl UserModelView {
 
     fn begin_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use gpui_component::WindowExt as _;
-        if self.confirmation || self.busy {
+        if self.confirmation.is_some() || self.busy {
             return;
         }
-        self.confirmation = true;
+        let Some(revision) = self.profile.as_ref().map(|profile| profile.revision) else {
+            return;
+        };
+        let confirmation = Rc::new(revision);
+        self.confirmation = Some(confirmation.clone());
+        let focus_confirmation = confirmation.clone();
         let view = cx.weak_entity();
         let cancel_focus = self.cancel_focus.clone();
         let confirm_focus = self.confirm_focus.clone();
@@ -250,10 +255,16 @@ impl UserModelView {
             use gpui_component::dialog::DialogFooter;
 
             let cancel_view = view.clone();
+            let escape_view = view.clone();
             let confirm_view = view.clone();
             let close_view = view.clone();
             let keyboard_view = view.clone();
             let keyboard_confirm = confirm_focus.clone();
+            let keyboard_confirmation = confirmation.clone();
+            let cancel_confirmation = confirmation.clone();
+            let escape_confirmation = confirmation.clone();
+            let close_confirmation = confirmation.clone();
+            let confirm_confirmation = confirmation.clone();
             dialog
                 .title("Reset profile?")
                 .child("This removes the profile and all evidence.")
@@ -263,19 +274,39 @@ impl UserModelView {
                 .on_ok(move |_, window, app| {
                     keyboard_view
                         .update(app, |view, cx| {
+                            if !view
+                                .confirmation
+                                .as_ref()
+                                .is_some_and(|current| Rc::ptr_eq(current, &keyboard_confirmation))
+                            {
+                                return false;
+                            }
                             if keyboard_confirm.is_focused(window) {
-                                view.confirm(cx);
+                                view.confirm(&keyboard_confirmation, cx)
                             } else {
                                 view.cancel_confirmation(window, cx);
+                                true
                             }
                         })
-                        .ok();
-                    true
+                        .unwrap_or(false)
+                })
+                .on_cancel(move |_, _, app| {
+                    escape_view
+                        .read_with(app, |view, _| {
+                            view.confirmation
+                                .as_ref()
+                                .is_some_and(|current| Rc::ptr_eq(current, &escape_confirmation))
+                        })
+                        .unwrap_or(false)
                 })
                 .on_close(move |_, window, app| {
                     close_view
                         .update(app, |view, cx| {
-                            if view.confirmation {
+                            if view
+                                .confirmation
+                                .as_ref()
+                                .is_some_and(|current| Rc::ptr_eq(current, &close_confirmation))
+                            {
                                 view.cancel_confirmation(window, cx);
                             }
                         })
@@ -292,10 +323,21 @@ impl UserModelView {
                             .label("Cancel")
                             .tab_stop(false)
                             .on_click(move |_, window, app| {
-                                window.close_dialog(app);
-                                cancel_view
-                                    .update(app, |view, cx| view.cancel_confirmation(window, cx))
-                                    .ok();
+                                let accepted = cancel_view
+                                    .update(app, |view, cx| {
+                                        if view.confirmation.as_ref().is_some_and(|current| {
+                                            Rc::ptr_eq(current, &cancel_confirmation)
+                                        }) {
+                                            view.cancel_confirmation(window, cx);
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    })
+                                    .unwrap_or(false);
+                                if accepted {
+                                    window.close_dialog(app);
+                                }
                             }),
                             &cancel_focus,
                             window,
@@ -310,8 +352,12 @@ impl UserModelView {
                             .label("Reset profile")
                             .tab_stop(false)
                             .on_click(move |_, window, app| {
-                                window.close_dialog(app);
-                                confirm_view.update(app, |view, cx| view.confirm(cx)).ok();
+                                let accepted = confirm_view
+                                    .update(app, |view, cx| view.confirm(&confirm_confirmation, cx))
+                                    .unwrap_or(false);
+                                if accepted {
+                                    window.close_dialog(app);
+                                }
                             }),
                             &confirm_focus,
                             window,
@@ -321,20 +367,26 @@ impl UserModelView {
         });
         let dialog_focus = window.focused(cx);
         cx.on_next_frame(window, move |this, window, cx| {
-            if this.confirmation && dialog_focus.is_some() && window.focused(cx) == dialog_focus {
+            if this
+                .confirmation
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(current, &focus_confirmation))
+                && dialog_focus.is_some()
+                && window.focused(cx) == dialog_focus
+            {
                 this.cancel_focus.focus(window, cx);
             }
         });
     }
 
     fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirmation = false;
+        self.confirmation = None;
         let owns_focus = self.cancel_focus.contains_focused(window, cx)
             || self.confirm_focus.contains_focused(window, cx)
             || self.reset_focus.is_focused(window);
         if let Some(focused) = window.focused(cx).filter(|_| owns_focus) {
             cx.on_next_frame(window, move |this, window, cx| {
-                if !this.confirmation && window.focused(cx).as_ref() == Some(&focused) {
+                if this.confirmation.is_none() && window.focused(cx).as_ref() == Some(&focused) {
                     this.reset_focus.focus(window, cx);
                 }
             });
@@ -342,15 +394,22 @@ impl UserModelView {
         cx.notify();
     }
 
-    fn confirm(&mut self, cx: &mut Context<Self>) {
-        if let (true, Some(profile)) = (self.confirmation, self.profile.as_ref()) {
-            self.change(
-                ProfileChange::Reset {
-                    revision: profile.revision,
-                },
-                cx,
-            );
+    fn confirm(&mut self, confirmation: &Rc<u64>, cx: &mut Context<Self>) -> bool {
+        if self.busy
+            || !self
+                .confirmation
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(current, confirmation))
+        {
+            return false;
         }
+        self.change(
+            ProfileChange::Reset {
+                revision: **confirmation,
+            },
+            cx,
+        );
+        true
     }
 
     fn change(&mut self, change: ProfileChange, cx: &mut Context<Self>) {
@@ -379,7 +438,7 @@ impl UserModelView {
         self.busy = true;
         self.notice = None;
         self.retry_change = None;
-        self.confirmation = false;
+        self.confirmation = None;
         let data = self.data.clone();
         self.change_task = Some(cx.spawn(async move |this, cx| {
             let result = data.change_user_profile(change).await;
