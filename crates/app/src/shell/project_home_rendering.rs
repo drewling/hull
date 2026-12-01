@@ -78,6 +78,9 @@ pub(super) fn project_home_view(
                     }),
                 ))
             })
+            .when(matches!(model.mission_tree, ProjectHomeSection::Failed(_)), |content| {
+                content.child(mission_tree_error(model, AppDestination::ProjectHome, shell, cx))
+            })
             .child(project_home_sections(
                 model,
                 shell,
@@ -258,6 +261,15 @@ pub(super) fn project_scope_view(
                 )
                 .test_support(),
             )
+        } else if let Some(model) =
+            model.filter(|model| matches!(model.mission_tree, ProjectHomeSection::Failed(_)))
+        {
+            content.child(mission_tree_error(
+                model,
+                AppDestination::ProjectScope(scope),
+                shell,
+                cx,
+            ))
         } else {
             content.child(
                 div()
@@ -301,6 +313,39 @@ pub(super) fn project_scope_view(
             ),
         )
         .into_any_element()
+}
+
+fn mission_tree_error(
+    model: &ProjectHomeModel,
+    destination: AppDestination,
+    shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let weak = shell.clone();
+    let selection = model.selection;
+    let read = model.mission_tree_read;
+    let root_blocked = !matches!(
+        model.root_recovery_issue,
+        None | Some(crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable)
+    );
+    error_state_with_button(
+        "retry-project-mission-tree".into(),
+        "Mission details unavailable.",
+        action_button(
+            "retry-project-mission-tree",
+            ActionVariant::Ghost,
+            ActionSize::Small,
+        )
+        .label("Retry")
+        .disabled(root_blocked)
+        .on_click(move |_, _, cx| {
+            weak.update(cx, |shell, cx| {
+                shell.retry_project_mission_tree(selection, read, destination, cx)
+            })
+            .ok();
+        }),
+        cx,
+    )
 }
 
 fn mission_usage_header(

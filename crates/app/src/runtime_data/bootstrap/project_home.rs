@@ -161,6 +161,25 @@ impl RuntimeProjectData {
         Ok((snapshot, roster))
     }
 
+    pub async fn load_project_mission_tree(
+        &self,
+    ) -> Result<ProjectMissionSnapshot, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        let snapshot = self
+            .tracker
+            .run_read(&self.executor, async move {
+                runtime.project_mission_snapshot(project).await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)?;
+        if snapshot.project != project {
+            return Err(ProjectLoadError::Busy);
+        }
+        Ok(snapshot)
+    }
+
     /// Loads metadata, seat usage/status, and actionable decisions independently through the
     /// existing Runtime facade. Each source preserves its own failure state for partial rendering.
     pub async fn load_project_home(
