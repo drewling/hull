@@ -617,6 +617,66 @@ mod tests {
     }
 
     #[gpui::test]
+    fn retiring_dialog_does_not_restore_focus_into_a_replacement(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        use gpui_component::WindowExt as _;
+        struct Host(gpui::FocusHandle);
+        impl gpui::Render for Host {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                div().id("host").size_full().track_focus(&self.0)
+            }
+        }
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(false);
+        });
+        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let capture = slot.clone();
+        let (_, window) = cx.add_window_view(move |window, cx| {
+            let host = cx.new(|cx| Host(cx.focus_handle()));
+            *capture.borrow_mut() = Some(host.clone());
+            gpui_component::Root::new(host, window, cx)
+        });
+        let host = slot.borrow().clone().unwrap();
+        let lower = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            host.read(cx).0.clone().focus(window, cx);
+            let lower = window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Lower"));
+            window.draw(cx).clear(cx);
+            window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Upper"));
+            window.draw(cx).clear(cx);
+            lower
+        });
+        window.simulate_keystrokes("enter");
+        let replacement = window.update(|window, cx| {
+            window.close_owned_dialog(&lower, cx);
+            let replacement =
+                window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Replacement"));
+            window.draw(cx).clear(cx);
+            replacement
+        });
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        window.run_until_parked();
+        window.update(|window, cx| {
+            assert!(
+                replacement.is_focused(window),
+                "old deferred restore must not steal replacement focus"
+            );
+            window.close_owned_dialog(&replacement, cx);
+            assert!(
+                host.read(cx).0.is_focused(window),
+                "replacement restores the original focus"
+            );
+        });
+    }
+
+    #[gpui::test]
     fn vertical_focus_reveal_never_moves_the_horizontal_offset(cx: &mut gpui::TestAppContext) {
         use gpui_component::ElementExt as _;
         struct Root {
