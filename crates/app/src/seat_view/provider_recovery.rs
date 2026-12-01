@@ -40,6 +40,10 @@ impl super::SeatView {
             .as_ref()
             .map(|(feedback, busy)| (feedback, *busy));
         if self.provider_toast_feedback(cx) == current {
+            if current.is_some() {
+                self.provider_toast_failure_id
+                    .replace(self.provider_recovery_id.clone());
+            }
             return;
         }
         cx.defer_in(window, |view, window, cx| {
@@ -47,8 +51,14 @@ impl super::SeatView {
                 .provider_toast_feedback(cx)
                 .map(|(feedback, busy)| (feedback.clone(), busy));
             if view.provider_toast == next {
+                if next.is_some() {
+                    view.provider_toast_failure_id
+                        .replace(view.provider_recovery_id.clone());
+                }
                 return;
             }
+            view.provider_toast_failure_id =
+                std::rc::Rc::new(std::cell::RefCell::new(view.provider_recovery_id.clone()));
             view.provider_toast = next.clone();
             let key = ("provider-recovery", cx.entity_id());
             let Some((feedback, busy)) = next else {
@@ -66,7 +76,8 @@ impl super::SeatView {
                 let weak = cx.weak_entity();
                 let target = view.target;
                 let host = view.data.clone();
-                notice = notice.action(move |_, cx| {
+                let toast_failure_id = view.provider_toast_failure_id.clone();
+                notice = notice.action(move |_, _| {
                     let button = crate::theme::toast_retry("provider-recovery-action")
                         .label(feedback.action_label.clone());
                     if busy {
@@ -75,11 +86,7 @@ impl super::SeatView {
                             .accessibility_label("Refreshing provider settings")
                             .disabled(true);
                     }
-                    let Ok(failure_id) =
-                        weak.read_with(cx, |view, _| view.provider_recovery_id.clone())
-                    else {
-                        return button.disabled(true);
-                    };
+                    let failure_id = toast_failure_id.borrow().clone();
                     let weak = weak.clone();
                     let feedback = feedback.clone();
                     let host = host.clone();
