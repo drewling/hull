@@ -429,6 +429,9 @@ impl AppShell {
 
     pub(super) fn request_project_load(&mut self, cx: &mut Context<Self>) {
         let Some(data) = self.runtime_data.clone() else {
+            if let Some(view) = &self.seat_view {
+                view.update(cx, |view, cx| view.set_effort_visible(false, cx));
+            }
             self.snapshot = SeatRoster::loading("Hull".to_owned());
             self.start_runtime_host(cx);
             return;
@@ -451,6 +454,9 @@ impl AppShell {
         };
         let window_handle = self.window_handle;
         self.load_in_flight = true;
+        if let Some(view) = &self.seat_view {
+            view.update(cx, |view, cx| view.set_effort_visible(false, cx));
+        }
         self.snapshot = SeatRoster::loading(data.project_name().to_owned());
         self.sync_routines_roster(cx);
         let task = cx.spawn(async move |this, cx| {

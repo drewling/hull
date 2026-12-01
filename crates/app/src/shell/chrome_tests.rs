@@ -694,6 +694,14 @@ async fn project_effort_failure_recovers_only_after_returning_to_its_chat(
         None,
         Vec::new(),
     );
+    let routes = root.path().join("provider-routes.json");
+    let mut route_document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&routes).unwrap()).unwrap();
+    route_document["routes"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("api_key_env");
+    std::fs::write(&routes, serde_json::to_vec(&route_document).unwrap()).unwrap();
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
     executor
@@ -753,7 +761,6 @@ async fn project_effort_failure_recovers_only_after_returning_to_its_chat(
         .unwrap()
         .bounds()
         .center();
-    let routes = root.path().join("provider-routes.json");
     let original = std::fs::read(&routes).unwrap();
     std::fs::write(&routes, b"{").unwrap();
     window.simulate_click(high, Modifiers::default());
