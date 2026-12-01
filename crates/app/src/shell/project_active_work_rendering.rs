@@ -11,7 +11,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::{ElementExt as _, h_flex};
+use gpui_component::{ElementExt as _, Icon, IconName, h_flex};
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
@@ -73,7 +73,7 @@ fn mission_rows(
     }
     let mut list = div().w_full().flex().flex_col();
     let selection = model.selection;
-    for (index, mission) in tree.missions.iter().enumerate() {
+    for mission in &tree.missions {
         let scope = hull_core::Scope::new(model.project, Some(mission.id), None).ok()?;
         let weak = shell.clone();
         let waiting = mission.needs_you_count;
@@ -107,29 +107,40 @@ fn mission_rows(
                         .accessibility_label(format!("Mission: {}", mission.name))
                         .hover_background(theme.hover)
                         .w_full()
+                        .min_h(px(crate::theme::CONTROL_HEIGHT + spacing::XS))
                         .items_center()
                         .justify_between()
                         .gap(px(spacing::SM))
                         .px(px(spacing::MD))
-                        .py(px(spacing::SM))
+                        .py(px(spacing::XS))
                         .cursor_pointer()
-                        .when(index > 0, |row| row.border_t_1().border_color(theme.border))
                         .child(
                             div()
+                                .flex_1()
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(BODY_SIZE))
                                 .child(format!("Mission: {}", mission.name)),
                         )
                         .child(
-                            div()
-                                .text_size(px(META_SIZE))
+                            h_flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(spacing::XS))
                                 .text_color(theme.text_muted)
-                                .child(if waiting == 0 {
-                                    "Open".to_owned()
-                                } else {
-                                    format!("{waiting} waiting on you")
-                                }),
+                                .child(div().min_w_0().text_size(px(META_SIZE)).child(
+                                    if waiting == 0 {
+                                        "Open".to_owned()
+                                    } else {
+                                        format!("{waiting} waiting on you")
+                                    },
+                                ))
+                                .child(
+                                    div().flex_none().child(
+                                        Icon::new(IconName::ChevronRight)
+                                            .size(px(crate::theme::INLINE_ICON_SIZE)),
+                                    ),
+                                ),
                         )
                         .on_click(move |_, _, cx| {
                             // The view or window may already be closed.
@@ -148,7 +159,7 @@ fn mission_rows(
                 ),
         );
     }
-    Some(project_home_raised_group(list, cx).into_any_element())
+    Some(list.into_any_element())
 }
 
 fn project_home_active_work_rows(
