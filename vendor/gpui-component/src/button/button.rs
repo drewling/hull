@@ -816,6 +816,11 @@ impl RenderOnce for Button {
             .items_center()
             .justify_center()
             .button_text_size(self.size)
+            .when(
+                (self.outline && matches!(style, ButtonVariant::Default))
+                    || matches!(style, ButtonVariant::Danger),
+                |content| content.text_size(cx.theme().font_size),
+            )
             .map(|this| match self.size {
                 Size::XSmall => this.gap_1(),
                 Size::Small => this.gap_1(),
