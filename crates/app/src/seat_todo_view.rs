@@ -37,8 +37,7 @@ const WORK_PLAN_POPOVER_WIDTH: f32 = 272.0;
 const WORK_PLAN_PANEL_RADIUS: f32 = 12.0;
 const WORK_PLAN_LOADING_BODY_MIN_HEIGHT: f32 = 64.0;
 const WORK_PLAN_LOADING_BODY_TOP: f32 = 18.0;
-const WORK_PLAN_ERROR_HEIGHT: f32 = 88.0;
-const WORK_PLAN_RETRY_WIDTH: f32 = 144.0;
+const WORK_PLAN_RETRY_WIDTH: f32 = 240.0;
 const WORK_PLAN_RETRY_HEIGHT: f32 = 28.0;
 const SEAT_RECOVERY_STEP_TITLE: &str = "Resume work after seat recovery";
 const SEAT_RECOVERY_WAIT: &str = "Waiting for the seat to become available";
@@ -107,12 +106,7 @@ impl SeatTodoView {
     }
 
     pub(crate) fn minimum_chrome_height(&self) -> f32 {
-        WORK_PLAN_HEADER_HEIGHT
-            + if matches!(self.state, TodoPlanLoadState::Failed(_)) {
-                WORK_PLAN_ERROR_HEIGHT
-            } else {
-                WORK_PLAN_LOADING_BODY_MIN_HEIGHT
-            }
+        WORK_PLAN_HEADER_HEIGHT + WORK_PLAN_LOADING_BODY_MIN_HEIGHT
     }
 
     pub(crate) fn set_target(
@@ -257,7 +251,7 @@ impl SeatTodoView {
         let target = self.target;
         v_flex()
             .w_full()
-            .h(px(WORK_PLAN_ERROR_HEIGHT))
+            .h(px(WORK_PLAN_LOADING_BODY_MIN_HEIGHT))
             .flex_shrink_0()
             .items_start()
             .gap(px(spacing::XS))
@@ -280,7 +274,7 @@ impl SeatTodoView {
                             crate::components::ActionVariant::Primary,
                             crate::components::ActionSize::Default,
                         )
-                        .label("Retry")
+                        .label("Retry loading work plan")
                         .w(px(WORK_PLAN_RETRY_WIDTH))
                         .h(px(WORK_PLAN_RETRY_HEIGHT))
                         .accessibility_label("Retry loading the work plan")

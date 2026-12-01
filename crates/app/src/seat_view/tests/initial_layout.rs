@@ -108,10 +108,10 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         let todo = view.read(cx).todo_view.as_ref().unwrap().read(cx);
-        assert_eq!(todo.minimum_chrome_height(), 136.);
+        assert_eq!(todo.minimum_chrome_height(), 112.);
         assert!(
-            todo.fallback_scroll.1.get(),
-            "failure must enter whole-panel fallback (trigger {trigger:?}, viewport {:?})",
+            !todo.fallback_scroll.1.get(),
+            "failure fits without fallback (trigger {trigger:?}, viewport {:?})",
             window.viewport_size()
         );
     });
