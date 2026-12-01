@@ -1579,6 +1579,10 @@ fn focus_and_activate_control(window: &mut VisualTestContext, label: &str) {
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises compact preview wheel, focus, selection and footer through the mounted dialog."
+)]
 async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -1612,6 +1616,29 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
             });
         })
     });
+    for label in ["Server URL", "API key"] {
+        click_label(&mut window, label);
+        let enter = gpui::Keystroke::parse("enter").unwrap();
+        window.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+        window.update(|_, cx| {
+            let flow = settings
+                .read(cx)
+                .provider_profiles
+                .route_management
+                .flow
+                .as_ref()
+                .unwrap();
+            assert!(
+                !flow.previewing && flow.preview.is_none(),
+                "Enter in {label} must not dismiss or submit the form"
+            );
+        });
+    }
     click_label(&mut window, "Check provider models");
     wait_for_route_management_state(&mut window, &settings, "model preview completes", |view| {
         view.provider_profiles
@@ -1779,6 +1806,45 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
             "footer remains reachable"
         );
     });
+    let mut footer_focused = false;
+    for _ in 0..20 {
+        window.simulate_keystrokes("tab");
+        footer_focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label() == Some("Add selected provider route")
+                        && item.focused() == Some(true)
+                })
+        });
+        if footer_focused {
+            break;
+        }
+    }
+    assert!(
+        footer_focused,
+        "selected provider footer is keyboard reachable"
+    );
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "provider added by keyboard",
+        |view| {
+            view.provider_profiles
+                .route_management
+                .routes()
+                .is_some_and(|routes| routes.iter().any(|route| route.model_id == "model-9"))
+        },
+    )
+    .await;
     server.join().unwrap();
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
