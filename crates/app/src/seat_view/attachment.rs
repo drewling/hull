@@ -307,6 +307,13 @@ impl SeatView {
         ) {
             return;
         }
+        if self.schedule_selected && self.editor.read(cx).value().is_empty() {
+            self.schedule_selected = false;
+            let lead = self.project_lead == Some(true);
+            self.composer.update(cx, |composer, cx| {
+                composer.set_schedule_available(lead, false, cx)
+            });
+        }
         self.composer.update(cx, |composer, cx| {
             composer.focus_attachment_button(window, cx)
         });
