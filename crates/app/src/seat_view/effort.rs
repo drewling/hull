@@ -1,4 +1,4 @@
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 use hull_runtime::{ProviderEffort, RouteId};
 use std::rc::Rc;
 
@@ -10,13 +10,11 @@ struct EffortSaveNotice;
 pub(super) struct EffortSaveFailure {
     route: RouteId,
     effort: Option<ProviderEffort>,
+    dismissed: bool,
 }
 
 impl SeatView {
-    pub(super) fn route_effort(
-        &self,
-        cx: &Context<Self>,
-    ) -> Option<(RouteId, Option<ProviderEffort>)> {
+    pub(super) fn route_effort(&self, cx: &App) -> Option<(RouteId, Option<ProviderEffort>)> {
         self.data.data_dir()?;
         let picker = self.model_picker.as_ref()?.read(cx);
         if picker.submission_blocker().is_some() {
@@ -42,13 +40,14 @@ impl SeatView {
         Some((route.clone(), effort))
     }
 
-    pub(super) fn expired_effort_recovery(
+    pub(super) fn dismissed_effort_recovery(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl gpui::IntoElement> {
         let failure = self.effort_retry.clone()?;
-        if window.has_toast1::<EffortSaveNotice>(("effort", cx.entity_id()), cx)
+        if !failure.dismissed
+            || window.has_toast1::<EffortSaveNotice>(("effort", cx.entity_id()), cx)
             || self.effort_task.is_some()
             || !self
                 .route_effort(cx)
@@ -57,11 +56,14 @@ impl SeatView {
             return None;
         }
         let target = self.target;
-        Some(crate::components::error_state(
-            "composer-effort-content-retry",
-            "Couldn’t save reasoning effort.",
-            false,
-            cx.listener(move |view, _, window, cx| {
+        Some(
+            crate::components::action_button(
+                "composer-effort-content-retry",
+                crate::components::ActionVariant::Outline,
+                crate::components::ActionSize::Small,
+            )
+            .label("Retry saving effort")
+            .on_click(cx.listener(move |view, _, window, cx| {
                 if view.target == target
                     && view
                         .effort_retry
@@ -70,9 +72,14 @@ impl SeatView {
                 {
                     view.save_effort(failure.route.clone(), failure.effort, window, cx);
                 }
-            }),
-            cx,
-        ))
+            })),
+        )
+    }
+
+    pub(super) fn clear_effort_retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.effort_save_owner = Rc::new(());
+        self.effort_retry = None;
+        window.remove_toast1::<EffortSaveNotice>(("effort", cx.entity_id()), cx);
     }
 
     pub(super) fn dismiss_effort_retry_toast(&mut self, cx: &mut Context<Self>) {
@@ -82,6 +89,7 @@ impl SeatView {
         let replacement = Rc::new(EffortSaveFailure {
             route: failure.route.clone(),
             effort: failure.effort,
+            dismissed: failure.dismissed,
         });
         let key = ("effort", cx.entity_id());
         self.effort_retry = Some(replacement.clone());
@@ -92,7 +100,7 @@ impl SeatView {
                 .read_with(cx, |view, _| {
                     view.effort_retry
                         .as_ref()
-                        .is_some_and(|current| Rc::ptr_eq(current, &replacement))
+                        .is_none_or(|current| Rc::ptr_eq(current, &replacement))
                 })
                 .unwrap_or(true)
             {
@@ -101,6 +109,98 @@ impl SeatView {
                 }));
             }
         });
+    }
+
+    pub(super) fn restore_effort_retry_toast(&self, cx: &mut Context<Self>) {
+        let Some(failure) = self
+            .effort_retry
+            .clone()
+            .filter(|failure| !failure.dismissed)
+        else {
+            return;
+        };
+        let handle = self.window_handle;
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            // The seat or window can close before this update.
+            handle
+                .update(cx, |_, window, cx| {
+                    weak.update(cx, |view, cx| {
+                        if view.active
+                            && view
+                                .effort_retry
+                                .as_ref()
+                                .is_some_and(|current| Rc::ptr_eq(current, &failure))
+                        {
+                            view.show_effort_retry_toast(failure, window, cx);
+                        }
+                    })
+                    .ok();
+                })
+                .ok();
+        });
+    }
+
+    fn show_effort_retry_toast(
+        &self,
+        failure: Rc<EffortSaveFailure>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .route_effort(cx)
+            .is_some_and(|(current, saved)| current == failure.route && saved != failure.effort)
+        {
+            return;
+        }
+        let target = self.target;
+        let weak = cx.weak_entity();
+        let dismiss_view = weak.clone();
+        let dismiss_failure = failure.clone();
+        window.push_toast(
+            Notice::error()
+                .id1::<EffortSaveNotice>(("effort", cx.entity_id()))
+                .message("Couldn’t save reasoning effort.")
+                .persistent()
+                .with_dismiss("dismiss-effort-save")
+                .on_dismiss(move |_, cx| {
+                    // The seat can close before the toast is dismissed.
+                    drop(dismiss_view.update(cx, |view, cx| {
+                        if view.active
+                            && view.target == target
+                            && view
+                                .effort_retry
+                                .as_ref()
+                                .is_some_and(|current| Rc::ptr_eq(current, &dismiss_failure))
+                        {
+                            view.effort_retry = Some(Rc::new(EffortSaveFailure {
+                                route: dismiss_failure.route.clone(),
+                                effort: dismiss_failure.effort,
+                                dismissed: true,
+                            }));
+                            cx.notify();
+                        }
+                    }));
+                })
+                .action(move |_, _| {
+                    let weak = weak.clone();
+                    let failure = failure.clone();
+                    crate::theme::toast_retry("retry-effort-save").on_click(move |_, window, cx| {
+                        // The toast can outlive its seat.
+                        drop(weak.update(cx, |view, cx| {
+                            if view.active
+                                && view.target == target
+                                && view.effort_retry.as_ref().is_some_and(|current| {
+                                    Rc::ptr_eq(current, &failure) && !current.dismissed
+                                })
+                            {
+                                view.save_effort(failure.route.clone(), failure.effort, window, cx);
+                            }
+                        }));
+                    })
+                }),
+            cx,
+        );
     }
 
     pub(super) fn save_effort(
@@ -113,58 +213,37 @@ impl SeatView {
         if !self.active || self.effort_task.is_some() || self.composer_sending {
             return;
         }
-        if !self
-            .route_effort(cx)
-            .is_some_and(|(current, saved)| current == route && saved != effort)
-        {
+        let Some((current, saved)) = self.route_effort(cx) else {
+            return;
+        };
+        if current != route {
             return;
         }
-        window.remove_toast1::<EffortSaveNotice>(("effort", cx.entity_id()), cx);
-        self.effort_retry = None;
+        self.clear_effort_retry(window, cx);
+        if saved == effort {
+            cx.notify();
+            return;
+        }
         let data = self.data.clone();
         let target = self.target;
+        let owner = self.effort_save_owner.clone();
         self.effort_task = Some(cx.spawn_in(window, async move |view, cx| {
             let result = data.save_provider_route_effort(route.clone(), effort).await;
             // The seat or window may close while the save finishes.
             drop(view.update_in(cx, |view, window, cx| {
                 view.effort_task = None;
-                if result.is_err() && view.target == target {
+                if result.is_err()
+                    && view.target == target
+                    && Rc::ptr_eq(&view.effort_save_owner, &owner)
+                {
                     let failure = Rc::new(EffortSaveFailure {
                         route: route.clone(),
                         effort,
+                        dismissed: false,
                     });
                     view.effort_retry = Some(failure.clone());
-                    let weak = cx.weak_entity();
                     if view.active {
-                        window.push_toast(
-                            Notice::error()
-                                .id1::<EffortSaveNotice>(("effort", cx.entity_id()))
-                                .message("Couldn’t save reasoning effort.")
-                                .action(move |_, _| {
-                                    let weak = weak.clone();
-                                    let failure = failure.clone();
-                                    crate::theme::toast_retry("retry-effort-save").on_click(
-                                        move |_, window, cx| {
-                                            // The toast can outlive the seat that created it.
-                                            drop(weak.update(cx, |view, cx| {
-                                                if view.target == target
-                                                    && view.effort_retry.as_ref().is_some_and(
-                                                        |current| Rc::ptr_eq(current, &failure),
-                                                    )
-                                                {
-                                                    view.save_effort(
-                                                        failure.route.clone(),
-                                                        failure.effort,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }
-                                            }));
-                                        },
-                                    )
-                                }),
-                            cx,
-                        );
+                        view.show_effort_retry_toast(failure, window, cx);
                     }
                 }
                 cx.notify();
