@@ -246,7 +246,7 @@ impl McpSettingsView {
                 .on_close(move |_, _, _| close_consent.cancel())
                 .width(gpui::px(crate::components::STANDARD_DIALOG_WIDTH))
                 .child(format!(
-                    "Remove {label}? Its tools will no longer be available to seats."
+                    "Remove {label}? After removal and refresh succeed, new requests will no longer use its tools."
                 ))
                 .footer(
                     gpui_component::dialog::DialogFooter::new()
