@@ -154,6 +154,7 @@ impl SeatTodoView {
 
     fn render_popover_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
+            .relative()
             .w_full()
             .items_start()
             .justify_between()
@@ -161,8 +162,15 @@ impl SeatTodoView {
             .flex_shrink_0()
             .px(px(spacing::MD))
             .pt(px(WORK_PLAN_HEADER_TOP))
-            .border_b_1()
-            .border_color(cx.hull_theme().border)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(WORK_PLAN_HEADER_HEIGHT))
+                    .left_0()
+                    .right_0()
+                    .h(px(1.))
+                    .bg(cx.hull_theme().border),
+            )
             .child(
                 div()
                     .flex()
@@ -333,8 +341,12 @@ impl Render for SeatTodoView {
             .flex()
             .flex_col()
             .rounded(px(WORK_PLAN_PANEL_RADIUS))
-            .border_1()
-            .border_color(theme.border)
+            // Keep the stroke inside the measured header and body bounds.
+            .shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(0.), theme.border.into())
+                    .spread_radius(px(1.))
+                    .inset(),
+            ])
             .bg(theme.raised)
             .text_color(theme.text)
             .child(self.render_popover_header(cx));
