@@ -212,7 +212,7 @@ impl TranscriptView {
         {
             find.results.pending_query_reveal.remove(&id);
         }
-        if matches == find.results.matches && !rebuilt {
+        if matches == find.results.matches && !rebuilt && pending_match.is_none() {
             return;
         }
         let selected = find.results.matches.get(find.results.selected);
@@ -524,6 +524,115 @@ mod tests {
         assert_eq!(find_ranges("İİ", &['i']), vec![0..2, 2..4]);
         assert_eq!(find_ranges("İİ", &['\u{307}', 'i']), vec![0..4]);
         assert!(find_ranges(text, &[]).is_empty());
+    }
+
+    #[gpui::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Exercises pending, canceled and no-hit parse paths."
+    )]
+    async fn pending_markdown_find_reveals_only_the_live_query(test_cx: &mut gpui::TestAppContext) {
+        use gpui::InputEvent as _;
+
+        test_cx.executor().allow_parking();
+        test_cx.update(crate::theme::init_test_app);
+        let directory = tempfile::tempdir().unwrap();
+        let host = crate::runtime_data::test_support::start_test_host(directory.path().to_owned())
+            .unwrap();
+        for (text, cancel, expected_match) in [
+            ("unique-target", false, true),
+            ("unique-target", true, true),
+            ("different-text", false, false),
+        ] {
+            let data = host.data();
+            let target = SeatViewTarget {
+                project: None,
+                seat: data.hull_seat_id(),
+            };
+            let run = RunId::new();
+            let body = format!("{} {text}", "ordinary words ".repeat(600));
+            let (view, window) = test_cx.add_window_view(move |window, cx| {
+                let mut view = TranscriptView::new(data, target, "Hull".into(), None, window, cx);
+                view.load_task = None;
+                view.error = None;
+                view.run = Some(run);
+                view.rows = (0..30)
+                    .map(|sequence| TranscriptRow {
+                        run,
+                        kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                            sequence,
+                            message: Message::new(
+                                MessageId::new(),
+                                Role::Assistant,
+                                vec![ContentBlock::Text {
+                                    text: if sequence == 0 {
+                                        body.clone()
+                                    } else {
+                                        format!("Message {sequence}")
+                                    },
+                                }],
+                            ),
+                            committed_at: None,
+                        }),
+                    })
+                    .collect();
+                view.list.reset(view.rows.len());
+                view
+            });
+            let before = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let before = view.read(cx).list.logical_scroll_top().item_ix;
+                view.update(cx, |view, cx| {
+                    view.open_find(window, cx);
+                    let find = view.find.as_ref().unwrap();
+                    assert!(
+                        find.results
+                            .segments
+                            .values()
+                            .filter_map(|segment| segment.rich.as_ref())
+                            .any(|rich| rich.read(cx).is_parsing())
+                    );
+                    let input = find.input.clone();
+                    input.update(cx, |input, cx| {
+                        input.set_value("unique-target", window, cx);
+                        cx.emit(InputEvent::Change);
+                    });
+                    assert!(view.find.as_ref().unwrap().results.matches.is_empty());
+                    if cancel {
+                        view.move_find_match(false, cx);
+                    }
+                });
+                before
+            });
+            assert!(before > 0, "matching row starts outside the viewport");
+            window
+                .condition(&view, |view, cx| {
+                    view.find
+                        .as_ref()
+                        .unwrap()
+                        .results
+                        .segments
+                        .values()
+                        .filter_map(|segment| segment.rich.as_ref())
+                        .all(|rich| !rich.read(cx).is_parsing())
+                })
+                .await;
+            window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+                let view = view.read(cx);
+                let results = &view.find.as_ref().unwrap().results;
+                assert_eq!(!results.matches.is_empty(), expected_match);
+                let after = view.list.logical_scroll_top().item_ix;
+                if expected_match && !cancel {
+                    assert_eq!(results.matches[results.selected].row, 0);
+                    assert!(after < before, "explicit query reveals its parsed match");
+                } else {
+                    assert_eq!(after, before, "no hit or newer navigation must not scroll");
+                }
+            });
+        }
     }
 
     #[gpui::test]
