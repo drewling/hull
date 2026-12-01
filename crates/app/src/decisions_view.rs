@@ -746,10 +746,12 @@ impl DecisionsView {
     }
 }
 
+const INBOX_DISCONNECTED: &str = "Hull is disconnected. Reconnect to continue.";
+
 fn read_error(error: &ProjectLoadError) -> &'static str {
     match error {
         ProjectLoadError::Busy => "Hull is busy. Try again when it is ready.",
-        ProjectLoadError::ExecutorStopped => "Hull is disconnected. Reconnect to continue.",
+        ProjectLoadError::ExecutorStopped => INBOX_DISCONNECTED,
         ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
             "Couldn’t refresh the Inbox."
         }

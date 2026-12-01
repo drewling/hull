@@ -195,6 +195,37 @@ impl DecisionsView {
         let has_loaded_items = !self.state.rows.is_empty()
             || (self.state.filter == InboxTab::NeedsYou
                 && self.state.handling_count.is_some_and(|count| count > 0));
+        let retained_failure = self.retained_load_failure();
+        if let Some(request) = retained_failure {
+            list = list.child(
+                div()
+                    .id("inbox-retained-refresh-error")
+                    .debug_selector(|| "inbox-retained-refresh-error".to_owned())
+                    .p(px(spacing::MD))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(spacing::XS))
+                    .child(
+                        div()
+                            .role(gpui::Role::Status)
+                            .child("Couldn’t refresh the Inbox.")
+                            .child(div().child("Showing your last loaded items.")),
+                    )
+                    .child(
+                        action_button(
+                            "retry-inbox-refresh",
+                            ActionVariant::Primary,
+                            ActionSize::Default,
+                        )
+                        .label("Retry")
+                        .w(px(64.))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.retry_list_load(request, cx);
+                        })),
+                    ),
+            );
+        }
         if self.state.status == InboxStatus::Loading && !has_loaded_items {
             let status = div()
                 .id("inbox-loading")
@@ -256,6 +287,7 @@ impl DecisionsView {
         }
         use crate::toast_stack::ToastWindowExt as _;
         if let Some((request, _)) = self.failed_load
+            && retained_failure.is_none()
             && !window.has_toast1::<DecisionsView>("Couldn’t load the Inbox.", cx)
         {
             list = list.child(crate::components::error_state(
