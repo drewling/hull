@@ -1839,6 +1839,35 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
         |items| items.iter().any(|item| item.label() == Some("Retry")),
     )
     .await;
+    let dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.editor_open);
+            assert!(view.save_failure.is_none());
+            assert_eq!(view.outcome_input.read(cx).value(), "Retry check");
+            assert!(
+                view.outcome_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+            );
+            view.begin_save(window, cx);
+        });
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Retry")),
+    )
+    .await;
     connection
         .execute_batch("DROP TRIGGER capture_fail")
         .unwrap();

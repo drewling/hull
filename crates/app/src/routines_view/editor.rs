@@ -1,6 +1,73 @@
 use super::*;
 
 impl RoutinesView {
+    fn owns_editor_dialog(&self, intent: &Rc<()>, owner: &FocusHandle) -> bool {
+        self.editor_dialog
+            .as_ref()
+            .is_some_and(|(current_owner, current)| {
+                current_owner.as_ref() == Some(owner) && Rc::ptr_eq(current, intent)
+            })
+    }
+
+    fn editor_failure_notice(
+        &self,
+        (intent, owner, failure): (&Rc<()>, &FocusHandle, &Rc<()>),
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::toast_stack::Notice> {
+        let selection = self.selection;
+        let command = self.pending_command.clone();
+        let author = self.pending_author.as_ref().map(|author| author.request);
+        let retry_view = cx.weak_entity();
+        let dismiss_view = retry_view.clone();
+        let retry_intent = intent.clone();
+        let dismiss_intent = intent.clone();
+        let retry_owner = owner.clone();
+        let dismiss_owner = owner.clone();
+        let retry_failure = failure.clone();
+        let dismiss_failure = failure.clone();
+        cx.new(|_| {
+            crate::toast_stack::Notice::error()
+                .message("Couldn’t save routine.")
+                .standalone()
+                .with_dismiss("dismiss-routine-save")
+                .on_dismiss(move |window, cx| {
+                    drop(dismiss_view.update(cx, |view, cx| {
+                        if view.owns_editor_dialog(&dismiss_intent, &dismiss_owner)
+                            && view
+                                .save_failure
+                                .as_ref()
+                                .is_some_and(|live| Rc::ptr_eq(live, &dismiss_failure))
+                        {
+                            view.save_failure = None;
+                            view.outcome_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                            cx.notify();
+                        }
+                    }));
+                })
+                .action(move |_, _| {
+                    let view = retry_view.clone();
+                    let intent = retry_intent.clone();
+                    let owner = retry_owner.clone();
+                    let failure = retry_failure.clone();
+                    let command = command.clone();
+                    crate::theme::toast_retry("retry-routine-save").on_click(
+                        move |_, window, cx| {
+                            drop(view.update(cx, |view, cx| {
+                                if view.owns_editor_dialog(&intent, &owner)
+                                    && view.retry_save(selection, (&failure, &command, author), cx)
+                                {
+                                    owner.focus(window, cx);
+                                }
+                            }));
+                        },
+                    )
+                })
+        })
+    }
+
     pub(super) fn open_editor(
         &mut self,
         routine: Option<&RoutineDefinition>,
@@ -90,6 +157,9 @@ impl RoutinesView {
         let rendered_intent = intent.clone();
         let mounted_owner = Rc::new(std::cell::RefCell::new(None::<FocusHandle>));
         let owner_slot = mounted_owner.clone();
+        let notice_slot = Rc::new(std::cell::RefCell::new(
+            None::<(Rc<()>, Entity<crate::toast_stack::Notice>)>,
+        ));
         let weak = cx.weak_entity();
         let owner = window.open_owned_dialog(cx, move |dialog, _, app| {
             let Some(rendered_owner) = owner_slot.borrow().clone() else {
@@ -111,6 +181,29 @@ impl RoutinesView {
                 let cancel_intent = rendered_intent.clone();
                 let cancel_owner = rendered_owner.clone();
                 let footer = view.render_editor_footer(&rendered_intent, &rendered_owner, cx);
+                let failure = view.save_failure.clone().filter(|_| {
+                    view.editor_open
+                        && !view.mutation_busy
+                        && view.editor_retry_matches(cx)
+                        && view.owns_editor_dialog(&rendered_intent, &rendered_owner)
+                });
+                let notice = failure.and_then(|failure| {
+                    let mut slot = notice_slot.borrow_mut();
+                    if !slot
+                        .as_ref()
+                        .is_some_and(|(live, _)| Rc::ptr_eq(live, &failure))
+                    {
+                        let notice = view.editor_failure_notice(
+                            (&rendered_intent, &rendered_owner, &failure),
+                            cx,
+                        );
+                        *slot = Some((failure, notice));
+                    }
+                    slot.as_ref().map(|(_, notice)| notice.clone())
+                });
+                if view.save_failure.is_none() {
+                    notice_slot.borrow_mut().take();
+                }
                 dialog
                     .title(title)
                     .px(px(24.0))
@@ -137,18 +230,13 @@ impl RoutinesView {
                         }));
                         false
                     })
-                    .content(move |content, window, app| {
+                    .content(move |content, _window, app| {
                         match content_view.update(app, |view, cx| {
                             if view.editor_dialog.as_ref().is_some_and(|(owner, current)| {
                                 owner.as_ref() == Some(&content_owner)
                                     && Rc::ptr_eq(current, &content_intent)
                             }) {
-                                view.render_editor_content(
-                                    &content_intent,
-                                    &content_owner,
-                                    window,
-                                    cx,
-                                )
+                                view.render_editor_content(&content_intent, &content_owner, cx)
                             } else {
                                 div().into_any_element()
                             }
@@ -158,6 +246,7 @@ impl RoutinesView {
                         }
                     })
                     .footer(footer)
+                    .when_some(notice, |dialog, notice| dialog.below_surface(notice))
             })
         });
         *mounted_owner.borrow_mut() = Some(owner.clone());
