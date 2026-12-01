@@ -527,6 +527,15 @@ async fn skill_folder_retry_keeps_keyboard_focus_inside_the_dialog(cx: &mut gpui
 async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
     cx: &mut gpui::TestAppContext,
 ) {
+    check_skill_folder_focus_wrap(cx, true).await;
+}
+
+#[gpui::test]
+async fn healthy_dark_skill_folders_reveal_add_folder_on_tab_wrap(cx: &mut gpui::TestAppContext) {
+    check_skill_folder_focus_wrap(cx, false).await;
+}
+
+async fn check_skill_folder_focus_wrap(cx: &mut gpui::TestAppContext, failed: bool) {
     cx.executor().allow_parking();
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
@@ -567,6 +576,11 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
         });
     });
     let skills = window.update(|_, cx| settings.read(cx).skills.clone().unwrap());
+    if !failed {
+        window.update(|_, cx| {
+            crate::theme::Theme::set_active(gpui::WindowAppearance::Dark, false, cx);
+        });
+    }
     window
         .real_condition(&skills, "skill sources loaded", |view, _| {
             !view.loading
@@ -577,10 +591,12 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
         })
         .await;
     window.update(|window, cx| {
-        skills.update(cx, |view, cx| {
-            view.error = Some("Unable to load folders".into());
-            cx.notify();
-        });
+        if failed {
+            skills.update(cx, |view, cx| {
+                view.error = Some("Unable to load folders".into());
+                cx.notify();
+            });
+        }
         use gpui::Focusable as _;
         skills
             .read(cx)
@@ -685,29 +701,31 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
         "Tab reaches all nine removable sources"
     );
     assert!(reached_done, "Tab reaches Done after the source actions");
-    let mut reached_retry = false;
-    for _ in 0..6 {
-        window.simulate_keystrokes("tab");
-        let found = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-            let viewport = skills.read(cx).folder_scroll.bounds();
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .find(|item| item.label() == Some("Retry") && item.focused() == Some(true))
-                .map(|item| (item.bounds(), viewport))
-        });
-        if let Some((bounds, viewport)) = found {
-            assert!(
-                bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
-                "focused Retry {bounds:?} outside viewport {viewport:?}"
-            );
-            reached_retry = true;
-            break;
+    if failed {
+        let mut reached_retry = false;
+        for _ in 0..6 {
+            window.simulate_keystrokes("tab");
+            let found = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+                let viewport = skills.read(cx).folder_scroll.bounds();
+                gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+                    .map(|item| (item.bounds(), viewport))
+            });
+            if let Some((bounds, viewport)) = found {
+                assert!(
+                    bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
+                    "focused Retry {bounds:?} outside viewport {viewport:?}"
+                );
+                reached_retry = true;
+                break;
+            }
         }
+        assert!(reached_retry, "Tab wraps to Retry");
     }
-    assert!(reached_retry, "Tab wraps to Retry");
     let mut wrapped_to_add = false;
     for _ in 0..6 {
         window.simulate_keystrokes("tab");
