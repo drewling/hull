@@ -9,7 +9,7 @@ use crate::{
     toast_stack::ToastWindowExt as _,
 };
 use gpui::{Entity, FontWeight, IntoElement, Render, StatefulInteractiveElement, Window, div, px};
-use gpui_component::{Icon, IconName, Sizable, button::Button};
+use gpui_component::{Disableable, Icon, IconName, Sizable, button::Button};
 use hull_core::BriefingKind;
 
 const BRIEFING_ROW_GAP: f32 = 5.0;
@@ -26,17 +26,18 @@ impl Render for AwayView {
             .render_header(window, cx)
             .when_some(failure, |content, failure| {
                 content.child(
-                    div()
-                        .px(px(spacing::SM))
-                        .child(crate::components::error_state(
+                    div().px(px(spacing::SM)).child(
+                        action_button(
                             "away-briefing-content-retry",
-                            "Couldn’t load the briefing.",
-                            !self.can_retry_briefing(),
-                            cx.listener(move |view, _, _, cx| {
-                                view.retry(&failure, cx);
-                            }),
-                            cx,
-                        )),
+                            ActionVariant::Outline,
+                            ActionSize::Small,
+                        )
+                        .label("Retry briefing")
+                        .disabled(!self.can_retry_briefing())
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.retry(&failure, cx);
+                        })),
+                    ),
                 )
             });
         let content = if self.interval.is_some() {
