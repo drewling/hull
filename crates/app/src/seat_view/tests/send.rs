@@ -88,12 +88,19 @@ fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppConte
             } else {
                 window.draw(cx).clear(cx);
                 assert!(
+                    view.read(cx)
+                        .composer
+                        .read(cx)
+                        .focus
+                        .attach_file
+                        .is_focused(window)
+                );
+                assert!(
                     gpui_kit::base::test_support::snapshots(window)
                         .iter()
                         .any(|item| {
                             item.label() == Some("Attach file. Files up to 5 MiB.")
                                 && item.visible()
-                                && item.focused() == Some(true)
                         }),
                     "successful removal should focus visible Attach"
                 );
