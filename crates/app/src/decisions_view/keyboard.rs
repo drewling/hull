@@ -140,10 +140,14 @@ impl DecisionsView {
         cx: &Context<Self>,
     ) -> InboxFocusStop {
         forced_focus.unwrap_or_else(|| {
-            if self.voice_stop_focus_handle.is_focused(window) {
-                InboxFocusStop::VoiceStop
-            } else if self.voice_focus_handle.is_focused(window) {
-                InboxFocusStop::Dictate
+            if self.voice_focus_handle.is_focused(window) {
+                if self.dictation.read(cx).control_state(cx)
+                    == crate::voice_controls::VoiceControlState::Recording
+                {
+                    InboxFocusStop::VoiceStop
+                } else {
+                    InboxFocusStop::Dictate
+                }
             } else if self.choice_focus_handle.is_focused(window) {
                 InboxFocusStop::Choices
             } else if self.row_focus_handle.is_focused(window) {

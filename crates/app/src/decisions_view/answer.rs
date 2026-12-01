@@ -102,7 +102,6 @@ impl DecisionsView {
                         interactions_disabled: !can_record,
                         focus_handles: None,
                         action_focus: Some(&self.voice_focus_handle),
-                        stop_focus: Some(&self.voice_stop_focus_handle),
                         cx,
                         window: Some(window),
                     },
