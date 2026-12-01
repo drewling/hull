@@ -2239,9 +2239,11 @@ async fn startup_toast_clears_the_welcome_hero_and_composer(test_cx: &mut gpui::
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
+    });
+    let toast = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    window.update(|window, cx| {
         let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
         let (obstruction, _) = root.read(cx).content_obstruction().unwrap();
-        let toast = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
         assert!(
             toast.bottom() + px(12.) <= obstruction.top(),
             "toast {toast:?} must clear the hero and composer {obstruction:?}"
