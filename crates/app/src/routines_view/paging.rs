@@ -114,15 +114,23 @@ fn page_failure_notice(
     selection: ProjectSelection,
     (request, offset, failure): (CommandId, usize, Rc<()>),
 ) -> Notice {
+    // The shelf can still deliver a click while a dismissed notice fades out.
+    let dismissed = Rc::new(std::cell::Cell::new(false));
+    let dismissal = dismissed.clone();
     Notice::error()
         .id1::<RoutinesView>(TOAST_ID)
         .message("Couldn’t load more routines.")
         .persistent()
         .with_dismiss("dismiss-routine-page-failure")
+        .on_dismiss(move |_, _| dismissal.set(true))
         .action(move |_, _| {
             let view = view.clone();
             let failure = failure.clone();
+            let dismissed = dismissed.clone();
             crate::theme::toast_retry("retry-routine-page").on_click(move |_, window, cx| {
+                if dismissed.get() {
+                    return;
+                }
                 let started = view.update(cx, |view, cx| {
                     if !view.paging_visible
                         || view.selection != selection
