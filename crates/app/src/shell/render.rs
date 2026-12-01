@@ -1010,7 +1010,7 @@ impl AppShell {
     fn retry_startup_failure(
         &mut self,
         failure: &Rc<str>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         use crate::toast_stack::ToastWindowExt as _;
@@ -1022,6 +1022,9 @@ impl AppShell {
                 .as_ref()
                 .is_some_and(|current| Rc::ptr_eq(current, failure))
         {
+            if window.last_input_was_keyboard() {
+                self.sidebar_toggle_focus.focus(window, cx);
+            }
             window.remove_toast::<RuntimeStartupToast>(cx);
             self.runtime_startup_toast_failure = None;
             self.runtime_startup_toast_dismissed = None;
