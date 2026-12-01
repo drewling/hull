@@ -513,6 +513,64 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn reset_confirmation_keeps_the_reviewed_profile_revision(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+    executor.block_on(runtime.answer_decision(answer)).unwrap();
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| UserModelView::new(data.host_data(), window.window_handle(), cx));
+        *mounted.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().expect("mounted Learned view");
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    let reviewed = window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let revision = view.profile.as_ref().unwrap().revision;
+            view.begin_confirmation(window, cx);
+            revision
+        })
+    });
+    executor
+        .block_on(runtime.set_profile_learning(reviewed, false))
+        .unwrap();
+    window.update(|_, cx| view.update(cx, |view, cx| view.reload(None, cx)));
+    window
+        .condition(&view, |view, _| {
+            !view.loading
+                && view
+                    .profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.revision != reviewed)
+        })
+        .await;
+    window.update(|window, cx| {
+        view.read(cx).confirm_focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |view, _| !view.busy && view.notice.is_some())
+        .await;
+    let retained = executor.block_on(runtime.user_profile()).unwrap();
+    assert_ne!(retained.revision, reviewed);
+    assert_eq!(
+        retained.evidence.len(),
+        1,
+        "the newer profile was not reset"
+    );
+}
+
+#[gpui::test]
 async fn reset_confirmation_does_not_steal_newer_focus(test_cx: &mut gpui::TestAppContext) {
     use gpui_component::WindowExt as _;
 
@@ -528,6 +586,9 @@ async fn reset_confirmation_does_not_steal_newer_focus(test_cx: &mut gpui::TestA
         gpui_kit::base::Root::new(view, window, cx)
     });
     let view = slot.borrow().clone().expect("mounted Learned view");
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         view.update(cx, |view, cx| view.begin_confirmation(window, cx));
