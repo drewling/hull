@@ -1816,6 +1816,69 @@ async fn competing_host_startup_error_replaces_pending_view(test_cx: &mut gpui::
 }
 
 #[gpui::test]
+async fn startup_retry_keeps_visible_focus_when_host_mismatch_is_immediate(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let (_other, other_host) = competing_host();
+    let root = tempfile::tempdir().unwrap();
+    let shell = controlled_shell(root.path(), "exit 7");
+    let launch = failed_login_launch(test_cx, root.path(), &shell);
+    let (view, window) = mount_shell_with_toasts(test_cx, launch);
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Retry")),
+    )
+    .await;
+    assert!((0..32).any(|_| {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+        })
+    }));
+    let failure = window.update(|_, cx| {
+        cx.set_global(super::RuntimeHostGlobal(std::sync::Arc::new(other_host)));
+        view.read(cx).runtime_startup_error.clone().unwrap()
+    });
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let shell = view.read(cx);
+        assert!(
+            shell
+                .runtime_startup_error
+                .as_ref()
+                .is_some_and(|current| !std::rc::Rc::ptr_eq(current, &failure)),
+            "Retry must publish the immediate host mismatch"
+        );
+        assert!(shell.runtime_bootstrap_task.is_none());
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx).sidebar_toggle_focus.is_focused(window),
+            "Retry must return focus to the sidebar toggle after immediate failure"
+        );
+    });
+    let bounds = window
+        .debug_bounds("sidebar-toggle")
+        .expect("visible sidebar toggle");
+    assert!(bounds.size.width > gpui::px(0.) && bounds.size.height > gpui::px(0.));
+}
+
+#[gpui::test]
 async fn competing_host_startup_error_releases_settings_retry(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let (_other, other_host) = competing_host();
