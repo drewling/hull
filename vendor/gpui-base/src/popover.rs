@@ -39,6 +39,7 @@ type OpenChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 pub struct PopoverState {
     focus_handle: FocusHandle,
     tracked_focus_handle: Option<FocusHandle>,
+    associated_focus_handle: Option<FocusHandle>,
     previous_focus_handle: Option<FocusHandle>,
     open: bool,
     on_open_change: Option<OpenChangeHandler>,
@@ -53,6 +54,7 @@ impl PopoverState {
         Self {
             focus_handle: cx.focus_handle(),
             tracked_focus_handle: None,
+            associated_focus_handle: None,
             previous_focus_handle: None,
             open: default_open,
             on_open_change: None,
@@ -128,7 +130,9 @@ impl PopoverState {
         } else {
             self.dismiss_subscription = None;
             if let Some(previous) = self.previous_focus_handle.take() {
-                if self.focus_handle.contains_focused(window, cx) {
+                if self.focus_handle.contains_focused(window, cx)
+                    || self.associated_focus_handle.as_ref().is_some_and(|focus| focus.contains_focused(window, cx))
+                {
                     previous.focus(window, cx);
                 }
             }
@@ -194,6 +198,7 @@ pub struct Popover {
     default_open: bool,
     open: Option<bool>,
     tracked_focus_handle: Option<FocusHandle>,
+    associated_focus_handle: Option<FocusHandle>,
     trigger: Option<TriggerBuilder>,
     content: Option<ContentBuilder>,
     mouse_button: MouseButton,
@@ -218,6 +223,7 @@ impl Popover {
             default_open: false,
             open: None,
             tracked_focus_handle: None,
+            associated_focus_handle: None,
             trigger: None,
             content: None,
             mouse_button: MouseButton::Left,
@@ -314,6 +320,12 @@ impl Popover {
         self
     }
 
+    /// Includes an associated surface when restoring focus on dismissal.
+    pub fn associated_focus(mut self, handle: &FocusHandle) -> Self {
+        self.associated_focus_handle = Some(handle.clone());
+        self
+    }
+
     pub fn overlay_closable(mut self, closable: bool) -> Self {
         self.overlay_closable = closable;
         self
@@ -363,6 +375,7 @@ impl RenderOnce for Popover {
         });
         state.update(cx, |state, cx| {
             state.track_focus(self.tracked_focus_handle);
+            state.associated_focus_handle = self.associated_focus_handle;
             state.set_on_open_change(self.on_open_change);
             if let Some(open) = self.open {
                 state.sync_open(open, window, cx);

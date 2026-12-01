@@ -113,6 +113,7 @@ pub struct Popover {
     default_open: bool,
     open: Option<bool>,
     tracked_focus_handle: Option<FocusHandle>,
+    associated_focus_handle: Option<FocusHandle>,
     trigger: Option<Box<dyn FnOnce(bool, &Window, &App) -> AnyElement + 'static>>,
     content: Option<
         Rc<
@@ -149,6 +150,7 @@ impl Popover {
             trigger_style: None,
             content: None,
             tracked_focus_handle: None,
+            associated_focus_handle: None,
             children: vec![],
             mouse_button: MouseButton::Left,
             appearance: true,
@@ -278,6 +280,12 @@ impl Popover {
         self
     }
 
+    /// Includes an associated surface when restoring focus on dismissal.
+    pub fn associated_focus(mut self, handle: &FocusHandle) -> Self {
+        self.associated_focus_handle = Some(handle.clone());
+        self
+    }
+
     /// Keeps this popover open for an interaction in an associated surface.
     pub fn outside_interaction(
         mut self,
@@ -397,6 +405,9 @@ impl RenderOnce for Popover {
             .mouse_button(self.mouse_button)
             .default_open(self.default_open)
             .overlay_closable(self.overlay_closable)
+            .when_some(self.associated_focus_handle, |this, focus| {
+                this.associated_focus(&focus)
+            })
             .when_some(self.outside_interaction, |this, contains| {
                 this.outside_interaction(contains)
             })
