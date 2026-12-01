@@ -166,6 +166,10 @@ async fn file_dividers_receive_tab_focus_and_resize_with_arrow_keys(cx: &mut gpu
             window.update(|window, _| focus.is_focused(window)),
             "Tab reaches {selector} at {width}px"
         );
+        let ring = window
+            .debug_bounds("resize-keyboard-focus")
+            .expect("focused resize grip has a localized outline");
+        assert_eq!(ring.size, size(px(7.), px(24.)));
         let before = window.debug_bounds(selector).unwrap().center().x;
         window.simulate_keystrokes("right");
         window.update(|window, cx| window.draw(cx).clear(cx));
