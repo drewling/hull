@@ -44,6 +44,7 @@ pub(crate) struct Notice {
     message: Option<SharedString>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
+    secondary_action: Option<Builder<Button>>,
     dismiss_id: Option<&'static str>,
     on_dismiss: Option<Builder<()>>,
     persistent: bool,
@@ -87,6 +88,14 @@ impl Notice {
         build: impl Fn(&mut Window, &mut Context<Self>) -> Button + 'static,
     ) -> Self {
         self.action = Some(Rc::new(build));
+        self
+    }
+
+    pub(crate) fn secondary_action(
+        mut self,
+        build: impl Fn(&mut Window, &mut Context<Self>) -> Button + 'static,
+    ) -> Self {
+        self.secondary_action = Some(Rc::new(build));
         self
     }
 
@@ -161,6 +170,10 @@ impl Render for Notice {
             .action
             .as_ref()
             .map(|build| build(window, cx).flex_shrink_0());
+        let secondary_action = self
+            .secondary_action
+            .as_ref()
+            .map(|build| build(window, cx).flex_shrink_0());
         let dismiss = self.dismiss_id.map(|id| {
             crate::components::action_button(
                 id,
@@ -180,7 +193,7 @@ impl Render for Notice {
                 }
             }))
         });
-        let has_actions = action.is_some() || dismiss.is_some();
+        let has_actions = action.is_some() || secondary_action.is_some() || dismiss.is_some();
         let content = self.content.as_ref().map(|build| build(window, cx));
         let mut card = Toast::new("hull-toast");
         if let Some(message) = &self.message {
@@ -207,6 +220,7 @@ impl Render for Notice {
                 .flex_shrink_0()
                 .gap(px(spacing::XS))
                 .children(action)
+                .children(secondary_action)
                 .children(dismiss);
             let Some(layer) = layer.filter(|_| in_flow && !self.standalone) else {
                 return buttons.into_any_element();
