@@ -2015,7 +2015,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
             "{target} must receive visible keyboard focus"
         );
     }
-    let details_bounds = {
+    {
         for expected in ["Couldn’t start agents.", "Retry", "Details"] {
             assert!(
                 snapshots.iter().any(|item| item.label() == Some(expected)),
@@ -2027,14 +2027,12 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
                 label.contains("prepare your environment") || label.contains("private-shell-output")
             })
         }));
-        snapshots
-            .iter()
-            .find(|item| item.label().is_some_and(|label| label == "Details"))
-            .expect("collapsed details action")
-            .bounds()
-    };
+    }
     assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"x");
-    window.simulate_click(details_bounds.center(), Modifiers::default());
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -2102,7 +2100,7 @@ async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
             .bounds()
     });
     window.simulate_click(details_bounds.center(), Modifiers::default());
-    let retry_bounds = window.update(|window, cx| {
+    window.update(|window, cx| {
         assert!(view.read(cx).runtime_startup_error.is_some());
         assert!(view.read(cx).runtime_bootstrap_task.is_none());
         window.draw(cx).clear(cx);
@@ -2116,10 +2114,21 @@ async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
             Some(&gpui::ElementId::from("runtime-bootstrap-content-retry"))
         );
         assert!(retry.next().is_none());
-        content_retry.bounds()
     });
+    assert!((0..32).any(|_| {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+        })
+    }));
     assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"x");
-    window.simulate_click(retry_bounds.center(), Modifiers::default());
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
     window
         .condition(&view, |view, _| view.runtime_bootstrap_task.is_none())
         .await;
