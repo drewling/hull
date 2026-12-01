@@ -78,7 +78,6 @@ pub(crate) struct VoiceControlProps<'a> {
     pub interactions_disabled: bool,
     pub focus_handles: Option<&'a ComposerPillFocusHandles>,
     pub action_focus: Option<&'a FocusHandle>,
-    pub stop_focus: Option<&'a FocusHandle>,
     pub cx: &'a gpui::App,
     pub window: Option<&'a Window>,
 }
@@ -540,11 +539,10 @@ fn render_cancel_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
             label: "Cancel voice capture",
             icon: Icon::new(IconName::Close),
             handler: props.handlers.cancel.clone(),
-            focus: props.action_focus.cloned().or_else(|| {
-                props
-                    .focus_handles
-                    .map(|handles| handles.voice_cancel.clone())
-            }),
+            focus: props
+                .action_focus
+                .cloned()
+                .or_else(|| props.focus_handles.map(|handles| handles.voice.clone())),
             tooltip: "Cancel voice capture (Esc)".into(),
             show_shortcut: false,
             variant: ButtonVariant::Ghost,
@@ -566,11 +564,10 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
             label: "Stop and transcribe",
             icon: Icon::empty().path("icons/recording-stop.svg"),
             handler: props.handlers.stop.clone(),
-            focus: props.stop_focus.cloned().or_else(|| {
-                props
-                    .focus_handles
-                    .map(|handles| handles.voice_stop.clone())
-            }),
+            focus: props
+                .action_focus
+                .cloned()
+                .or_else(|| props.focus_handles.map(|handles| handles.voice.clone())),
             tooltip: "Stop and transcribe".into(),
             show_shortcut: false,
             variant: ButtonVariant::Custom(
