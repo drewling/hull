@@ -49,12 +49,30 @@ fn palette_command_preserves_draft_without_sending(test_cx: &mut gpui::TestAppCo
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("existing draft");
     window.update(|window, cx| {
+        let editor = view.read(cx).editor.clone();
+        editor.update(cx, |editor, cx| {
+            editor
+                .replace_range_with_token(
+                    0..8,
+                    gpui_component::input::InlineToken::new("existing", "existing"),
+                    window,
+                    cx,
+                )
+                .unwrap();
+        });
         let latest_run = view.read(cx).latest_submitted_run;
         view.update(cx, |view, cx| {
-            view.insert_palette_command("/review", window, cx)
+            view.composer_sending = true;
+            assert!(!view.insert_palette_command("/review", window, cx));
+            assert_eq!(view.editor.read(cx).value(), "existing draft");
+            assert_eq!(view.editor.read(cx).tokens().len(), 1);
+            view.composer_sending = false;
+            assert!(view.insert_palette_command("/review", window, cx));
         });
         let view = view.read(cx);
         assert_eq!(view.editor.read(cx).value(), "/review\nexisting draft");
+        assert_eq!(view.editor.read(cx).tokens().len(), 1);
+        assert_eq!(view.editor.read(cx).tokens()[0].range(), 8..16);
         assert_eq!(view.latest_submitted_run, latest_run);
         assert!(view.pending_sent_drafts.is_empty());
         assert!(!view.composer_sending);

@@ -12,13 +12,15 @@ use rows::PaletteResults;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, Focusable, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Render, ScrollStrategy, Styled, Subscription, Task, Window, div,
-    px,
+    MouseButton, ParentElement, Render, ScrollStrategy, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::list::{List, ListEvent, ListState};
-use gpui_component::{IndexPath, Sizable};
+use gpui_component::{Disableable as _, IndexPath, Sizable};
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectUp};
+use std::rc::Rc;
 
 use crate::runtime_data::RuntimeProjectData;
 use crate::theme::ActiveHullTheme as _;
@@ -29,11 +31,32 @@ const PALETTE_NOTICE_RESERVE_HEIGHT: f32 = 64.0;
 pub(crate) enum PaletteEvent {
     /// Escape, or a click outside the panel.
     Dismissed,
+    ReturnDraft(Rc<PaletteDraft>),
     Execute {
         id: PaletteResultId,
         keyboard_navigation: bool,
         query: String,
     },
+}
+
+pub(crate) struct PaletteDraft {
+    project: hull_core::ProjectId,
+    host: crate::runtime_data::RuntimeHostData,
+    query: String,
+}
+
+impl PaletteDraft {
+    pub(crate) fn new(data: &RuntimeProjectData, query: &str) -> Self {
+        Self {
+            project: data.project(),
+            host: data.host_data(),
+            query: query.to_owned(),
+        }
+    }
+
+    pub(crate) fn belongs_to(&self, data: &RuntimeProjectData) -> bool {
+        data.project() == self.project && data.host_data().same_host(&self.host)
+    }
 }
 
 pub(crate) struct CommandPalette {
@@ -42,6 +65,7 @@ pub(crate) struct CommandPalette {
     open: bool,
     notice: Option<String>,
     diagnostics_expanded: bool,
+    recoverable_drafts: Vec<Rc<PaletteDraft>>,
     runtime_data: Option<RuntimeProjectData>,
     discovery: Task<()>,
     _list_subscription: Subscription,
@@ -84,6 +108,7 @@ impl CommandPalette {
             open: false,
             notice: None,
             diagnostics_expanded: false,
+            recoverable_drafts: Vec::new(),
             runtime_data: None,
             discovery: Task::ready(()),
             _list_subscription,
@@ -125,6 +150,60 @@ impl CommandPalette {
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
         self.discovery = Task::ready(());
+        cx.notify();
+    }
+
+    pub(crate) fn retain_command_draft(&mut self, draft: Rc<PaletteDraft>, cx: &mut Context<Self>) {
+        if !self
+            .recoverable_drafts
+            .iter()
+            .any(|current| Rc::ptr_eq(current, &draft))
+        {
+            self.recoverable_drafts.push(draft);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn can_return_command_draft(
+        &self,
+        draft: &Rc<PaletteDraft>,
+        cx: &gpui::App,
+    ) -> bool {
+        self.open
+            && self
+                .recoverable_drafts
+                .iter()
+                .any(|current| Rc::ptr_eq(current, draft))
+            && self.search.read(cx).value().is_empty()
+            && self
+                .runtime_data
+                .as_ref()
+                .is_some_and(|data| draft.belongs_to(data))
+    }
+
+    pub(crate) fn return_command_draft(
+        &mut self,
+        draft: Rc<PaletteDraft>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .recoverable_drafts
+            .iter()
+            .position(|current| Rc::ptr_eq(current, &draft))
+        else {
+            return;
+        };
+        if !self.can_return_command_draft(&draft, cx) {
+            return;
+        }
+        self.recoverable_drafts.remove(index);
+        self.list
+            .update(cx, |list, cx| list.set_query(&draft.query, window, cx));
+        self.search.update(cx, |search, cx| {
+            search.set_value(draft.query.clone(), window, cx);
+            search.focus_handle(cx).focus(window, cx);
+        });
         cx.notify();
     }
 
@@ -277,11 +356,20 @@ impl Render for CommandPalette {
         let max_height = 420.0_f32.min((window_height - top - 16.0).max(0.0));
         // The diagnostic gets its own wrapping row, so reserve enough of the palette's height for
         // it while leaving results scrollable in short windows.
-        let notice_height = if self.notice.is_some() {
+        let recovery = self.runtime_data.as_ref().and_then(|data| {
+            self.recoverable_drafts
+                .iter()
+                .find(|draft| draft.belongs_to(data))
+                .cloned()
+        });
+        let mut notice_height = if self.notice.is_some() {
             PALETTE_NOTICE_RESERVE_HEIGHT
         } else {
             0.0
         };
+        if recovery.is_some() {
+            notice_height += PALETTE_NOTICE_RESERVE_HEIGHT;
+        }
         let list = self.list.read(cx);
         let delegate = list.delegate();
         let has_results = delegate.result_at(IndexPath::new(0)).is_some();
@@ -292,6 +380,35 @@ impl Render for CommandPalette {
             .and_then(|path| delegate.result_at(path));
         let search_focused =
             self.search.focus_handle(cx).is_focused(window) && window.last_input_was_keyboard();
+        let recovery_row = recovery.map(|draft| {
+            let search_empty = self.search.read(cx).value().is_empty();
+            let ready = self.can_return_command_draft(&draft, cx);
+            let message = if !search_empty {
+                "Command not inserted. Clear the search to return to your saved draft."
+            } else {
+                "Command not inserted. Return to your draft to edit it."
+            };
+            let retry = crate::components::action_button(
+                "palette-return-command-draft",
+                crate::components::ActionVariant::Outline,
+                crate::components::ActionSize::Small,
+            )
+            .label("Return to draft")
+            .disabled(!ready)
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(PaletteEvent::ReturnDraft(draft.clone()));
+            }));
+            crate::components::error_state_with_button(
+                "palette-command-draft".into(),
+                message,
+                retry,
+                cx,
+            )
+            .id("palette-command-draft-status")
+            .role(gpui::Role::Status)
+            .aria_label(message)
+            .test_support()
+        });
         // ponytail: List needs equal row heights, so wrapping diagnostic details and the seat
         // overflow line sit under the list instead of between its rows.
         let panel = crate::components::raised_surface(theme)
@@ -377,6 +494,7 @@ impl Render for CommandPalette {
                     .as_deref()
                     .map(|notice| rows::notice(notice, cx)),
             )
+            .children(recovery_row)
             .child(rows::footer(compact, no_results, cx));
         div()
             .absolute()
