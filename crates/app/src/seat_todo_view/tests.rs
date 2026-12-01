@@ -542,7 +542,7 @@ async fn hull_plan_reads_and_refreshes_saved_steps(test_cx: &mut gpui::TestAppCo
             .bounds();
         (title, status)
     });
-    assert!(title.size.height > px(WORK_PLAN_TITLE_LINE_HEIGHT + WORK_PLAN_TITLE_BOTTOM));
+    assert!(title.size.height > px(WORK_PLAN_TEXT_LINE_HEIGHT + WORK_PLAN_TITLE_BOTTOM));
     assert!(
         status.top() >= title.bottom(),
         "status must not overlap the wrapped title"
