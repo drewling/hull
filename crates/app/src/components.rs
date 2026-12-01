@@ -514,9 +514,10 @@ mod tests {
             (bounds("Edit"), bounds("Previous Edit"))
         });
         assert_eq!(bounds.size.height, px(24.));
+        eprintln!("Small Outline Edit: 8pt padding {bounds:?}; 12pt padding {previous:?}");
         assert_eq!(previous.size.width - bounds.size.width, px(8.));
-        window.simulate_keystrokes("tab");
         window.update(|window, cx| {
+            window.focus_next(cx);
             window.draw(cx).clear(cx);
             assert!(
                 gpui_kit::base::test_support::snapshots(window)
