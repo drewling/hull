@@ -2941,8 +2941,14 @@ async fn switcher_outside_dismiss_preserves_trigger_and_newer_focus(cx: &mut gpu
 
 #[gpui::test]
 async fn settings_appearance_changes_apply_globally(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
     test_cx.update(crate::theme::init_test_app);
-    test_cx.update(|cx| cx.set_global(KeymapState::default()));
+    test_cx.update(|cx| {
+        cx.set_global(KeymapState::default());
+        cx.set_global(crate::voice_preferences::VoicePreferences::load(Some(
+            root.path(),
+        )));
+    });
     let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
@@ -2990,6 +2996,10 @@ async fn settings_appearance_changes_apply_globally(test_cx: &mut gpui::TestAppC
     });
     window.simulate_click(contrast.center(), Modifiers::default());
     window.update(|_, cx| assert_eq!(shell.read(cx).ui.increase_contrast, !before));
+    assert_eq!(
+        crate::voice_preferences::VoicePreferences::load(Some(root.path())).appearance,
+        Some(gpui::WindowAppearance::Dark)
+    );
 }
 
 #[gpui::test]
