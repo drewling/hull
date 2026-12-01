@@ -147,6 +147,13 @@ pub(crate) enum ModelChipState {
     Unavailable,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ComposerErrorAction {
+    SaveDraft,
+    Edit(hull_core::RunId),
+    Copy(hull_core::RunId),
+}
+
 /// What the parent has to act on; everything else stays inside the composer.
 #[derive(Clone)]
 pub(crate) enum ComposerEvent {
@@ -157,6 +164,7 @@ pub(crate) enum ComposerEvent {
     RemoveAttachment(std::sync::Arc<crate::runtime_data::PendingAttachment>),
     RoutineIntent(bool),
     Retry,
+    ErrorAction(ComposerErrorAction),
     ModelMenuOpen(bool),
     ModelChanged(ModelChoiceTarget),
     EffortChanged(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>),
@@ -219,6 +227,7 @@ pub(crate) struct ComposerStatus {
     pub recovery_notice: Option<ComposerRecoveryNotice>,
     pub error: Option<String>,
     pub error_action: Option<&'static str>,
+    pub error_action_identity: Option<ComposerErrorAction>,
     pub notice: Option<String>,
     pub send_disabled_reason: Option<String>,
     pub stop_active: bool,

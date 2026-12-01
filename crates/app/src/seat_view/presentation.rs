@@ -1,7 +1,8 @@
 use gpui::{Context, Entity, Focusable, Window};
 
 use crate::composer_pill::{
-    Composer, ComposerEvent, ComposerRecoveryNotice, ComposerStatus, ModelChipState,
+    Composer, ComposerErrorAction, ComposerEvent, ComposerRecoveryNotice, ComposerStatus,
+    ModelChipState,
 };
 
 use super::SeatView;
@@ -192,6 +193,16 @@ impl SeatView {
                     .then(|| picker.and_then(|picker| picker.notice(Some(self.seat_name()))))
                     .flatten()
             });
+        let error_action_identity = if let Some((draft, _)) = self.failed_sent_drafts.first() {
+            Some(if self.can_restore_failed_draft(attachment.is_some(), cx) {
+                ComposerErrorAction::Edit(draft.run)
+            } else {
+                ComposerErrorAction::Copy(draft.run)
+            })
+        } else {
+            self.can_retry_draft_save(cx)
+                .then_some(ComposerErrorAction::SaveDraft)
+        };
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
             initial_history_pending: self.transcript.read(cx).is_initial_hull_history_pending(),
@@ -222,13 +233,12 @@ impl SeatView {
             model_menu: picker.map_or_else(Default::default, |picker| picker.menu.clone()),
             model_menu_status: picker.and_then(|picker| picker.menu_status()),
             recovery_notice,
-            error_action: if self.failed_sent_drafts.is_empty() {
-                self.can_retry_draft_save(cx).then_some("Retry")
-            } else if self.can_restore_failed_draft(attachment.is_some(), cx) {
-                Some("Edit")
-            } else {
-                Some("Copy message")
-            },
+            error_action: error_action_identity.map(|action| match action {
+                ComposerErrorAction::SaveDraft => "Retry",
+                ComposerErrorAction::Edit(_) => "Edit",
+                ComposerErrorAction::Copy(_) => "Copy message",
+            }),
+            error_action_identity,
             error,
             send_disabled_reason: self.send_blocker(cx).map(|blocker| match blocker {
                 super::send::SendBlocker::ComposerError(reason)
@@ -285,16 +295,37 @@ impl SeatView {
                 cx.notify();
             }
             ComposerEvent::OpenFolder => cx.emit(super::SeatViewEvent::OpenFolder),
-            ComposerEvent::Retry => {
-                if !self.failed_sent_drafts.is_empty() {
-                    self.restore_failed_draft(window, cx);
-                } else if self.can_retry_draft_save(cx) {
-                    let text = self.editor.read(cx).value().clone();
-                    if self.persist_draft(text.as_str(), cx) {
-                        self.composer_error = None;
-                        self.focus_composer(window, cx);
-                        cx.notify();
+            ComposerEvent::ErrorAction(action) => {
+                let shown_run = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
+                let has_attachment = self
+                    .data
+                    .composer_attachments()
+                    .get(self.target.project, self.target.seat)
+                    .is_some();
+                match action {
+                    ComposerErrorAction::Edit(run)
+                        if shown_run == Some(*run)
+                            && self.can_restore_failed_draft(has_attachment, cx) =>
+                    {
+                        self.restore_failed_draft(window, cx);
                     }
+                    ComposerErrorAction::Copy(run)
+                        if shown_run == Some(*run)
+                            && !self.can_restore_failed_draft(has_attachment, cx) =>
+                    {
+                        self.restore_failed_draft(window, cx);
+                    }
+                    ComposerErrorAction::SaveDraft
+                        if shown_run.is_none() && self.can_retry_draft_save(cx) =>
+                    {
+                        let text = self.editor.read(cx).value().clone();
+                        if self.persist_draft(text.as_str(), cx) {
+                            self.composer_error = None;
+                            self.focus_composer(window, cx);
+                            cx.notify();
+                        }
+                    }
+                    _ => {}
                 }
             }
             ComposerEvent::ModelMenuOpen(open) => {

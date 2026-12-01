@@ -116,11 +116,16 @@ impl Composer {
         })?;
         let id_prefix = self.config.id_prefix;
         let retry_id = format!("{id_prefix}.retry");
+        let action = self.status.error_action_identity;
+        let control_id = format!("{retry_id}.{action:?}");
         let retry = self
             .status
             .error_action
             .or_else(|| self.config.retry_button.then_some("Retry"))
-            .map(|label| (label, Self::emit(cx, ComposerEvent::Retry)));
+            .map(|label| {
+                let event = action.map_or(ComposerEvent::Retry, ComposerEvent::ErrorAction);
+                (label, Self::emit(cx, event))
+            });
         Some(
             div()
                 .id(format!("{id_prefix}.error"))
@@ -144,7 +149,7 @@ impl Composer {
                 .when_some(retry, |this, (label, handler)| {
                     this.child(
                         crate::components::action_button(
-                            retry_id.clone(),
+                            control_id,
                             crate::components::ActionVariant::Outline,
                             if self.status.error_action.is_some() {
                                 crate::components::ActionSize::Default
