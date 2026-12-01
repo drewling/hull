@@ -17,9 +17,14 @@ use crate::theme::{
 
 const CHIP_STABLE_WIDTH: f32 = CHIP_LABEL_MAX_WIDTH + ICON_SIZE_SM + spacing::ICON_GAP * 2.0;
 
-pub(super) fn picker_trigger(id: String) -> Button {
+pub(super) fn picker_trigger(id: String, transparent: bool) -> Button {
     use crate::components::{ActionSize, ActionVariant, action_button};
-    action_button(id, ActionVariant::Outline, ActionSize::Small)
+    let variant = if transparent {
+        ActionVariant::Ghost
+    } else {
+        ActionVariant::Outline
+    };
+    action_button(id, variant, ActionSize::Small)
         .px(px(spacing::XS))
         .gap(px(spacing::ICON_GAP))
         .text_size(px(META_SIZE))
@@ -28,11 +33,19 @@ pub(super) fn picker_trigger(id: String) -> Button {
         .tab_stop(false)
 }
 
+fn model_trigger_radius(state: ModelChipState) -> f32 {
+    if matches!(state, ModelChipState::Loading | ModelChipState::Unavailable) {
+        CONTROL_RADIUS
+    } else {
+        CONTROL_HEIGHT_SM / 2.
+    }
+}
+
 fn model_trigger(
     composer: &Composer,
     id: String,
     label: &str,
-    quiet: bool,
+    (quiet, glass): (bool, bool),
     cx: &gpui::App,
 ) -> Button {
     let theme = cx.hull_theme();
@@ -40,7 +53,11 @@ fn model_trigger(
     let provider = composer.status.model_provider.filter(|_| !no_model);
     let configured = !no_model
         && (composer.status.model_chip_state == ModelChipState::Ready || provider.is_some());
-    picker_trigger(id.clone())
+    let state = composer.status.model_chip_state;
+    let transparent =
+        quiet || glass || matches!(state, ModelChipState::Loading | ModelChipState::Unavailable);
+    picker_trigger(id.clone(), transparent)
+        .rounded(px(model_trigger_radius(state)))
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
         .accessibility_label(format!("Model: {label}"))
@@ -66,8 +83,14 @@ fn model_trigger(
         } else {
             theme.text_muted
         })
-        .when(quiet, |button| {
-            button.border_color(theme.border.opacity(0.))
+        .when(transparent, |button| {
+            button.border_1().border_color(if quiet {
+                theme.border.opacity(0.)
+            } else if state == ModelChipState::Unavailable {
+                theme.status_waiting
+            } else {
+                theme.border
+            })
         })
 }
 
@@ -305,7 +328,9 @@ impl Composer {
             && label != crate::model_picker::NO_MODEL_SELECTED
             && can_open
             && super::control_glass::enabled(window);
-        let trigger = model_trigger(self, id.to_owned(), label, quiet, cx);
+        #[cfg(not(target_os = "macos"))]
+        let glass = false;
+        let trigger = model_trigger(self, id.to_owned(), label, (quiet, glass), cx);
         let return_focus = focus.clone();
         let provider_focus = self.focus.provider_settings.clone();
         let focus_state = self.focus.model_chip_state.clone();
@@ -490,7 +515,7 @@ impl Composer {
                 focus,
                 window,
                 cx,
-                (CONTROL_HEIGHT_SM / 2., !open),
+                (model_trigger_radius(self.status.model_chip_state), !open),
             ))
             .when_some(legend, |column, legend| column.child(legend))
             .into_any_element()

@@ -165,7 +165,7 @@ impl Composer {
         let composer = cx.weak_entity();
         let disabled = self.status.effort_saving || self.status.sending;
         let id = format!("{}.effort", self.config.id_prefix);
-        let trigger = super::model_chip::picker_trigger(id.clone())
+        let trigger = super::model_chip::picker_trigger(id.clone(), false)
             .label(current)
             .accessibility_label(format!("Effort: {current}"))
             .tooltip("Change reasoning effort for this model route")
