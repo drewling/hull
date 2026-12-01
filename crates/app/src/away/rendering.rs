@@ -209,6 +209,29 @@ impl AwayView {
                         )
                     })
                 });
+                let row_focus = focus.read(cx).0.clone();
+                if self.next_cursor.is_none()
+                    && self.page_first_new.as_deref() == Some(item.id.as_str())
+                    && let Some(previous) = self.page_focus.take()
+                    && previous.is_focused(window)
+                {
+                    self.page_first_new = None;
+                    let request = tokio_util::sync::CancellationToken::new();
+                    if let Some(old) = self.page_focus_request.replace(request.clone()) {
+                        old.cancel();
+                    }
+                    let identity = self.page_identity.clone();
+                    cx.on_next_frame(window, move |view, window, cx| {
+                        if request.is_cancelled() {
+                            return;
+                        }
+                        view.page_focus_request = None;
+                        if Rc::ptr_eq(&identity, &view.page_identity) && previous.is_focused(window)
+                        {
+                            row_focus.focus(window, cx);
+                        }
+                    });
+                }
                 cards = cards.child(briefing_item(
                     item,
                     &view,
