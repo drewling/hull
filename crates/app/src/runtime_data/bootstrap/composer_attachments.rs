@@ -34,7 +34,12 @@ impl fmt::Debug for PendingAttachment {
     }
 }
 
-type AttachmentDrafts = HashMap<(Option<ProjectId>, SeatId), Arc<PendingAttachment>>;
+struct AttachmentDraft {
+    attachment: Arc<PendingAttachment>,
+    scheduled: bool,
+}
+
+type AttachmentDrafts = HashMap<(Option<ProjectId>, SeatId), AttachmentDraft>;
 
 /// Shared host-lifetime state keeps each target's unsent file when its view is remounted.
 #[derive(Clone, Default)]
@@ -52,7 +57,26 @@ impl ComposerAttachments {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&(project, seat))
-            .cloned()
+            .map(|draft| draft.attachment.clone())
+    }
+
+    pub(crate) fn schedule(&self, project: Option<ProjectId>, seat: SeatId) -> Option<bool> {
+        self.drafts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(project, seat))
+            .map(|draft| draft.scheduled)
+    }
+
+    pub(crate) fn set_schedule(&self, project: Option<ProjectId>, seat: SeatId, scheduled: bool) {
+        if let Some(draft) = self
+            .drafts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&(project, seat))
+        {
+            draft.scheduled = scheduled;
+        }
     }
 
     pub(crate) fn set(
@@ -60,11 +84,18 @@ impl ComposerAttachments {
         project: Option<ProjectId>,
         seat: SeatId,
         attachment: Arc<PendingAttachment>,
+        scheduled: bool,
     ) {
         self.drafts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert((project, seat), attachment);
+            .insert(
+                (project, seat),
+                AttachmentDraft {
+                    attachment,
+                    scheduled,
+                },
+            );
     }
 
     pub(crate) fn remove_if_matches(
@@ -77,7 +108,7 @@ impl ComposerAttachments {
         let key = (project, seat);
         if drafts
             .get(&key)
-            .is_some_and(|current| Arc::ptr_eq(current, expected))
+            .is_some_and(|current| Arc::ptr_eq(&current.attachment, expected))
         {
             drop(drafts.remove(&key));
             true
@@ -111,10 +142,12 @@ mod tests {
             contents: AttachmentContent::File(b"other".to_vec()),
         });
 
-        drafts.set(first_target.0, first_target.1, first.clone());
-        drafts.set(other_target.0, other_target.1, other.clone());
-        drafts.set(first_target.0, first_target.1, replacement.clone());
+        drafts.set(first_target.0, first_target.1, first.clone(), true);
+        drafts.set(other_target.0, other_target.1, other.clone(), true);
+        drafts.set(first_target.0, first_target.1, replacement.clone(), false);
         drafts.remove_if_matches(first_target.0, first_target.1, &first);
+        assert_eq!(drafts.schedule(first_target.0, first_target.1), Some(false));
+        assert_eq!(drafts.schedule(other_target.0, other_target.1), Some(true));
 
         assert_eq!(
             drafts.get(first_target.0, first_target.1),
@@ -127,5 +160,7 @@ mod tests {
 
         drafts.remove_if_matches(first_target.0, first_target.1, &replacement);
         assert!(drafts.get(first_target.0, first_target.1).is_none());
+        assert_eq!(drafts.schedule(first_target.0, first_target.1), None);
+        assert_eq!(drafts.schedule(other_target.0, other_target.1), Some(true));
     }
 }

@@ -309,8 +309,14 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (initial_draft, initial_draft_error) =
+        let (mut initial_draft, initial_draft_error) =
             load_seat_composer_draft(&draft_preferences_path, data.data_dir(), target);
+        if let Some(schedule) = data
+            .composer_attachments()
+            .schedule(target.project, target.seat)
+        {
+            initial_draft.schedule = schedule;
+        }
         let seat_name = project_seat
             .as_ref()
             .map_or("Hull", |(_, seat)| seat.display_name.as_str())
@@ -380,17 +386,22 @@ impl SeatView {
             InputEvent::Change => {
                 view.latest_submitted_run = None;
                 let raw_text = editor_for_events.read(cx).value().clone();
-                if raw_text.is_empty() && view.schedule_selected {
-                    view.schedule_selected = false;
-                    let lead = view.project_lead == Some(true);
-                    view.composer.update(cx, |composer, cx| {
-                        composer.set_schedule_available(lead, false, cx)
-                    });
-                }
                 let restoring_draft = view.restoring_draft.take();
                 if restoring_draft.as_deref() == Some(raw_text.as_str()) {
                     cx.notify();
                     return;
+                }
+                if raw_text.is_empty() && view.schedule_selected {
+                    view.schedule_selected = false;
+                    view.data.composer_attachments().set_schedule(
+                        view.target.project,
+                        view.target.seat,
+                        false,
+                    );
+                    let lead = view.project_lead == Some(true);
+                    view.composer.update(cx, |composer, cx| {
+                        composer.set_schedule_available(lead, false, cx)
+                    });
                 }
                 if view.failed_sent_drafts.is_empty() {
                     view.composer_error = None;
@@ -621,8 +632,14 @@ impl SeatView {
             self.provider_recovery_busy = false;
             self.provider_recovery_task = None;
             self.composer_notice = None;
-            let (draft, error) =
+            let (mut draft, error) =
                 load_seat_composer_draft(&self.draft_preferences_path, data.data_dir(), target);
+            if let Some(schedule) = data
+                .composer_attachments()
+                .schedule(target.project, target.seat)
+            {
+                draft.schedule = schedule;
+            }
             self.schedule_selected = draft.schedule;
             self.restoring_draft = Some(draft.text.clone());
             self.send_blocked_placeholder = false;

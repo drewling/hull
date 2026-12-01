@@ -17,7 +17,7 @@ fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppConte
         contents: crate::runtime_data::AttachmentContent::File(vec![1]),
     });
     let replacement = Arc::new(first.as_ref().clone());
-    drafts.set(target.project, target.seat, first.clone());
+    drafts.set(target.project, target.seat, first.clone(), false);
     let (_harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
         SeatViewFocusHarness { view }
@@ -25,7 +25,7 @@ fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppConte
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
     window.run_until_parked();
     for replace in [false, true] {
-        drafts.set(target.project, target.seat, first.clone());
+        drafts.set(target.project, target.seat, first.clone(), false);
         window.update(|window, cx| window.draw(cx).clear(cx));
         let position = window
             .debug_bounds("seat-chat.attachment-remove")
@@ -44,7 +44,7 @@ fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppConte
                 cx,
             );
             if replace {
-                drafts.set(target.project, target.seat, replacement.clone());
+                drafts.set(target.project, target.seat, replacement.clone(), false);
                 assert!(
                     drafts
                         .get(target.project, target.seat)
