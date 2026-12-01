@@ -275,7 +275,24 @@ async fn back_to_hull_asks_the_shell_to_leave_settings(test_cx: &mut gpui::TestA
         Host(settings)
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let back = window.debug_bounds("settings-back").unwrap();
+    let back = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Back to Hull"))
+            .unwrap()
+            .bounds()
+    });
+    let providers = window.debug_bounds("settings-nav-Providers").unwrap();
+    let learned = window.debug_bounds("settings-nav-Learned").unwrap();
+    assert_eq!(back.left(), gpui::px(crate::sidebar::SIDEBAR_ROW_INSET));
+    assert_eq!(
+        back.right(),
+        gpui::px(248. - 1. - crate::sidebar::SIDEBAR_ROW_INSET)
+    );
+    assert_eq!(
+        learned.top() - providers.bottom(),
+        gpui::px(crate::theme::spacing::XXS)
+    );
     window.simulate_click(back.center(), gpui::Modifiers::default());
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(returned.get());
