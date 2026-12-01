@@ -15,7 +15,7 @@ use labels::{next_run_label, next_run_tooltip, recurrence_label, render_last_run
 use rows::{RoutineRowContent, render_schedule, render_seat, routine_row_content};
 
 const ROUTINE_NEW_BUTTON_WIDTH: f32 = 112.0;
-const ROUTINE_RUN_BUTTON_WIDTH: f32 = 76.0;
+const ROUTINE_RUN_BUTTON_WIDTH: f32 = 100.0;
 const ROUTINE_CARD_MIN_HEIGHT: f32 = 126.0;
 
 impl RoutinesView {
