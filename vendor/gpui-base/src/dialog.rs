@@ -89,7 +89,7 @@ fn request_open_change(
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
-        KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
+        KeyBinding::new("enter", Confirm { secondary: false }, Some("DialogConfirm")),
     ]);
 }
 
@@ -127,6 +127,7 @@ pub struct Dialog {
     role: Role,
     layer: usize,
     keyboard: bool,
+    confirm_on_enter: bool,
     overlay_closable: bool,
     topmost: bool,
     dismiss_below_y: Pixels,
@@ -428,6 +429,7 @@ impl Dialog {
             role: Role::Dialog,
             layer: 0,
             keyboard: true,
+            confirm_on_enter: true,
             overlay_closable: true,
             topmost: true,
             dismiss_below_y: px(0.),
@@ -474,6 +476,12 @@ impl Dialog {
         self.popup = Some(element.into_any_element());
         self
     }
+    /// Controls the default Enter confirmation without disabling Escape.
+    pub fn confirm_on_enter(mut self, value: bool) -> Self {
+        self.confirm_on_enter = value;
+        self
+    }
+
     pub fn close_on_escape(mut self, value: bool) -> Self {
         self.keyboard = value;
         self
@@ -563,7 +571,13 @@ impl RenderOnce for Dialog {
                     .role(self.role)
                     .track_focus(&self.focus)
                     .focus_trap(format!("dialog-{}", self.layer), &self.focus)
-                    .when(self.keyboard, |this| this.key_context(CONTEXT))
+                    .when(self.keyboard, |this| {
+                        this.key_context(if self.confirm_on_enter {
+                            "Dialog DialogConfirm"
+                        } else {
+                            CONTEXT
+                        })
+                    })
                     .map(|this| {
                         let request_cancel = request_close.clone();
                         let request_confirm = request_close.clone();
@@ -752,6 +766,84 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(attempts.get(), 2);
         assert!(!handle.is_open(), "Space uses the same cancel decision");
+    }
+
+    #[gpui::test]
+    fn disabling_default_confirm_preserves_button_enter_and_escape(cx: &mut gpui::TestAppContext) {
+        use gpui::{KeyDownEvent, KeyUpEvent, Keystroke};
+
+        struct Harness {
+            focus: FocusHandle,
+            button_focus: FocusHandle,
+            default_confirm: bool,
+            clicks: Rc<Cell<usize>>,
+            confirms: Rc<Cell<usize>>,
+            cancels: Rc<Cell<usize>>,
+        }
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let clicks = self.clicks.clone();
+                let confirms = self.confirms.clone();
+                let cancels = self.cancels.clone();
+                Dialog::new(cx)
+                    .focus_handle(self.focus.clone())
+                    .confirm_on_enter(self.default_confirm)
+                    .on_ok(move |_, _, _| {
+                        confirms.set(confirms.get() + 1);
+                        false
+                    })
+                    .on_cancel(move |_, _, _| {
+                        cancels.set(cancels.get() + 1);
+                        false
+                    })
+                    .popup(
+                        crate::Button::new("retry")
+                            .track_focus(&self.button_focus)
+                            .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                    )
+            }
+        }
+        cx.update(crate::init);
+        let clicks = Rc::new(Cell::new(0));
+        let confirms = Rc::new(Cell::new(0));
+        let cancels = Rc::new(Cell::new(0));
+        let (view, cx) = cx.add_window_view({
+            let (clicks, confirms, cancels) = (clicks.clone(), confirms.clone(), cancels.clone());
+            move |_, cx| Harness {
+                focus: cx.focus_handle(),
+                button_focus: cx.focus_handle(),
+                default_confirm: false,
+                clicks,
+                confirms,
+                cancels,
+            }
+        });
+        cx.update(|window, cx| {
+            view.read(cx).button_focus.clone().focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        let keystroke = Keystroke::parse("enter").unwrap();
+        cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke });
+        cx.simulate_keystrokes("escape");
+        assert_eq!(clicks.get(), 1);
+        assert_eq!(confirms.get(), 0);
+        assert_eq!(cancels.get(), 1);
+
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.default_confirm = true;
+                view.focus.focus(window, cx);
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("enter");
+        assert_eq!(confirms.get(), 1);
     }
 
     struct TriggerHarness {
