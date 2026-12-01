@@ -319,6 +319,11 @@ async fn select_model(
 
 fn generation_cli_error(error: hull_runtime::RuntimeError, task: TaskId, seat: SeatId) -> CliError {
     match error {
+        hull_runtime::RuntimeError::Provider(ref error) if error.is_local_credential_failure() => {
+            CliError(format!(
+                "task {task} was created with the full request saved, but Hull could not access the provider credential. Check the provider connection before trying again."
+            ))
+        }
         hull_runtime::RuntimeError::SeatModelRouteUnavailable => CliError(format!(
             "task {task} was created with the full request saved. Its route changed or became unavailable before generation admission, so no provider request was sent. Correct the route, then resubmit the message with `seat {seat} send`."
         )),
@@ -534,6 +539,26 @@ mod tests {
         .to_string();
 
         assert!(message.contains("The response reached its 19-token limit."));
+    }
+
+    #[test]
+    fn local_credential_failure_is_distinct_from_provider_authentication() {
+        let task = TaskId::new();
+        let seat = super::super::SeatId::new();
+        let local = hull_runtime::ProviderError::with_source(
+            hull_providers::FailureKind::Authentication,
+            hull_providers::adapters::AuthError::unavailable(),
+        );
+        let message = generation_cli_error(hull_runtime::RuntimeError::Provider(local), task, seat)
+            .to_string();
+        assert!(message.contains("Hull could not access the provider credential"));
+        let remote = generation_cli_error(
+            hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::Authentication),
+            task,
+            seat,
+        )
+        .to_string();
+        assert!(!remote.contains("could not access the provider credential"));
     }
 
     #[test]
