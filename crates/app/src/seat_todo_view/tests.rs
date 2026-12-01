@@ -887,6 +887,8 @@ fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
     window.simulate_click(dismiss, gpui::Modifiers::default());
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
