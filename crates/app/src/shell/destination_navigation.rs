@@ -77,6 +77,7 @@ impl AppShell {
             self.destination_restore_error = None;
             self.pending_inbox_seat = None;
             self.pending_lead_chat = None;
+            self.retain_pending_palette_draft(cx);
             self.pending_lead_command = None;
             self.no_project_open_folder_focus_pending = self.snapshot.project_name.is_none()
                 && (destination == AppDestination::ProjectHome || destination.is_inbox());
@@ -172,11 +173,19 @@ impl AppShell {
     pub(super) fn open_lead_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.runtime_data.as_ref().map(|data| data.project()) else {
             let command = self.pending_lead_command.take();
+            let draft = self.pending_palette_draft.take();
             self.open_hull_conversation(window, cx);
-            if let (Some(view), Some(command)) = (&self.hull_conversation, command) {
-                view.update(cx, |view, cx| {
-                    view.insert_palette_command(&command, window, cx)
+            if let Some(command) = command {
+                let inserted = self.hull_conversation.as_ref().is_some_and(|view| {
+                    view.update(cx, |view, cx| {
+                        view.insert_palette_command(&command, window, cx)
+                    })
                 });
+                if !inserted && let Some(draft) = draft {
+                    self.pending_palette_draft = Some(draft);
+                    self.retain_pending_palette_draft(cx);
+                    self.show_palette_draft_notice(window, cx);
+                }
             }
             return;
         };
@@ -196,21 +205,28 @@ impl AppShell {
         }
         self.pending_lead_chat = None;
         let Some(index) = self.project_lead_index(project, window, cx) else {
+            self.retain_pending_palette_draft(cx);
             self.pending_lead_command = None;
             return;
         };
         let command = self.pending_lead_command.take();
+        let draft = self.pending_palette_draft.take();
         self.selected_index = Some(index);
         self.set_destination(AppDestination::Seats, cx);
         self.sync_seat_view(window, cx);
-        if let Some(view) = &self.seat_view {
-            view.update(cx, |view, cx| {
-                if let Some(command) = command {
-                    view.insert_palette_command(&command, window, cx);
-                } else {
-                    view.focus_composer(window, cx);
-                }
+        if let Some(command) = command {
+            let inserted = self.seat_view.as_ref().is_some_and(|view| {
+                view.update(cx, |view, cx| {
+                    view.insert_palette_command(&command, window, cx)
+                })
             });
+            if !inserted && let Some(draft) = draft {
+                self.pending_palette_draft = Some(draft);
+                self.retain_pending_palette_draft(cx);
+                self.show_palette_draft_notice(window, cx);
+            }
+        } else if let Some(view) = &self.seat_view {
+            view.update(cx, |view, cx| view.focus_composer(window, cx));
         }
         cx.notify();
     }
@@ -232,7 +248,7 @@ impl AppShell {
         let lead = match designation.map(|designation| designation.state) {
             Some(hull_core::ProjectLeadState::Uninitialized) => {
                 self.request_project_load(cx);
-                Self::show_seat_notice(
+                self.show_lead_unavailable(
                     "The project lead is starting. Try again after the project loads.",
                     window,
                     cx,
@@ -250,7 +266,7 @@ impl AppShell {
                 .iter()
                 .position(|seat| seat.project == project && seat.seat == lead)
         }) else {
-            Self::show_seat_notice(
+            self.show_lead_unavailable(
                 "The project lead could not be confirmed. Try again after the project loads.",
                 window,
                 cx,
@@ -258,6 +274,19 @@ impl AppShell {
             return None;
         };
         Some(index)
+    }
+
+    fn show_lead_unavailable(
+        &self,
+        message: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending_palette_draft.is_some() {
+            self.show_palette_draft_notice(window, cx);
+        } else {
+            Self::show_seat_notice(message, window, cx);
+        }
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {

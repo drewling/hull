@@ -553,6 +553,154 @@ async fn project_home_retries_failed_lead_read_without_resetting_other_sections(
 }
 
 #[gpui::test]
+async fn failed_palette_lead_read_keeps_exact_draft_without_overwriting_new_input(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
+    let project = seat.project;
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
+    let palette = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data.clone(), seat, window, cx);
+            drop(shell.project_home_task.take());
+            shell.set_destination(AppDestination::ProjectHome, cx);
+            shell.open_palette(window, cx);
+            shell.palette.clone().unwrap()
+        })
+    });
+    let query = "/review  --base main ";
+    window.update(|_, cx| {
+        palette.update(cx, |_, cx| {
+            cx.emit(crate::palette::PaletteEvent::Execute {
+                id: crate::palette::PaletteResultId::PromptCommand("review".to_owned()),
+                keyboard_navigation: true,
+                query: query.to_owned(),
+            })
+        });
+    });
+    let draft = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            drop(shell.project_home_task.take());
+            shell.project_home.as_mut().unwrap().lead_designation =
+                crate::project_home::ProjectHomeSection::Failed(
+                    crate::runtime_data::ProjectLoadError::Busy,
+                );
+            let draft = shell.pending_palette_draft.clone().unwrap();
+            shell.finish_pending_lead_chat(project, window, cx);
+            assert!(shell.pending_lead_command.is_none());
+            assert!(!shell.palette_is_open(cx));
+            shell.open_palette(window, cx);
+            draft
+        })
+    });
+    let second_query = "/removed  important argument";
+    let second = std::rc::Rc::new(crate::palette::PaletteDraft::new(&data, second_query));
+    window.update(|_, cx| {
+        palette.update(cx, |palette, cx| {
+            palette.retain_command_draft(second.clone(), cx)
+        });
+    });
+    window
+        .real_condition(&palette, "saved draft became available", |palette, cx| {
+            palette.can_return_command_draft(&draft, cx)
+        })
+        .await;
+    window.simulate_input("newer input");
+    window.update(|_, cx| {
+        palette.update(cx, |_, cx| {
+            cx.emit(crate::palette::PaletteEvent::ReturnDraft(draft.clone()))
+        });
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.value() == Some("newer input"))
+        );
+    });
+    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("backspace");
+    window
+        .real_condition(
+            &palette,
+            "empty search admits saved draft",
+            |palette, cx| palette.can_return_command_draft(&draft, cx),
+        )
+        .await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.runtime_data = Some(data.for_project(hull_core::ProjectId::new(), "Other"))
+        });
+        palette.update(cx, |_, cx| {
+            cx.emit(crate::palette::PaletteEvent::ReturnDraft(draft.clone()))
+        });
+    });
+    assert!(window.update(|_, cx| palette.read(cx).can_return_command_draft(&draft, cx)));
+    window.update(|_, cx| {
+        shell.update(cx, |shell, _| shell.runtime_data = Some(data.clone()));
+    });
+    let button = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.visible() && item.label() == Some("Return to draft"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(button, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.value() == Some(query) && item.focused() == Some(true))
+        );
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, AppDestination::ProjectHome);
+        assert!(shell.pending_lead_command.is_none());
+    });
+    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("backspace");
+    window
+        .real_condition(&palette, "second draft remains reachable", |palette, cx| {
+            palette.can_return_command_draft(&second, cx)
+        })
+        .await;
+    let button = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.visible() && item.label() == Some("Return to draft"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(button, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.value() == Some(second_query))
+        );
+    });
+    assert!(matches!(
+        admitted.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+}
+
+#[gpui::test]
 async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

@@ -382,10 +382,11 @@ impl AppShell {
                     }));
                     cx.notify();
                 }
+            } else if had_command {
+                self.lead_read_failure = None;
+                self.retain_pending_palette_draft(cx);
+                self.show_palette_draft_notice(window, cx);
             } else {
-                if had_command {
-                    self.lead_read_failure = None;
-                }
                 Self::show_seat_notice(
                     "The project lead could not be loaded. Try again.",
                     window,

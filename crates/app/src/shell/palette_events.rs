@@ -5,9 +5,12 @@ use crate::palette::{
     CommandPalette, PaletteCommandId, PaletteEvent, PaletteResultId, app_palette_results,
     apply_keymap_shortcuts, prompt_command_arguments,
 };
+use crate::toast_stack::ToastWindowExt as _;
 use crate::view_model::AppSeatStatus;
 use crate::view_model::app_seat_status_for_view;
 use gpui::{App, AppContext as _, Context, Entity, Window};
+
+struct PaletteDraftNotice;
 
 impl AppShell {
     pub(super) fn palette_is_open(&self, cx: &App) -> bool {
@@ -17,6 +20,7 @@ impl AppShell {
     }
 
     pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.remove_toast::<PaletteDraftNotice>(cx);
         self.palette_return_focus = Some(window.focused(cx).unwrap_or_else(|| {
             if self.ui.roster.sidebar_overlay {
                 self.overlay_focus_handle.clone()
@@ -109,6 +113,18 @@ impl AppShell {
     ) {
         match event {
             PaletteEvent::Dismissed => self.close_palette(window, cx),
+            PaletteEvent::ReturnDraft(draft) => {
+                if self
+                    .runtime_data
+                    .as_ref()
+                    .is_some_and(|data| draft.belongs_to(data))
+                    && let Some(palette) = &self.palette
+                {
+                    palette.update(cx, |palette, cx| {
+                        palette.return_command_draft(draft.clone(), window, cx)
+                    });
+                }
+            }
             PaletteEvent::Execute {
                 id,
                 keyboard_navigation,
@@ -226,6 +242,28 @@ impl AppShell {
         }
     }
 
+    pub(super) fn show_palette_draft_notice(&self, window: &Window, cx: &mut Context<Self>) {
+        if !self.palette_is_open(cx) {
+            window.push_toast(
+                crate::toast_stack::Notice::error()
+                    .id::<PaletteDraftNotice>()
+                    .message(
+                        "Command not inserted. Open the command palette to return to your draft.",
+                    ),
+                cx,
+            );
+        }
+    }
+
+    pub(super) fn retain_pending_palette_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = self.pending_palette_draft.take() else {
+            return;
+        };
+        if let Some(palette) = &self.palette {
+            palette.update(cx, |palette, cx| palette.retain_command_draft(draft, cx));
+        }
+    }
+
     fn execute_prompt_command(
         &mut self,
         name: &str,
@@ -234,6 +272,11 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let arguments = prompt_command_arguments(query, name);
+        self.retain_pending_palette_draft(cx);
+        self.pending_palette_draft = self
+            .runtime_data
+            .as_ref()
+            .map(|data| std::rc::Rc::new(crate::palette::PaletteDraft::new(data, query)));
         self.close_palette(window, cx);
         self.pending_lead_command = Some(if arguments.is_empty() {
             format!("/{name}")
