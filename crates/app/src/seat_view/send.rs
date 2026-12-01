@@ -59,7 +59,7 @@ impl SeatView {
         }
         if let Some(blocker) = self.send_blocker(cx) {
             if let SendBlocker::ComposerError(reason) = blocker {
-                self.composer_error = Some(reason.to_owned());
+                self.composer_error = Some(reason.into());
                 cx.notify();
             }
             return;
@@ -246,7 +246,7 @@ impl SeatView {
             Err(error) => {
                 self.pending_sent_drafts
                     .retain(|pending| pending.run != run);
-                self.composer_error = Some(error);
+                self.composer_error = Some(error.into());
             }
         }
         cx.notify();
