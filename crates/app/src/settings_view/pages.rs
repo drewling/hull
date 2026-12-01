@@ -112,6 +112,7 @@ impl SettingsView {
     }
 
     pub(super) fn sync_learned_active(&self, cx: &mut Context<Self>) {
+        super::providers::schedule_feedback_toasts(cx);
         if let Some(view) = &self.learned {
             let active = self.visible && self.page == SettingsPage::Learned;
             view.update(cx, |view, cx| view.set_active(active, cx));

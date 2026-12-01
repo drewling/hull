@@ -71,11 +71,13 @@ async fn configured_openrouter_route_is_visible_without_duplicate_subscription_r
 
 #[gpui::test]
 async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestAppContext) {
+    let clock = test_cx.executor();
     let (root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
     let provider = hull_runtime::auth::AuthProvider::Anthropic;
     let reference = "synthetic-metadata-reference";
     let route = window.update(|_, cx| {
         settings.update(cx, |view, cx| {
+            view.enter(cx);
             let row = view
                 .provider_profiles
                 .rows
@@ -95,12 +97,66 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
                     None,
                 )),
             });
+            super::super::completion::schedule_toasts(cx);
             cx.notify();
             route
         })
     });
+    window.run_until_parked();
     window.update(|window, cx| window.draw(cx).clear(cx));
-    click_label(&mut window, "Retry saving Anthropic");
+    let stale_retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry saving Anthropic"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.update(|_, cx| settings.update(cx, |view, cx| view.leave(cx)));
+    window.simulate_click(stale_retry, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            assert!(
+                !view
+                    .provider_profiles
+                    .rows
+                    .iter()
+                    .find(|row| row.option.route_id == route)
+                    .unwrap()
+                    .busy,
+                "off-page Retry must not start an operation"
+            );
+            view.enter(cx);
+        })
+    });
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    click_label(&mut window, "Dismiss");
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            let row = view
+                .provider_profiles
+                .rows
+                .iter()
+                .find(|row| row.option.route_id == route)
+                .unwrap();
+            assert!(row.feedback_dismissed);
+            view.leave(cx);
+            view.enter(cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        assert!(
+            window.toasts(cx).is_empty(),
+            "dismissed error does not return on re-entry"
+        );
+        window.draw(cx).clear(cx);
+    });
+    click_label(&mut window, "Retry saving connection");
     wait_for_route_management_state(&mut window, &settings, "metadata retry finishes", |view| {
         view.provider_profiles
             .rows
@@ -123,6 +179,79 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
         metadata["profiles"][route.as_str()]["credential_ref"],
         reference
     );
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn dismissed_import_retry_is_labeled_and_stale_action_does_not_start_sign_in(
+    test_cx: &mut TestAppContext,
+) {
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    let route = window.update(|window, cx| {
+        let route = settings.update(cx, |view, cx| {
+            view.enter(cx);
+            let row = view
+                .provider_profiles
+                .rows
+                .iter_mut()
+                .find(|row| row.option.provider == hull_runtime::auth::AuthProvider::Anthropic)
+                .unwrap();
+            row.status = super::super::ProfileStatus::Observed(
+                hull_runtime::auth::OAuthCredentialObservationState::NoSavedSession,
+            );
+            row.feedback = super::super::completion::sign_in_error_completion(
+                &hull_runtime::ProviderConnectionError::Authentication(
+                    hull_runtime::auth::AuthError::NoClaudeCodeLogin,
+                ),
+            )
+            .feedback;
+            row.feedback_dismissed = true;
+            row.retry_sign_in_action = super::super::ProfileAction::ImportClaudeCode;
+            let route = row.option.route_id.clone();
+            cx.notify();
+            route
+        });
+        window.draw(cx).clear(cx);
+        route
+    });
+    window.update(|window, _| {
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Try importing Claude Code login again"))
+        );
+    });
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            let row = view
+                .provider_profiles
+                .rows
+                .iter_mut()
+                .find(|row| row.option.route_id == route)
+                .unwrap();
+            let stale = row.feedback_id.clone();
+            row.feedback_id = std::rc::Rc::new(());
+            super::super::completion::retry_connection(
+                view,
+                &route,
+                &stale,
+                (super::super::ProfileAction::ImportClaudeCode, true),
+                cx,
+            );
+        })
+    });
+    window.update(|_, cx| {
+        assert!(
+            !settings
+                .read(cx)
+                .provider_profiles
+                .rows
+                .iter()
+                .find(|row| row.option.route_id == route)
+                .unwrap()
+                .busy
+        )
+    });
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
