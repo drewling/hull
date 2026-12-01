@@ -75,23 +75,6 @@ pub(crate) fn raised_surface(theme: crate::theme::Theme) -> gpui::Div {
     outlined_surface(div(), theme).bg(theme.raised)
 }
 
-pub(crate) fn view_dialog_panel(theme: crate::theme::Theme) -> gpui::Div {
-    outlined_surface(div(), theme)
-        .flex()
-        .flex_col()
-        .text_color(theme.text)
-}
-
-pub(crate) fn view_dialog_scrim(theme: crate::theme::Theme) -> gpui::Div {
-    div()
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(theme.overlay_scrim)
-}
-
 pub(crate) enum RevealScroll {
     Container(gpui::ScrollHandle),
     List(gpui::ListState),

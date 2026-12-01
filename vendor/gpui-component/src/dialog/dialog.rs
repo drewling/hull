@@ -427,6 +427,11 @@ impl Dialog {
         self
     }
 
+    /// Use alert-dialog semantics for a destructive confirmation.
+    pub fn alert(self, cx: &mut App) -> Self {
+        self.with_base_alert_dialog(gpui_base::AlertDialog::new(cx))
+    }
+
     pub(crate) fn with_base_alert_dialog(mut self, base: gpui_base::AlertDialog) -> Self {
         self.base = Some(BaseDialogRoot::AlertDialog(base));
         self.props.overlay_closable = false;
