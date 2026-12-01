@@ -255,12 +255,14 @@ impl UserModelView {
             use gpui_component::dialog::DialogFooter;
 
             let cancel_view = view.clone();
+            let escape_view = view.clone();
             let confirm_view = view.clone();
             let close_view = view.clone();
             let keyboard_view = view.clone();
             let keyboard_confirm = confirm_focus.clone();
             let keyboard_confirmation = confirmation.clone();
             let cancel_confirmation = confirmation.clone();
+            let escape_confirmation = confirmation.clone();
             let close_confirmation = confirmation.clone();
             let confirm_confirmation = confirmation.clone();
             dialog
@@ -285,6 +287,15 @@ impl UserModelView {
                                 view.cancel_confirmation(window, cx);
                                 true
                             }
+                        })
+                        .unwrap_or(false)
+                })
+                .on_cancel(move |_, _, app| {
+                    escape_view
+                        .read_with(app, |view, _| {
+                            view.confirmation
+                                .as_ref()
+                                .is_some_and(|current| Rc::ptr_eq(current, &escape_confirmation))
                         })
                         .unwrap_or(false)
                 })
