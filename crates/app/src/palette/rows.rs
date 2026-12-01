@@ -82,13 +82,6 @@ impl PaletteResults {
         ));
     }
 
-    pub(super) fn has_available_command(&self, name: &str) -> bool {
-        self.items.iter().any(|item| {
-            matches!(&item.id, PaletteResultId::PromptCommand(command) if command == name)
-                && item.availability.is_available()
-        })
-    }
-
     pub(super) fn seat_overflow_message(&self) -> Option<String> {
         (self.seat_overflow > 0)
             .then(|| format!("{} more seats. Keep typing to narrow.", self.seat_overflow))

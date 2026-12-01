@@ -559,13 +559,6 @@ async fn failed_palette_lead_read_keeps_exact_draft_without_overwriting_new_inpu
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let commands = root.path().join(".agents/commands");
-    std::fs::create_dir_all(&commands).unwrap();
-    std::fs::write(
-        commands.join("review.md"),
-        "---\ndescription: Review changes\n---\nReview work",
-    )
-    .unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -608,8 +601,15 @@ async fn failed_palette_lead_read_keeps_exact_draft_without_overwriting_new_inpu
             draft
         })
     });
+    let second_query = "/removed  important argument";
+    let second = std::rc::Rc::new(crate::palette::PaletteDraft::new(&data, second_query));
+    window.update(|_, cx| {
+        palette.update(cx, |palette, cx| {
+            palette.remember_command_draft(second.clone(), cx)
+        });
+    });
     window
-        .real_condition(&palette, "saved command became available", |palette, cx| {
+        .real_condition(&palette, "saved draft became available", |palette, cx| {
             palette.can_return_command_draft(&draft, cx)
         })
         .await;
@@ -643,9 +643,11 @@ async fn failed_palette_lead_read_keeps_exact_draft_without_overwriting_new_inpu
         palette.update(cx, |_, cx| {
             cx.emit(crate::palette::PaletteEvent::ReturnDraft(draft.clone()))
         });
-        shell.update(cx, |shell, _| shell.runtime_data = Some(data.clone()));
     });
     assert!(window.update(|_, cx| palette.read(cx).can_return_command_draft(&draft, cx)));
+    window.update(|_, cx| {
+        shell.update(cx, |shell, _| shell.runtime_data = Some(data.clone()));
+    });
     let button = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
@@ -666,6 +668,31 @@ async fn failed_palette_lead_read_keeps_exact_draft_without_overwriting_new_inpu
         let shell = shell.read(cx);
         assert_eq!(shell.destination, AppDestination::ProjectHome);
         assert!(shell.pending_lead_command.is_none());
+    });
+    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("backspace");
+    window
+        .real_condition(&palette, "second draft remains reachable", |palette, cx| {
+            palette.can_return_command_draft(&second, cx)
+        })
+        .await;
+    let button = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.visible() && item.label() == Some("Return to draft"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(button, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.value() == Some(second_query))
+        );
     });
     assert!(matches!(
         admitted.try_recv(),

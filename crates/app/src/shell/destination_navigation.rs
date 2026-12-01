@@ -173,12 +173,19 @@ impl AppShell {
     pub(super) fn open_lead_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.runtime_data.as_ref().map(|data| data.project()) else {
             let command = self.pending_lead_command.take();
-            self.pending_palette_draft = None;
+            let draft = self.pending_palette_draft.take();
             self.open_hull_conversation(window, cx);
-            if let (Some(view), Some(command)) = (&self.hull_conversation, command) {
-                view.update(cx, |view, cx| {
-                    view.insert_palette_command(&command, window, cx)
+            if let Some(command) = command {
+                let inserted = self.hull_conversation.as_ref().is_some_and(|view| {
+                    view.update(cx, |view, cx| {
+                        view.insert_palette_command(&command, window, cx)
+                    })
                 });
+                if !inserted && let Some(draft) = draft {
+                    self.pending_palette_draft = Some(draft);
+                    self.retain_pending_palette_draft(cx);
+                    self.show_palette_draft_notice(window, cx);
+                }
             }
             return;
         };
@@ -203,18 +210,23 @@ impl AppShell {
             return;
         };
         let command = self.pending_lead_command.take();
-        self.pending_palette_draft = None;
+        let draft = self.pending_palette_draft.take();
         self.selected_index = Some(index);
         self.set_destination(AppDestination::Seats, cx);
         self.sync_seat_view(window, cx);
-        if let Some(view) = &self.seat_view {
-            view.update(cx, |view, cx| {
-                if let Some(command) = command {
-                    view.insert_palette_command(&command, window, cx);
-                } else {
-                    view.focus_composer(window, cx);
-                }
+        if let Some(command) = command {
+            let inserted = self.seat_view.as_ref().is_some_and(|view| {
+                view.update(cx, |view, cx| {
+                    view.insert_palette_command(&command, window, cx)
+                })
             });
+            if !inserted && let Some(draft) = draft {
+                self.pending_palette_draft = Some(draft);
+                self.retain_pending_palette_draft(cx);
+                self.show_palette_draft_notice(window, cx);
+            }
+        } else if let Some(view) = &self.seat_view {
+            view.update(cx, |view, cx| view.focus_composer(window, cx));
         }
         cx.notify();
     }

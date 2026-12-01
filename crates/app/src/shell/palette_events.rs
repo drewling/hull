@@ -247,7 +247,9 @@ impl AppShell {
             window.push_toast(
                 crate::toast_stack::Notice::error()
                     .id::<PaletteDraftNotice>()
-                    .message("The project lead is unavailable. Open the command palette to return to your draft."),
+                    .message(
+                        "Command not inserted. Open the command palette to return to your draft.",
+                    ),
                 cx,
             );
         }
@@ -274,7 +276,7 @@ impl AppShell {
         self.pending_palette_draft = self
             .runtime_data
             .as_ref()
-            .map(|data| std::rc::Rc::new(crate::palette::PaletteDraft::new(data, name, query)));
+            .map(|data| std::rc::Rc::new(crate::palette::PaletteDraft::new(data, query)));
         self.close_palette(window, cx);
         self.pending_lead_command = Some(if arguments.is_empty() {
             format!("/{name}")
