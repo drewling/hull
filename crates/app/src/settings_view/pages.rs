@@ -75,6 +75,17 @@ impl SettingsView {
     /// Settings is no longer shown: whatever was pending for the page on screen is dropped, so it
     /// cannot act the next time Settings opens.
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
+        self.visible = false;
+        self.sync_learned_active(cx);
+        self.clear_page_state(cx);
+    }
+
+    pub(crate) fn enter(&mut self, cx: &mut Context<Self>) {
+        self.visible = true;
+        self.sync_learned_active(cx);
+    }
+
+    fn clear_page_state(&mut self, cx: &mut Context<Self>) {
         if let Some(request) = self.filter_focus_request.take() {
             request.cancel();
         }
@@ -92,7 +103,7 @@ impl SettingsView {
             self.page = page;
             // A shortcut recording or its message belongs to the page that started it.
             // A recording, its message and a pending focus restore belong to the page that started them.
-            self.leave(cx);
+            self.clear_page_state(cx);
             self.notice = None;
             self.scroll.set_offset(gpui::Point::default());
             self.sync_learned_active(cx);
@@ -101,20 +112,10 @@ impl SettingsView {
     }
 
     pub(super) fn sync_learned_active(&self, cx: &mut Context<Self>) {
-        let settings = cx.weak_entity();
-        cx.defer(move |cx| {
-            settings
-                .update(cx, |this, cx| {
-                    if let Some(view) = &this.learned {
-                        let view = view.clone();
-                        let active = this.page == SettingsPage::Learned;
-                        let _ = this.window_handle.update(cx, |_, window, cx| {
-                            view.update(cx, |view, cx| view.set_active(active, window, cx));
-                        });
-                    }
-                })
-                .ok();
-        });
+        if let Some(view) = &self.learned {
+            let active = self.visible && self.page == SettingsPage::Learned;
+            view.update(cx, |view, cx| view.set_active(active, cx));
+        }
     }
 
     /// The shell calls this every frame; only a change repaints.
