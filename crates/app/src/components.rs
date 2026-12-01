@@ -466,15 +466,29 @@ mod tests {
                 _: &mut gpui::Context<Self>,
             ) -> impl IntoElement {
                 let clicked = self.0.clone();
-                div().flex().items_start().child(
-                    action_button(
-                        "small-outline-edit",
-                        ActionVariant::Outline,
-                        ActionSize::Small,
+                div()
+                    .font_family("Inter")
+                    .flex()
+                    .items_start()
+                    .child(
+                        action_button(
+                            "small-outline-edit",
+                            ActionVariant::Outline,
+                            ActionSize::Small,
+                        )
+                        .label("Edit")
+                        .on_click(move |_, _, _| clicked.set(true)),
                     )
-                    .label("Edit")
-                    .on_click(move |_, _, _| clicked.set(true)),
-                )
+                    .child(
+                        action_button(
+                            "old-outline-edit",
+                            ActionVariant::Outline,
+                            ActionSize::Small,
+                        )
+                        .label("Edit")
+                        .accessibility_label("Previous Edit")
+                        .px(px(crate::theme::spacing::SM)),
+                    )
             }
         }
         cx.update(crate::theme::init_test_app);
@@ -488,14 +502,19 @@ mod tests {
             window.activate_window();
             window.draw(cx).clear(cx);
         });
-        let bounds = window.update(|window, _| {
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .find(|item| item.label() == Some("Edit"))
-                .expect("Edit is accessible")
-                .bounds()
+        let (bounds, previous) = window.update(|window, _| {
+            let items = gpui_kit::base::test_support::snapshots(window);
+            let bounds = |label| {
+                items
+                    .iter()
+                    .find(|item| item.label() == Some(label))
+                    .expect("action is accessible")
+                    .bounds()
+            };
+            (bounds("Edit"), bounds("Previous Edit"))
         });
-        assert_eq!(bounds.size, gpui::size(px(42.), px(24.)));
+        assert_eq!(bounds.size.height, px(24.));
+        assert_eq!(previous.size.width - bounds.size.width, px(8.));
         window.simulate_keystrokes("tab");
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
