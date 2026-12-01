@@ -1722,7 +1722,7 @@ async fn wait_for_routine_rows(
     reason = "Exercises the mounted save failure and explicit retry through the routine list."
 )]
 async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::TestAppContext) {
-    use gpui::AppContext as _;
+    use gpui::{AppContext as _, Focusable as _};
     use hull_core::{
         CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition,
         RoutineId, RoutineRevision, Scope, SeatId, ValidatedZone,
