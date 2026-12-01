@@ -181,6 +181,7 @@ pub(crate) struct SeatView {
     composer_error: Option<String>,
     provider_recovery: Option<provider_recovery::Feedback>,
     provider_recovery_id: std::rc::Rc<()>,
+    provider_toast_failure_id: std::rc::Rc<std::cell::RefCell<std::rc::Rc<()>>>,
     provider_recovery_busy: bool,
     provider_toast: Option<(provider_recovery::Feedback, bool)>,
     provider_recovery_task: Option<Task<()>>,
@@ -521,6 +522,9 @@ impl SeatView {
             composer_error: initial_draft_error,
             provider_recovery,
             provider_recovery_id: std::rc::Rc::new(()),
+            provider_toast_failure_id: std::rc::Rc::new(std::cell::RefCell::new(std::rc::Rc::new(
+                (),
+            ))),
             provider_recovery_busy: false,
             provider_toast: None,
             provider_recovery_task: None,
@@ -802,6 +806,7 @@ impl SeatView {
         } else {
             self.command_task = None;
             self.command_registry = None;
+            self.provider_recovery_id = std::rc::Rc::new(());
             self.dismiss_provider_recovery_toast(cx);
             self.dismiss_attachment_retry_toast(cx);
             self.transcript
