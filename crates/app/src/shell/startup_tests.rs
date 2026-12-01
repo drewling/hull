@@ -2250,6 +2250,16 @@ async fn startup_toast_clears_the_welcome_hero_and_composer(test_cx: &mut gpui::
         assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
         assert!(snapshots.iter().any(|item| item.label() == Some("Dismiss")));
     });
+    window.update(|window, cx| {
+        view.update(cx, |shell, cx| shell.open_settings(window, cx));
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        assert!(
+            root.read(cx).content_obstruction().is_none(),
+            "navigation clears Welcome geometry"
+        );
+    });
 }
 
 #[gpui::test]
