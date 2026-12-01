@@ -3,9 +3,75 @@ use crate::{
     away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus},
     decisions::InboxCountState,
     shell::chrome_tests::{mount_roster_shell, mount_roster_shell_at},
-    sidebar::{Active, SeatList, SidebarProps, WideFocus},
+    sidebar::{Active, SeatList, SidebarEvent, SidebarProps, WideFocus},
 };
 use gpui::{FocusHandle, size};
+
+#[gpui::test]
+fn archive_failure_toast_retries_current_intent_and_dismisses(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::ToastWindowExt as _;
+    use std::time::Duration;
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let script = super::startup_tests::controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let launch = super::startup_tests::scratch_launch(root.path(), &script);
+    let (shell, window) = super::startup_tests::mount_shell_with_toasts(test_cx, launch);
+    let project = hull_core::ProjectId::new();
+    let first = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_host = None;
+            shell.runtime_data = None;
+            let sidebar = shell.sidebar.clone();
+            let event = SidebarEvent::ArchiveProject {
+                id: project,
+                archived: true,
+                expected: None,
+                keyboard: false,
+                owner: shell.sidebar_toggle_focus.clone(),
+            };
+            shell.on_sidebar_event(&sidebar, &event, window, cx);
+            shell.archive_retry.clone().unwrap()
+        })
+    });
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    let bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        let view = shell.read(cx);
+        let retry = view.archive_retry.as_ref().unwrap();
+        assert!(!std::rc::Rc::ptr_eq(&first, retry));
+        assert_eq!(retry.project, project);
+        assert!(retry.archived);
+        assert_eq!(retry.expected, None);
+        assert_eq!(window.toasts(cx).len(), 1);
+        window.draw(cx).clear(cx);
+    });
+    let dismiss = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert!(shell.read(cx).archive_retry.is_none());
+        assert!(!shell.read(cx).archive_retry_visible);
+    });
+}
 
 #[gpui::test]
 async fn rail_seats_have_space_between_focusable_rows(cx: &mut gpui::TestAppContext) {
@@ -89,7 +155,6 @@ fn sidebar_props(
         },
         command_busy: false,
         notice: None,
-        archive_retry: None,
         switcher_active: false,
     }
 }
