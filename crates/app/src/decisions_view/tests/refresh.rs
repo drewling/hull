@@ -187,7 +187,37 @@ async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
         assert_eq!(
             view.read(cx).recorded_answer.as_ref().unwrap().1.payload,
             expected
-        )
+        );
+        view.update(cx, |view, cx| {
+            assert!(
+                view.detail_visible,
+                "wide Inbox keeps the detail pane visible"
+            );
+            view.set_detail_read_error("Couldn’t load the answer.", cx);
+            let request = view.state.begin_load(view.state.filter);
+            assert!(view.state.finish_load(
+                request,
+                Ok(hull_core::DecisionInboxPage {
+                    decisions: Vec::new(),
+                    next_after_id: None,
+                }),
+                false
+            ));
+            assert!(view.state.selected.is_none());
+            view.refresh_history(cx);
+            assert!(
+                view.detail_read_error.is_none(),
+                "removed selection clears its error"
+            );
+            assert!(view.state.begin_direct_detail(decision));
+            view.direct_decision_target = Some((None, decision));
+            view.set_detail_read_error("Couldn’t load the question.", cx);
+            view.refresh_history(cx);
+            assert!(
+                view.detail_read_error.is_some(),
+                "a still-selected direct target retains its read error"
+            );
+        });
     });
     drop(connection);
     executor
