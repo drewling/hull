@@ -983,6 +983,52 @@ async fn runtime_maps_model_list_failure_without_partial_ids() {
 }
 
 #[tokio::test]
+async fn model_discovery_distinguishes_local_credentials_from_provider_rejection() {
+    use hull_providers::{FailureKind, ProviderError, adapters::AuthError};
+
+    for (error, expected) in [
+        (
+            ProviderError::with_source(FailureKind::Authentication, AuthError::unavailable()),
+            "Hull couldn’t access the provider credential. Check the connection in Settings, then try again.",
+        ),
+        (
+            ProviderError::HttpResponse {
+                status: 401,
+                message: Some("private provider response".to_owned()),
+                source: Box::new(ProviderError::Authentication),
+            },
+            "The provider denied access. Check the credentials and permissions, then try again.",
+        ),
+        (
+            ProviderError::HttpResponse {
+                status: 403,
+                message: Some("private provider response".to_owned()),
+                source: Box::new(ProviderError::Authentication),
+            },
+            "The provider denied access. Check the credentials and permissions, then try again.",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let provider = Arc::new(ScriptedProvider::new(vec![]).with_model_list_error(error));
+        let runtime = open_runtime(root.path(), provider).await;
+        let discovered = runtime
+            .discover_route_models(
+                RouteId::from("route-a"),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            discovered,
+            hull_runtime::RouteModelDiscovery::Failed {
+                reason: expected.to_owned()
+            }
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn unsupported_model_discovery_reports_a_safe_capability_failure() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(
