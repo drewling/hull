@@ -40,15 +40,22 @@ fn archive_failure_toast_retries_current_intent_and_dismisses(test_cx: &mut gpui
     });
     clock.advance_clock(Duration::from_secs(1));
     window.run_until_parked();
-    let bounds = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Retry"))
-            .unwrap()
-            .bounds()
+    assert!((0..32).any(|_| {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+        })
+    }));
+    let keystroke = gpui::Keystroke::parse("space").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
     });
-    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
     window.update(|window, cx| {
         let view = shell.read(cx);
         let retry = view.archive_retry.as_ref().unwrap();
@@ -56,9 +63,19 @@ fn archive_failure_toast_retries_current_intent_and_dismisses(test_cx: &mut gpui
         assert_eq!(retry.project, project);
         assert!(retry.archived);
         assert_eq!(retry.expected, None);
+        assert!(view.sidebar_toggle_focus.is_focused(window));
         assert_eq!(window.toasts(cx).len(), 1);
         window.draw(cx).clear(cx);
     });
+    let bounds = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
     let dismiss = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()

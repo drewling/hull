@@ -185,23 +185,23 @@ impl AppShell {
                     let notification = cx.weak_entity();
                     crate::theme::toast_retry("retry-archive-project-error").on_click(
                         move |_, window, cx| {
-                            let accepted = shell.update(cx, |shell, cx| {
+                            drop(shell.update(cx, |shell, cx| {
                                 if !shell.archive_retry_visible
                                     || shell.project_command_task.is_some()
                                     || !shell.archive_retry.as_ref().is_some_and(|current| {
                                         std::rc::Rc::ptr_eq(current, &intent)
                                     })
                                 {
-                                    return false;
+                                    return;
                                 }
-                                shell.submit_archive_project(intent.clone(), None, window, cx);
-                                true
-                            });
-                            if accepted.unwrap_or(false) {
+                                if window.last_input_was_keyboard() {
+                                    shell.sidebar_toggle_focus.focus(window, cx);
+                                }
                                 notification
                                     .update(cx, |notice, cx| notice.dismiss(window, cx))
                                     .ok();
-                            }
+                                shell.submit_archive_project(intent.clone(), None, window, cx);
+                            }));
                         },
                     )
                 }),
