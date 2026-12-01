@@ -6,7 +6,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Axis, ElementId, IntoElement, ParentElement as _, Render, Styled as _, Window,
+    AnyElement, App, Axis, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Styled as _, Window,
     deferred, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, Transition, transition};
@@ -20,12 +21,12 @@ use crate::theme::ActiveTheme as _;
 
 /// Create a [`ResizablePanelGroup`] with horizontal resizing.
 pub fn h_resizable(id: impl Into<ElementId>) -> ResizablePanelGroup {
-    gpui_base::h_resizable(id).with_handle_appearance(resize_handle_appearance())
+    gpui_base::h_resizable(id).with_handle_appearance(resize_handle_appearance(false))
 }
 
 /// Create a [`ResizablePanelGroup`] with vertical resizing.
 pub fn v_resizable(id: impl Into<ElementId>) -> ResizablePanelGroup {
-    gpui_base::v_resizable(id).with_handle_appearance(resize_handle_appearance())
+    gpui_base::v_resizable(id).with_handle_appearance(resize_handle_appearance(false))
 }
 
 /// Create a standalone [`ResizeHandle`] wearing this design system's divider,
@@ -36,22 +37,26 @@ pub fn resize_handle<T: 'static, E: 'static + Render>(
     id: impl Into<ElementId>,
     axis: Axis,
 ) -> ResizeHandle<T, E> {
-    gpui_base::resize_handle(id, axis).with_appearance(resize_handle_appearance())
+    gpui_base::resize_handle(id, axis).with_appearance(resize_handle_appearance(false))
 }
 
 /// This design system's divider appearance, for a handle that base does not
 /// already hand it — a dock edge, or a hand-rolled handle in an application.
-pub fn resize_handle_appearance() -> ResizeHandleRenderer {
-    Rc::new(|handle, window, cx| Some(render_resize_handle(handle, window, cx)))
+pub fn resize_handle_appearance(keyboard_focused: bool) -> ResizeHandleRenderer {
+    Rc::new(move |handle, window, cx| {
+        Some(render_resize_handle(handle, keyboard_focused, window, cx))
+    })
 }
 
 /// The shared divider hairline and its engagement grip.
 pub(crate) fn render_resize_handle(
     handle: &ResizeHandleContext,
+    keyboard_focused: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let (length, opacity) = match handle.state() {
+        ResizeHandleState::Idle if keyboard_focused => (px(20.), 0.6),
         ResizeHandleState::Idle => (px(0.), 0.),
         ResizeHandleState::Hovered => (px(20.), 0.35),
         ResizeHandleState::Pressed => (px(28.), 0.6),
@@ -62,6 +67,8 @@ pub(crate) fn render_resize_handle(
     let length = transition("resizable-handle-indicator-length", length, policy.clone(), window, cx);
     let opacity = transition("resizable-handle-indicator-opacity", opacity, policy, window, cx)
         .clamp(0., 1.);
+    let length = if keyboard_focused { length.max(px(20.)) } else { length };
+    let opacity = if keyboard_focused { opacity.max(0.6) } else { opacity };
     div()
         .flex_none()
         .flex()
@@ -74,11 +81,24 @@ pub(crate) fn render_resize_handle(
             let grip = div()
                 .flex_none()
                 .rounded(cx.theme().radius_full())
-                .bg(cx.theme().muted_foreground)
-                .opacity(opacity)
+                .bg(cx.theme().muted_foreground.opacity(opacity))
                 .map(|grip| match handle.axis() {
                     Axis::Horizontal => grip.w(px(3.)).h(length).ml(px(-1.)),
                     _ => grip.h(px(3.)).w(length).mt(px(-1.)),
+                })
+                .when(keyboard_focused, |grip| {
+                    grip.relative().child(
+                        div()
+                            .debug_selector(|| "resize-keyboard-focus".into())
+                            .absolute()
+                            .left(px(-2.))
+                            .right(px(-2.))
+                            .top(px(-2.))
+                            .bottom(px(-2.))
+                            .border_1()
+                            .border_color(cx.theme().ring)
+                            .rounded(px(3.5)),
+                    )
                 });
             line.child(if handle.edge().is_some() {
                 deferred(grip).into_any_element()
