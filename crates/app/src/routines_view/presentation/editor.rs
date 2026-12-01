@@ -214,7 +214,6 @@ impl RoutinesView {
             .title("Delete routine?")
             .width(px(crate::components::STANDARD_DIALOG_WIDTH))
             .keyboard(false)
-            .overlay_closable(false)
             .close_button(false)
             .on_ok(|_, _, _| false)
             .on_cancel(|_, _, _| false)
