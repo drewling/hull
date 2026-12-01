@@ -23,105 +23,102 @@ fn routine_choice_menu(menu: gpui_component::menu::PopupMenu) -> gpui_component:
 }
 
 impl RoutinesView {
-    pub(in crate::routines_view) fn render_editor(
+    pub(in crate::routines_view) fn render_editor_content(
         &self,
+        intent: &Rc<()>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         use crate::toast_stack::ToastWindowExt as _;
-
         let theme = cx.hull_theme();
-        if !self.editor_open {
-            return div().into_any_element();
-        }
-        let title = if self.editing.is_some() {
-            "Edit routine"
-        } else {
-            "New routine"
-        };
+        let intent = intent.clone();
         let target_name = self
             .selected_target
             .and_then(|id| self.seat_names.get(&id))
             .map_or("No seat available", |(name, _)| name.as_str());
-        crate::components::view_dialog_scrim(theme)
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                this.handle_editor_key_down(event, window, cx);
-            }))
+        div()
+            .id("routine-editor-content")
+            .key_context("RoutineEditor")
+            .capture_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if this
+                        .editor_dialog
+                        .as_ref()
+                        .is_some_and(|(_, current)| Rc::ptr_eq(current, &intent))
+                    {
+                        this.handle_editor_key_down(event, window, cx);
+                    }
+                }),
+            )
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(px(spacing::SM))
             .child(
-                crate::components::view_dialog_panel(theme)
-                    .id("routine-editor-dialog")
-                    .role(gpui::Role::Dialog)
-                    .aria_label(title)
-                    .key_context("RoutineEditor")
-                    .track_focus(&self.editor_focus)
-                    .tab_group()
-                    .tab_stop(false)
-                    .w_full()
-                    .max_w(px(ROUTINES_EDITOR_MAX_WIDTH))
-                    .max_h_full()
-                    .mx(px(spacing::LG))
-                    .gap(px(spacing::SM))
-                    .bg(theme.surface)
-                    .shadow_lg()
-                    .child(
-                        div()
-                            .px(px(spacing::LG))
-                            .pt(px(spacing::LG))
-                            .text_size(px(TITLE_SIZE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .id("routine-editor-fields")
-                            .px(px(spacing::LG))
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.editor_scroll)
-                            .child(self.render_editor_fields(target_name, cx)),
-                    )
-                    .when_some(self.editor_error, |panel, error| {
-                        panel.child(
-                            div()
-                                .px(px(spacing::LG))
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.status_error)
-                                .child(error),
-                        )
-                    })
-                    .when_some(
-                        self.save_failure.clone().filter(|_| {
-                            !self.mutation_busy
-                                && self.editor_retry_matches(cx)
-                                && !window.has_toast::<Self>(cx)
+                div()
+                    .id("routine-editor-fields")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.editor_scroll)
+                    .child(self.render_editor_fields(target_name, cx)),
+            )
+            .when_some(self.editor_error, |panel, error| {
+                panel.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.status_error)
+                        .child(error),
+                )
+            })
+            .when_some(
+                self.save_failure.clone().filter(|_| {
+                    !self.mutation_busy
+                        && self.editor_retry_matches(cx)
+                        && !window.has_toast::<Self>(cx)
+                }),
+                |panel, failure| {
+                    let selection = self.selection;
+                    let command = self.pending_command.clone();
+                    let author = self.pending_author.as_ref().map(|author| author.request);
+                    panel.child(crate::components::error_state(
+                        "routine-editor-content-retry",
+                        "Couldn’t save routine.",
+                        false,
+                        cx.listener(move |view, _, _, cx| {
+                            view.retry_save(selection, (&failure, &command, author), cx);
                         }),
-                        |panel, failure| {
-                            let selection = self.selection;
-                            let command = self.pending_command.clone();
-                            let author = self.pending_author.as_ref().map(|author| author.request);
-                            panel.child(div().px(px(spacing::LG)).child(
-                                crate::components::error_state(
-                                    "routine-editor-content-retry",
-                                    "Couldn’t save routine.",
-                                    false,
-                                    cx.listener(move |view, _, _, cx| {
-                                        view.retry_save(
-                                            selection,
-                                            (&failure, &command, author),
-                                            cx,
-                                        );
-                                    }),
-                                    cx,
-                                ),
-                            ))
-                        },
-                    )
-                    .child(
-                        crate::components::view_dialog_footer(theme)
-                            .child(self.render_editor_actions(cx).w_full()),
-                    ),
+                        cx,
+                    ))
+                },
             )
             .into_any_element()
+    }
+
+    pub(in crate::routines_view) fn render_editor_footer(
+        &self,
+        intent: &Rc<()>,
+        cx: &mut Context<Self>,
+    ) -> gpui_component::dialog::DialogFooter {
+        let key_intent = intent.clone();
+        gpui_component::dialog::DialogFooter::new().child(
+            div()
+                .id("routine-editor-footer")
+                .key_context("RoutineEditor")
+                .capture_key_down(cx.listener(
+                    move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        if this
+                            .editor_dialog
+                            .as_ref()
+                            .is_some_and(|(_, current)| Rc::ptr_eq(current, &key_intent))
+                        {
+                            this.handle_editor_key_down(event, window, cx);
+                        }
+                    },
+                ))
+                .w_full()
+                .child(self.render_editor_actions(intent, cx).w_full()),
+        )
     }
 
     pub(in crate::routines_view) fn render_delete_confirmation(
@@ -602,8 +599,11 @@ impl RoutinesView {
 
     pub(in crate::routines_view) fn render_editor_actions(
         &self,
+        intent: &Rc<()>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let cancel_intent = intent.clone();
+        let save_intent = intent.clone();
         h_flex()
             .justify_end()
             .gap(px(spacing::XS))
@@ -615,7 +615,15 @@ impl RoutinesView {
                 )
                 .label("Cancel")
                 .w(px(CANCEL_WIDTH))
-                .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx))),
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this
+                        .editor_dialog
+                        .as_ref()
+                        .is_some_and(|(_, current)| Rc::ptr_eq(current, &cancel_intent))
+                    {
+                        this.close_editor(window, cx);
+                    }
+                })),
             )
             .child(
                 action_button(
@@ -635,8 +643,14 @@ impl RoutinesView {
                         || self.selected_target.is_none()
                         || self.edit_base_state == super::EditBaseState::Stale,
                 )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.begin_save(window, cx);
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this
+                        .editor_dialog
+                        .as_ref()
+                        .is_some_and(|(_, current)| Rc::ptr_eq(current, &save_intent))
+                    {
+                        this.begin_save(window, cx);
+                    }
                 })),
             )
     }
