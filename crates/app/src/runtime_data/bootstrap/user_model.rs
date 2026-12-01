@@ -7,9 +7,9 @@ use tokio_util::sync::CancellationToken;
 #[derive(Debug)]
 pub(crate) enum ProfileChangeError {
     Closing,
-    Runtime(hull_runtime::RuntimeError),
-    RebuildRoute(String),
-    Rebuild(hull_runtime::RuntimeError),
+    Runtime,
+    RebuildRoute,
+    Rebuild,
     ExecutorStopped,
 }
 
@@ -33,11 +33,11 @@ impl RuntimeHostData {
             .drain_operation(&self.executor, async move {
                 let context =
                     hull_runtime::DecisionReadContext::for_local_detail(projects, project)
-                        .map_err(ProfileChangeError::Runtime)?;
+                        .map_err(|_| ProfileChangeError::Runtime)?;
                 runtime
                     .record_user_correction(&context, project, correction)
                     .await
-                    .map_err(ProfileChangeError::Runtime)
+                    .map_err(|_| ProfileChangeError::Runtime)
             })
             .await
             .map_err(|error| match error {
@@ -80,7 +80,7 @@ impl RuntimeHostData {
                     }
                     ProfileChange::Rewrite => Ok(true),
                 }
-                .map_err(ProfileChangeError::Runtime)?;
+                .map_err(|_| ProfileChangeError::Runtime)?;
                 if !needs_rewrite {
                     return Ok(());
                 }
@@ -88,18 +88,18 @@ impl RuntimeHostData {
                 let profile = runtime
                     .user_profile()
                     .await
-                    .map_err(ProfileChangeError::Rebuild)?;
+                    .map_err(|_| ProfileChangeError::Rebuild)?;
                 if profile.learning_enabled
                     && !profile.evidence.is_empty()
                     && (profile.forget_rebuild_required
                         || profile.new_evidence_count >= 8
                         || matches!(change, ProfileChange::Rewrite))
                 {
-                    let route = route.map_err(ProfileChangeError::RebuildRoute)?;
+                    let route = route.map_err(|_| ProfileChangeError::RebuildRoute)?;
                     runtime
                         .rewrite_user_profile(route, cancellation)
                         .await
-                        .map_err(ProfileChangeError::Rebuild)?;
+                        .map_err(|_| ProfileChangeError::Rebuild)?;
                 }
                 Ok(())
             })

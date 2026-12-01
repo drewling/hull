@@ -7,7 +7,6 @@ use super::{ProfileChange, UserModelView};
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, LARGE_BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
 };
-use std::rc::Rc;
 
 mod empty;
 mod evidence_text;
@@ -41,62 +40,6 @@ impl Render for UserModelView {
             .flex()
             .flex_col()
             .gap(px(spacing::SM));
-        if !self.loading {
-            let error = match (&self.notice, &self.reload_error) {
-                (Some(notice), Some(reload)) => Some(format!("{notice} {reload}")),
-                (Some(notice), None) => Some(notice.clone()),
-                (None, Some(reload)) => Some(reload.to_string()),
-                (None, None) => None,
-            };
-            let reload_error = self.reload_error.clone();
-            let retry_change = self
-                .retry_change
-                .as_ref()
-                .filter(|change| self.matches_profile_revision(change))
-                .cloned();
-            if let Some(error) = error.filter(|_| reload_error.is_some() || retry_change.is_some())
-            {
-                content = content.child(crate::components::error_state(
-                    "profile-retry",
-                    error,
-                    self.busy,
-                    cx.listener(move |this, _, window, cx| {
-                        if this.loading || this.busy || this.confirmation.is_some() {
-                            return;
-                        }
-                        if let Some(rendered) = &reload_error {
-                            if this
-                                .reload_error
-                                .as_ref()
-                                .is_some_and(|live| Rc::ptr_eq(live, rendered))
-                            {
-                                this.reload(None, cx);
-                            }
-                        } else if let Some(rendered) = &retry_change
-                            && this.reload_error.is_none()
-                            && this
-                                .retry_change
-                                .as_ref()
-                                .is_some_and(|live| Rc::ptr_eq(live, rendered))
-                            && this.matches_profile_revision(rendered)
-                        {
-                            this.retry_change = None;
-                            match **rendered {
-                                ProfileChange::Reset { .. } => this.begin_confirmation(window, cx),
-                                change => this.change(change, cx),
-                            }
-                        }
-                    }),
-                    cx,
-                ));
-            } else if let Some(error) = &self.notice {
-                content = content.child(crate::components::error_message(
-                    "profile-error".into(),
-                    error.clone().into(),
-                    cx,
-                ));
-            }
-        }
         if self.busy || self.loading {
             let label = if self.busy {
                 "Updating profile…"
@@ -172,15 +115,6 @@ impl Render for UserModelView {
 }
 
 impl UserModelView {
-    fn matches_profile_revision(&self, change: &ProfileChange) -> bool {
-        self.profile.as_ref().is_some_and(|profile| match change {
-            ProfileChange::Learning { revision, .. }
-            | ProfileChange::Forget { revision, .. }
-            | ProfileChange::Reset { revision } => profile.revision == *revision,
-            ProfileChange::Rewrite => false,
-        })
-    }
-
     fn render_profile(
         &self,
         profile: &UserProfileSnapshot,

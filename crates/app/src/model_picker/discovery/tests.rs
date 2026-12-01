@@ -222,6 +222,8 @@ async fn refreshing_keeps_cached_models_visible(test_cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut TestAppContext) {
+    use crate::toast_stack::ToastWindowExt as _;
+
     struct Harness;
     impl gpui::Render for Harness {
         fn render(
@@ -261,7 +263,34 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
             super::update_discovered_models(
                 picker,
                 &request,
-                (vec![(route("a"), "partial".to_owned())], true),
+                (
+                    vec![(route("a"), "partial".to_owned())],
+                    Ok(DiscoveryStatus::Unsupported),
+                ),
+                Some(window),
+                cx,
+            );
+            assert_eq!(
+                picker.menu_status(),
+                Some(crate::composer_pill::ModelMenuNotice::Text(
+                    hull_runtime::MODEL_DISCOVERY_UNSUPPORTED.to_owned()
+                ))
+            );
+            assert!(picker.discovery_error.is_none());
+            assert!(
+                !window.has_toast1::<super::DiscoveryToast>(("discovery", cx.entity_id()), cx,)
+            );
+            assert_eq!(
+                picker.discovered_models,
+                vec![(route("a"), "partial".to_owned())]
+            );
+            super::update_discovered_models(
+                picker,
+                &request,
+                (
+                    vec![(route("a"), "partial".to_owned())],
+                    Ok(DiscoveryStatus::Incomplete),
+                ),
                 None,
                 cx,
             );
@@ -277,8 +306,11 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
             super::update_discovered_models(
                 picker,
                 &request,
-                (vec![(route("a"), "partial".to_owned())], false),
-                Some((window, super::super::MODEL_DISCOVERY_FAILED)),
+                (
+                    vec![(route("a"), "partial".to_owned())],
+                    Ok(DiscoveryStatus::Failed),
+                ),
+                Some(window),
                 cx,
             );
             assert_eq!(

@@ -322,6 +322,81 @@ fn connected_oauth_route_keeps_its_saved_model_without_connect_action() {
 }
 
 #[test]
+fn configured_oauth_selection_survives_duplicate_metadata_refresh() {
+    let (mut settings, mut selection, _) = selected_catalog_fixture();
+    let mut first = oauth_route_summary(
+        "first",
+        "Anthropic",
+        hull_runtime::auth::AuthProvider::Anthropic,
+    );
+    first.has_credential_metadata = true;
+    first.credential_route = Some(RouteId::from("account"));
+    first.model = "claude-sonnet-4-5".into();
+    let mut saved = first.clone();
+    saved.id = RouteId::from("saved");
+    settings.route_summaries = vec![saved.clone()];
+    selection.selection.current = Some(SeatModelRoute {
+        route_id: "saved".into(),
+    });
+    selection.route_settings = Some(settings.clone());
+    selection.current_route = hull_runtime::SeatModelRouteStatus::Configured {
+        route_id: saved.id.clone(),
+        provider_id: saved.provider_id.clone(),
+        provider_name: saved.provider_name.to_owned(),
+        model: saved.model.clone(),
+    };
+    let before = choices(&settings, Some(&selection), true, &[]);
+    assert!(before.iter().any(|choice| choice.selected
+        && choice.target
+            == Some(ModelChoiceTarget::Configured(SeatModelRoute {
+                route_id: "saved".into()
+            }))));
+    settings.route_summaries.insert(0, first);
+    selection.route_settings = Some(settings.clone());
+    let after = choices(&settings, Some(&selection), true, &[]);
+    assert!(
+        after.iter().any(|choice| choice.selected
+            && choice.target
+                == Some(ModelChoiceTarget::Configured(SeatModelRoute {
+                    route_id: "saved".into()
+                }))),
+        "refresh must retain the explicitly selected route"
+    );
+    assert_eq!(
+        after.len(),
+        1,
+        "duplicate model metadata stays deduplicated"
+    );
+    selection.selection.pending = Some(SeatModelRoute {
+        route_id: "first".into(),
+    });
+    let pending = choices(&settings, Some(&selection), true, &[]);
+    assert!(
+        pending
+            .iter()
+            .any(|choice| choice.selected && choice.tags.contains(&ModelTag::Pending))
+    );
+    assert!(
+        pending
+            .iter()
+            .any(|choice| choice.tags.contains(&ModelTag::Active)
+                && choice.target
+                    == Some(ModelChoiceTarget::Configured(SeatModelRoute {
+                        route_id: "saved".into()
+                    })))
+    );
+    selection.selection.pending = None;
+    for route in &mut settings.route_summaries {
+        route.has_credential_metadata = false;
+    }
+    selection.route_settings = Some(settings.clone());
+    let disconnected = choices(&settings, Some(&selection), true, &[]);
+    assert!(disconnected.iter().any(|choice| choice.selected
+        && choice.disabled
+        && choice.tags.contains(&ModelTag::Offline)));
+}
+
+#[test]
 fn multiple_disconnected_oauth_routes_share_one_generic_connect_action() {
     let settings = HostProviderRouteSettings {
         route_summaries: vec![
