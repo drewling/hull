@@ -196,6 +196,37 @@ fn rename_failure_notice_is_reachable_and_dismiss_preserves_draft(
 }
 
 #[gpui::test]
+fn owned_dialog_centers_in_shell_content_at_wide_and_narrow_widths(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.rename_project(hull_core::ProjectId::new(), window, cx)
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    for width in [1280., 760.] {
+        window.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let content = window.debug_bounds("shell-main-content").unwrap();
+        let dialog = window.debug_bounds("dialog-0").unwrap();
+        assert!((f32::from(content.center().x - dialog.center().x)).abs() < 1.);
+        assert!(dialog.origin.x >= content.origin.x);
+        assert!(dialog.origin.x + dialog.size.width <= content.origin.x + content.size.width);
+    }
+}
+
+#[gpui::test]
 fn dismissing_preserved_data_toast_removes_it(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::ToastWindowExt as _;
     use std::time::Duration;

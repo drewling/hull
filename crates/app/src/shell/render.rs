@@ -300,7 +300,13 @@ impl AppShell {
 
         let content = self.render_main_content(window, cx);
         let mut main_panel = div()
+            .debug_selector(|| "shell-main-content".to_owned())
             .relative()
+            .on_prepaint(|bounds, window, cx| {
+                if let Some(root) = window.root::<gpui_kit::base::Root>().flatten() {
+                    root.update(cx, |root, cx| root.set_content_bounds(bounds, cx));
+                }
+            })
             .flex_1()
             .min_h_0()
             .min_w_0()
