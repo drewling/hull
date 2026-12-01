@@ -614,6 +614,48 @@ mod tests {
     }
 
     #[gpui::test]
+    fn retiring_a_dialog_preserves_newer_focus_outside_it(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        use gpui_component::WindowExt as _;
+        struct Host(gpui::FocusHandle, gpui::FocusHandle);
+        impl gpui::Render for Host {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(div().id("original").track_focus(&self.0))
+                    .child(div().id("newer").track_focus(&self.1))
+            }
+        }
+        cx.update(crate::theme::init_test_app);
+        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let capture = slot.clone();
+        let (_, window) = cx.add_window_view(move |window, cx| {
+            let host = cx.new(|cx| Host(cx.focus_handle(), cx.focus_handle()));
+            *capture.borrow_mut() = Some(host.clone());
+            gpui_component::Root::new(host, window, cx)
+        });
+        let host = slot.borrow().clone().unwrap();
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let original = host.read(cx).0.clone();
+            let newer = host.read(cx).1.clone();
+            original.focus(window, cx);
+            let owner = window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Owned"));
+            window.draw(cx).clear(cx);
+            newer.focus(window, cx);
+            window.close_owned_dialog(&owner, cx);
+            assert!(
+                newer.is_focused(window),
+                "closing the old dialog must not steal newer focus"
+            );
+        });
+    }
+
+    #[gpui::test]
     fn retiring_dialog_does_not_restore_focus_into_a_replacement(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;
         use gpui_component::WindowExt as _;

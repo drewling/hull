@@ -311,7 +311,12 @@ impl WindowState {
             }
         }
         if index + 1 == self.active_dialogs.len() {
-            self.close_dialog(window, cx);
+            if owner.contains_focused(window, cx) {
+                self.close_dialog(window, cx);
+            } else {
+                drop(self.close_dialog_internal());
+                cx.notify();
+            }
         } else {
             let removed = self.active_dialogs.remove(index);
             self.active_dialogs[index].previous_focused_handle = removed.previous_focused_handle;
