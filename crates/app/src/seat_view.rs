@@ -44,12 +44,12 @@ const DRAFT_SAVE_ERROR: &str =
 
 fn load_seat_composer_draft(
     preferences_path: &Path,
-    data_dir: Option<&Path>,
+    data: &RuntimeHostData,
     target: SeatViewTarget,
 ) -> (crate::voice_preferences::SeatComposerDraft, Option<String>) {
-    match crate::voice_preferences::load_seat_composer_draft(
+    let (mut draft, error) = match crate::voice_preferences::load_seat_composer_draft(
         preferences_path,
-        data_dir,
+        data.data_dir(),
         target.project,
         target.seat,
     ) {
@@ -61,7 +61,14 @@ fn load_seat_composer_draft(
                 Some(DRAFT_LOAD_ERROR.to_owned()),
             )
         }
+    };
+    if let Some(schedule) = data
+        .composer_attachments()
+        .schedule(target.project, target.seat)
+    {
+        draft.schedule = schedule;
     }
+    (draft, error)
 }
 
 pub(crate) fn composer_config(show_model_chip: bool) -> ComposerConfig {
@@ -309,14 +316,8 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (mut initial_draft, initial_draft_error) =
-            load_seat_composer_draft(&draft_preferences_path, data.data_dir(), target);
-        if let Some(schedule) = data
-            .composer_attachments()
-            .schedule(target.project, target.seat)
-        {
-            initial_draft.schedule = schedule;
-        }
+        let (initial_draft, initial_draft_error) =
+            load_seat_composer_draft(&draft_preferences_path, &data, target);
         let seat_name = project_seat
             .as_ref()
             .map_or("Hull", |(_, seat)| seat.display_name.as_str())
@@ -634,14 +635,8 @@ impl SeatView {
             self.provider_recovery_busy = false;
             self.provider_recovery_task = None;
             self.composer_notice = None;
-            let (mut draft, error) =
-                load_seat_composer_draft(&self.draft_preferences_path, data.data_dir(), target);
-            if let Some(schedule) = data
-                .composer_attachments()
-                .schedule(target.project, target.seat)
-            {
-                draft.schedule = schedule;
-            }
+            let (draft, error) =
+                load_seat_composer_draft(&self.draft_preferences_path, &data, target);
             self.schedule_selected = draft.schedule;
             self.restoring_draft = Some(draft.text.clone());
             self.send_blocked_placeholder = false;
