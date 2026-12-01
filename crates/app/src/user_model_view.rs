@@ -137,17 +137,29 @@ impl UserModelView {
         });
     }
 
-    pub(crate) fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.active == active {
             return;
         }
         self.active = active;
-        if active {
-            self.show_failure(window, cx);
-        } else {
-            use crate::toast_stack::ToastWindowExt as _;
-            window.remove_toast1::<Self>(("profile", cx.entity_id()), cx);
-        }
+        let handle = self.window_handle;
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    if this.active != active {
+                        return;
+                    }
+                    if active {
+                        this.show_failure(window, cx);
+                    } else {
+                        use crate::toast_stack::ToastWindowExt as _;
+                        window.remove_toast1::<Self>(("profile", cx.entity_id()), cx);
+                    }
+                })
+                .ok();
+            });
+        });
     }
 
     fn show_failure(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -180,12 +192,17 @@ impl UserModelView {
             });
         if let Some(reload_error) = self.reload_error.clone() {
             let view = cx.weak_entity();
+            let failure = self.failure.clone();
             toast = toast.action(move |_, _| {
                 let view = view.clone();
                 let rendered = reload_error.clone();
+                let failure = failure.clone();
                 crate::theme::toast_retry("profile-toast-retry").on_click(move |_, window, cx| {
                     view.update(cx, |view, cx| {
-                        if !view.loading
+                        if view.active
+                            && !view.dismissed
+                            && Rc::ptr_eq(&view.failure, &failure)
+                            && !view.loading
                             && !view.busy
                             && view.confirmation.is_none()
                             && view

@@ -168,10 +168,29 @@ async fn learned_failure_toast_dismissal_and_retry_only_refresh(
             window.toasts(cx).is_empty(),
             "background failure stays scoped"
         );
-        view.update(cx, |view, cx| view.set_active(true, window, cx));
+        view.update(cx, |view, cx| view.set_active(true, cx));
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
         assert_eq!(window.toasts(cx).len(), 1);
         window.draw(cx).clear(cx);
     });
+    let stale_retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.set_active(false, cx)));
+    window.simulate_click(stale_retry, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert!(!view.read(cx).loading, "off-page Retry cannot start a read");
+        view.update(cx, |view, cx| view.set_active(true, cx));
+    });
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
     let dismiss = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
@@ -181,13 +200,20 @@ async fn learned_failure_toast_dismissal_and_retry_only_refresh(
             .center()
     });
     window.simulate_click(dismiss, gpui::Modifiers::default());
+    window.simulate_click(stale_retry, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert!(
+            !view.read(cx).loading,
+            "dismissed retry cannot start a read"
+        )
+    });
     clock.advance_clock(std::time::Duration::from_secs(1));
     window.run_until_parked();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             assert!(view.dismissed);
-            view.set_active(false, window, cx);
-            view.set_active(true, window, cx);
+            view.set_active(false, cx);
+            view.set_active(true, cx);
         });
         assert!(
             window.toasts(cx).is_empty(),
@@ -241,7 +267,7 @@ async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry
     let mounted = slot.clone();
     let (_, window) = test_cx.add_window_view(move |window, cx| {
         let view = cx.new(|cx| UserModelView::new(data.host_data(), window.window_handle(), cx));
-        view.update(cx, |view, cx| view.set_active(true, window, cx));
+        view.update(cx, |view, cx| view.set_active(true, cx));
         *mounted.borrow_mut() = Some(view.clone());
         gpui_kit::base::Root::new(view, window, cx)
     });
