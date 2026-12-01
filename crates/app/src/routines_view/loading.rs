@@ -137,6 +137,7 @@ impl RoutinesView {
         let request = CommandId::new();
         #[cfg(test)]
         let routine_load_gate = self.routine_load_gate.take();
+        self.clear_paging_toast(cx);
         self.state.begin(selection, request);
         let data = self.data.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
@@ -207,38 +208,6 @@ impl RoutinesView {
             .ok();
         }));
         cx.notify();
-    }
-
-    pub(super) fn load_more_routines(&mut self, cx: &mut Context<Self>) {
-        let Some((request, offset)) = self.state.begin_more(self.selection) else {
-            return;
-        };
-        let selection = self.selection;
-        let data = self.data.clone();
-        #[cfg(test)]
-        let routine_load_gate = self.routine_load_gate.take();
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let outcome = data.load_routines(selection, request, offset).await;
-            #[cfg(test)]
-            if let Some(gate) = &routine_load_gate {
-                gate.0.notify_one();
-                gate.1.notified().await;
-            }
-            // The view or window may already be closed.
-            this.update(cx, |view, cx| {
-                if view.state.apply_more(outcome) {
-                    cx.notify();
-                }
-            })
-            .ok();
-            #[cfg(test)]
-            if let Some(gate) = routine_load_gate {
-                gate.0.notify_one();
-            }
-        })
-        .detach();
     }
 
     pub(super) fn toggle_declared_result(
