@@ -79,7 +79,7 @@ pub(crate) struct RoutinesView {
     conflict_draft: Option<ConflictDraft>,
     edit_base_state: EditBaseState,
     editor_open: bool,
-    editor_dialog: Option<(FocusHandle, Rc<()>)>,
+    editor_dialog: Option<(Option<FocusHandle>, Rc<()>)>,
     focus_title_after_open: bool,
     editor_focus: FocusHandle,
     editor_scroll: gpui::ScrollHandle,
@@ -535,7 +535,7 @@ impl RoutinesView {
             use crate::toast_stack::ToastWindowExt as _;
             window.remove_toast::<Self>(cx);
             self.editor_open = false;
-            if let Some((owner, _)) = self.editor_dialog.take() {
+            if let Some((Some(owner), _)) = self.editor_dialog.take() {
                 use gpui_component::WindowExt as _;
                 window.close_owned_dialog(&owner, cx);
             }

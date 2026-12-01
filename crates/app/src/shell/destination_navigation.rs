@@ -108,7 +108,33 @@ impl AppShell {
         {
             view.update(cx, |view, cx| view.set_active(true, cx));
         }
+        let routines_visibility_changed = (self.destination == AppDestination::Routines)
+            != (destination == AppDestination::Routines);
         self.destination = destination;
+        if routines_visibility_changed && let Some(view) = self.routines_view.clone() {
+            let shell = cx.weak_entity();
+            let window_handle = self.window_handle;
+            cx.defer(move |cx| {
+                let current = shell.upgrade().is_some_and(|shell| {
+                    shell.read(cx).destination == destination
+                        && shell.read(cx).routines_view.as_ref() == Some(&view)
+                });
+                if current {
+                    let result = window_handle.update(cx, |_, window, cx| {
+                        view.update(cx, |view, cx| {
+                            view.set_editor_visible(
+                                destination == AppDestination::Routines,
+                                window,
+                                cx,
+                            )
+                        });
+                    });
+                    if let Err(error) = result {
+                        tracing::warn!(?error, "could not update routine dialog visibility");
+                    }
+                }
+            });
+        }
     }
 
     pub(super) fn ensure_hull_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {

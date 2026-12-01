@@ -59,73 +59,109 @@ impl RoutinesView {
 
     pub(super) fn open_editor_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use gpui_component::WindowExt as _;
-        if let Some((owner, _)) = self.editor_dialog.take() {
+        if let Some((Some(owner), _)) = self.editor_dialog.take() {
             window.close_owned_dialog(&owner, cx);
         }
-        let intent = Rc::new(());
+        self.mount_editor_dialog(Rc::new(()), window, cx);
+    }
+
+    pub(crate) fn set_editor_visible(
+        &mut self,
+        visible: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_component::WindowExt as _;
+        if visible {
+            if let Some((None, intent)) = self.editor_dialog.as_ref() {
+                self.mount_editor_dialog(intent.clone(), window, cx);
+                self.focus_title_after_open = true;
+                cx.notify();
+            }
+        } else if let Some((owner, _)) = self.editor_dialog.as_mut()
+            && let Some(owner) = owner.take()
+        {
+            window.close_owned_dialog(&owner, cx);
+        }
+    }
+
+    fn mount_editor_dialog(&mut self, intent: Rc<()>, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_component::WindowExt as _;
         let rendered_intent = intent.clone();
+        let mounted_owner = Rc::new(std::cell::RefCell::new(None::<FocusHandle>));
+        let owner_slot = mounted_owner.clone();
         let weak = cx.weak_entity();
-        let owner =
-            window.open_owned_dialog(cx, move |dialog, _, app| {
-                let Some(view) = weak.upgrade() else {
-                    return dialog;
+        let owner = window.open_owned_dialog(cx, move |dialog, _, app| {
+            let Some(rendered_owner) = owner_slot.borrow().clone() else {
+                return dialog;
+            };
+            let Some(view) = weak.upgrade() else {
+                return dialog;
+            };
+            view.update(app, |view, cx| {
+                let title = if view.editing.is_some() {
+                    "Edit routine"
+                } else {
+                    "New routine"
                 };
-                view.update(app, |view, cx| {
-                    let title = if view.editing.is_some() {
-                        "Edit routine"
-                    } else {
-                        "New routine"
-                    };
-                    let content_view = weak.clone();
-                    let content_intent = rendered_intent.clone();
-                    let cancel_view = weak.clone();
-                    let cancel_intent = rendered_intent.clone();
-                    let footer = view.render_editor_footer(&rendered_intent, cx);
-                    dialog
-                        .title(title)
-                        .width(px(ROUTINES_EDITOR_MAX_WIDTH))
-                        .keyboard(true)
-                        .confirm_on_enter(false)
-                        .overlay_closable(false)
-                        .close_button(false)
-                        .on_ok(|_, _, _| false)
-                        .on_cancel(move |_, window, app| {
-                            drop(cancel_view.update(app, |view, cx| {
-                                if !view
-                                    .editor_dialog
-                                    .as_ref()
-                                    .is_some_and(|(_, intent)| Rc::ptr_eq(intent, &cancel_intent))
-                                {
-                                    return;
-                                }
-                                if !view
-                                    .date_picker
-                                    .update(cx, |picker, cx| picker.dismiss(window, cx))
-                                {
-                                    view.close_editor(window, cx);
-                                }
-                            }));
-                            false
-                        })
-                        .content(move |content, window, app| {
-                            match content_view.update(app, |view, cx| {
-                                if view.editor_dialog.as_ref().is_some_and(|(_, current)| {
-                                    Rc::ptr_eq(current, &content_intent)
-                                }) {
-                                    view.render_editor_content(&content_intent, window, cx)
-                                } else {
-                                    div().into_any_element()
-                                }
+                let content_view = weak.clone();
+                let content_intent = rendered_intent.clone();
+                let content_owner = rendered_owner.clone();
+                let cancel_view = weak.clone();
+                let cancel_intent = rendered_intent.clone();
+                let cancel_owner = rendered_owner.clone();
+                let footer = view.render_editor_footer(&rendered_intent, &rendered_owner, cx);
+                dialog
+                    .title(title)
+                    .width(px(ROUTINES_EDITOR_MAX_WIDTH))
+                    .keyboard(true)
+                    .confirm_on_enter(false)
+                    .overlay_closable(false)
+                    .close_button(false)
+                    .on_ok(|_, _, _| false)
+                    .on_cancel(move |_, window, app| {
+                        drop(cancel_view.update(app, |view, cx| {
+                            if !view.editor_dialog.as_ref().is_some_and(|(owner, intent)| {
+                                owner.as_ref() == Some(&cancel_owner)
+                                    && Rc::ptr_eq(intent, &cancel_intent)
                             }) {
-                                Ok(body) => content.min_h_0().child(body),
-                                Err(_) => content,
+                                return;
                             }
-                        })
-                        .footer(footer)
-                })
-            });
+                            if !view
+                                .date_picker
+                                .update(cx, |picker, cx| picker.dismiss(window, cx))
+                            {
+                                view.close_editor(window, cx);
+                            }
+                        }));
+                        false
+                    })
+                    .content(move |content, window, app| {
+                        match content_view.update(app, |view, cx| {
+                            if view.editor_dialog.as_ref().is_some_and(|(owner, current)| {
+                                owner.as_ref() == Some(&content_owner)
+                                    && Rc::ptr_eq(current, &content_intent)
+                            }) {
+                                view.render_editor_content(
+                                    &content_intent,
+                                    &content_owner,
+                                    window,
+                                    cx,
+                                )
+                            } else {
+                                div().into_any_element()
+                            }
+                        }) {
+                            Ok(body) => content.min_h_0().child(body),
+                            Err(_) => content,
+                        }
+                    })
+                    .footer(footer)
+            })
+        });
+        *mounted_owner.borrow_mut() = Some(owner.clone());
         self.editor_focus = owner.clone();
-        self.editor_dialog = Some((owner, intent));
+        self.editor_dialog = Some((Some(owner), intent));
     }
 
     pub(super) fn load_instruction(
@@ -218,7 +254,7 @@ impl RoutinesView {
             draft.instruction_editable = self.instruction_editable;
         }
         self.editor_open = false;
-        if let Some((owner, _)) = self.editor_dialog.take() {
+        if let Some((Some(owner), _)) = self.editor_dialog.take() {
             use gpui_component::WindowExt as _;
             window.close_owned_dialog(&owner, cx);
         }

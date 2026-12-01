@@ -614,7 +614,7 @@ impl RoutinesView {
             return;
         }
         self.focus_title_after_open = false;
-        let Some((owner, intent)) = self.editor_dialog.clone() else {
+        let Some((Some(owner), intent)) = self.editor_dialog.clone() else {
             return;
         };
         let focused = window.focused(cx);

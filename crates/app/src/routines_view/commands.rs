@@ -383,6 +383,10 @@ impl RoutinesView {
     ) -> bool {
         if self.selection != selection
             || !self.editor_open
+            || !self
+                .editor_dialog
+                .as_ref()
+                .is_some_and(|(owner, _)| owner.is_some())
             || self.mutation_busy
             || !self
                 .save_failure
@@ -489,7 +493,7 @@ impl RoutinesView {
                                 }
                             } else if current_editor {
                                 view.editor_open = false;
-                                closed_owner = view.editor_dialog.take().map(|(owner, _)| owner);
+                                closed_owner = view.editor_dialog.take().and_then(|(owner, _)| owner);
                             }
                         }
                         if let Some(accepted_run) = accepted_run {
