@@ -60,14 +60,24 @@ async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::Te
         },
     )
     .await;
+    let retry_bounds = snapshots
+        .iter()
+        .find(|snapshot| snapshot.label() == Some("Retry"))
+        .unwrap()
+        .bounds();
     let dismiss = snapshots
         .iter()
         .find(|snapshot| snapshot.label() == Some("Dismiss"))
         .unwrap();
     window.simulate_click(dismiss.bounds().center(), Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(retry_bounds.center(), Modifiers::default());
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(!picker.read(cx).is_loading());
+        assert!(
+            !picker.read(cx).is_loading(),
+            "dismissed toast cannot retry while fading"
+        );
     });
     if !window.update(|_, cx| picker.read(cx).open) {
         let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();

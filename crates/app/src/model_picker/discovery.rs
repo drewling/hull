@@ -323,11 +323,14 @@ fn update_discovered_models(
         this.discovery_error = Some((message, failure.clone()));
         if this.discovery_active {
             let weak = cx.weak_entity();
+            let retry_visible = std::rc::Rc::new(std::cell::Cell::new(true));
+            let dismiss_retry = retry_visible.clone();
             window.push_toast(
                 crate::toast_stack::Notice::error()
                     .id1::<DiscoveryToast>(("discovery", cx.entity_id()))
                     .persistent()
                     .with_dismiss("dismiss-model-discovery")
+                    .on_dismiss(move |_, _| dismiss_retry.set(false))
                     .content(move || {
                         div()
                             .id("model-picker-discovery-error")
@@ -342,16 +345,19 @@ fn update_discovered_models(
                         let weak = weak.clone();
                         let failure = failure.clone();
                         let notification = cx.weak_entity();
+                        let retry_visible = retry_visible.clone();
                         crate::theme::toast_retry("model-picker-discovery-retry")
                             .bg(cx.hull_theme().bg)
                             .on_click(move |_, window, cx| {
                                 drop(weak.update(cx, |picker, cx| {
-                                    if !picker.can_retry_discovery(&failure) {
+                                    if !retry_visible.get() || !picker.can_retry_discovery(&failure)
+                                    {
                                         return;
                                     }
-                                    if window.last_input_was_keyboard() {
-                                        window.focus_next(cx);
-                                        window.focus_next(cx);
+                                    if window.last_input_was_keyboard()
+                                        && let Some(focus) = &picker.discovery_focus
+                                    {
+                                        focus.focus(window, cx);
                                     }
                                     notification
                                         .update(cx, |notice, cx| notice.dismiss(window, cx))
