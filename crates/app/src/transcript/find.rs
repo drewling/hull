@@ -532,8 +532,6 @@ mod tests {
         reason = "Exercises pending, canceled and no-hit parse paths."
     )]
     async fn pending_markdown_find_reveals_only_the_live_query(test_cx: &mut gpui::TestAppContext) {
-        use gpui::InputEvent as _;
-
         test_cx.executor().allow_parking();
         test_cx.update(crate::theme::init_test_app);
         let directory = tempfile::tempdir().unwrap();
