@@ -3,13 +3,13 @@ use gpui::{
     Window, prelude::*, px,
 };
 use gpui_component::{
-    Disableable as _, FocusableExt as _, Icon, IconName, Sizable as _, ThemeStyled as _,
+    Disableable as _, Icon, IconName, Selectable as _, Sizable as _, ThemeStyled as _,
 };
 use gpui_kit::TestSupportExt as _;
 use hull_runtime::{ProviderEffort, RouteId};
 
 use super::{Composer, ComposerEvent};
-use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE, spacing};
 
 const EFFORT_MENU_WIDTH: f32 = 160.0;
 const EFFORT_CHOICES: [(Option<ProviderEffort>, &str); 4] = [
@@ -167,20 +167,11 @@ impl Composer {
         let composer = cx.weak_entity();
         let disabled = self.status.effort_saving || self.status.sending;
         let id = format!("{}.effort", self.config.id_prefix);
-        let trigger = crate::components::action_button(
-            id.clone(),
-            crate::components::ActionVariant::Outline,
-            crate::components::ActionSize::Small,
-        )
-        .px(px(spacing::XS))
-        .text_size(px(META_SIZE))
-        .label(current)
-        .accessibility_label(format!("Effort: {current}"))
-        .tooltip("Change reasoning effort for this model route")
-        .dropdown_caret(true)
-        .focus_ring(false)
-        .tab_stop(false)
-        .disabled(disabled);
+        let trigger = super::model_chip::picker_trigger(id.clone(), false)
+            .label(current)
+            .accessibility_label(format!("Effort: {current}"))
+            .tooltip("Change reasoning effort for this model route")
+            .disabled(disabled);
         if disabled {
             return trigger.into_any_element();
         }
@@ -189,13 +180,13 @@ impl Composer {
         gpui_kit::base::Popover::new(format!("{id}.popover"))
             .constrain_height(true)
             .anchor(Anchor::BottomLeft)
-            .trigger_with(move |_, window, cx| {
+            .trigger_with(move |open, window, cx| {
                 crate::components::inset_focus_control(
-                    trigger,
+                    trigger.open(open),
                     &trigger_focus,
                     window,
                     cx,
-                    (CONTROL_HEIGHT_SM / 2., true),
+                    (CONTROL_HEIGHT_SM / 2., !open),
                 )
                 .into_any_element()
             })
