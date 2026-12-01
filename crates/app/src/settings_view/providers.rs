@@ -17,6 +17,7 @@ mod model_page;
 mod route_management;
 mod rows;
 
+pub(super) use completion::schedule_toasts as schedule_feedback_toasts;
 use completion::{reconnect_completion, sign_in_error_completion};
 use model_page::render_connection_list;
 use route_management::RouteManagement;
@@ -49,6 +50,7 @@ pub(super) struct ProviderProfiles {
     default_task: Option<Task<()>>,
     model_page: Option<hull_runtime::RouteId>,
     model_drafts: HashMap<hull_runtime::RouteId, model_page::ModelPage>,
+    feedback_toasts: HashSet<String>,
 }
 
 struct ProviderProfileRow {
@@ -59,6 +61,9 @@ struct ProviderProfileRow {
     route_retry_focus: FocusHandle,
     busy: bool,
     feedback: Option<ProfileFeedback>,
+    feedback_id: Rc<()>,
+    feedback_dismissed: bool,
+    retry_sign_in_action: ProfileAction,
     observation_task: Option<Task<()>>,
 }
 
@@ -124,16 +129,18 @@ impl ProviderProfiles {
         data: Option<RuntimeHostData>,
         cx: &mut Context<SettingsView>,
     ) {
-        if !self
+        let same_host = self
             .data
             .as_ref()
             .zip(data.as_ref())
-            .is_some_and(|(current, next)| current.same_host(next))
-        {
+            .is_some_and(|(current, next)| current.same_host(next));
+        if !same_host {
             self.model_page = None;
             self.model_drafts.clear();
+            self.active_actions.clear();
         }
         self.data.clone_from(&data);
+        completion::schedule_toasts(cx);
         self.load_error = false;
         let Some(data) = data else {
             self.route_management.set_data(None, cx);
@@ -176,15 +183,15 @@ impl ProviderProfiles {
                     format!("Model {ordinal}")
                 }
             });
-            let previous = previous_rows
-                .iter()
-                .find(|row| row.option.route_id == option.route_id);
+            let previous = previous_rows.iter().find(|row| {
+                same_host
+                    && row.option.route_id == option.route_id
+                    && row.option.provider == option.provider
+            });
             let busy = self.active_actions.contains(option.route_id.as_str());
             let feedback = previous
                 .filter(|row| row.option.provider == option.provider)
-                .and_then(|row| row.feedback.as_ref())
-                .filter(|feedback| feedback.retry_route_refresh)
-                .cloned();
+                .and_then(|row| row.feedback.clone());
             self.rows.push(ProviderProfileRow {
                 option,
                 label,
@@ -199,6 +206,10 @@ impl ProviderProfiles {
                 ),
                 busy,
                 feedback,
+                feedback_id: previous.map_or_else(|| Rc::new(()), |row| row.feedback_id.clone()),
+                feedback_dismissed: previous.is_some_and(|row| row.feedback_dismissed),
+                retry_sign_in_action: previous
+                    .map_or(ProfileAction::SignIn, |row| row.retry_sign_in_action),
                 observation_task: None,
             });
         }
@@ -734,7 +745,6 @@ impl ProviderProfiles {
             return;
         }
         let route_id = row.option.route_id.clone();
-        let route_retry_focus = row.route_retry_focus.clone();
         if !self.active_actions.insert(route_id.as_str().to_owned()) {
             return;
         }
@@ -748,6 +758,9 @@ impl ProviderProfiles {
             .as_ref()
             .and_then(|feedback| feedback.retry_default.clone());
         row.feedback = None;
+        row.feedback_id = Rc::new(());
+        row.feedback_dismissed = false;
+        completion::schedule_toasts(cx);
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -755,6 +768,11 @@ impl ProviderProfiles {
                 complete_profile_action(&data, &route_id, action, retry_metadata, retry_default)
                     .await;
             let return_to_context = outcome.return_to_context;
+            let success = outcome
+                .feedback
+                .as_ref()
+                .filter(|feedback| !feedback.is_error)
+                .map(|feedback| feedback.message);
             let observe_status = outcome.observe_status;
             let updated = this.update(cx, |view, cx| {
                 let profiles = &mut view.provider_profiles;
@@ -770,7 +788,20 @@ impl ProviderProfiles {
                 };
                 let row = &mut profiles.rows[index];
                 row.busy = false;
-                row.feedback = outcome.feedback;
+                row.feedback = if return_to_context {
+                    None
+                } else {
+                    outcome.feedback
+                };
+                if matches!(
+                    action,
+                    ProfileAction::SignIn | ProfileAction::ImportClaudeCode
+                ) {
+                    row.retry_sign_in_action = action;
+                }
+                row.feedback_id = Rc::new(());
+                row.feedback_dismissed = false;
+                completion::schedule_toasts(cx);
                 if observe_status {
                     profiles.observe_row(index, cx);
                 }
@@ -781,13 +812,29 @@ impl ProviderProfiles {
             this.update(cx, |_, cx| cx.emit(super::SettingsEvent::ProviderChanged))
                 .ok();
             if updated.unwrap_or(false) {
-                let focus = if matches!(action, ProfileAction::RetryRoutes) {
-                    &route_retry_focus
-                } else {
-                    &restore_focus
-                };
+                let focus = &restore_focus;
+                let return_to_context = return_to_context
+                    && this
+                        .update(cx, |view, _| {
+                            view.visible && view.page == super::SettingsPage::Providers
+                        })
+                        .unwrap_or(false);
                 if return_to_context {
                     // The view or window may already be closed.
+                    if let Some(message) = success {
+                        window_handle
+                            .update(cx, |_, window, cx| {
+                                use crate::toast_stack::ToastWindowExt as _;
+                                struct ProviderConnected;
+                                window.push_toast(
+                                    crate::toast_stack::Notice::default()
+                                        .id::<ProviderConnected>()
+                                        .message(message),
+                                    cx,
+                                );
+                            })
+                            .ok();
+                    }
                     this.update(cx, |_, cx| cx.emit(super::SettingsEvent::ReturnToContext))
                         .ok();
                 } else {

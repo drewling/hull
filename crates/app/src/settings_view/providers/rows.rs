@@ -95,7 +95,6 @@ pub(super) fn render_profile_row(
     let theme = cx.hull_theme();
     let row_id = format!("settings-provider-profile-{index}");
     let action_focus = row.action_focus.clone();
-    let route_retry_focus = row.route_retry_focus.clone();
     let is_saved = has_saved_session(row.status);
     let status_line = render_profile_status_line(row, is_saved, cx);
     let action = render_profile_action(index, &row_id, row, &action_focus, cx);
@@ -106,31 +105,35 @@ pub(super) fn render_profile_row(
         .when_some(
             row.feedback
                 .as_ref()
-                .filter(|feedback| feedback.retry_route_refresh && !row.busy)
+                .filter(|feedback| {
+                    row.feedback_dismissed && feedback.retry_route_refresh && !row.busy
+                })
                 .map(|feedback| {
-                    let provider = provider_label(row.option.provider);
-                    let metadata = feedback.retry_metadata.is_some();
-                    let restore_focus = route_retry_focus.clone();
+                    let route = row.option.route_id.clone();
+                    let identity = row.feedback_id.clone();
+                    let focus = row.route_retry_focus.clone();
+                    let label = if feedback.retry_metadata.is_some() {
+                        "Retry saving connection"
+                    } else {
+                        "Retry refreshing provider settings"
+                    };
                     crate::components::action_button(
                         format!("{row_id}-retry-routes"),
                         crate::components::ActionVariant::Outline,
                         crate::components::ActionSize::Small,
                     )
                     .label("Retry")
-                    .accessibility_label(if metadata {
-                        format!("Retry saving {provider}")
-                    } else {
-                        format!("Retry updating {provider}")
-                    })
-                    .track_focus(&route_retry_focus)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let parent_focus = this.focus.clone();
-                        let context =
-                            provider_action_context(this, restore_focus.clone(), parent_focus);
-                        this.provider_profiles.start_action(
-                            index,
-                            ProfileAction::RetryRoutes,
-                            context,
+                    .accessibility_label(label)
+                    .track_focus(&focus)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if !view.visible || view.page != super::super::SettingsPage::Providers {
+                            return;
+                        }
+                        super::completion::retry_connection(
+                            view,
+                            &route,
+                            &identity,
+                            (ProfileAction::RetryRoutes, true),
                             cx,
                         );
                     }))
@@ -182,17 +185,7 @@ pub(super) fn render_profile_row(
                                 .child(label)
                         })),
                 )
-                .child(status_line)
-                .children(row.feedback.as_ref().map(|feedback| {
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(if feedback.is_error {
-                            theme.status_error
-                        } else {
-                            theme.status_running
-                        })
-                        .child(feedback.message)
-                })),
+                .child(status_line),
         )
         .child(actions)
         .when(is_saved, |content| {
@@ -345,7 +338,12 @@ fn render_import_claude_code_action(
     cx: &mut Context<SettingsView>,
 ) -> Option<Button> {
     let signed_out = matches!(
-        profile_action_kind(row.status, row.busy, row.feedback.as_ref()),
+        profile_action_kind(
+            row.status,
+            row.busy,
+            row.feedback.as_ref(),
+            row.feedback_dismissed
+        ),
         ProfileActionKind::SignIn | ProfileActionKind::TryAgain
     );
     if row.option.provider != AuthProvider::Anthropic || !signed_out {
@@ -380,7 +378,12 @@ fn render_profile_action(
     action_focus: &FocusHandle,
     cx: &mut Context<SettingsView>,
 ) -> Button {
-    let action_kind = profile_action_kind(row.status, row.busy, row.feedback.as_ref());
+    let action_kind = profile_action_kind(
+        row.status,
+        row.busy,
+        row.feedback.as_ref(),
+        row.feedback_dismissed,
+    );
     let is_saved = has_saved_session(row.status);
     // Every action names its provider, so two Connect buttons are not the same name to assistive technology.
     let provider_id = row.option.provider;
@@ -431,8 +434,12 @@ fn render_profile_action(
                 if row.option.provider != provider_id
                     || row.option.route_id != route_id
                     || row.feedback != feedback
-                    || profile_action_kind(row.status, row.busy, row.feedback.as_ref())
-                        != ProfileActionKind::RetryStatus
+                    || profile_action_kind(
+                        row.status,
+                        row.busy,
+                        row.feedback.as_ref(),
+                        row.feedback_dismissed,
+                    ) != ProfileActionKind::RetryStatus
                 {
                     return;
                 }
@@ -442,24 +449,43 @@ fn render_profile_action(
             })),
         kind @ (ProfileActionKind::TryAgain | ProfileActionKind::SignIn) => {
             let restore_focus = action_focus.clone();
+            let retry_id = row.feedback_id.clone();
+            let retry_action = row.retry_sign_in_action;
+            let retry_import = matches!(retry_action, ProfileAction::ImportClaudeCode);
             button
                 .label(if kind == ProfileActionKind::TryAgain {
                     "Try again"
                 } else {
                     "Connect"
                 })
-                .accessibility_label(if kind == ProfileActionKind::TryAgain {
+                .accessibility_label(if kind == ProfileActionKind::TryAgain && retry_import {
+                    "Try importing Claude Code login again".to_owned()
+                } else if kind == ProfileActionKind::TryAgain {
                     format!("Try connecting {provider} again")
                 } else {
                     format!("Connect {provider}")
                 })
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let parent_focus = this.focus.clone();
-                    let context =
-                        provider_action_context(this, restore_focus.clone(), parent_focus);
-                    this.provider_profiles
-                        .start_action(index, ProfileAction::SignIn, context, cx);
+                    if kind == ProfileActionKind::TryAgain {
+                        super::completion::retry_connection(
+                            this,
+                            &route_id,
+                            &retry_id,
+                            (retry_action, true),
+                            cx,
+                        );
+                    } else {
+                        let parent_focus = this.focus.clone();
+                        let context =
+                            provider_action_context(this, restore_focus.clone(), parent_focus);
+                        this.provider_profiles.start_action(
+                            index,
+                            ProfileAction::SignIn,
+                            context,
+                            cx,
+                        );
+                    }
                 }))
         }
         ProfileActionKind::Disabled => button
@@ -539,6 +565,7 @@ fn profile_action_kind(
     status: ProfileStatus,
     busy: bool,
     feedback: Option<&ProfileFeedback>,
+    dismissed: bool,
 ) -> ProfileActionKind {
     if busy || matches!(status, ProfileStatus::Checking) {
         ProfileActionKind::Loading
@@ -561,7 +588,11 @@ fn profile_action_kind(
         ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession)
     ) {
         if feedback.is_some_and(|feedback| feedback.retry_sign_in) {
-            ProfileActionKind::TryAgain
+            if dismissed {
+                ProfileActionKind::TryAgain
+            } else {
+                ProfileActionKind::Disabled
+            }
         } else {
             ProfileActionKind::SignIn
         }
