@@ -428,6 +428,7 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
                 .into_any_element(),
             TodoStatus::InProgress => div()
                 .size(px(ICON_SIZE_SM))
+                .m(px(spacing::XXXS / 2.))
                 .rounded_full()
                 .bg(theme.status_running)
                 .into_any_element(),
@@ -502,7 +503,11 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
         .child(
             div()
                 .w(px(TODO_PLAN_ICON_COLUMN_WIDTH))
-                .pt(px(spacing::XXXS))
+                .pt(px(if item.blocked_reason.is_some() {
+                    spacing::XXXS / 2.
+                } else {
+                    spacing::XXXS
+                }))
                 .child(status_icon),
         )
         .child(details)
