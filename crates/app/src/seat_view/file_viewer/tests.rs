@@ -646,6 +646,7 @@ async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppCont
         .debug_bounds("file-viewer-error-message")
         .expect("image error message");
     assert!((message.center().x - body.center().x).abs() <= px(1.));
+    assert_eq!(message.size.height, px(17.));
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
