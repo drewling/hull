@@ -60,4 +60,17 @@ impl Runtime {
         self.store_call(move |store| store.local_user_away_briefing(interval))
             .await
     }
+
+    /// Reads one page of the local user's briefing with the current authorized scope.
+    ///
+    /// # Errors
+    /// Returns an error when the read cannot be admitted or the page cannot be read.
+    pub async fn away_briefing_page(
+        &self,
+        interval: AwayIntervalId,
+        cursor: Option<String>,
+    ) -> Result<hull_core::AwayBriefingPage, RuntimeError> {
+        self.store_call(move |store| store.local_user_away_briefing_page(interval, cursor))
+            .await
+    }
 }
