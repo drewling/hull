@@ -37,7 +37,7 @@ pub(crate) struct WindowState {
     pub(crate) native_menu_overlay: Entity<FallbackMenuOverlay>,
     touch_selection_overlay: Entity<WindowTouchSelectionOverlay>,
     sheet_size: Option<DefiniteLength>,
-    pending_focus_restore: Option<(WeakFocusHandle, Rc<()>)>,
+    pending_focus_restore: Option<(WeakFocusHandle, Rc<()>, Option<WeakFocusHandle>)>,
 }
 
 #[derive(Clone)]
@@ -258,7 +258,12 @@ impl WindowState {
 
         // Use pending focus restore if available to maintain correct focus chain
         // when a new dialog is opened immediately after closing another dialog.
-        if let Some((pending_handle, _)) = self.pending_focus_restore.take() {
+        if let Some((pending_handle, _, dismissed)) = self.pending_focus_restore.take()
+            && dismissed
+                .as_ref()
+                .and_then(WeakFocusHandle::upgrade)
+                .is_some_and(|dismissed| window.focused(cx).as_ref() == Some(&dismissed))
+        {
             previous_focused_handle = Some(pending_handle);
         }
 
@@ -292,17 +297,27 @@ impl WindowState {
         else {
             return;
         };
-        if self
+        let pending_owner = self
             .pending_focus_restore
             .as_ref()
-            .is_some_and(|(pending, _)| {
+            .is_some_and(|(pending, _, _)| {
                 pending
                     .upgrade()
                     .is_some_and(|target| owner.contains(&target, window))
-            })
-        {
+            });
+        let pending_owns_focus = pending_owner
+            && self
+                .pending_focus_restore
+                .as_ref()
+                .is_some_and(|(_, _, dismissed)| {
+                    dismissed
+                        .as_ref()
+                        .and_then(WeakFocusHandle::upgrade)
+                        .is_some_and(|dismissed| window.focused(cx).as_ref() == Some(&dismissed))
+                });
+        if pending_owner {
             let previous = self.active_dialogs[index].previous_focused_handle.clone();
-            if let Some((pending, _)) = &mut self.pending_focus_restore {
+            if let Some((pending, _, _)) = &mut self.pending_focus_restore {
                 if let Some(previous) = previous {
                     *pending = previous;
                 } else {
@@ -311,7 +326,15 @@ impl WindowState {
             }
         }
         if index + 1 == self.active_dialogs.len() {
-            self.close_dialog(window, cx);
+            if owner.contains_focused(window, cx) || pending_owns_focus {
+                if pending_owns_focus {
+                    self.pending_focus_restore = None;
+                }
+                self.close_dialog(window, cx);
+            } else {
+                drop(self.close_dialog_internal());
+                cx.notify();
+            }
         } else {
             let removed = self.active_dialogs.remove(index);
             self.active_dialogs[index].previous_focused_handle = removed.previous_focused_handle;
@@ -351,7 +374,11 @@ impl WindowState {
             // Save for new dialogs opened during animation to maintain focus chain.
             let pending = Rc::new(());
             let dismissed_focus = window.focused(cx);
-            self.pending_focus_restore = Some((handle.downgrade(), pending.clone()));
+            self.pending_focus_restore = Some((
+                handle.downgrade(),
+                pending.clone(),
+                dismissed_focus.as_ref().map(FocusHandle::downgrade),
+            ));
 
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(duration).await;
@@ -359,14 +386,14 @@ impl WindowState {
                     let owns_pending = this
                         .pending_focus_restore
                         .as_ref()
-                        .is_some_and(|(_, current)| Rc::ptr_eq(current, &pending));
+                        .is_some_and(|(_, current, _)| Rc::ptr_eq(current, &pending));
                     if !owns_pending {
                         return;
                     }
                     let target = this
                         .pending_focus_restore
                         .take()
-                        .and_then(|(target, _)| target.upgrade());
+                        .and_then(|(target, _, _)| target.upgrade());
                     if this.active_dialogs.len() == dialogs_count
                         && window.focused(cx) == dismissed_focus
                         && let Some(target) = target
