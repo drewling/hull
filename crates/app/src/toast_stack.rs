@@ -47,6 +47,7 @@ pub(crate) struct Notice {
     dismiss_id: Option<&'static str>,
     on_dismiss: Option<Builder<()>>,
     persistent: bool,
+    standalone: bool,
     action_focus: Option<FocusHandle>,
     action_was_focused: Rc<Cell<bool>>,
     status: Option<ToastTransitionStatus>,
@@ -99,6 +100,12 @@ impl Notice {
         self
     }
 
+    pub(crate) fn standalone(mut self) -> Self {
+        self.standalone = true;
+        self.persistent = true;
+        self
+    }
+
     pub(crate) fn on_dismiss(
         mut self,
         callback: impl Fn(&mut Window, &mut Context<Self>) + 'static,
@@ -108,6 +115,11 @@ impl Notice {
     }
 
     pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.standalone {
+            self.status = Some(ToastTransitionStatus::Ending);
+            cx.notify();
+            return;
+        }
         let id = cx.entity_id();
         let key = self.key.clone().unwrap_or(Key::Unique(id));
         if let Some(layer) = ToastLayer::get(window, cx) {
@@ -196,7 +208,7 @@ impl Render for Notice {
                 .gap(px(spacing::XS))
                 .children(action)
                 .children(dismiss);
-            let Some(layer) = layer.filter(|_| in_flow) else {
+            let Some(layer) = layer.filter(|_| in_flow && !self.standalone) else {
                 return buttons.into_any_element();
             };
             let scroll = layer.read(cx).top.flow_scroll.clone();
