@@ -656,7 +656,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn retiring_dialog_does_not_restore_focus_into_a_replacement(cx: &mut gpui::TestAppContext) {
+    fn retiring_a_dialog_preserves_deferred_focus_restoration(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;
         use gpui_component::WindowExt as _;
         struct Host(gpui::FocusHandle);
@@ -711,6 +711,25 @@ mod tests {
             assert!(
                 host.read(cx).0.is_focused(window),
                 "replacement restores the original focus"
+            );
+        });
+        let lower = window.update(|window, cx| {
+            let lower = window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Lower"));
+            window.draw(cx).clear(cx);
+            window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Upper"));
+            window.draw(cx).clear(cx);
+            lower
+        });
+        window.simulate_keystrokes("enter");
+        window.update(|window, cx| window.close_owned_dialog(&lower, cx));
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        window.run_until_parked();
+        window.update(|window, cx| {
+            assert!(
+                host.read(cx).0.is_focused(window),
+                "retiring the pending target restores original focus without a replacement"
             );
         });
     }
