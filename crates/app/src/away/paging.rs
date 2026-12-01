@@ -32,8 +32,18 @@ impl AwayView {
                 failure.as_ref().map(Rc::as_ptr),
             );
             self.retain_page_focus(&control_id, window, cx);
-            let control = action_button(control_id, ActionVariant::Outline, ActionSize::Small)
-                .label(label)
+            let control = action_button(control_id, ActionVariant::Ghost, ActionSize::Small)
+                .accessibility_label(label)
+                .when(self.page_loading, |button| {
+                    button
+                        .child(crate::hull_spinner::hull_spinner(
+                            crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
+                            true,
+                            cx,
+                        ))
+                        .child(label)
+                })
+                .when(!self.page_loading, |button| button.label(label))
                 .disabled(self.page_loading || self.work != Work::Idle || self.briefing_loading)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     let same_failure = match (&failure, &view.page_failure) {
