@@ -148,8 +148,8 @@ impl DecisionsView {
                 button = button.custom(
                     gpui_component::button::ButtonCustomVariant::new(cx)
                         .color(theme.raised.into())
-                        .hover(theme.raised.into())
-                        .active(theme.raised.into())
+                        .hover(if glass { theme.raised } else { theme.hover }.into())
+                        .active(if glass { theme.raised } else { theme.selected }.into())
                         .foreground(theme.text.into()),
                 );
                 if !glass && !self.state.answer_in_flight {
