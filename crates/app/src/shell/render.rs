@@ -123,15 +123,6 @@ impl Render for AppShell {
         {
             root = root.child(palette.clone());
         }
-        if let Some(project) = self.rename_project {
-            root = root.child(super::project_rename::project_rename_overlay(
-                &self.rename_input,
-                cx.entity().downgrade(),
-                self.project_notice.as_deref(),
-                (project, self.project_command_task.is_some()),
-                cx,
-            ));
-        }
         root.on_action(
             cx.listener(|this, _: &crate::decisions_view::ShowInbox, window, cx| {
                 this.enter_inbox(window, cx);
