@@ -598,12 +598,25 @@ mod tests {
                         cx.emit(InputEvent::Change);
                     });
                     assert!(view.find.as_ref().unwrap().results.matches.is_empty());
-                    if cancel {
-                        view.move_find_match(false, cx);
-                    }
                 });
                 before
             });
+            if cancel {
+                window.update(|_, cx| {
+                    view.update(cx, |view, cx| {
+                        assert!(
+                            !view
+                                .find
+                                .as_ref()
+                                .unwrap()
+                                .results
+                                .pending_query_reveal
+                                .is_empty()
+                        );
+                        view.move_find_match(false, cx);
+                    });
+                });
+            }
             assert!(before > 0, "matching row starts outside the viewport");
             window
                 .condition(&view, |view, cx| {
