@@ -101,14 +101,19 @@ impl SettingsView {
     }
 
     pub(super) fn sync_learned_active(&self, cx: &mut Context<Self>) {
-        cx.defer(|this, cx| {
-            if let Some(view) = &this.learned {
-                let view = view.clone();
-                let active = this.page == SettingsPage::Learned;
-                let _ = this.window_handle.update(cx, |_, window, cx| {
-                    view.update(cx, |view, cx| view.set_active(active, window, cx));
-                });
-            }
+        let settings = cx.weak_entity();
+        cx.defer(move |cx| {
+            settings
+                .update(cx, |this, cx| {
+                    if let Some(view) = &this.learned {
+                        let view = view.clone();
+                        let active = this.page == SettingsPage::Learned;
+                        let _ = this.window_handle.update(cx, |_, window, cx| {
+                            view.update(cx, |view, cx| view.set_active(active, window, cx));
+                        });
+                    }
+                })
+                .ok();
         });
     }
 
