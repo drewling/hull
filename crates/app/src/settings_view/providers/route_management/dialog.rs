@@ -553,6 +553,7 @@ fn render_model_list(
                 div()
                     .id("provider-preview-models")
                     .w_full()
+                    .px(px(spacing::XXS))
                     .h(px(match display.models.len() {
                         1 => 28.,
                         2 => 56.,
