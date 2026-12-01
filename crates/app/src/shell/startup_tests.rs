@@ -371,6 +371,18 @@ fn toast_does_not_move_settings_content(test_cx: &mut gpui::TestAppContext) {
     );
     assert_eq!(back_before, back_after, "toast must not move Back");
     assert!(window.debug_bounds("hull-toast-pill").is_some());
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let content = window.update(|window, cx| {
+        window
+            .root::<gpui_kit::base::Root>()
+            .flatten()
+            .unwrap()
+            .read(cx)
+            .content_bounds()
+            .unwrap()
+    });
+    assert_eq!(shelf.bottom(), content.bottom() - px(36.));
+    assert_eq!(shelf.center().x, content.center().x);
 }
 
 #[gpui::test]
@@ -511,7 +523,115 @@ fn persistent_toast_retry_and_dismiss_are_keyboard_reachable(test_cx: &mut gpui:
 }
 
 #[gpui::test]
-fn notices_share_the_top_shelf_as_it_resizes(test_cx: &mut gpui::TestAppContext) {
+fn toast_shelf_avoids_current_owner_and_clears_stale_geometry(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastLayer, ToastWindowExt as _};
+    use gpui::{Context, Render, Window, div, prelude::*, px, size};
+    use gpui_kit::base::{ElementExt as _, Root};
+    use std::time::Duration;
+
+    struct Probe {
+        obstruction: Option<(f32, bool)>,
+    }
+    impl Render for Probe {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let owner = self.obstruction.map(|(top, above)| {
+                div()
+                    .debug_selector(|| "toast-probe-owner".to_owned())
+                    .absolute()
+                    .left(px(375.))
+                    .top(px(top))
+                    .w(px(250.))
+                    .h(px(60.))
+                    .on_prepaint(move |bounds, window, cx| {
+                        Root::observe_content_obstruction(bounds, above, window, cx);
+                    })
+            });
+            div()
+                .relative()
+                .size_full()
+                .on_prepaint(|bounds, window, cx| {
+                    if let Some(root) = window.root::<Root>().flatten() {
+                        root.update(cx, |root, cx| {
+                            root.set_content_bounds(bounds, cx);
+                            root.begin_content_obstruction();
+                        });
+                    }
+                })
+                .children(owner)
+                .on_prepaint(|_, window, cx| {
+                    if let Some(root) = window.root::<Root>().flatten() {
+                        root.update(cx, |root, cx| root.finish_content_obstruction(cx));
+                    }
+                })
+                .children(ToastLayer::overlay(window, cx))
+        }
+    }
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let probe = cx.new(|_| Probe {
+            obstruction: Some((720., false)),
+        });
+        *mounted.borrow_mut() = Some(probe.clone());
+        Root::new(probe, window, cx)
+    });
+    let probe = slot.borrow().clone().unwrap();
+    window.simulate_resize(size(px(1000.), px(800.)));
+    window.update(|window, cx| {
+        window.push_toast(Notice::default().message("Probe").persistent(), cx);
+        window.draw(cx).clear(cx);
+    });
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let owner = window.debug_bounds("toast-probe-owner").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(shelf.bottom() <= owner.top() - px(12.));
+    window.update(|window, cx| {
+        probe.update(cx, |probe, cx| {
+            probe.obstruction = None;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert_eq!(shelf.bottom(), px(764.));
+    window.update(|window, cx| {
+        probe.update(cx, |probe, cx| {
+            probe.obstruction = Some((400., true));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let owner = window.debug_bounds("toast-probe-owner").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(shelf.bottom() <= owner.top() - px(12.));
+    window.simulate_resize(size(px(1000.), px(160.)));
+    window.update(|window, cx| {
+        probe.update(cx, |probe, cx| {
+            probe.obstruction = Some((0., true));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let owner = window.debug_bounds("toast-probe-owner").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(shelf.top() >= owner.bottom() + px(12.));
+    assert!(shelf.bottom() <= px(160.));
+}
+
+#[gpui::test]
+fn notices_share_the_bottom_shelf_as_it_resizes(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{px, size};
     use std::time::Duration;
@@ -600,7 +720,10 @@ fn toast_shelf_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
             .map(|item| item.bounds())
             .unwrap()
     });
-    assert!(initial_retry.bottom() > viewport.bottom());
+    assert!(
+        initial_retry.top() < viewport.top() || initial_retry.bottom() > viewport.bottom(),
+        "older Retry begins outside the bottom-anchored shelf"
+    );
     let mut retry = None;
     for _ in 0..32 {
         window.simulate_keystrokes("tab");
