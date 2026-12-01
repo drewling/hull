@@ -455,12 +455,17 @@ fn seat_composer_retries_draft_persistence_without_sending(test_cx: &mut gpui::T
             view.read(cx).editor.read(cx).value(),
             "keep this draft and keep the latest edit"
         );
+        let error = view.read(cx).composer_error.as_ref().unwrap();
+        let retry_id = gpui::ElementId::from(format!(
+            "seat-chat.retry.save.{:p}",
+            std::sync::Arc::as_ptr(error),
+        ));
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
             .find(|item| {
                 item.role() == Some(gpui::Role::Button)
                     && item.label() == Some("Retry")
-                    && item.path().last() == Some(&gpui::ElementId::from("seat-chat.retry"))
+                    && item.path().last() == Some(&retry_id)
             })
             .expect("draft save failure offers composer Retry")
             .bounds()
