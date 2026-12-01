@@ -136,8 +136,10 @@ impl RenderOnce for Thumb {
             (self.id.clone(), "thumb"),
             px(if self.checked {
                 TRACK_WIDTH - TRACK_HEIGHT
-            } else {
+            } else if self.disabled {
                 0.
+            } else {
+                1.
             }),
             cx.theme().motion_tokens().spring_move,
             window,
