@@ -87,6 +87,12 @@ pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx
             .spread_radius(px(1.))
             .inset()
     };
+    let rest_edge = || {
+        (!checked)
+            .then(|| track_edge(theme.border_strong))
+            .into_iter()
+            .collect()
+    };
     Switch::new(id.clone())
         .group("hull-toggle")
         .checked(checked)
@@ -100,21 +106,15 @@ pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx
         .border_1()
         .p(px(1.0))
         .border_color(gpui::transparent_black())
-        .bg(track.opacity(if disabled { 0.5 } else { 1.0 }))
+        .bg(track)
+        .shadow(rest_edge())
         .when(!disabled, |switch| {
-            let rest_edge = || {
-                (!checked)
-                    .then(|| track_edge(theme.border_strong))
-                    .into_iter()
-                    .collect()
-            };
             // The border paints over inset shadows, so keyboard focus wins over hover.
             switch
-                .shadow(rest_edge())
                 .hover(|style| style.shadow(vec![track_edge(theme.text_muted)]))
                 .active(|style| style.bg(track.opacity(0.8)).shadow(rest_edge()))
         })
-        .when(disabled, |switch| switch.cursor_not_allowed())
+        .when(disabled, |switch| switch.cursor_not_allowed().opacity(0.45))
         .focus_visible(move |style| style.border_2().p_0().border_color(theme.focus))
         .child(Thumb {
             id,
