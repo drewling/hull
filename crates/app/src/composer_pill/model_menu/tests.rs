@@ -630,6 +630,43 @@ fn activate_enabled_route_and_restore_focus(
     });
 }
 
+#[gpui::test]
+fn narrow_model_menu_escape_restores_focus_and_keeps_unsent_draft(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        let composer = view.read(cx).composer.clone();
+        let editor = composer.read(cx).editor.clone();
+        editor.update(cx, |editor, cx| {
+            editor.set_value("keep this unsent".to_owned(), window, cx)
+        });
+        window.draw(cx).clear(cx);
+    });
+    open_model_menu(&view, window);
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let harness = view.read(cx);
+        let composer = harness.composer.read(cx);
+        assert!(!harness.props.model_menu_open);
+        assert!(composer.focus.model.is_focused(window));
+        assert_eq!(composer.editor.read(cx).value(), "keep this unsent");
+        assert_eq!(harness.selected, None);
+        assert_eq!(harness.sends, 0);
+        assert!(
+            harness
+                .props
+                .model_choices
+                .iter()
+                .any(|choice| choice.selected && choice.target == Some(saved_target()))
+        );
+    });
+}
+
 fn open_model_menu(view: &Entity<ModelMenuHarness>, window: &mut VisualTestContext) -> EntityId {
     let chip = window
         .debug_bounds("model-menu-trigger-button")
