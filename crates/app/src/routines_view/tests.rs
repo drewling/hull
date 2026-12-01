@@ -1057,8 +1057,12 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
             "partially visible date keeps calendar open"
         );
     });
+    let body_wheel = window.update(|_, cx| {
+        let clip = view.read(cx).editor_scroll.bounds();
+        gpui::point(clip.right() - gpui::px(2.), clip.top() + gpui::px(10.))
+    });
     window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(140.), gpui::px(220.)),
+        position: body_wheel,
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
         ..Default::default()
     });
@@ -1070,14 +1074,20 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !items.iter().any(|item| item.label() == Some("‹")),
-            "calendar closes after date leaves the editor viewport"
-        );
         let date = items
             .iter()
             .find(|item| item.label() == Some("Date"))
             .expect("date field");
+        let clip = view.read(cx).editor_scroll.bounds();
+        assert!(
+            date.bounds().top() >= clip.bottom(),
+            "Date must be fully outside the editor viewport: {:?}, {clip:?}",
+            date.bounds()
+        );
+        assert!(
+            !items.iter().any(|item| item.label() == Some("‹")),
+            "calendar closes after date leaves the editor viewport"
+        );
         assert!(
             !date.visible(),
             "dismissal must not scroll the clipped field back into view: {:?}",
