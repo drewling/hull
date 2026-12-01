@@ -147,9 +147,9 @@ pub(crate) enum ModelChipState {
     Unavailable,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) enum ComposerErrorAction {
-    SaveDraft,
+    SaveDraft(std::sync::Arc<str>),
     Edit(hull_core::RunId),
     Copy(hull_core::RunId),
 }

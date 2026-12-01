@@ -939,7 +939,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
                 crate::composer_pill::ComposerErrorAction::Edit(later_run),
             ));
             cx.emit(crate::composer_pill::ComposerEvent::ErrorAction(
-                crate::composer_pill::ComposerErrorAction::SaveDraft,
+                crate::composer_pill::ComposerErrorAction::SaveDraft("old failure".into()),
             ));
             cx.emit(crate::composer_pill::ComposerEvent::ErrorAction(
                 crate::composer_pill::ComposerErrorAction::Copy(failed_image_run),

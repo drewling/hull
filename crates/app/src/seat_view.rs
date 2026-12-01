@@ -185,7 +185,7 @@ pub(crate) struct SeatView {
     failed_sent_drafts: Vec<(PendingSentDraft, String)>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
     stop_error: Option<(SeatViewTarget, RunId, String)>,
-    composer_error: Option<String>,
+    composer_error: Option<std::sync::Arc<str>>,
     provider_recovery: Option<provider_recovery::Feedback>,
     provider_recovery_id: std::rc::Rc<()>,
     provider_toast_failure_id: std::rc::Rc<std::cell::RefCell<std::rc::Rc<()>>>,
@@ -533,7 +533,7 @@ impl SeatView {
             failed_sent_drafts: Vec::new(),
             stop_requested_for: None,
             stop_error: None,
-            composer_error: initial_draft_error,
+            composer_error: initial_draft_error.map(Into::into),
             provider_recovery,
             provider_recovery_id: std::rc::Rc::new(()),
             provider_toast_failure_id: std::rc::Rc::new(std::cell::RefCell::new(std::rc::Rc::new(
@@ -644,7 +644,7 @@ impl SeatView {
                 editor.set_placeholder(format!("Message {name}…"), window, cx);
                 editor.set_value(draft.content(), window, cx);
             });
-            self.composer_error = error;
+            self.composer_error = error.map(Into::into);
         }
         if target_changed {
             self.todo_open = false;
@@ -858,7 +858,7 @@ impl SeatView {
             &draft,
         ) {
             tracing::warn!(%error, project = ?self.target.project, seat = %self.target.seat, "failed to save seat composer draft");
-            self.composer_error = Some(DRAFT_SAVE_ERROR.to_owned());
+            self.composer_error = Some(DRAFT_SAVE_ERROR.into());
             cx.notify();
             return false;
         }
