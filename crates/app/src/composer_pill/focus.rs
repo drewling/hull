@@ -137,14 +137,10 @@ impl Composer {
         match self.voice_state(cx) {
             VoiceControlState::Hidden => {}
             // Also reachable with no model: the button then opens Settings > Voice.
-            VoiceControlState::Ready => order.push(handles.voice.clone()),
-            VoiceControlState::Starting | VoiceControlState::Transcribing => {
-                order.push(handles.voice_cancel.clone());
-            }
-            VoiceControlState::Recording => {
-                order.push(handles.voice_cancel.clone());
-                order.push(handles.voice_stop.clone());
-            }
+            VoiceControlState::Ready
+            | VoiceControlState::Starting
+            | VoiceControlState::Recording
+            | VoiceControlState::Transcribing => order.push(handles.voice.clone()),
             VoiceControlState::Draft | VoiceControlState::DraftEdited => {
                 order.push(handles.voice_discard.clone());
             }
