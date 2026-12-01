@@ -371,6 +371,18 @@ fn toast_does_not_move_settings_content(test_cx: &mut gpui::TestAppContext) {
     );
     assert_eq!(back_before, back_after, "toast must not move Back");
     assert!(window.debug_bounds("hull-toast-pill").is_some());
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let content = window.update(|window, cx| {
+        window
+            .root::<gpui_kit::base::Root>()
+            .flatten()
+            .unwrap()
+            .read(cx)
+            .content_bounds()
+            .unwrap()
+    });
+    assert_eq!(shelf.bottom(), content.bottom() - px(36.));
+    assert_eq!(shelf.center().x, content.center().x);
 }
 
 #[gpui::test]
@@ -514,10 +526,7 @@ fn persistent_toast_retry_and_dismiss_are_keyboard_reachable(test_cx: &mut gpui:
 fn toast_shelf_avoids_current_owner_and_clears_stale_geometry(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastLayer, ToastWindowExt as _};
     use gpui::{Context, Render, Window, div, prelude::*, px, size};
-    use gpui_kit::{
-        TestSupportExt as _,
-        base::{ElementExt as _, Root},
-    };
+    use gpui_kit::base::{ElementExt as _, Root};
     use std::time::Duration;
 
     struct Probe {
@@ -606,6 +615,19 @@ fn toast_shelf_avoids_current_owner_and_clears_stale_geometry(test_cx: &mut gpui
     let owner = window.debug_bounds("toast-probe-owner").unwrap();
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     assert!(shelf.bottom() <= owner.top() - px(12.));
+    window.simulate_resize(size(px(1000.), px(160.)));
+    window.update(|window, cx| {
+        probe.update(cx, |probe, cx| {
+            probe.obstruction = Some((0., true));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let owner = window.debug_bounds("toast-probe-owner").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(shelf.top() >= owner.bottom() + px(12.));
+    assert!(shelf.bottom() <= px(160.));
 }
 
 #[gpui::test]
