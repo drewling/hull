@@ -61,7 +61,7 @@ impl Render for UserModelView {
                     error,
                     self.busy,
                     cx.listener(move |this, _, window, cx| {
-                        if this.loading || this.busy || this.confirmation {
+                        if this.loading || this.busy || this.confirmation.is_some() {
                             return;
                         }
                         if let Some(rendered) = &reload_error {
@@ -135,7 +135,7 @@ impl Render for UserModelView {
             ))
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if this.confirmation
+                if this.confirmation.is_some()
                     || this.busy
                     || event.is_held
                     || event.keystroke.modifiers.modified()
