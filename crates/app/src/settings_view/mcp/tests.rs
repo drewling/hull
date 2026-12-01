@@ -139,6 +139,7 @@ async fn read_failure_retry_does_not_replay_a_previous_server_action(
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             let server = view.servers.as_ref().unwrap()[0].clone();
+            view.set_active(true, cx);
             view.set_error("Couldn’t update MCP server.");
             view.pending_action = Some(actions::PendingAction::Remove(server));
             std::fs::write(&registry, b"{").unwrap();
@@ -147,19 +148,39 @@ async fn read_failure_retry_does_not_replay_a_previous_server_action(
     });
     window
         .real_condition(&view, "MCP read failure", |view, _| {
-            view.error.as_deref() == Some("Couldn’t load MCP servers.")
+            view.read_error.is_some()
         })
         .await;
     std::fs::write(&registry, original).unwrap();
     click(window, "Retry");
     window
-        .real_condition(&view, "MCP read retry", |view, _| view.error.is_none())
+        .real_condition(&view, "MCP read retry", |view, _| {
+            view.read_error.is_none() && view.task.is_none()
+        })
         .await;
     window.update(|_, cx| {
         let view = view.read(cx);
         assert!(view.pending_action.is_none());
         assert_eq!(view.servers.as_ref().unwrap().len(), 1);
     });
+    assert_eq!(std::fs::read(&registry).unwrap(), original);
+
+    std::fs::write(&registry, b"{").unwrap();
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh(cx)));
+    window
+        .real_condition(&view, "another MCP read failure", |view, _| {
+            view.read_error.is_some()
+        })
+        .await;
+    click(window, "Dismiss");
+    window.update(|_, cx| assert!(view.read(cx).read_dismissed));
+    std::fs::write(&registry, original).unwrap();
+    click(window, "Reload MCP servers");
+    window
+        .real_condition(&view, "manual MCP reload", |view, _| {
+            view.read_error.is_none() && view.task.is_none()
+        })
+        .await;
     assert_eq!(std::fs::read(&registry).unwrap(), original);
 }
 
