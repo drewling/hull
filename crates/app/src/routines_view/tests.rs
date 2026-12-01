@@ -206,7 +206,7 @@ async fn invalid_time_disables_save_and_shows_feedback_after_blur(
         assert_eq!(
             snapshots
                 .iter()
-                .find(|item| item.label() == Some("Save routine"))
+                .find(|item| item.label() == Some("Save"))
                 .unwrap()
                 .disabled(),
             Some(true)
@@ -256,7 +256,7 @@ async fn invalid_time_disables_save_and_shows_feedback_after_blur(
         assert_ne!(
             snapshots
                 .iter()
-                .find(|item| item.label() == Some("Save routine"))
+                .find(|item| item.label() == Some("Save"))
                 .unwrap()
                 .disabled(),
             Some(true)
@@ -3208,7 +3208,7 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Save routine") && item.visible()),
+                .any(|item| item.label() == Some("Save") && item.visible()),
             "Review draft must mount the editor dialog"
         );
     });

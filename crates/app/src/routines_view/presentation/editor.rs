@@ -12,8 +12,7 @@ const INLINE_RETRY_WIDTH: f32 = 96.0;
 const SEAT_SELECT_WIDTH: f32 = 160.0;
 const SCHEDULE_SELECT_WIDTH: f32 = 148.0;
 const TIME_INPUT_WIDTH: f32 = 100.0;
-const CANCEL_WIDTH: f32 = 68.0;
-const SAVE_WIDTH: f32 = 144.0;
+const ACTION_WIDTH: f32 = 68.0;
 const DELETE_WIDTH: f32 = 136.0;
 
 fn routine_choice_menu(menu: gpui_component::menu::PopupMenu) -> gpui_component::menu::PopupMenu {
@@ -236,7 +235,7 @@ impl RoutinesView {
                             ActionSize::Default,
                         )
                         .label("Cancel")
-                        .w(px(CANCEL_WIDTH))
+                        .w(px(ACTION_WIDTH))
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 if cancel_current(this) {
@@ -669,7 +668,7 @@ impl RoutinesView {
                     ActionSize::Default,
                 )
                 .label("Cancel")
-                .w(px(CANCEL_WIDTH))
+                .w(px(ACTION_WIDTH))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if this
                         .editor_dialog
@@ -689,11 +688,11 @@ impl RoutinesView {
                     ActionVariant::Primary,
                     ActionSize::Default,
                 )
-                .w(px(SAVE_WIDTH))
+                .w(px(ACTION_WIDTH))
                 .label(if self.mutation_busy {
                     "Saving…"
                 } else {
-                    "Save routine"
+                    "Save"
                 })
                 .disabled(
                     self.editor_save_blocked()
