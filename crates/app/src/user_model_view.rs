@@ -18,24 +18,24 @@ fn profile_change_error_copy(error: ProfileChangeError, change: ProfileChange) -
     let update = matches!(change, ProfileChange::Rewrite);
     match error {
         ProfileChangeError::Closing => "Hull is closing. Reopen it to retry.".to_owned(),
-        ProfileChangeError::Runtime(error) => error.to_string(),
-        ProfileChangeError::RebuildRoute(_) if forgotten => {
+        ProfileChangeError::Runtime => "Couldn’t change the profile. Try again.".to_owned(),
+        ProfileChangeError::RebuildRoute if forgotten => {
             "Evidence forgotten. Connect a provider or check provider settings, then update the profile.".to_owned()
         }
-        ProfileChangeError::Rebuild(_) if forgotten => {
+        ProfileChangeError::Rebuild if forgotten => {
             "Evidence forgotten. The profile could not be updated. Check it before trying Update now.".to_owned()
         }
-        ProfileChangeError::RebuildRoute(error) if update => {
-            format!("Could not update the profile: {error}")
+        ProfileChangeError::RebuildRoute if update => {
+            "Couldn’t update the profile. Check provider settings.".to_owned()
         }
-        ProfileChangeError::Rebuild(error) if update => {
-            format!("Could not update the profile: {error}")
+        ProfileChangeError::Rebuild if update => {
+            "Couldn’t update the profile. Try again.".to_owned()
         }
-        ProfileChangeError::RebuildRoute(error) => {
-            format!("Learning resumed, but the profile could not be updated: {error}")
+        ProfileChangeError::RebuildRoute => {
+            "Learning resumed. Couldn’t update the profile. Check provider settings.".to_owned()
         }
-        ProfileChangeError::Rebuild(error) => {
-            format!("Learning resumed, but the profile could not be updated: {error}")
+        ProfileChangeError::Rebuild => {
+            "Learning resumed. Couldn’t update the profile.".to_owned()
         }
         ProfileChangeError::ExecutorStopped => {
             "Hull stopped before the profile change finished.".to_owned()
@@ -56,7 +56,9 @@ pub(crate) struct UserModelView {
     loading: bool,
     busy: bool,
     notice: Option<String>,
-    retry_change: Option<Rc<ProfileChange>>,
+    active: bool,
+    dismissed: bool,
+    failure: Rc<()>,
     confirmation: Option<Rc<u64>>,
     focus: FocusHandle,
     evidence_focus: HashMap<EventId, FocusHandle>,
@@ -85,7 +87,9 @@ impl UserModelView {
             loading: false,
             busy: false,
             notice: None,
-            retry_change: None,
+            active: false,
+            dismissed: false,
+            failure: Rc::new(()),
             confirmation: None,
             focus: cx.focus_handle().tab_stop(true),
             evidence_focus: HashMap::new(),
@@ -108,10 +112,119 @@ impl UserModelView {
             self.data = data;
             self.profile = None;
             self.notice = None;
-            self.retry_change = None;
+            self.supersede_failure(cx);
             self.confirmation = None;
             self.reload(None, cx);
         }
+    }
+
+    fn supersede_failure(&mut self, cx: &mut Context<Self>) {
+        self.dismissed = false;
+        self.failure = Rc::new(());
+        let failure = self.failure.clone();
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            view.update(cx, |this, cx| {
+                if Rc::ptr_eq(&this.failure, &failure) {
+                    let id = cx.entity_id();
+                    // The window may have closed before this deferred update.
+                    this.window_handle
+                        .update(cx, |_, window, cx| {
+                            use crate::toast_stack::ToastWindowExt as _;
+                            window.remove_toast1::<Self>(("profile", id), cx);
+                        })
+                        .ok();
+                }
+            })
+            .ok();
+        });
+    }
+
+    pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.active == active {
+            return;
+        }
+        self.active = active;
+        let handle = self.window_handle;
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            // The window may have closed before this deferred update.
+            handle
+                .update(cx, |_, window, cx| {
+                    view.update(cx, |this, cx| {
+                        if this.active != active {
+                            return;
+                        }
+                        if active {
+                            this.show_failure(window, cx);
+                        } else {
+                            use crate::toast_stack::ToastWindowExt as _;
+                            window.remove_toast1::<Self>(("profile", cx.entity_id()), cx);
+                        }
+                    })
+                    .ok();
+                })
+                .ok();
+        });
+    }
+
+    fn show_failure(&self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::toast_stack::ToastWindowExt as _;
+        let key = ("profile", cx.entity_id());
+        window.remove_toast1::<Self>(key, cx);
+        if !self.active || self.dismissed || self.loading {
+            return;
+        }
+        let message = match (&self.notice, &self.reload_error) {
+            (Some(notice), Some(reload)) => format!("{notice} {reload}"),
+            (Some(notice), None) => notice.clone(),
+            (None, Some(reload)) => reload.to_string(),
+            (None, None) => return,
+        };
+        let failure = self.failure.clone();
+        let view = cx.weak_entity();
+        let mut toast = crate::toast_stack::Notice::error()
+            .id1::<Self>(key)
+            .message(message)
+            .persistent()
+            .with_dismiss("profile-toast-dismiss")
+            .on_dismiss(move |_, cx| {
+                view.update(cx, |view, _| {
+                    if Rc::ptr_eq(&view.failure, &failure) {
+                        view.dismissed = true;
+                    }
+                })
+                .ok();
+            });
+        if let Some(reload_error) = self.reload_error.clone() {
+            let view = cx.weak_entity();
+            let failure = self.failure.clone();
+            toast = toast.action(move |_, _| {
+                let view = view.clone();
+                let rendered = reload_error.clone();
+                let failure = failure.clone();
+                crate::theme::toast_retry("profile-toast-retry").on_click(move |_, window, cx| {
+                    view.update(cx, |view, cx| {
+                        if view.active
+                            && !view.dismissed
+                            && Rc::ptr_eq(&view.failure, &failure)
+                            && !view.loading
+                            && !view.busy
+                            && view.confirmation.is_none()
+                            && view
+                                .reload_error
+                                .as_ref()
+                                .is_some_and(|live| Rc::ptr_eq(live, &rendered))
+                        {
+                            window.remove_toast1::<Self>(("profile", cx.entity_id()), cx);
+                            view.reload(None, cx);
+                        }
+                    })
+                    .ok();
+                })
+            });
+        }
+        window.push_toast(toast, cx);
     }
 
     pub(crate) fn focus_scope(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -123,6 +236,7 @@ impl UserModelView {
     }
 
     fn reload(&mut self, focus_after: Option<FocusAfterChange>, cx: &mut Context<Self>) {
+        let retrying = self.reload_error.is_some();
         self.loading = true;
         let data = self.data.clone();
         let window_handle = self.window_handle;
@@ -175,18 +289,22 @@ impl UserModelView {
                                 });
                             }
                             this.reload_error = None;
+                            if retrying {
+                                this.notice = None;
+                            }
                             this.profile = Some(profile);
                         }
                         Err(_) => {
-                            this.retry_change = None;
                             this.reload_error = Some(if this.profile.is_some() {
-                                "Could not refresh the profile. This is the last one that loaded."
-                                    .into()
+                                "Couldn’t refresh. Showing last loaded.".into()
                             } else {
-                                "Could not load the profile. Try again.".into()
+                                "Couldn’t load the profile.".into()
                             });
                         }
                     }
+                    this.failure = Rc::new(());
+                    this.dismissed = false;
+                    this.show_failure(window, cx);
                     cx.notify();
                 })
             })
@@ -437,7 +555,8 @@ impl UserModelView {
         }
         self.busy = true;
         self.notice = None;
-        self.retry_change = None;
+        self.reload_error = None;
+        self.supersede_failure(cx);
         self.confirmation = None;
         let data = self.data.clone();
         self.change_task = Some(cx.spawn(async move |this, cx| {
@@ -446,11 +565,6 @@ impl UserModelView {
             this.update(cx, |this, cx| {
                 this.busy = false;
                 if let Err(error) = result {
-                    if matches!(error, ProfileChangeError::Runtime(_))
-                        && !matches!(change, ProfileChange::Rewrite)
-                    {
-                        this.retry_change = Some(Rc::new(change));
-                    }
                     this.notice = Some(profile_change_error_copy(error, change));
                 }
                 this.reload(focus_after, cx);

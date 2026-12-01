@@ -45,7 +45,7 @@ async fn resuming_learning_reports_failed_profile_update_when_rebuild_has_no_rou
     window.update(|_, cx| {
         assert_eq!(
             view.read(cx).notice.as_deref(),
-            Some("Learning resumed, but the profile could not be updated: No default model is set up.")
+            Some("Learning resumed. Couldn’t update the profile. Check provider settings.")
         );
     });
     assert!(
@@ -137,41 +137,102 @@ async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::TestAppContext) {
+async fn learned_failure_toast_dismissal_and_retry_only_refresh(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::toast_stack::ToastWindowExt as _;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, _runtime, _executor, data) =
+    let clock = test_cx.executor();
+    let (_root, runtime, executor, data) =
         crate::runtime_data::test_support::local_project_fixture();
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| UserModelView::new(data.host_data(), window.window_handle(), cx));
+        *mounted.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = slot.borrow().clone().unwrap();
     window
         .condition(&view, |view, _| view.profile.is_some())
         .await;
-    // A refresh that fails after a change keeps the change's own notice and the last profile, and still offers Retry.
+    let revision = executor.block_on(runtime.user_profile()).unwrap().revision;
     window.update(|window, cx| {
-        view.update(cx, |view, _| {
+        view.update(cx, |view, cx| {
             view.notice = Some("Learning paused.".into());
-            view.reload_error = Some("Could not refresh the profile.".into());
+            view.reload_error = Some("Couldn’t refresh. Showing last loaded.".into());
+            view.show_failure(window, cx);
+        });
+        assert!(
+            window.toasts(cx).is_empty(),
+            "background failure stays scoped"
+        );
+        view.update(cx, |view, cx| view.set_active(true, cx));
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert_eq!(window.toasts(cx).len(), 1);
+        window.draw(cx).clear(cx);
+    });
+    let stale_retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.set_active(false, cx)));
+    window.simulate_click(stale_retry, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert!(!view.read(cx).loading, "off-page Retry cannot start a read");
+        view.update(cx, |view, cx| view.set_active(true, cx));
+    });
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let dismiss = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, gpui::Modifiers::default());
+    window.simulate_click(stale_retry, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert!(
+            !view.read(cx).loading,
+            "dismissed retry cannot start a read"
+        )
+    });
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.dismissed);
+            view.set_active(false, cx);
+            view.set_active(true, cx);
+        });
+        assert!(
+            window.toasts(cx).is_empty(),
+            "explicit dismissal survives navigation"
+        );
+        view.update(cx, |view, cx| {
+            view.failure = std::rc::Rc::new(());
+            view.dismissed = false;
+            view.show_failure(window, cx);
         });
         window.draw(cx).clear(cx);
-        let labels: Vec<_> = gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .filter_map(|item| item.label().map(str::to_owned))
-            .collect();
-        assert!(labels.iter().any(|label| label == "Retry"), "{labels:?}");
-        assert!(
-            labels.iter().any(|label| label == "Reset profile"),
-            "stale profile stays visible"
-        );
-        assert!(view.read(cx).notice.is_some(), "the change outcome is kept");
     });
     let retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
             .find(|item| item.label() == Some("Retry"))
-            .map(|item| item.bounds().center())
-            .expect("combined failure offers read Retry")
+            .unwrap()
+            .bounds()
+            .center()
     });
     window.simulate_click(retry, gpui::Modifiers::default());
     window
@@ -179,94 +240,17 @@ async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::T
             !view.loading && view.reload_error.is_none()
         })
         .await;
-    window.update(|_, cx| {
-        assert_eq!(view.read(cx).notice.as_deref(), Some("Learning paused."));
-    });
-    // Put the view in the state a failed first read leaves it in.
-    let retry = window.update(|window, cx| {
-        view.update(cx, |view, _| {
-            view.notice = None;
-            view.profile = None;
-            view.reload_error = Some("Could not load the profile. Try again.".into());
-        });
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Retry"))
-            .map(|item| item.bounds().center())
-    });
-    window.simulate_click(
-        retry.expect("Retry is offered after a failed load"),
-        gpui::Modifiers::default(),
-    );
-    window
-        .condition(&view, |view, _| view.profile.is_some())
-        .await;
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
     window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(
-            !gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("Retry")),
-            "Retry goes away once the profile loads"
-        );
+        assert!(view.read(cx).notice.is_none());
+        assert!(window.toasts(cx).is_empty());
     });
-}
-
-#[gpui::test]
-async fn retry_changes_only_a_profile_with_the_same_revision(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let (_root, runtime, executor, data) =
-        crate::runtime_data::test_support::local_project_fixture();
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        UserModelView::new(data.host_data(), window.window_handle(), cx)
-    });
-    window
-        .condition(&view, |view, _| view.profile.is_some())
-        .await;
-    let revision = executor.block_on(runtime.user_profile()).unwrap().revision;
-    for pending_revision in [revision + 1, revision] {
-        let retry = window.update(|window, cx| {
-            view.update(cx, |view, _| {
-                view.notice = Some("Could not change learning.".into());
-                view.retry_change = Some(std::rc::Rc::new(ProfileChange::Learning {
-                    revision: pending_revision,
-                    enabled: false,
-                }));
-            });
-            window.draw(cx).clear(cx);
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .find(|item| item.label() == Some("Retry"))
-                .map(|item| item.bounds().center())
-        });
-        if pending_revision != revision {
-            assert!(retry.is_none(), "a stale change cannot be retried");
-            assert!(
-                executor
-                    .block_on(runtime.user_profile())
-                    .unwrap()
-                    .learning_enabled
-            );
-        } else {
-            window.simulate_click(
-                retry.expect("valid change offers Retry"),
-                gpui::Modifiers::default(),
-            );
-            window
-                .condition(&view, |view, _| {
-                    !view.loading && !view.busy && view.notice.is_none()
-                })
-                .await;
-            assert!(
-                !executor
-                    .block_on(runtime.user_profile())
-                    .unwrap()
-                    .learning_enabled
-            );
-        }
-    }
+    assert_eq!(
+        executor.block_on(runtime.user_profile()).unwrap().revision,
+        revision,
+        "Retry must not replay a change"
+    );
 }
 
 #[gpui::test]
@@ -279,9 +263,15 @@ async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry
         crate::runtime_data::test_support::routed_question_runtime_fixture();
     let answer = crate::runtime_data::test_support::ask_routed_question(&data);
     executor.block_on(runtime.answer_decision(answer)).unwrap();
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| UserModelView::new(data.host_data(), window.window_handle(), cx));
+        view.update(cx, |view, cx| view.set_active(true, cx));
+        *mounted.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = slot.borrow().clone().unwrap();
     window
         .condition(&view, |view, _| view.profile.is_some())
         .await;
@@ -371,7 +361,7 @@ async fn update_now_without_a_default_keeps_evidence_without_claiming_a_save(
         let view = view.read(cx);
         assert_eq!(
             view.notice.as_deref(),
-            Some("Could not update the profile: No default model is set up.")
+            Some("Couldn’t update the profile. Check provider settings.")
         );
         let after = view.profile.as_ref().unwrap();
         assert_eq!(after.text, before.text);
