@@ -113,10 +113,15 @@ impl Notice {
         if let Some(layer) = ToastLayer::get(window, cx) {
             let dismissed = layer.update(cx, |layer, cx| {
                 let lane = &mut layer.top;
-                lane.notices
+                let dismissed = lane
+                    .notices
                     .get(&key)
                     .is_some_and(|notice| notice.entity_id() == id)
-                    && lane.notices.dismiss(&key, cx.background_executor().now())
+                    && lane.notices.dismiss(&key, cx.background_executor().now());
+                if dismissed {
+                    layer.start_timer(window, cx);
+                }
+                dismissed
             });
             if dismissed {
                 if ToastLayer::flow_host(window, cx)
@@ -475,7 +480,9 @@ impl ToastLayer {
                         cx.notify();
                         cx.refresh_windows();
                     }
-                    layer.advancing = !layer.top.notices.is_empty();
+                    layer.advancing = layer.top.notices.iter().any(|(_, notice, status)| {
+                        status != ToastTransitionStatus::Present || !notice.read(cx).persistent
+                    });
                     layer.advancing
                 });
                 if !matches!(active, Ok(true)) {
@@ -587,6 +594,7 @@ fn remove(window: &Window, key: Key, cx: &mut App) {
             let now = cx.background_executor().now();
             if layer.top.notices.dismiss(&key, now) {
                 layer.top.sync(cx);
+                layer.start_timer(window, cx);
             }
             cx.notify();
             cx.refresh_windows();
