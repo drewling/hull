@@ -433,6 +433,12 @@ pub trait Provider: Send + Sync {
 }
 
 impl ProviderError {
+    /// Whether a local credential source failed before provider dispatch.
+    #[must_use]
+    pub fn is_local_credential_failure(&self) -> bool {
+        matches!(self, Self::Caused { source, .. } if source.source().is_some_and(|cause| cause.is::<crate::adapters::AuthError>()))
+    }
+
     /// Converts a safe provider error class into the retry-policy class.
     #[must_use]
     pub fn failure_kind(&self) -> FailureKind {
