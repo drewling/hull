@@ -112,22 +112,24 @@ impl SeatView {
         command: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.composer_sending || self.dictation_active(cx) {
             self.composer_notice =
                 Some("Finish the current composer action before inserting a command.".to_owned());
             cx.notify();
-            return;
+            return false;
         }
         let existing = self.editor.read(cx).value().to_string();
-        let text = if existing.is_empty() {
+        let prefix = if existing.is_empty() {
             format!("{command} ")
         } else {
-            format!("{command}\n{existing}")
+            format!("{command}\n")
         };
+        let end = prefix.len() + existing.len();
         self.editor.update(cx, |editor, cx| {
-            editor.replace_all(&text, window, cx);
-            editor.set_selected_range(text.len()..text.len(), cx);
+            editor.set_selected_range(0..0, cx);
+            editor.insert(prefix, window, cx);
+            editor.set_selected_range(end..end, cx);
         });
         if !existing.is_empty() {
             self.composer_notice = Some(
@@ -136,6 +138,7 @@ impl SeatView {
         }
         self.focus_composer(window, cx);
         cx.notify();
+        true
     }
 }
 

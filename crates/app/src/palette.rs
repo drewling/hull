@@ -42,16 +42,14 @@ pub(crate) enum PaletteEvent {
 pub(crate) struct PaletteDraft {
     project: hull_core::ProjectId,
     host: crate::runtime_data::RuntimeHostData,
-    command: String,
     query: String,
 }
 
 impl PaletteDraft {
-    pub(crate) fn new(data: &RuntimeProjectData, command: &str, query: &str) -> Self {
+    pub(crate) fn new(data: &RuntimeProjectData, query: &str) -> Self {
         Self {
             project: data.project(),
             host: data.host_data(),
-            command: command.to_owned(),
             query: query.to_owned(),
         }
     }
@@ -181,11 +179,6 @@ impl CommandPalette {
                 .runtime_data
                 .as_ref()
                 .is_some_and(|data| draft.belongs_to(data))
-            && self
-                .list
-                .read(cx)
-                .delegate()
-                .has_available_command(&draft.command)
     }
 
     pub(crate) fn return_command_draft(
@@ -393,7 +386,7 @@ impl Render for CommandPalette {
             let message = if !search_empty {
                 "Command not inserted. Clear the search to return to your saved draft."
             } else {
-                "Command not inserted. Return to your draft when its command is available."
+                "Command not inserted. Return to your draft to edit it."
             };
             let retry = crate::components::action_button(
                 "palette-return-command-draft",
