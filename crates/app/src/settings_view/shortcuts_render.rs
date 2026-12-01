@@ -125,7 +125,11 @@ pub(super) fn render_shortcut_groups(
     let mut groups = Vec::new();
     for (section, bindings) in ordered_shortcut_sections() {
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
-        for binding in bindings {
+        let mut visible = bindings
+            .into_iter()
+            .filter(|binding| query.is_empty() || row_matches_query(binding, keymap, &query))
+            .peekable();
+        while let Some(binding) = visible.next() {
             let display = keymap::display_state_chord(binding.id, keymap)
                 .unwrap_or_else(|| "Add shortcut".to_owned());
             let keystroke = keymap
@@ -135,10 +139,6 @@ pub(super) fn render_shortcut_groups(
                 .iter()
                 .find(|(first, second)| *first == binding.id || *second == binding.id)
                 .copied();
-            if !query.is_empty() && !row_matches_query(binding, keymap, &query) {
-                continue;
-            }
-            let separator_before = !rows.is_empty();
             rows.push(
                 render_row(
                     ShortcutRow {
@@ -154,7 +154,8 @@ pub(super) fn render_shortcut_groups(
                             .as_ref()
                             .filter(|(notice_id, _)| *notice_id == Some(binding.id))
                             .map(|(_, notice)| notice.as_str()),
-                        separator_before,
+                        first: rows.is_empty(),
+                        last: visible.peek().is_none(),
                     },
                     keymap,
                     weak,
@@ -308,7 +309,8 @@ struct ShortcutRow<'a> {
     selected: bool,
     keyboard_focus: Option<ActionId>,
     notice: Option<&'a str>,
-    separator_before: bool,
+    first: bool,
+    last: bool,
 }
 
 fn render_row(
@@ -329,7 +331,8 @@ fn render_row(
         selected,
         keyboard_focus,
         notice,
-        separator_before,
+        first,
+        last,
     } = row;
     let id = binding.id;
     let customized = state.is_customized(id);
@@ -340,6 +343,8 @@ fn render_row(
     } else {
         SHORTCUT_ROW_HEIGHT
     };
+    // GPUI clips overflow to a rectangle; the row paints inside the group's 1 pt border.
+    let radius = px(crate::theme::SURFACE_RADIUS - 1.);
     let mut row = crate::hull_row::HullRow::new(format!("shortcut-row-{}", binding.id.key()))
         .selected(row_selected)
         .keyboard_focused(keyboard_focus == Some(id))
@@ -349,7 +354,9 @@ fn render_row(
         .items_start()
         .gap(px(spacing::SM))
         .border_color(theme.border)
-        .when(separator_before, gpui::Styled::border_t_1)
+        .when(first, |row| row.rounded_t(radius))
+        .when(last, |row| row.rounded_b(radius))
+        .when(!first, gpui::Styled::border_t_1)
         .on_click({
             let weak = (*weak).clone();
             move |_, window, cx| {
