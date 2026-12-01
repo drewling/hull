@@ -876,13 +876,17 @@ fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
                 .any(|item| item.label() == Some("Retry loading the work plan"))
         );
     });
-    let dismiss = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Dismiss"))
-            .unwrap()
-            .bounds()
-            .center()
+    let (dismiss, stale_retry) = window.update(|window, _| {
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let position = |label| {
+            items
+                .iter()
+                .find(|item| item.label() == Some(label))
+                .unwrap()
+                .bounds()
+                .center()
+        };
+        (position("Dismiss"), position("Retry"))
     });
     window.simulate_click(dismiss, gpui::Modifiers::default());
     window.update(|window, cx| {
@@ -890,10 +894,22 @@ fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         assert!(
+            matches!(view.read(cx).state, TodoPlanLoadState::Failed(_)),
+            "dismissed toast Retry must not reload"
+        );
+        assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
                 .any(|item| item.label() == Some("Retry loading the work plan")
                     && item.focused() == Some(true))
+        );
+        assert!(!view.read(cx).feedback_visible);
+    });
+    window.simulate_click(stale_retry, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        assert!(
+            matches!(view.read(cx).state, TodoPlanLoadState::Failed(_)),
+            "dismissed toast Retry must not reload"
         );
         view.update(cx, |view, cx| {
             view.set_popup_open(false, window, cx);
@@ -902,6 +918,13 @@ fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
         assert!(
             !view.read(cx).feedback_visible,
             "reopening does not reannounce a dismissed failure"
+        );
+    });
+    window.simulate_click(stale_retry, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        assert!(
+            matches!(view.read(cx).state, TodoPlanLoadState::Failed(_)),
+            "old toast Retry must not reload after reopen"
         );
         view.update(cx, |view, cx| {
             view.state = TodoPlanLoadState::Failed(Rc::new(()));
