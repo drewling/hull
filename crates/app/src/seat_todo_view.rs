@@ -1,5 +1,6 @@
 //! Compact presentation of the persisted plan shared by a seat and its project lead.
 
+mod feedback;
 mod paging;
 mod presentation;
 
@@ -60,6 +61,9 @@ pub(crate) struct SeatTodoView {
     continuation_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     was_continuation_error: bool,
     load_task: Option<Task<()>>,
+    pub(crate) toast_scope: crate::toast_stack::ToastScope,
+    popup_open: bool,
+    announced_failure: Option<Rc<()>>,
     attention: SeatAttention,
 }
 
@@ -91,6 +95,9 @@ impl SeatTodoView {
             continuation_was_focused: std::rc::Rc::default(),
             was_continuation_error: false,
             load_task: None,
+            toast_scope: crate::toast_stack::ToastScope::new(cx),
+            popup_open: false,
+            announced_failure: None,
             attention,
         };
         view.load(window, cx);
@@ -125,6 +132,8 @@ impl SeatTodoView {
             }
             return;
         }
+        self.clear_feedback(window, cx);
+        self.announced_failure = None;
         self.data = data.host_data();
         self.target = target;
         self.attention = attention;
@@ -242,7 +251,6 @@ impl SeatTodoView {
     }
 
     fn render_plan_error(&self, failure: Rc<()>, cx: &mut Context<Self>) -> impl IntoElement {
-        let message = "Couldn’t load the work plan.";
         let target = self.target;
         v_flex()
             .w_full()
@@ -252,17 +260,6 @@ impl SeatTodoView {
             .gap(px(spacing::XS))
             .px(px(spacing::MD))
             .pt(px(spacing::MD))
-            .child(
-                div()
-                    .id("seat-work-plan-error")
-                    .text_size(px(BODY_SIZE))
-                    .line_height(px(WORK_PLAN_TEXT_LINE_HEIGHT))
-                    .font_weight(gpui::FontWeight::NORMAL)
-                    .text_color(cx.hull_theme().text)
-                    .role(gpui::Role::Status)
-                    .child(message)
-                    .test_support(),
-            )
             .child(
                 div()
                     .id("work-plan-retry-region")
