@@ -344,6 +344,7 @@ impl SeatView {
                 let content = failed.content.clone();
                 let text = content.text().to_string();
                 let attachment = failed.attachment.clone();
+                self.latest_submitted_run = None;
                 self.schedule_selected = failed.schedule;
                 if let Some(attachment) = attachment {
                     self.data.composer_attachments().set(
