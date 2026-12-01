@@ -68,6 +68,7 @@ fn show_command_error(
         crate::toast_stack::Notice::error()
             .id::<RoutinesView>()
             .message(failure.to_string())
+            .with_dismiss("dismiss-routine-command")
             .action(move |_, cx| {
                 let view = view.clone();
                 let notice = cx.weak_entity();
