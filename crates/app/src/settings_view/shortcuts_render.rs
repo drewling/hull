@@ -21,7 +21,7 @@ const SHORTCUT_ROW_DETAIL_HEIGHT: f32 = SHORTCUT_ROW_HEIGHT + 29.0;
 
 use super::{
     SettingsView,
-    shortcuts_input::{normalize_query, row_matches_query},
+    shortcuts_input::{ShortcutSaveIntent, normalize_query, row_matches_query},
 };
 use crate::components::{ActionVariant, apply_action_variant, settings_section};
 use gpui::AnyElement;
@@ -63,6 +63,24 @@ impl SettingsView {
                 )
             })
             .child(crate::components::search_input(Input::new(&self.filter), cx).w_full())
+            .when_some(
+                self.shortcut_save_failure
+                    .clone()
+                    .filter(|failure| failure.dismissed.get()),
+                |content, failure| {
+                    content.child(
+                        crate::components::action_button(
+                            "retry-shortcut-save-context",
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Small,
+                        )
+                        .label("Retry shortcut save")
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.retry_shortcut_save(&failure, window, cx);
+                        })),
+                    )
+                },
+            )
             .when(no_results, |content| {
                 content.child(render_no_shortcut_matches(&self.filter, cx))
             })
@@ -252,13 +270,10 @@ pub(super) fn render_restore_defaults(cx: &mut Context<SettingsView>) -> impl In
         crate::components::ActionSize::Default,
     )
     .label("Restore defaults")
-    .on_click(cx.listener(move |this, _, _, cx| {
-        if this.page != super::SettingsPage::Shortcuts {
-            return;
+    .on_click(cx.listener(move |this, _, window, cx| {
+        if this.page == super::SettingsPage::Shortcuts {
+            this.save_shortcut(ShortcutSaveIntent::RestoreDefaults, window, cx);
         }
-        let result = cx.global_mut::<KeymapState>().restore_defaults();
-        this.set_save_error(None, result);
-        cx.notify();
     }))
 }
 
@@ -391,9 +406,9 @@ fn render_row(
                         crate::components::ActionSize::Small,
                     )
                     .label("Reset")
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         // The view or window may already be closed.
-                        weak.update(cx, |this, cx| this.reset(id, cx)).ok();
+                        weak.update(cx, |this, cx| this.reset(id, window, cx)).ok();
                         cx.stop_propagation();
                     }),
                 ),
