@@ -12,8 +12,8 @@ use rows::PaletteResults;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, Focusable, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Render, ScrollStrategy, Styled, Subscription, Task, Window, div,
-    px,
+    MouseButton, ParentElement, Render, ScrollStrategy, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::list::{List, ListEvent, ListState};
