@@ -11,7 +11,18 @@ fn card(
     test_cx.update(crate::theme::init_test_app);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let handle = runtime.handle().clone();
-    let (view, window) = test_cx.add_window_view(|_, cx| VoiceInstall::new(root, handle, cx));
+    let mut card = None;
+    let (_, window) = test_cx.add_window_view(|window, cx| {
+        let handle_window = window.window_handle();
+        let view = cx.new(|cx| {
+            let mut card = VoiceInstall::new(root, handle, handle_window, cx);
+            card.set_active(true, cx);
+            card
+        });
+        card = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = card.unwrap();
     (view, window, runtime)
 }
 
@@ -29,6 +40,7 @@ async fn retained_retry_does_not_start_a_later_failed_install(test_cx: &mut gpui
             let first_failure = view.state.clone();
             view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
             let second_failure = view.state.clone();
+            view.failure_dismissed = true;
             view.activate(&first_failure, None, false, window, cx);
             let (InstallState::Failed(current), InstallState::Failed(second)) =
                 (&view.state, &second_failure)
@@ -37,7 +49,7 @@ async fn retained_retry_does_not_start_a_later_failed_install(test_cx: &mut gpui
             };
             assert!(Arc::ptr_eq(current, second));
             assert!(view.task.is_none());
-            assert_eq!(view.copy().2, Some("Retry"));
+            assert_eq!(view.copy().2, Some("Retry voice install"));
         });
     });
 }
@@ -314,18 +326,34 @@ async fn compact_install_failure_keeps_retry_visible_and_keyboard_reachable(
             view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
         });
     });
-    assert!(
-        labels(window)
+    assert!(labels(window).iter().any(|label| label == "Retry"));
+    let dismiss = window.update(|window, cx| {
+        assert_eq!(window.toasts(cx).len(), 1);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Retry voice install"))
+        );
+        snapshots
             .iter()
-            .any(|label| label == "Couldn’t install voice model.")
-    );
-    window.update(|window, cx| window.focus_next(cx));
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, gpui::Modifiers::default());
+    labels(window);
+    window.update(|window, cx| {
+        view.read(cx).focus_anchor.focus(window, cx);
+        window.focus_next(cx);
+    });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         let retry = snapshots
             .iter()
-            .find(|item| item.label() == Some("Retry"))
+            .find(|item| item.label() == Some("Retry voice install"))
             .unwrap();
         assert_eq!(retry.focused(), Some(true));
         let bounds = retry.bounds();
@@ -441,8 +469,8 @@ async fn install_completion_does_not_take_newer_focus(test_cx: &mut gpui::TestAp
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let handle = runtime.handle().clone();
     let path = root.path().to_path_buf();
-    let (host, window) = test_cx.add_window_view(move |_, cx| VoiceFocusHarness {
-        card: cx.new(|cx| VoiceInstall::new(path, handle, cx)),
+    let (host, window) = test_cx.add_window_view(move |window, cx| VoiceFocusHarness {
+        card: cx.new(|cx| VoiceInstall::new(path, handle, window.window_handle(), cx)),
         other: cx.focus_handle(),
     });
     let (view, other) = window.update(|_, cx| {
@@ -476,8 +504,8 @@ async fn cancel_completion_does_not_take_focus_from_another_control(
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let handle = runtime.handle().clone();
     let path = root.path().to_path_buf();
-    let (host, window) = test_cx.add_window_view(move |_, cx| VoiceFocusHarness {
-        card: cx.new(|cx| VoiceInstall::new(path, handle, cx)),
+    let (host, window) = test_cx.add_window_view(move |window, cx| VoiceFocusHarness {
+        card: cx.new(|cx| VoiceInstall::new(path, handle, window.window_handle(), cx)),
         other: cx.focus_handle(),
     });
     let (view, other) = window.update(|_, cx| {

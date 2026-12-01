@@ -672,9 +672,14 @@ async fn leaving_settings_drops_a_pending_voice_focus_restore(test_cx: &mut gpui
     let model_root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let handle = executor.handle().clone();
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         let card = cx.new(|cx| {
-            voice_install::VoiceInstall::new(model_root.path().to_path_buf(), handle, cx)
+            voice_install::VoiceInstall::new(
+                model_root.path().to_path_buf(),
+                handle,
+                window.window_handle(),
+                cx,
+            )
         });
         settings.update(cx, |view, _| view.voice_install = Some(card.clone()));
         card.update(cx, |card, _| card.restore_focus = true);

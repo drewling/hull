@@ -1,7 +1,8 @@
 //! The Voice page's model card. One explicit click starts the install; nothing downloads on its own.
 
 use gpui::{
-    Context, FocusHandle, InteractiveElement as _, Render, Task, Window, div, prelude::*, px,
+    AnyWindowHandle, Context, FocusHandle, InteractiveElement as _, Render, Task, Window, div,
+    prelude::*, px,
 };
 use gpui_component::{Icon, h_flex};
 use gpui_kit::TestSupportExt as _;
@@ -11,6 +12,7 @@ use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::theme::{ActiveHullTheme as _, LARGE_BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
+use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 /// The action button's id. Its focus handle is the button's own, found again under this id.
 const ACTION_ID: &str = "voice-model-action";
@@ -45,6 +47,9 @@ pub(super) struct VoiceInstall {
     artifact_root: PathBuf,
     executor: Handle,
     state: InstallState,
+    window: AnyWindowHandle,
+    active: Option<Arc<()>>,
+    failure_dismissed: bool,
     cancellation: Option<CancellationToken>,
     task: Option<Task<()>>,
     /// The card itself, not a tab stop. The button keeps its focus handle to itself, so focus is put
@@ -69,12 +74,20 @@ fn state_on_disk(artifact_root: &std::path::Path) -> InstallState {
 }
 
 impl VoiceInstall {
-    pub(super) fn new(artifact_root: PathBuf, executor: Handle, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(
+        artifact_root: PathBuf,
+        executor: Handle,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let state = state_on_disk(&artifact_root);
         Self {
             artifact_root,
             executor,
             state,
+            window,
+            active: None,
+            failure_dismissed: false,
             cancellation: None,
             task: None,
             focus_anchor: cx.focus_handle(),
@@ -89,6 +102,7 @@ impl VoiceInstall {
         ) {
             return;
         }
+        let retrying = matches!(self.state, InstallState::Failed(_));
         let cancellation = CancellationToken::new();
         let (progress, mut phases) = watch::channel(InstallPhase::Downloading { bytes: 0 });
         let root = self.artifact_root.clone();
@@ -98,6 +112,9 @@ impl VoiceInstall {
         });
         self.cancellation = Some(cancellation);
         self.state = InstallState::Installing(InstallPhase::Downloading { bytes: 0 });
+        if retrying {
+            self.sync_failure_toast(cx);
+        }
         self.task = Some(cx.spawn(async move |this, cx| {
             let outcome = loop {
                 // Reduced to an owned value first so the pending `changed()` borrow ends here.
@@ -142,7 +159,7 @@ impl VoiceInstall {
             }
         } else if match (rendered_state, &self.state) {
             (InstallState::Failed(rendered), InstallState::Failed(current)) => {
-                Arc::ptr_eq(rendered, current)
+                self.active.is_some() && self.failure_dismissed && Arc::ptr_eq(rendered, current)
             }
             (InstallState::Failed(_), _) | (_, InstallState::Failed(_)) => false,
             (rendered, current) => rendered == current,
@@ -202,7 +219,81 @@ impl VoiceInstall {
                 InstallState::Failed(Arc::new(()))
             }
         };
+        self.failure_dismissed = false;
+        if matches!(self.state, InstallState::Failed(_)) {
+            self.sync_failure_toast(cx);
+        }
         cx.notify();
+    }
+
+    pub(super) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if active != self.active.is_some() {
+            self.active = active.then(|| Arc::new(()));
+            if matches!(self.state, InstallState::Failed(_)) {
+                self.sync_failure_toast(cx);
+            }
+        }
+    }
+
+    fn sync_failure_toast(&self, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |view, cx| view.show_failure_toast(window, cx));
+            });
+        });
+    }
+
+    fn is_displayed_failure(&self, page: &Arc<()>, failure: &Arc<()>) -> bool {
+        !self.failure_dismissed
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, page))
+            && matches!(&self.state, InstallState::Failed(current) if Arc::ptr_eq(current, failure))
+    }
+
+    fn show_failure_toast(&self, window: &Window, cx: &mut Context<Self>) {
+        let key = ("voice-install-failure", cx.entity_id());
+        let (Some(page), InstallState::Failed(failure), false) =
+            (&self.active, &self.state, self.failure_dismissed)
+        else {
+            window.remove_toast1::<Self>(key, cx);
+            return;
+        };
+        let view = cx.weak_entity();
+        let dismiss_view = view.clone();
+        let (page, failure) = (page.clone(), failure.clone());
+        let (dismiss_page, dismiss_failure) = (page.clone(), failure.clone());
+        window.push_toast(
+            Notice::error()
+                .id1::<Self>(key)
+                .message("Couldn’t install voice model.")
+                .persistent()
+                .with_dismiss("dismiss-voice-install-failure")
+                .on_dismiss(move |_, cx| {
+                    let _ = dismiss_view.update(cx, |view, cx| {
+                        if view.is_displayed_failure(&dismiss_page, &dismiss_failure) {
+                            view.failure_dismissed = true;
+                            cx.notify();
+                        }
+                    });
+                })
+                .action(move |_, _| {
+                    let (view, page, failure) = (view.clone(), page.clone(), failure.clone());
+                    crate::theme::toast_retry("retry-voice-install-failure").on_click(
+                        move |_, _, cx| {
+                            let _ = view.update(cx, |view, cx| {
+                                if view.is_displayed_failure(&page, &failure) {
+                                    view.start(cx);
+                                }
+                            });
+                        },
+                    )
+                }),
+            cx,
+        );
     }
 
     /// Status line, detail line and the action button's label, from the approved card states.
@@ -229,9 +320,9 @@ impl VoiceInstall {
             ),
             InstallState::Cancelling => ("Cancelling…", "Stopping safely…".into(), None),
             InstallState::Failed(_) => (
-                "Couldn’t install voice model.",
+                "",
                 String::new(),
-                Some("Retry"),
+                self.failure_dismissed.then_some("Retry voice install"),
             ),
             InstallState::FolderKept(ref path) => (
                 "Model folder kept",
@@ -375,17 +466,19 @@ impl VoiceInstall {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Parakeet v3"),
             )
-            .child(
-                div()
-                    .id("voice-model-status")
-                    .role(gpui::Role::Status)
-                    .aria_label(status)
-                    .line_height(px(DETAIL_LINE))
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(status)
-                    .test_support(),
-            )
+            .when(!status.is_empty(), |column| {
+                column.child(
+                    div()
+                        .id("voice-model-status")
+                        .role(gpui::Role::Status)
+                        .aria_label(status)
+                        .line_height(px(DETAIL_LINE))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(status)
+                        .test_support(),
+                )
+            })
             .child(
                 h_flex()
                     .gap(px(spacing::XS))
