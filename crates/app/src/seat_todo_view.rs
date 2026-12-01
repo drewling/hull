@@ -63,6 +63,7 @@ pub(crate) struct SeatTodoView {
     load_task: Option<Task<()>>,
     pub(crate) toast_scope: crate::toast_stack::ToastScope,
     popup_open: bool,
+    feedback_visible: bool,
     announced_failure: Option<Rc<()>>,
     attention: SeatAttention,
 }
@@ -97,6 +98,7 @@ impl SeatTodoView {
             load_task: None,
             toast_scope: crate::toast_stack::ToastScope::new(cx),
             popup_open: false,
+            feedback_visible: false,
             announced_failure: None,
             attention,
         };
@@ -133,6 +135,7 @@ impl SeatTodoView {
             return;
         }
         self.clear_feedback(window, cx);
+        self.popup_open = false;
         self.announced_failure = None;
         self.data = data.host_data();
         self.target = target;
@@ -260,7 +263,7 @@ impl SeatTodoView {
             .gap(px(spacing::XS))
             .px(px(spacing::MD))
             .pt(px(spacing::MD))
-            .child(
+            .when(!self.feedback_visible, |panel| panel.child(
                 div()
                     .id("work-plan-retry-region")
                     .track_focus(&self.retry_focus)
@@ -298,7 +301,7 @@ impl SeatTodoView {
                             },
                         )),
                     ),
-            )
+            ))
     }
 }
 
