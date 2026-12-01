@@ -775,6 +775,14 @@ mod tests {
             reached_destination,
             "Tab reveals the destination inside the scroll viewport"
         );
+        for _ in 0..8 {
+            window.simulate_event(ScrollWheelEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(-180.))),
+                ..Default::default()
+            });
+            window.update(|window, cx| window.draw(cx).clear(cx));
+        }
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
             let path = format!("/tmp/skills/{}", "a".repeat(255));
@@ -787,6 +795,16 @@ mod tests {
                 destination.bounds().size.height > px(40.),
                 "long final component must wrap"
             );
+            assert!(
+                destination.visible() && destination.bounds().bottom() <= footer_top,
+                "conflicting destination remains visible above the footer: {:?}, footer {footer_top:?}",
+                destination.bounds()
+            );
+            let recheck = items
+                .iter()
+                .find(|item| item.label() == Some("Check destination"))
+                .expect("recheck is present");
+            assert!(recheck.visible() && recheck.disabled() != Some(true));
             assert_eq!(
                 items
                     .iter()
@@ -797,5 +815,21 @@ mod tests {
                 footer_top
             );
         });
+        let mut reached_recheck = false;
+        for _ in 0..12 {
+            window.simulate_keystrokes("tab");
+            reached_recheck = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| {
+                        item.label() == Some("Check destination") && item.focused() == Some(true)
+                    })
+            });
+            if reached_recheck {
+                break;
+            }
+        }
+        assert!(reached_recheck, "Tab reaches recheck after a conflict");
     }
 }
