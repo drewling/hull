@@ -8,7 +8,7 @@ use gpui::{
     Context, DismissEvent, EventEmitter, FocusHandle, InteractiveElement, Render, ScrollHandle,
     StatefulInteractiveElement, Task, Window, div, prelude::*, px,
 };
-use gpui_component::{ElementExt as _, Icon, h_flex};
+use gpui_component::{ElementExt as _, Icon, h_flex, v_flex};
 use gpui_kit::{TestSupportExt, assets::IconName};
 use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 
@@ -26,7 +26,7 @@ const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 19.0;
 const WORK_PLAN_HEADER_HEIGHT: f32 = 48.0;
 const WORK_PLAN_HEADER_TOP: f32 = 10.0;
 const WORK_PLAN_SINGLE_LINE_TITLE_TOP: f32 = 16.0;
-const WORK_PLAN_TITLE_LINE_HEIGHT: f32 = 16.0;
+const WORK_PLAN_TEXT_LINE_HEIGHT: f32 = 16.0;
 const WORK_PLAN_COUNT_LINE_HEIGHT: f32 = 15.0;
 const WORK_PLAN_STATUS_LINE_HEIGHT: f32 = 13.0;
 const WORK_PLAN_TITLE_BOTTOM: f32 = 3.0;
@@ -182,7 +182,7 @@ impl SeatTodoView {
                         div()
                             .id("seat-work-plan-heading")
                             .text_size(px(BODY_SIZE))
-                            .line_height(px(WORK_PLAN_TITLE_LINE_HEIGHT))
+                            .line_height(px(WORK_PLAN_TEXT_LINE_HEIGHT))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(cx.hull_theme().text)
                             .child("Work plan")
@@ -238,20 +238,19 @@ impl SeatTodoView {
     fn render_plan_error(&self, failure: Rc<()>, cx: &mut Context<Self>) -> impl IntoElement {
         let message = "Couldn’t load the work plan.";
         let target = self.target;
-        div()
+        v_flex()
             .w_full()
             .h(px(WORK_PLAN_ERROR_HEIGHT))
             .flex_shrink_0()
-            .flex()
-            .flex_col()
             .items_start()
             .gap(px(spacing::XS))
             .px(px(spacing::MD))
-            .pt(px(spacing::SM))
+            .pt(px(spacing::MD))
             .child(
                 div()
                     .id("seat-work-plan-error")
                     .text_size(px(BODY_SIZE))
+                    .line_height(px(WORK_PLAN_TEXT_LINE_HEIGHT))
                     .font_weight(gpui::FontWeight::NORMAL)
                     .text_color(cx.hull_theme().text)
                     .role(gpui::Role::Status)
@@ -361,7 +360,7 @@ impl Render for SeatTodoView {
                     ))
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
-                    .line_height(px(WORK_PLAN_TITLE_LINE_HEIGHT))
+                    .line_height(px(WORK_PLAN_TEXT_LINE_HEIGHT))
                     .child("Loading work plan…"),
             ),
             TodoPlanLoadState::Failed(failure) => {
@@ -470,7 +469,7 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
                 .min_h(px(TODO_PLAN_ITEM_ROW_HEIGHT))
                 .pb(px(WORK_PLAN_TITLE_BOTTOM))
                 .text_size(px(BODY_SIZE))
-                .line_height(px(WORK_PLAN_TITLE_LINE_HEIGHT))
+                .line_height(px(WORK_PLAN_TEXT_LINE_HEIGHT))
                 .font_weight(
                     if item.status == TodoStatus::InProgress && item.blocked_reason.is_none() {
                         gpui::FontWeight::MEDIUM
