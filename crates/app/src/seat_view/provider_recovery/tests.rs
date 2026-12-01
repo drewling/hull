@@ -86,7 +86,7 @@ fn displayed_retry_does_not_follow_equal_failure_or_reactivated_seat(
         actions: vec![Action::OpenProviders],
         blocks_send: true,
     };
-    window.update(|window, cx| {
+    let (second, presentation) = window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.model_picker = None;
             view.provider_recovery = Some(feedback.clone());
@@ -99,16 +99,31 @@ fn displayed_retry_does_not_follow_equal_failure_or_reactivated_seat(
             let second = view.provider_recovery_id.clone();
             assert!(std::rc::Rc::ptr_eq(&presentation.borrow(), &second));
             view.retry_displayed_provider_recovery((target, &data, &first), &feedback, window, cx);
+            (second, presentation)
+        })
+    });
+    window.update(|_, cx| {
+        assert!(
+            !harness.read(cx).opened,
+            "old failure Retry must not open settings"
+        )
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
             view.set_active(false, cx);
             view.set_active(true, cx);
             view.sync_provider_recovery_toast(window, cx);
             assert!(std::rc::Rc::ptr_eq(&presentation.borrow(), &second));
             view.retry_displayed_provider_recovery((target, &data, &second), &feedback, window, cx);
         });
+    });
+    window.update(|_, cx| {
         assert!(
             !harness.read(cx).opened,
-            "retained Retry must not open settings"
-        );
+            "retired toast Retry must not open settings"
+        )
+    });
+    window.update(|window, cx| {
         view.update(cx, |view, cx| {
             let current = view.provider_recovery_id.clone();
             view.retry_displayed_provider_recovery(
@@ -118,10 +133,12 @@ fn displayed_retry_does_not_follow_equal_failure_or_reactivated_seat(
                 cx,
             );
         });
+    });
+    window.update(|_, cx| {
         assert!(
             harness.read(cx).opened,
             "current Retry still opens settings"
-        );
+        )
     });
 }
 
