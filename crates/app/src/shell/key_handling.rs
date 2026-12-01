@@ -520,7 +520,7 @@ impl AppShell {
     ) {
         let normalized_key = event.keystroke.key.to_ascii_lowercase();
         let key = normalized_key.as_str();
-        let wide_mode = window.bounds().size.width >= px(960.);
+        let wide_mode = window.bounds().size.width >= px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         match key {
             "up" | "down"
                 if !self.snapshot.seats.is_empty()
