@@ -220,14 +220,16 @@ impl RoutinesView {
             .close_button(false)
             .on_ok(|_, _, _| false)
             .on_cancel(|_, _, _| false)
-            .content({
-                let outcome = routine.work.outcome.clone();
-                move |content, _, _| {
-                    content.child(div().text_size(px(META_SIZE)).line_height(px(15.0)).child(
-                        format!("\\\"{}\\\" will be removed from this project.", outcome),
-                    ))
-                }
-            })
+            .child(
+                div()
+                    .debug_selector(|| "routine-delete-copy".to_owned())
+                    .text_size(px(META_SIZE))
+                    .line_height(px(15.0))
+                    .child(format!(
+                        "\"{}\" will be removed from this project.",
+                        routine.work.outcome
+                    )),
+            )
             .footer(
                 gpui_component::dialog::DialogFooter::new()
                     .child(
