@@ -219,6 +219,7 @@ impl DecisionsView {
                             ActionVariant::Primary,
                             ActionSize::Default,
                         )
+                        .debug_selector(|| "retry-inbox-refresh".to_owned())
                         .label("Retry")
                         .w(px(64.))
                         .on_click(cx.listener(move |this, _, _, cx| {

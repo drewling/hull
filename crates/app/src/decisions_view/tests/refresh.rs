@@ -218,6 +218,21 @@ async fn failed_refresh_keeps_rows_and_offers_read_retry(cx: &mut gpui::TestAppC
             .is_some()
     );
     assert!(window.debug_bounds("retry-inbox-load").is_none());
+    let previous = window.update(|_, cx| view.read(cx).failed_load.expect("failed read").0);
+    let retry = window
+        .debug_bounds("retry-inbox-refresh")
+        .expect("read Retry");
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.failed_load
+                .is_some_and(|(request, _)| request != previous)
+        })
+        .await;
+    window.update(|_, cx| {
+        assert!(has_row(view.read(cx), decision));
+        assert!(!view.read(cx).state.can_answer());
+    });
 }
 
 #[gpui::test]
