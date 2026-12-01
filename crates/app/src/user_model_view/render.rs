@@ -348,6 +348,11 @@ impl UserModelView {
             .w_full()
             .relative()
             .top(px(-spacing::XS))
+            .when(!reset_disabled, |row| {
+                row.on_prepaint(|bounds, window, cx| {
+                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+                })
+            })
             .on_prepaint(crate::components::reveal_focused(
                 self.scroll.clone(),
                 self.reset_focus.clone(),
