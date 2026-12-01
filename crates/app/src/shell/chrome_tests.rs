@@ -322,6 +322,36 @@ async fn full_shell_window(
     (app_root, shell, window)
 }
 
+#[gpui::test]
+async fn palette_secondary_outside_click_dismisses_without_navigating(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let (_root, shell, mut window) = full_shell_window(test_cx).await;
+    let (previous_focus, destination) = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.sidebar_toggle_focus.focus(window, cx);
+            let focus = shell.sidebar_toggle_focus.clone();
+            let destination = shell.destination;
+            shell.open_palette(window, cx);
+            (focus, destination)
+        })
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let inside = point(px(365.), px(148.));
+    window.simulate_mouse_down(inside, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(inside, MouseButton::Right, Modifiers::default());
+    assert!(window.update(|_, cx| shell.read(cx).palette_is_open(cx)));
+    let outside = point(px(10.), px(400.));
+    window.simulate_mouse_down(outside, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(outside, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        let shell = shell.read(cx);
+        assert!(!shell.palette_is_open(cx));
+        assert_eq!(shell.destination, destination);
+        assert!(previous_focus.is_focused(window));
+    });
+}
+
 async fn full_shell_with_test_host(
     test_cx: &mut gpui::TestAppContext,
 ) -> (
