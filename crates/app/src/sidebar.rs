@@ -283,11 +283,31 @@ impl Render for Sidebar {
         let Some(props) = self.props.clone() else {
             return div().into_any_element();
         };
-        let rail = props.collapsed || (!props.overlay && window.bounds().size.width < px(960.));
-        if rail {
-            return self.render_rail(&props, window, cx, false);
+        let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
+        let rail = props.collapsed || (!props.overlay && narrow);
+        let panel = if rail {
+            self.render_rail(&props, window, cx, false)
+        } else {
+            self.render_expanded(&props, window, cx)
+        };
+        if narrow || props.overlay {
+            return panel;
         }
-        self.render_expanded(&props, window, cx)
+        let progress =
+            crate::interaction_motion::panel_progress("sidebar-split", !rail, window, cx);
+        if (rail && progress == 0.) || (!rail && progress == 1.) {
+            return panel;
+        }
+        let width = SIDEBAR_RAIL_WIDTH + (self.width - SIDEBAR_RAIL_WIDTH) * progress;
+        div()
+            .w(px(width))
+            .min_w_0()
+            .h_full()
+            .flex_none()
+            .flex()
+            .overflow_hidden()
+            .child(panel)
+            .into_any_element()
     }
 }
 
