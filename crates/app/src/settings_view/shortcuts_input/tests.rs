@@ -2,6 +2,247 @@ use crate::keymap::{ActionId, KeymapState};
 use crate::settings_view::{SettingsPage, SettingsView};
 
 #[gpui::test]
+fn shortcut_save_failure_keeps_binding_and_retries_after_dismiss(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use std::{cell::RefCell, rc::Rc};
+    let root = tempfile::tempdir().unwrap();
+    let blocker = root.path().join("not-a-directory");
+    std::fs::write(&blocker, "scratch").unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::with_path(blocker.join("keymap.json")));
+    });
+    let slot = Rc::new(RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let settings = cx.new(|cx| SettingsView::new(window, cx));
+        *mounted.borrow_mut() = Some(settings.clone());
+        gpui_kit::base::Root::new(settings, window, cx)
+    });
+    let settings = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(1000.)));
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| view.select_page(SettingsPage::Shortcuts, cx));
+        window.draw(cx).clear(cx);
+    });
+    let chip = window
+        .debug_bounds("shortcut-chip-open_command_palette")
+        .unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("ctrl-alt-z");
+    let dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(settings.read(cx).notice.is_none());
+        assert_eq!(
+            cx.global::<KeymapState>()
+                .chord(ActionId::OpenCommandPalette),
+            Some("secondary-k")
+        );
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(items.iter().any(|item| item.label() == Some("Retry")));
+        items
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry shortcut save"))
+            .unwrap()
+            .bounds()
+    });
+    std::fs::remove_file(&blocker).unwrap();
+    std::fs::create_dir(&blocker).unwrap();
+    let changed = br#"{"open_settings":"ctrl-alt-x"}"#;
+    std::fs::write(blocker.join("keymap.json"), changed).unwrap();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            cx.global::<KeymapState>()
+                .chord(ActionId::OpenCommandPalette),
+            Some("secondary-k")
+        );
+        assert!(settings.read(cx).shortcut_save_failure.is_none());
+    });
+    assert_eq!(std::fs::read(blocker.join("keymap.json")).unwrap(), changed);
+    std::fs::remove_file(blocker.join("keymap.json")).unwrap();
+    std::fs::remove_dir(&blocker).unwrap();
+    std::fs::write(&blocker, "scratch").unwrap();
+    let chip = window
+        .debug_bounds("shortcut-chip-open_command_palette")
+        .unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("ctrl-alt-z");
+    let dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry shortcut save"))
+            .unwrap()
+            .bounds()
+    });
+    std::fs::remove_file(&blocker).unwrap();
+    std::fs::create_dir(&blocker).unwrap();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert_eq!(
+            cx.global::<KeymapState>()
+                .chord(ActionId::OpenCommandPalette),
+            Some("ctrl-alt-z")
+        );
+        assert!(settings.read(cx).shortcut_save_failure.is_none());
+    });
+}
+
+#[gpui::test]
+fn shortcut_reset_and_restore_retry_the_failed_operation(test_cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    use std::{cell::RefCell, os::unix::fs::PermissionsExt, rc::Rc};
+    test_cx.update(crate::theme::init_test_app);
+    for restore in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("keymap.json");
+        let mut keymap = KeymapState::with_path(path);
+        keymap
+            .set(ActionId::OpenCommandPalette, Some("ctrl-alt-z".to_owned()))
+            .unwrap();
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+        test_cx.update(|cx| cx.set_global(keymap));
+        let slot = Rc::new(RefCell::new(None));
+        let mounted = slot.clone();
+        let (_, window) = test_cx.add_window_view(move |window, cx| {
+            let settings = cx.new(|cx| SettingsView::new(window, cx));
+            *mounted.borrow_mut() = Some(settings.clone());
+            gpui_kit::base::Root::new(settings, window, cx)
+        });
+        let settings = slot.borrow().clone().unwrap();
+        window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(3000.)));
+        window.update(|window, cx| {
+            settings.update(cx, |view, cx| view.select_page(SettingsPage::Shortcuts, cx));
+            window.draw(cx).clear(cx);
+        });
+        let action = if restore {
+            window.update(|window, _| {
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .find(|item| item.label() == Some("Restore defaults"))
+                    .unwrap()
+                    .bounds()
+            })
+        } else {
+            window
+                .debug_bounds("shortcut-reset-open_command_palette")
+                .unwrap()
+        };
+        window.simulate_click(action.center(), gpui::Modifiers::default());
+        let retry = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                cx.global::<KeymapState>()
+                    .chord(ActionId::OpenCommandPalette),
+                Some("ctrl-alt-z")
+            );
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.label() == Some("Retry"))
+                .unwrap()
+                .bounds()
+        });
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        window.simulate_click(retry.center(), gpui::Modifiers::default());
+        window.update(|_, cx| {
+            assert_eq!(
+                cx.global::<KeymapState>()
+                    .chord(ActionId::OpenCommandPalette),
+                Some("secondary-k")
+            );
+            assert!(settings.read(cx).shortcut_save_failure.is_none());
+        });
+    }
+}
+
+#[gpui::test]
+fn shortcut_retry_does_not_overwrite_preexisting_external_change(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use std::{cell::RefCell, os::unix::fs::PermissionsExt, rc::Rc};
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("keymap");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("keymap.json");
+    let external = br#"{"open_settings":"ctrl-alt-x"}"#;
+    std::fs::write(&path, external).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::with_path(path.clone()));
+    });
+    let slot = Rc::new(RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let settings = cx.new(|cx| SettingsView::new(window, cx));
+        *mounted.borrow_mut() = Some(settings.clone());
+        gpui_kit::base::Root::new(settings, window, cx)
+    });
+    let settings = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(1000.)));
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| view.select_page(SettingsPage::Shortcuts, cx));
+        window.draw(cx).clear(cx);
+    });
+    let chip = window
+        .debug_bounds("shortcut-chip-open_command_palette")
+        .unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("ctrl-alt-z");
+    let dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry shortcut save"))
+            .unwrap()
+            .bounds()
+    });
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert!(settings.read(cx).shortcut_save_failure.is_none());
+        assert_eq!(
+            cx.global::<KeymapState>()
+                .chord(ActionId::OpenCommandPalette),
+            Some("secondary-k")
+        );
+    });
+    assert_eq!(std::fs::read(&path).unwrap(), external);
+}
+
+#[gpui::test]
 fn stale_clear_filter_preserves_newer_query_and_page(test_cx: &mut gpui::TestAppContext) {
     use gpui::InputEvent as _;
 
