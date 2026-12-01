@@ -183,7 +183,7 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
 }
 
 #[gpui::test]
-async fn dismissed_import_retry_is_labeled_and_stale_click_does_not_start_sign_in(
+async fn dismissed_import_retry_is_labeled_and_stale_action_does_not_start_sign_in(
     test_cx: &mut TestAppContext,
 ) {
     let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
@@ -214,26 +214,32 @@ async fn dismissed_import_retry_is_labeled_and_stale_click_does_not_start_sign_i
         window.draw(cx).clear(cx);
         route
     });
-    let position = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Try importing Claude Code login again"))
-            .unwrap()
-            .bounds()
-            .center()
+    window.update(|window, _| {
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Try importing Claude Code login again"))
+        );
     });
     window.update(|_, cx| {
-        settings.update(cx, |view, _| {
+        settings.update(cx, |view, cx| {
             let row = view
                 .provider_profiles
                 .rows
                 .iter_mut()
                 .find(|row| row.option.route_id == route)
                 .unwrap();
+            let stale = row.feedback_id.clone();
             row.feedback_id = std::rc::Rc::new(());
+            super::super::completion::retry_connection(
+                view,
+                &route,
+                &stale,
+                (super::super::ProfileAction::ImportClaudeCode, true),
+                cx,
+            );
         })
     });
-    window.simulate_click(position, gpui::Modifiers::default());
     window.update(|_, cx| {
         assert!(
             !settings
