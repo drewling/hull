@@ -1621,11 +1621,29 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
             .is_some_and(|flow| !flow.previewing && flow.preview.is_some())
     })
     .await;
+    let mut saw_first = false;
+    for _ in 0..20 {
+        window.simulate_keystrokes("tab");
+        saw_first = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Model 0") && item.focused() == Some(true))
+        });
+        if saw_first {
+            break;
+        }
+    }
+    assert!(saw_first, "Tab reaches the first preview model");
     let (position, outer_before) = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let management = &settings.read(cx).provider_profiles.route_management;
+        let bounds = management.model_scroll.bounds();
+        let visible_top = bounds.top().max(management.dialog_scroll.bounds().top());
+        assert!(visible_top + px(10.) < management.dialog_scroll.bounds().bottom());
         (
-            management.model_scroll.bounds().center(),
+            gpui::point(bounds.center().x, visible_top + px(10.)),
             management.dialog_scroll.offset(),
         )
     });
@@ -1640,7 +1658,8 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
         let management = &settings.read(cx).provider_profiles.route_management;
         assert!(
             management.model_scroll.offset().y < px(0.),
-            "wheel scrolls model viewport"
+            "wheel must scroll model viewport: position {position:?}, model bounds {:?}, model offset {:?}, outer bounds {:?}, outer offset {:?}",
+            management.model_scroll.bounds(), management.model_scroll.offset(), management.dialog_scroll.bounds(), management.dialog_scroll.offset()
         );
         assert_eq!(
             management.dialog_scroll.offset(),
@@ -1651,7 +1670,6 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
             .model_scroll
             .set_offset(gpui::point(px(0.), px(0.)));
     });
-    let mut saw_first = false;
     let mut saw_last = false;
     for _ in 0..30 {
         window.simulate_keystrokes("tab");
