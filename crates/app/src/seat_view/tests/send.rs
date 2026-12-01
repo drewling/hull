@@ -745,7 +745,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     window.run_until_parked();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.record_pending_sent_draft(target, failed_run, "spoken words".to_owned(), None);
+            view.record_pending_sent_draft(target, failed_run, "spoken words".to_owned(), None, cx);
             view.apply_send_result(
                 Err("temporary send failure".to_owned()),
                 failed_run,
@@ -767,7 +767,13 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
             assert!(view.composer_notice.is_none());
 
             let completed_run = RunId::new();
-            view.record_pending_sent_draft(target, completed_run, "spoken words".to_owned(), None);
+            view.record_pending_sent_draft(
+                target,
+                completed_run,
+                "spoken words".to_owned(),
+                None,
+                cx,
+            );
             view.apply_run_transition(target, completed_run, RunState::Failed, cx);
             assert_eq!(view.editor.read(cx).value(), "spoken words");
             view.apply_run_transition(target, completed_run, RunState::Completed, cx);
@@ -791,7 +797,13 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     let edited_run = RunId::new();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.record_pending_sent_draft(target, edited_run, "submitted text".to_owned(), None);
+            view.record_pending_sent_draft(
+                target,
+                edited_run,
+                "submitted text".to_owned(),
+                None,
+                cx,
+            );
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("newer draft", window, editor_cx);
             });
@@ -821,7 +833,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     let restored_run = RunId::new();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.record_pending_sent_draft(target, restored_run, "original draft".into(), None);
+            view.record_pending_sent_draft(target, restored_run, "original draft".into(), None, cx);
             view.focus_composer(window, cx);
         });
     });
@@ -850,8 +862,8 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     let second_run = RunId::new();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.record_pending_sent_draft(target, first_run, "first".into(), None);
-            view.record_pending_sent_draft(target, second_run, "second".into(), None);
+            view.record_pending_sent_draft(target, first_run, "first".into(), None, cx);
+            view.record_pending_sent_draft(target, second_run, "second".into(), None, cx);
             view.record_failed_sent_draft(second_run, "failed".into(), cx);
             view.record_failed_sent_draft(first_run, "failed".into(), cx);
             assert_eq!(view.transcript.read(cx).live_failure, Some(first_run));
