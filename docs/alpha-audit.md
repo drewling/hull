@@ -56,6 +56,5 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - P8-24 to P8-30 share these done conditions: each family owns its normal, hover, pressed, disabled, focus, loading and selected states in one place; callers keep only intentional variants; legacy caller overrides and old builders are deleted. A new helper while old builders remain is not done.
   - **P8-26 · Store:** menus, selects, popovers and dialog containers share one geometry: anchor, clamp to the available viewport, pinned header and footer, list-only scroll, focused-row reveal and one Escape and outside-click policy (destructive dialogs and manual answers keep their existing dismissal rules); duplicate styles and per-menu bounds are deleted. P8-25 and P8-28 use the same core.
   - **P8-28 · Runtime:** dialogs and their footers use the shared dialog builder and DialogFooter; duplicate layouts are deleted.
-  - **P8-29 · App:** cards, rows and notices use shared treatments; duplicate styles are deleted.
 
 Retired by ruling: the Hull chat project selector (thread `128849038356`).
