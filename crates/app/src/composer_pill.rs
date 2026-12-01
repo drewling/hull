@@ -6,6 +6,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::input::TextareaState;
+use gpui_kit::base::ElementExt as _;
 use hull_core::SeatModelRoute;
 
 use crate::keymap::{self, ActionId, KeymapState};
@@ -483,6 +484,9 @@ impl Render for Composer {
             .flatten();
         let composer = self.container(open_folder, pill).children(turn_failure);
         self.attach_focus_handlers(composer, focus_order, cx)
+            .on_prepaint(|bounds, window, cx| {
+                gpui_kit::base::Root::observe_content_obstruction(bounds, true, window, cx);
+            })
     }
 }
 
