@@ -229,6 +229,22 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
             Some(DRAFT_SAVE_ERROR)
         )
     });
+    let first_error = window.update(|_, cx| view.read(cx).composer_error.clone().unwrap());
+    window.simulate_input(" again");
+    window.update(|_, cx| {
+        let current_error = view.read(cx).composer_error.clone().unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&first_error, &current_error));
+        let composer = view.read(cx).composer.clone();
+        composer.update(cx, |_, cx| {
+            cx.emit(crate::composer_pill::ComposerEvent::ErrorAction(
+                crate::composer_pill::ComposerErrorAction::SaveDraft(first_error),
+            ));
+        });
+        assert!(std::sync::Arc::ptr_eq(
+            view.read(cx).composer_error.as_ref().unwrap(),
+            &current_error,
+        ));
+    });
     assert_eq!(std::fs::read(&scratch).unwrap(), b"{}trailing corruption");
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut reopened);

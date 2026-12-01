@@ -182,7 +182,7 @@ impl SeatView {
             .failed_sent_drafts
             .first()
             .map(|(_, error)| error.clone())
-            .or_else(|| self.composer_error.clone())
+            .or_else(|| self.composer_error.as_deref().map(str::to_owned))
             .or(self.active_stop_error());
         let notice = self
             .schedule_block_reason()
@@ -200,8 +200,11 @@ impl SeatView {
                 ComposerErrorAction::Copy(draft.run)
             })
         } else {
-            self.can_retry_draft_save(cx)
-                .then_some(ComposerErrorAction::SaveDraft)
+            self.composer_error
+                .as_ref()
+                .filter(|_| self.can_retry_draft_save(cx))
+                .cloned()
+                .map(ComposerErrorAction::SaveDraft)
         };
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
@@ -233,8 +236,8 @@ impl SeatView {
             model_menu: picker.map_or_else(Default::default, |picker| picker.menu.clone()),
             model_menu_status: picker.and_then(|picker| picker.menu_status()),
             recovery_notice,
-            error_action: error_action_identity.map(|action| match action {
-                ComposerErrorAction::SaveDraft => "Retry",
+            error_action: error_action_identity.as_ref().map(|action| match action {
+                ComposerErrorAction::SaveDraft(_) => "Retry",
                 ComposerErrorAction::Edit(_) => "Edit",
                 ComposerErrorAction::Copy(_) => "Copy message",
             }),
@@ -315,8 +318,12 @@ impl SeatView {
                     {
                         self.restore_failed_draft(window, cx);
                     }
-                    ComposerErrorAction::SaveDraft
-                        if shown_run.is_none() && self.can_retry_draft_save(cx) =>
+                    ComposerErrorAction::SaveDraft(error)
+                        if self
+                            .composer_error
+                            .as_ref()
+                            .is_some_and(|current| std::sync::Arc::ptr_eq(current, error))
+                            && self.can_retry_draft_save(cx) =>
                     {
                         let text = self.editor.read(cx).value().clone();
                         if self.persist_draft(text.as_str(), cx) {

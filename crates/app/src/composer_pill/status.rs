@@ -116,8 +116,13 @@ impl Composer {
         })?;
         let id_prefix = self.config.id_prefix;
         let retry_id = format!("{id_prefix}.retry");
-        let action = self.status.error_action_identity;
-        let control_id = format!("{retry_id}.{action:?}");
+        let action = self.status.error_action_identity.clone();
+        let control_id = match &action {
+            Some(super::ComposerErrorAction::SaveDraft(error)) => {
+                format!("{retry_id}.save.{:p}", std::sync::Arc::as_ptr(error))
+            }
+            _ => format!("{retry_id}.{action:?}"),
+        };
         let retry = self
             .status
             .error_action
