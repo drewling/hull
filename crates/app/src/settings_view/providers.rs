@@ -58,6 +58,7 @@ struct ProviderProfileRow {
     label: Option<String>,
     status: ProfileStatus,
     action_focus: FocusHandle,
+    route_retry_focus: FocusHandle,
     busy: bool,
     feedback: Option<ProfileFeedback>,
     feedback_id: Rc<()>,
@@ -198,6 +199,10 @@ impl ProviderProfiles {
                 action_focus: previous.map_or_else(
                     || cx.focus_handle().tab_stop(true),
                     |row| row.action_focus.clone(),
+                ),
+                route_retry_focus: previous.map_or_else(
+                    || cx.focus_handle().tab_stop(true),
+                    |row| row.route_retry_focus.clone(),
                 ),
                 busy,
                 feedback,

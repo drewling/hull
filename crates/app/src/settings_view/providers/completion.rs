@@ -195,12 +195,13 @@ fn connection_toast(
         .with_dismiss("provider-connection-dismiss")
         .on_dismiss(move |_, cx| {
             dismissed_view
-                .update(cx, |view, _| {
+                .update(cx, |view, cx| {
                     if let Some(row) = view.provider_profiles.rows.iter_mut().find(|row| {
                         row.option.route_id == dismissed_route
                             && Rc::ptr_eq(&row.feedback_id, &dismissed_id)
                     }) {
                         row.feedback_dismissed = true;
+                        cx.notify();
                     }
                 })
                 .ok();
@@ -231,7 +232,7 @@ fn connection_toast(
                 .accessibility_label(accessible)
                 .on_click(move |_, _, cx| {
                     view.update(cx, |view, cx| {
-                        retry_connection(view, &route, &identity, action, cx)
+                        retry_connection(view, &route, &identity, (action, false), cx)
                     })
                     .ok();
                 })
@@ -240,11 +241,11 @@ fn connection_toast(
     toast
 }
 
-fn retry_connection(
+pub(super) fn retry_connection(
     view: &mut SettingsView,
     route: &hull_runtime::RouteId,
     identity: &Rc<()>,
-    action: ProfileAction,
+    (action, dismissed): (ProfileAction, bool),
     cx: &mut Context<SettingsView>,
 ) {
     if !view.visible || view.page != SettingsPage::Providers {
@@ -253,12 +254,17 @@ fn retry_connection(
     let Some(index) = view.provider_profiles.rows.iter().position(|row| {
         &row.option.route_id == route
             && Rc::ptr_eq(&row.feedback_id, identity)
-            && !row.feedback_dismissed
+            && row.feedback_dismissed == dismissed
             && !row.busy
     }) else {
         return;
     };
-    let focus = view.provider_profiles.rows[index].action_focus.clone();
+    let row = &view.provider_profiles.rows[index];
+    let focus = if dismissed {
+        row.route_retry_focus.clone()
+    } else {
+        row.action_focus.clone()
+    };
     let context = provider_action_context(view, focus, view.focus.clone());
     view.provider_profiles
         .start_action(index, action, context, cx);

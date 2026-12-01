@@ -154,21 +154,9 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
             window.toasts(cx).is_empty(),
             "dismissed error does not return on re-entry"
         );
-        settings.update(cx, |view, cx| {
-            let row = view
-                .provider_profiles
-                .rows
-                .iter_mut()
-                .find(|row| row.option.route_id == route)
-                .unwrap();
-            row.feedback_id = std::rc::Rc::new(());
-            row.feedback_dismissed = false;
-            super::super::completion::schedule_toasts(cx);
-        });
+        window.draw(cx).clear(cx);
     });
-    window.run_until_parked();
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    click_label(&mut window, "Retry saving Anthropic");
+    click_label(&mut window, "Retry saving connection");
     wait_for_route_management_state(&mut window, &settings, "metadata retry finishes", |view| {
         view.provider_profiles
             .rows
