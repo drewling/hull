@@ -393,7 +393,7 @@ pub(crate) fn render_voice_controls(
     let pointer_started = Rc::new(Cell::new(None::<Instant>));
     let hold_click_pending = Rc::new(Cell::new(false));
     let status = props.status.clone();
-    let mut children = match props.state {
+    let mut children: Vec<AnyElement> = match props.state {
         VoiceControlState::Hidden => return None,
         VoiceControlState::Ready => {
             render_ready_control(props, pointer_started.clone(), hold_click_pending.clone())
