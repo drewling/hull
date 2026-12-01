@@ -287,17 +287,76 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.project_command_task.is_some() {
+        if self.project_command_task.is_some() || self.rename_dialog.is_some() {
             return;
         }
         let name = self.project_name(project, cx);
         self.rename_input.update(cx, |input, cx| {
             input.set_value(name, window, cx);
-            input.focus_handle(cx).focus(window, cx);
         });
         self.rename_project = Some(project);
         self.project_notice = None;
+        let intent = Rc::new(());
+        let owner = super::project_rename::open_project_rename(
+            cx.weak_entity(),
+            project,
+            intent.clone(),
+            window,
+            cx,
+        );
+        self.rename_dialog = Some((owner.clone(), intent.clone()));
+        cx.on_next_frame(window, move |this, window, cx| {
+            if this.rename_project == Some(project)
+                && this
+                    .rename_dialog
+                    .as_ref()
+                    .is_some_and(|(_, live)| Rc::ptr_eq(live, &intent))
+                && owner.is_focused(window)
+            {
+                let input_focus = this.rename_input.read(cx).focus_handle(cx);
+                input_focus.focus(window, cx);
+            }
+        });
         cx.notify();
+    }
+
+    pub(super) fn cancel_project_rename(
+        &mut self,
+        project: ProjectId,
+        intent: &Rc<()>,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::FocusHandle> {
+        if self.project_command_task.is_some()
+            || self.rename_project != Some(project)
+            || !self
+                .rename_dialog
+                .as_ref()
+                .is_some_and(|(_, live)| Rc::ptr_eq(live, intent))
+        {
+            return None;
+        }
+        self.rename_project = None;
+        self.project_notice = None;
+        cx.notify();
+        self.rename_dialog.take().map(|(owner, _)| owner)
+    }
+
+    pub(super) fn save_project_rename(
+        &mut self,
+        project: ProjectId,
+        intent: &Rc<()>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project_command_task.is_none()
+            && self.rename_project == Some(project)
+            && self
+                .rename_dialog
+                .as_ref()
+                .is_some_and(|(_, live)| Rc::ptr_eq(live, intent))
+            && !self.rename_input.read(cx).value().trim().is_empty()
+        {
+            self.commit_project_rename(cx);
+        }
     }
 
     pub(super) fn commit_project_rename(&mut self, cx: &mut Context<Self>) {
@@ -367,6 +426,7 @@ impl AppShell {
                 })
                 .ok();
             }
+            let mut rename_owner = None;
             this.update(cx, |shell, cx| {
                 shell.project_command_task = None;
                 match result {
@@ -409,6 +469,7 @@ impl AppShell {
                     Ok(ProjectCommandOutcome::Saved) => {
                         if shell.rename_project.take().is_some() {
                             shell.project_notice = None;
+                            rename_owner = shell.rename_dialog.take().map(|(owner, _)| owner);
                         }
                         shell.request_project_list(cx);
                     }
@@ -423,6 +484,13 @@ impl AppShell {
                 cx.notify();
             })
             .ok();
+            if let Some(owner) = rename_owner {
+                cx.update_window(window_handle, |_, window, app| {
+                    use gpui_component::WindowExt as _;
+                    window.close_owned_dialog(&owner, app);
+                })
+                .ok();
+            }
         });
         self.project_command_task = Some(task);
         cx.notify();
