@@ -8,9 +8,7 @@ use gpui::{
 use gpui_kit::TestSupportExt;
 
 use super::SeatView;
-use crate::theme::{
-    ActiveHullTheme as _, FILE_DIVIDER_HIT_WIDTH, FILE_VIEWER_NARROW_WINDOW, spacing,
-};
+use crate::theme::{FILE_DIVIDER_HIT_WIDTH, FILE_VIEWER_NARROW_WINDOW, spacing};
 
 const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
 const FILE_TREE_MIN_WIDTH: f32 = 96.0;
@@ -91,9 +89,6 @@ impl SeatView {
                     ))
                     .top_0()
             })
-            .when(focused, |handle| {
-                handle.border_l_1().border_color(cx.hull_theme().focus)
-            })
             .child(
                 div()
                     .absolute()
@@ -105,6 +100,9 @@ impl SeatView {
                             id,
                             gpui::Axis::Horizontal,
                         )
+                        .with_appearance(gpui_component::resizable::resize_handle_appearance(
+                            focused && window.last_input_was_keyboard(),
+                        ))
                         .debug_selector(move || id.to_owned())
                         .on_mouse_down(
                             gpui::MouseButton::Left,
