@@ -12,6 +12,74 @@ use std::{io::Write as _, path::PathBuf, time::Duration};
 pub(crate) mod away;
 pub(crate) mod voice;
 
+pub(crate) fn failed_image_runtime(
+    tokio: &tokio::runtime::Runtime,
+    root: &std::path::Path,
+) -> Result<hull_runtime::OpenHostRuntime, crate::runtime_data::HostStartupError> {
+    use hull_runtime::{
+        ConfiguredRouteSummary, HostProviderRouteSettings, ProviderId, ProviderRegistration, Route,
+        RouteId, Runtime, testing::ScriptedProvider,
+    };
+    let scratch = std::fs::canonicalize(std::env::temp_dir())
+        .map_err(|_| crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable)?;
+    let data = std::fs::canonicalize(root)
+        .map_err(|_| crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable)?;
+    if data == scratch || !data.starts_with(&scratch) {
+        return Err(crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable.into());
+    }
+    let route = RouteId::from("capture-image-route");
+    let provider = ProviderId::from("capture-image-provider");
+    let adapter = ScriptedProvider::new(vec![vec![Err(
+        hull_runtime::ProviderError::UnsupportedCapability,
+    )]])
+    .with_input_tokens(1024);
+    let runtime = tokio
+        .block_on(Runtime::open_with_providers(
+            root,
+            vec![Route::new(
+                route.clone(),
+                provider.clone(),
+                "https://example.invalid/v1",
+                "scripted-model",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider.clone(),
+                name: "Capture".into(),
+                adapter: std::sync::Arc::new(adapter),
+            }],
+        ))
+        .map_err(|_| crate::runtime_data::HostStartupIssue::Runtime)?;
+    let settings = HostProviderRouteSettings {
+        default_route: Some(route.clone()),
+        configured_routes: vec![route.clone()],
+        route_summaries: vec![ConfiguredRouteSummary {
+            id: route,
+            provider_id: provider.as_str().to_owned(),
+            credential_route: None,
+            model: "scripted-model".into(),
+            enabled: true,
+            provider_name: "OpenAI-compatible",
+            oauth_provider: None,
+            allows_keyless: true,
+            has_credential_metadata: false,
+            supports_effort: false,
+        }],
+        ..Default::default()
+    };
+    runtime
+        .set_initial_host_provider_route_settings(settings.clone())
+        .map_err(|_| crate::runtime_data::HostStartupIssue::Runtime)?;
+    tokio
+        .block_on(runtime.pin_project_roots())
+        .map_err(|_| crate::runtime_data::HostStartupIssue::ProjectRoot)?;
+    Ok(hull_runtime::OpenHostRuntime {
+        runtime,
+        route_settings: settings,
+        data_reset: None,
+    })
+}
+
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, BorrowAppContext as _, KeyUpEvent, Keystroke,
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
@@ -43,6 +111,7 @@ pub(crate) enum ProjectHomeState {
 pub(crate) struct CaptureScenario {
     pub project_home: Option<ProjectHomeState>,
     pub project_open_busy: bool,
+    pub failed_image: bool,
     pub away: Option<away::Scenario>,
     pub voice: Option<crate::voice_controls::VoiceControlState>,
     pub voice_elapsed_seconds: u64,
@@ -104,6 +173,8 @@ impl OffscreenCapture {
         let scenario = CaptureScenario {
             project_home,
             project_open_busy: std::env::var("HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE")
+                .is_ok_and(|value| value == "1"),
+            failed_image: std::env::var("HULL_CAPTURE_FAILED_IMAGE")
                 .is_ok_and(|value| value == "1"),
             away: match std::env::var("HULL_AWAY_CAPTURE").as_deref() {
                 Ok("loading") => Some(away::Scenario::Loading),
