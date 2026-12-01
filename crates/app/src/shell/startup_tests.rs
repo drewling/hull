@@ -2209,6 +2209,50 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
 }
 
 #[gpui::test]
+async fn startup_toast_clears_the_welcome_hero_and_composer(test_cx: &mut gpui::TestAppContext) {
+    use gpui::{px, size};
+
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell = controlled_shell(root.path(), "printf private-shell-output >&2; exit 7");
+    let launch = failed_login_launch(test_cx, root.path(), &shell);
+    let (view, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t start agents."))
+                && items
+                    .iter()
+                    .any(|item| item.label() == Some("Welcome to Hull"))
+        },
+    )
+    .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let (obstruction, _) = root.read(cx).content_obstruction().unwrap();
+        let toast = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+        assert!(
+            toast.bottom() + px(12.) <= obstruction.top(),
+            "toast {toast:?} must clear the hero and composer {obstruction:?}"
+        );
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
+        assert!(snapshots.iter().any(|item| item.label() == Some("Dismiss")));
+    });
+}
+
+#[gpui::test]
 async fn failed_login_details_start_collapsed_and_expand_on_request(
     test_cx: &mut gpui::TestAppContext,
 ) {
