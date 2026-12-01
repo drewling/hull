@@ -211,13 +211,13 @@ async fn failed_refresh_keeps_rows_and_offers_read_retry(cx: &mut gpui::TestAppC
             !view.state.can_answer(),
             "stale rows cannot submit an answer"
         );
-        assert!(
-            window
-                .debug_bounds("inbox-retained-refresh-error")
-                .is_some()
-        );
-        assert!(window.debug_bounds("retry-inbox-load").is_none());
     });
+    assert!(
+        window
+            .debug_bounds("inbox-retained-refresh-error")
+            .is_some()
+    );
+    assert!(window.debug_bounds("retry-inbox-load").is_none());
 }
 
 #[gpui::test]

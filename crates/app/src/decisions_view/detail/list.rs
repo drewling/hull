@@ -208,6 +208,7 @@ impl DecisionsView {
                     .gap(px(spacing::XS))
                     .child(
                         div()
+                            .id("inbox-retained-refresh-message")
                             .role(gpui::Role::Status)
                             .child("Couldn’t refresh the Inbox.")
                             .child(div().child("Showing your last loaded items.")),
