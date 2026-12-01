@@ -859,7 +859,7 @@ impl RenderOnce for Dialog {
                                                 v_flex()
                                                     .w(width)
                                                     .max_h(max_height)
-                                                    .gap(px(8.))
+                                                    .gap(px(16.))
                                                     .child(surface)
                                                     .child(div().flex_shrink_0().child(content))
                                                     .into_any_element()
