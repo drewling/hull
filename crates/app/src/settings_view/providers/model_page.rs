@@ -143,6 +143,7 @@ pub(super) struct ModelPage {
     save_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) loading: bool,
     load_error: Option<Rc<str>>,
+    discovery_unsupported: bool,
     cancellation: CancellationToken,
     task: Option<Task<()>>,
 }
@@ -180,7 +181,7 @@ impl ProviderProfiles {
             return;
         }
         if let Some(page) = self.model_drafts.get(&base) {
-            let refresh = !page.loading && !page.has_save_failure();
+            let refresh = !page.loading && !page.has_save_failure() && !page.discovery_unsupported;
             self.model_page = Some(base);
             if !refresh {
                 self.refresh_model_toast(window, cx);
@@ -234,6 +235,7 @@ impl ProviderProfiles {
                 save_was_focused: std::rc::Rc::default(),
                 loading: false,
                 load_error: None,
+                discovery_unsupported: false,
                 cancellation: CancellationToken::new(),
                 task: None,
             },
@@ -254,6 +256,7 @@ impl ProviderProfiles {
         page.cancellation = CancellationToken::new();
         page.loading = true;
         page.load_error = None;
+        page.discovery_unsupported = false;
         let route = page.route.clone();
         let cancellation = page.cancellation.clone();
         let window_handle = window.window_handle();
@@ -277,6 +280,9 @@ impl ProviderProfiles {
                                     page.models.push(model);
                                 }
                             }
+                        }
+                        Ok(RouteModelDiscovery::Unsupported) => {
+                            page.discovery_unsupported = true;
                         }
                         Ok(RouteModelDiscovery::Failed { reason }) => {
                             page.load_error = Some(reason.into())
@@ -432,7 +438,9 @@ impl ModelPage {
                         )
                     })
                     .when(
-                        !self.loading && (self.load_error.is_none() || has_save_error),
+                        !self.loading
+                            && !self.discovery_unsupported
+                            && (self.load_error.is_none() || has_save_error),
                         |row| {
                             let route = self.route.clone();
                             row.child(
@@ -454,6 +462,7 @@ impl ModelPage {
                                             && profiles.model_drafts.get(&route).is_some_and(
                                                 |page| {
                                                     !page.loading
+                                                        && !page.discovery_unsupported
                                                         && (page.load_error.is_none()
                                                             || has_save_error)
                                                 },
@@ -466,7 +475,18 @@ impl ModelPage {
                             )
                         },
                     ),
-            );
+            )
+            .when(self.discovery_unsupported, |page| {
+                page.child(
+                    div()
+                        .role(gpui::Role::Status)
+                        .aria_label(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED)
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED)
+                        .test_support(),
+                )
+            });
         if self.loading && count == 0 && !has_save_error {
             return page
                 .child(
@@ -479,7 +499,8 @@ impl ModelPage {
                 )
                 .into_any_element();
         }
-        if count == 0 && (self.load_error.is_some() || has_save_error) {
+        if count == 0 && (self.load_error.is_some() || self.discovery_unsupported || has_save_error)
+        {
             return page.into_any_element();
         }
         if count == 0 {

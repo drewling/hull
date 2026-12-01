@@ -1045,13 +1045,7 @@ async fn unsupported_model_discovery_reports_a_safe_capability_failure() {
         .await
         .unwrap();
 
-    assert_eq!(
-        discovered,
-        hull_runtime::RouteModelDiscovery::Failed {
-            reason: "This provider sign-in cannot list models. Use a supported connection to browse its catalog."
-                .to_owned(),
-        }
-    );
+    assert_eq!(discovered, hull_runtime::RouteModelDiscovery::Unsupported);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

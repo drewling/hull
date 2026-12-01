@@ -101,11 +101,7 @@ fn unsupported_sign_in_reports_capability_without_losing_other_models() {
             if id.as_str() == "a" {
                 models(&["m1"])
             } else {
-                Box::pin(async {
-                    Ok(RouteModelDiscovery::Failed {
-                        reason: hull_runtime::MODEL_DISCOVERY_UNSUPPORTED.to_owned(),
-                    })
-                })
+                Box::pin(async { Ok(RouteModelDiscovery::Unsupported) })
             }
         },
         budget_never,
