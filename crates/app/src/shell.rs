@@ -357,6 +357,9 @@ impl AppShell {
         });
         Self::install_decision_notification_response(window, cx);
         let increase_contrast = current_increase_contrast(cx);
+        let appearance_override = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .and_then(|preferences| preferences.appearance);
         let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
@@ -474,6 +477,7 @@ impl AppShell {
             _contrast_task: contrast_task,
             ui: ShellUiState {
                 increase_contrast,
+                appearance_override,
                 ..Default::default()
             },
             focus_handle,
@@ -545,6 +549,7 @@ impl AppShell {
             }
         })
         .detach();
+        shell.apply_theme(cx);
         shell.sync_sidebar(cx);
         shell
     }
