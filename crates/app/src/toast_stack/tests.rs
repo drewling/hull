@@ -165,10 +165,10 @@ fn one_and_two_line_toasts_keep_fixed_height_and_action_insets(cx: &mut gpui::Te
                 .unwrap()
                 .bounds()
         });
-        assert_eq!(pill.size.height, px(56.));
-        assert_eq!(button.top() - pill.top(), px(14.));
+        assert_eq!(pill.size.height, px(48.));
+        assert_eq!(button.top() - pill.top(), px(10.));
         assert_eq!(pill.right() - button.right(), px(14.));
-        assert_eq!(pill.bottom() - button.bottom(), px(14.));
+        assert_eq!(pill.bottom() - button.bottom(), px(10.));
     }
 }
 
