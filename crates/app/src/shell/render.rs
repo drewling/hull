@@ -310,8 +310,7 @@ impl AppShell {
             .flex_col()
             .track_focus(&self.main_content_focus)
             .tab_group()
-            .tab_stop(false)
-            .children(crate::toast_stack::ToastLayer::flow_top(window, cx));
+            .tab_stop(false);
         use crate::toast_stack::ToastWindowExt as _;
         for (id, failure) in [
             ("last-screen-read-error", &self.destination_read_error),
@@ -558,7 +557,9 @@ impl AppShell {
                     .child(crate::away::status_badge(cx)),
             );
         }
-        main_panel = main_panel.child(content);
+        main_panel = main_panel
+            .child(content)
+            .children(crate::toast_stack::ToastLayer::overlay_top(window, cx));
         body = body.child(main_panel);
         if layout.narrow && self.ui.roster.sidebar_overlay {
             body = body.child(sidebar_overlay(
