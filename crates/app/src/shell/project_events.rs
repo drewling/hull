@@ -141,7 +141,6 @@ impl AppShell {
             self.destination == AppDestination::ProjectHome
                 && home.selection == selection
                 && home.seats_read == failed_read
-                && matches!(home.seats, ProjectHomeSection::Failed(_))
                 && matches!(
                     home.root_recovery_issue,
                     None | Some(crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable)
