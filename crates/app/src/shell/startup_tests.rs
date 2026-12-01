@@ -272,6 +272,49 @@ fn durable_toasts_are_listed_and_keyboard_reachable(test_cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
+fn persistent_toast_retry_and_dismiss_are_keyboard_reachable(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use gpui::{px, size};
+    use std::time::Duration;
+
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(800.), px(320.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        window.push_toast(
+            Notice::error()
+                .message("Could not refresh")
+                .action(|_, _| crate::theme::toast_retry("persistent-keyboard-retry"))
+                .with_dismiss("persistent-keyboard-dismiss")
+                .persistent(),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    });
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    for label in ["Retry", "Dismiss"] {
+        assert!(
+            (0..32).any(|_| {
+                window.simulate_keystrokes("tab");
+                window.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    gpui_kit::base::test_support::snapshots(window)
+                        .iter()
+                        .any(|item| item.label() == Some(label) && item.focused() == Some(true))
+                })
+            }),
+            "{label} is keyboard reachable"
+        );
+    }
+}
+
+#[gpui::test]
 fn notices_share_the_top_shelf_as_it_resizes(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{px, size};
