@@ -54,6 +54,148 @@ fn failed_login_launch(
 }
 
 #[gpui::test]
+fn rename_retry_rejects_stale_failure_and_draft(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    let project = hull_core::ProjectId::new();
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_host = None;
+            shell.runtime_data = None;
+            shell.rename_project(project, window, cx);
+            shell.rename_input.update(cx, |input, cx| {
+                input.set_value("First name", window, cx);
+            });
+        });
+    });
+    let (intent, first) = window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let intent = shell.rename_dialog.as_ref().unwrap().1.clone();
+            shell.save_project_rename(project, &intent, cx);
+            let first = shell.rename_failure.as_ref().unwrap().0.clone();
+            assert!(!shell.retry_project_rename((project, &intent, &first, "Other"), cx));
+            (intent, first)
+        })
+    });
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.rename_input.update(cx, |input, cx| {
+                input.replace_all("Edited", window, cx);
+                input.replace_all("First name", window, cx);
+            });
+        });
+    });
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            assert!(!shell.retry_project_rename((project, &intent, &first, "First name"), cx));
+            shell.save_project_rename(project, &intent, cx);
+            let second = shell.rename_failure.as_ref().unwrap().0.clone();
+            assert!(!shell.retry_project_rename((project, &intent, &first, "First name"), cx));
+            assert!(!shell.retry_project_rename(
+                (hull_core::ProjectId::new(), &intent, &second, "First name"),
+                cx
+            ));
+            assert!(shell.retry_project_rename((project, &intent, &second, "First name"), cx));
+            let third = shell.rename_failure.as_ref().unwrap().0.clone();
+            shell.cancel_project_rename(project, &intent, cx).unwrap();
+            assert!(!shell.retry_project_rename((project, &intent, &third, "First name"), cx));
+        });
+    });
+}
+
+#[gpui::test]
+fn rename_failure_notice_is_reachable_and_dismiss_preserves_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::Focusable as _;
+    use std::time::Duration;
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    let project = hull_core::ProjectId::new();
+    window.simulate_resize(gpui::size(gpui::px(600.), gpui::px(350.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_host = None;
+            shell.runtime_data = None;
+            shell.rename_project(project, window, cx);
+            shell
+                .rename_input
+                .update(cx, |input, cx| input.set_value("Draft name", window, cx));
+        });
+    });
+    let first = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let intent = shell.rename_dialog.as_ref().unwrap().1.clone();
+            shell.save_project_rename(project, &intent, cx);
+        });
+        window.draw(cx).clear(cx);
+        shell.read(cx).rename_failure.as_ref().unwrap().0.clone()
+    });
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    let retry_bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(retry_bounds.center(), Modifiers::default());
+    window.update(|window, cx| {
+        let view = shell.read(cx);
+        assert!(!std::rc::Rc::ptr_eq(
+            &first,
+            &view.rename_failure.as_ref().unwrap().0
+        ));
+        assert_eq!(view.rename_input.read(cx).value(), "Draft name");
+        assert_eq!(view.rename_project, Some(project));
+        window.draw(cx).clear(cx);
+    });
+    assert!((0..32).any(|_| {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Dismiss") && item.focused() == Some(true))
+        })
+    }));
+    let keystroke = gpui::Keystroke::parse("space").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = shell.read(cx);
+        assert!(view.rename_failure.is_none());
+        assert_eq!(view.rename_input.read(cx).value(), "Draft name");
+        assert_eq!(view.rename_project, Some(project));
+        assert!(
+            view.rename_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Save") && item.disabled() != Some(true))
+        );
+    });
+}
+
+#[gpui::test]
 fn dismissing_preserved_data_toast_removes_it(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::ToastWindowExt as _;
     use std::time::Duration;
