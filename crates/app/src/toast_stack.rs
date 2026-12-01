@@ -302,7 +302,6 @@ impl Render for Notice {
                     .h(px(TOAST_HEIGHT))
                     .relative()
                     .when_some(self.scope.clone(), |card, scope| {
-                        let hitbox = scope.hitbox.clone();
                         let popover = scope.popover.clone();
                         card.track_focus(&scope.focus)
                             .key_context("PopoverContent")
@@ -313,20 +312,6 @@ impl Render for Notice {
                                     popover.update(cx, |state, cx| state.dismiss(window, cx));
                                 }
                             })
-                            .child(
-                                gpui::canvas(
-                                    move |bounds, window, _| {
-                                        *hitbox.borrow_mut() =
-                                            Some(window.insert_hitbox(
-                                                bounds,
-                                                gpui::HitboxBehavior::Normal,
-                                            ));
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .size_full(),
-                            )
                     })
                     .when(in_flow, |card| card.block_mouse_except_scroll())
                     .when(!in_flow, |card| card.occlude())
@@ -355,6 +340,20 @@ impl Render for Notice {
                             .children(content),
                     )
                     .children(actions)
+                    .when_some(self.scope.clone(), |card, scope| {
+                        card.child(
+                            gpui::canvas(
+                                move |bounds, window, _| {
+                                    *scope.hitbox.borrow_mut() = Some(
+                                        window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+                                    );
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                    })
                     .with_animation(
                         ElementId::NamedInteger("toast-fade".into(), u64::from(closing)),
                         fade,
