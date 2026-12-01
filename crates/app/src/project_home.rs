@@ -46,9 +46,21 @@ pub(crate) struct ProjectHomeSeat {
     pub pod: Option<PodId>,
 }
 
+#[derive(Default)]
 struct SeatRosterContext {
     roles: HashMap<SeatId, String>,
     pods: HashMap<SeatId, Option<PodId>>,
+}
+
+impl SeatRosterContext {
+    fn from_roster(roster: &hull_core::ProjectRoster) -> Self {
+        let mut context = Self::default();
+        for seat in &roster.seats {
+            context.roles.insert(seat.id, seat.role.clone());
+            context.pods.insert(seat.id, seat.pod);
+        }
+        context
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -413,8 +425,8 @@ impl ProjectHomeModel {
             }
             Ok(_) | Err(_) => false,
         };
-        let mut roster_context = self.apply_roster_projection(roster);
-        self.apply_seat_view_projection(seat_view, &mut roster_context);
+        let roster_context = self.apply_roster_projection(roster);
+        self.apply_seat_view_projection(seat_view, &roster_context);
         self.mission_tree = match mission_tree {
             Ok(snapshot) if snapshot.project == self.project => ProjectHomeSection::Ready(snapshot),
             Ok(_) => ProjectHomeSection::Failed(ProjectLoadError::Busy),
@@ -475,16 +487,10 @@ impl ProjectHomeModel {
         &mut self,
         roster: Result<hull_core::ProjectRoster, ProjectLoadError>,
     ) -> SeatRosterContext {
-        let mut context = SeatRosterContext {
-            roles: HashMap::new(),
-            pods: HashMap::new(),
-        };
-        if let Ok(roster) = &roster {
-            for seat in &roster.seats {
-                context.roles.insert(seat.id, seat.role.clone());
-                context.pods.insert(seat.id, seat.pod);
-            }
-        }
+        let context = roster.as_ref().map_or_else(
+            |_| SeatRosterContext::default(),
+            SeatRosterContext::from_roster,
+        );
         self.metadata = match roster {
             Ok(roster) => {
                 self.pods = ProjectHomeSection::Ready(roster.pods);
@@ -503,25 +509,13 @@ impl ProjectHomeModel {
         snapshot: SeatViewSnapshot,
         roster: hull_core::ProjectRoster,
     ) {
-        let mut context = SeatRosterContext {
-            roles: roster
-                .seats
-                .iter()
-                .map(|seat| (seat.id, seat.role.clone()))
-                .collect(),
-            pods: roster
-                .seats
-                .iter()
-                .map(|seat| (seat.id, seat.pod))
-                .collect(),
-        };
-        self.apply_seat_view_projection(Ok(snapshot), &mut context);
+        self.apply_seat_view_projection(Ok(snapshot), &SeatRosterContext::from_roster(&roster));
     }
 
     fn apply_seat_view_projection(
         &mut self,
         seat_view: Result<SeatViewSnapshot, ProjectLoadError>,
-        roster_context: &mut SeatRosterContext,
+        roster_context: &SeatRosterContext,
     ) {
         self.seats = match seat_view {
             Ok(snapshot) if snapshot.availability == Ok(()) => {
