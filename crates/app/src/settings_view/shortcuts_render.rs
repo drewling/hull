@@ -460,22 +460,18 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
             spacing::XXXS
         }))
         .child(label)
-        .when_some(conflict, |this, text| {
-            this.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .child(text),
-            )
-        })
-        .when_some(row.notice, |this, notice| {
-            this.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .child(notice.to_owned()),
-            )
-        })
+        .children(
+            conflict
+                .as_deref()
+                .into_iter()
+                .chain(row.notice)
+                .map(|text| {
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.status_error)
+                        .child(text.to_owned())
+                }),
+        )
         .when(row.recording, |this| {
             this.child(
                 div()
