@@ -115,7 +115,7 @@ impl SettingsView {
             .items_center()
             .gap(px(SIDEBAR_STATUS_GAP))
             .h(px(SIDEBAR_NAV_ROW_HEIGHT))
-            .px(px(spacing::XXS))
+            .px(px(SIDEBAR_ROW_PAD_X))
             .rounded(px(CONTROL_RADIUS))
             .text_size(px(BODY_SIZE))
             .font_weight(gpui::FontWeight::NORMAL)
