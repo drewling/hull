@@ -127,10 +127,13 @@ impl UserModelView {
             view.update(cx, |this, cx| {
                 if Rc::ptr_eq(&this.failure, &failure) {
                     let id = cx.entity_id();
-                    let _ = this.window_handle.update(cx, |_, window, cx| {
-                        use crate::toast_stack::ToastWindowExt as _;
-                        window.remove_toast1::<Self>(("profile", id), cx);
-                    });
+                    // The window may have closed before this deferred update.
+                    this.window_handle
+                        .update(cx, |_, window, cx| {
+                            use crate::toast_stack::ToastWindowExt as _;
+                            window.remove_toast1::<Self>(("profile", id), cx);
+                        })
+                        .ok();
                 }
             })
             .ok();
@@ -145,20 +148,23 @@ impl UserModelView {
         let handle = self.window_handle;
         let view = cx.weak_entity();
         cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, cx| {
-                view.update(cx, |this, cx| {
-                    if this.active != active {
-                        return;
-                    }
-                    if active {
-                        this.show_failure(window, cx);
-                    } else {
-                        use crate::toast_stack::ToastWindowExt as _;
-                        window.remove_toast1::<Self>(("profile", cx.entity_id()), cx);
-                    }
+            // The window may have closed before this deferred update.
+            handle
+                .update(cx, |_, window, cx| {
+                    view.update(cx, |this, cx| {
+                        if this.active != active {
+                            return;
+                        }
+                        if active {
+                            this.show_failure(window, cx);
+                        } else {
+                            use crate::toast_stack::ToastWindowExt as _;
+                            window.remove_toast1::<Self>(("profile", cx.entity_id()), cx);
+                        }
+                    })
+                    .ok();
                 })
                 .ok();
-            });
         });
     }
 
