@@ -274,17 +274,6 @@ pub(super) fn project_scope_view(
             content.child(
                 div()
                     .id("mission-details-unavailable")
-                    .when(
-                        matches!(
-                            model.map(|model| &model.mission_tree),
-                            Some(ProjectHomeSection::Failed(_))
-                        ),
-                        |message| {
-                            message
-                                .role(gpui::Role::Status)
-                                .aria_label(unresolved_message)
-                        },
-                    )
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
                     .child(unresolved_message),
