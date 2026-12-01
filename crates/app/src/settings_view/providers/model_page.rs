@@ -143,6 +143,7 @@ pub(super) struct ModelPage {
     save_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) loading: bool,
     load_error: Option<Rc<str>>,
+    model_visit: Rc<()>,
     discovery_dismissed: bool,
     discovery_unsupported: bool,
     cancellation: CancellationToken,
@@ -181,7 +182,8 @@ impl ProviderProfiles {
             cx.notify();
             return;
         }
-        if let Some(page) = self.model_drafts.get(&base) {
+        if let Some(page) = self.model_drafts.get_mut(&base) {
+            page.model_visit = Rc::new(());
             let refresh = !page.loading
                 && !page.has_save_failure()
                 && page.load_error.is_none()
@@ -239,6 +241,7 @@ impl ProviderProfiles {
                 save_was_focused: std::rc::Rc::default(),
                 loading: false,
                 load_error: None,
+                model_visit: Rc::new(()),
                 discovery_dismissed: false,
                 discovery_unsupported: false,
                 cancellation: CancellationToken::new(),
