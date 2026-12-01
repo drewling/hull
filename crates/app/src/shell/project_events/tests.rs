@@ -1246,6 +1246,8 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
     wait_for_shell_restore(&harness, window).await;
+    let original_size = window.update(|window, _| window.viewport_size());
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(900.)));
     window.update(|window, cx| {
         let shell_entity = harness.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {
@@ -1321,6 +1323,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             snapshot.role() == Some(gpui::Role::Status)
                 && snapshot.label() == Some("Accepted: Ship the result")
                 && snapshot.focused() == Some(true)
+                && snapshot.visible()
         }));
         assert!(snapshots.iter().any(|snapshot| {
             snapshot.role() == Some(gpui::Role::Label)
@@ -1328,7 +1331,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         }));
         assert!(!snapshots.iter().any(|snapshot| {
             snapshot.role() == Some(gpui::Role::Button)
-                && snapshot.label() == Some("Accepted: Ship the result")
+                && snapshot.label() == Some("Accept completed result: Ship the result")
         }));
     });
     assert!(
@@ -1339,6 +1342,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             .is_some()
     );
 
+    window.simulate_resize(original_size);
     let mut rejected_result = result.items[0].clone();
     let retry_task = hull_core::TaskId::new();
     rejected_result.task = retry_task;
