@@ -326,6 +326,8 @@ fn update_discovered_models(
             window.push_toast(
                 crate::toast_stack::Notice::error()
                     .id1::<DiscoveryToast>(("discovery", cx.entity_id()))
+                    .persistent()
+                    .with_dismiss("dismiss-model-discovery")
                     .content(move || {
                         div()
                             .id("model-picker-discovery-error")
@@ -339,13 +341,23 @@ fn update_discovered_models(
                     .action(move |_, cx| {
                         let weak = weak.clone();
                         let failure = failure.clone();
+                        let notification = cx.weak_entity();
                         crate::theme::toast_retry("model-picker-discovery-retry")
                             .bg(cx.hull_theme().bg)
                             .on_click(move |_, window, cx| {
-                                weak.update(cx, |picker, cx| {
-                                    picker.retry_discovery(&failure, window, cx)
-                                })
-                                .ok();
+                                drop(weak.update(cx, |picker, cx| {
+                                    if !picker.can_retry_discovery(&failure) {
+                                        return;
+                                    }
+                                    if window.last_input_was_keyboard() {
+                                        window.focus_next(cx);
+                                        window.focus_next(cx);
+                                    }
+                                    notification
+                                        .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                        .ok();
+                                    picker.retry_discovery(&failure, window, cx);
+                                }));
                             })
                     }),
                 cx,

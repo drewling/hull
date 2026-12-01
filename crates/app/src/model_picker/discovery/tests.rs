@@ -277,6 +277,12 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 ))
             );
             assert!(picker.discovery_error.is_none());
+            assert!(!picker.choices().iter().any(|choice| {
+                matches!(
+                    choice.target,
+                    Some(crate::composer_pill::ModelChoiceTarget::RetryDiscovery(_))
+                )
+            }));
             assert!(
                 !window.has_toast1::<super::DiscoveryToast>(("discovery", cx.entity_id()), cx,)
             );
