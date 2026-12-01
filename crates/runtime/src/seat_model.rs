@@ -123,6 +123,19 @@ impl Runtime {
             Err(ProviderError::ModelCatalogLimit) => Ok(RouteModelDiscovery::Failed {
                 reason: ProviderError::ModelCatalogLimit.to_string(),
             }),
+            Err(ProviderError::Caused { ref source, .. })
+                if std::error::Error::source(source.as_ref())
+                    .is_some_and(|cause| cause.is::<hull_providers::adapters::AuthError>()) =>
+            {
+                Ok(RouteModelDiscovery::Failed {
+                    reason: "Hull couldn’t access the provider credential. Check the connection in Settings, then try again.".to_owned(),
+                })
+            }
+            Err(ProviderError::HttpResponse { status: 401 | 403, .. }) => {
+                Ok(RouteModelDiscovery::Failed {
+                    reason: "The provider denied access. Check the credentials and permissions, then try again.".to_owned(),
+                })
+            }
             Err(error) => Ok(RouteModelDiscovery::Failed {
                 reason: match error.failure_kind() {
                     FailureKind::Authentication => "Couldn’t verify this provider sign-in.",
