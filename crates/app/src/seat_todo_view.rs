@@ -15,9 +15,7 @@ use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 use crate::{
     runtime_data::{RuntimeHostData, RuntimeProjectData},
     seat_view::SeatViewTarget,
-    theme::{
-        BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing,
-    },
+    theme::{BODY_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing},
 };
 use paging::{TodoPlanLoadState, TodoPlanPages};
 use std::rc::Rc;
@@ -277,7 +275,6 @@ impl SeatTodoView {
                         .label("Retry")
                         .w(px(WORK_PLAN_RETRY_WIDTH))
                         .h(px(WORK_PLAN_RETRY_HEIGHT))
-                        .rounded(px(CONTROL_RADIUS))
                         .accessibility_label("Retry loading the work plan")
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
