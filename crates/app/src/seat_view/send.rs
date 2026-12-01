@@ -150,20 +150,17 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         let editor = self.editor.read(cx);
-        let token = if editor.value().as_str() == text {
-            editor.tokens().first().map(|token| {
-                let range = token.range();
-                (range.start, range.end)
-            })
+        let content = if editor.value().as_str() == text {
+            editor.content()
         } else {
-            None
+            gpui_component::input::InputContent::new(text.clone())
         };
         self.latest_submitted_run = Some(run);
         self.pending_sent_drafts.push(PendingSentDraft {
             target,
             run,
             text,
-            token,
+            content,
             attachment,
             schedule: self.project_lead == Some(true) && self.schedule_selected,
             previous_failures: self
@@ -283,7 +280,7 @@ impl SeatView {
         if self.target != pending.target
             || self.latest_submitted_run != Some(pending.run)
             || self.dictation_active(cx)
-            || self.editor.read(cx).value().as_str() != pending.text
+            || self.editor.read(cx).content() != pending.content
         {
             return;
         }
@@ -296,7 +293,7 @@ impl SeatView {
             let result = window_handle.update(cx, |_, window, cx| {
                 let text_matches = editor.update(cx, |editor, editor_cx| {
                     gpui::EntityInputHandler::marked_text_range(editor, window, editor_cx).is_none()
-                        && editor.value().as_str() == pending.text
+                        && editor.content() == pending.content
                 });
                 if !text_matches {
                     return;
