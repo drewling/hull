@@ -260,11 +260,10 @@ where
                     status = DiscoveryStatus::Incomplete;
                 }
             }
-            Ok(Ok(RouteModelDiscovery::Failed { reason }))
-                if reason == hull_runtime::MODEL_DISCOVERY_UNSUPPORTED
-                    && status != DiscoveryStatus::Failed =>
-            {
-                status = DiscoveryStatus::Unsupported;
+            Ok(Ok(RouteModelDiscovery::Unsupported)) => {
+                if status != DiscoveryStatus::Failed {
+                    status = DiscoveryStatus::Unsupported;
+                }
             }
             Ok(Ok(RouteModelDiscovery::Failed { .. })) | Ok(Err(_)) => {
                 status = DiscoveryStatus::Failed;

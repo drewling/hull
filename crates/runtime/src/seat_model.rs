@@ -28,6 +28,7 @@ pub const MODEL_DISCOVERY_UNSUPPORTED: &str =
 pub enum RouteModelDiscovery {
     Complete { model_ids: Vec<String> },
     Incomplete { model_ids: Vec<String> },
+    Unsupported,
     Failed { reason: String },
 }
 
@@ -136,10 +137,12 @@ impl Runtime {
                     reason: "The provider denied access. Check the credentials and permissions, then try again.".to_owned(),
                 })
             }
+            Err(error) if error.failure_kind() == FailureKind::UnsupportedCapability => {
+                Ok(RouteModelDiscovery::Unsupported)
+            }
             Err(error) => Ok(RouteModelDiscovery::Failed {
                 reason: match error.failure_kind() {
                     FailureKind::Authentication => "Couldn’t verify this provider sign-in.",
-                    FailureKind::UnsupportedCapability => MODEL_DISCOVERY_UNSUPPORTED,
                     _ => "Couldn’t load this provider’s models.",
                 }
                 .to_owned(),

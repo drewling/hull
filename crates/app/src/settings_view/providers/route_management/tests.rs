@@ -821,6 +821,66 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
 }
 
 #[gpui::test]
+async fn unsupported_model_discovery_keeps_saved_models_without_retry(
+    test_cx: &mut TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
+    ).unwrap();
+    std::fs::write(
+        root.path().join("provider-auth.json"),
+        r#"{"version":1,"profiles":{"main":{"provider":"openai","credential_ref":"synthetic-reference"}}}"#,
+    ).unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let (settings, mut window) = open_provider_settings(test_cx, host.data());
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.provider_profiles
+                .open_models(hull_runtime::RouteId::from("main"), window, cx);
+        });
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(3),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED))
+        },
+    )
+    .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED))
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|item| matches!(item.label(), Some("Retry" | "Find models")))
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("GPT-6") && item.checked() == Some(true))
+        );
+    });
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn failed_model_discovery_keeps_retry_after_toast_expiry(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
