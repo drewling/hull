@@ -11,7 +11,10 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::{ElementExt as _, Icon, IconName, h_flex};
+use gpui_component::{
+    ElementExt as _, Icon, IconName, h_flex,
+    tooltip::{ManagedTooltipExt as _, Tooltip},
+};
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
@@ -295,6 +298,7 @@ pub(super) fn project_home_active_work_row(
         _ => active_work_status_color(item, recovery_issue, status_unconfirmed, cx),
     };
     let title = item.title.clone();
+    let title_tooltip = title.clone();
 
     let row = super::widgets::project_active_work_row_frame(index, status_color, cx);
     row.child(
@@ -313,9 +317,13 @@ pub(super) fn project_home_active_work_row(
                     .gap(px(spacing::SM))
                     .child(
                         div()
+                            .id(("active-work-title", index))
                             .min_w_0()
                             .truncate()
                             .text_size(px(BODY_SIZE))
+                            .managed_tooltip(move |window, cx| {
+                                Tooltip::new(title_tooltip.clone()).build(window, cx)
+                            })
                             .child(title),
                     )
                     .child(
