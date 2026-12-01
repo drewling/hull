@@ -95,8 +95,21 @@ impl SettingsView {
             self.leave(cx);
             self.notice = None;
             self.scroll.set_offset(gpui::Point::default());
+            self.sync_learned_active(cx);
             cx.notify();
         }
+    }
+
+    pub(super) fn sync_learned_active(&self, cx: &mut Context<Self>) {
+        cx.defer(|this, cx| {
+            if let Some(view) = &this.learned {
+                let view = view.clone();
+                let active = this.page == SettingsPage::Learned;
+                let _ = this.window_handle.update(cx, |_, window, cx| {
+                    view.update(cx, |view, cx| view.set_active(active, window, cx));
+                });
+            }
+        });
     }
 
     /// The shell calls this every frame; only a change repaints.
