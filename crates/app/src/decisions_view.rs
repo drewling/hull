@@ -715,6 +715,19 @@ impl DecisionsView {
             self.row_focus_handle.focus(window, cx);
         } else {
             self.focus_handle.focus(window, cx);
+            cx.on_next_frame(window, |view, window, cx| {
+                if !view.detail_open
+                    && !view.state.answer_in_flight
+                    && view.focus_handle.is_focused(window)
+                    && !view
+                        .state
+                        .visible_rows()
+                        .any(|row| Some(row.request.id) == view.state.selected)
+                {
+                    view.segment_group_focus.focus(window, cx);
+                    window.focus_next(cx);
+                }
+            });
         }
     }
 
