@@ -878,7 +878,7 @@ impl DecisionsView {
                     .role(gpui::Role::Status)
                     .w_full()
                     .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
+                    .text_color(theme.text_muted)
                     .child(error.clone()),
             );
         }
@@ -893,6 +893,29 @@ impl DecisionsView {
                 cx.listener(|this, _, _, cx| this.retry(cx)),
                 cx,
             ));
+        }
+        if let Some(error) = self
+            .detail_read_error
+            .clone()
+            .filter(|_| self.detail_read_dismissed)
+        {
+            let target = (
+                self.project_scope,
+                self.state.selected,
+                self.direct_decision_target,
+            );
+            content = content.child(
+                action_button(
+                    "retry-detail-read",
+                    ActionVariant::Outline,
+                    ActionSize::Small,
+                )
+                .label("Retry loading")
+                .disabled(self.state.answer_in_flight || self.state.can_retry_answer())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.retry_detail_read(target, &error, true, cx);
+                })),
+            );
         }
         if !self.state.can_retry_answer() && self.has_detail_read_failure() {
             let scope = self.project_scope;
