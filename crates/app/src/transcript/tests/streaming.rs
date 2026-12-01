@@ -106,7 +106,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
     let started = data.observe_admitted_run(admitted).unwrap();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.attach_started_run(started, None, cx);
+            view.attach_started_run(started, cx);
         })
     });
     window
@@ -305,7 +305,7 @@ async fn settle_buffered_context(
     };
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.attach_started_run(started, None, cx);
+            view.attach_started_run(started, cx);
             view.set_context_usage(initial, cx);
             view.active_run_waiting = true;
         })
@@ -387,7 +387,7 @@ async fn per_run_stream_close_keeps_completion_listener_for_transcript_finalizat
         provisional: crate::runtime_data::RunProvisionalReceiver::PerRun(provisional),
         completion,
     };
-    window.update(|_, cx| view.update(cx, |view, cx| view.attach_started_run(started, None, cx)));
+    window.update(|_, cx| view.update(cx, |view, cx| view.attach_started_run(started, cx)));
     provisional_sender
         .send(ProvisionalOutput {
             run,
