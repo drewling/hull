@@ -1,6 +1,51 @@
 use super::*;
 use hull_runtime::{HostProviderConfigError, ProviderConnectionError};
 
+fn discovery_notice(
+    route: RouteId,
+    error: Rc<str>,
+    message: String,
+    cx: &mut Context<SettingsView>,
+) -> crate::toast_stack::Notice {
+    let view = cx.weak_entity();
+    let (dismiss_view, dismiss_route, dismiss_error) = (view.clone(), route.clone(), error.clone());
+    crate::toast_stack::Notice::error()
+        .id::<ProviderProfiles>()
+        .message(message)
+        .persistent()
+        .with_dismiss("dismiss-provider-model-discovery")
+        .on_dismiss(move |_, cx| {
+            let _ = dismiss_view.update(cx, |view, cx| {
+                let profiles = &mut view.provider_profiles;
+                if view.visible
+                    && view.page == crate::settings_view::SettingsPage::Providers
+                    && profiles.is_current_discovery_failure(&dismiss_route, &dismiss_error, false)
+                    && let Some(page) = profiles.model_drafts.get_mut(&dismiss_route)
+                {
+                    page.discovery_dismissed = true;
+                    cx.notify();
+                }
+            });
+        })
+        .action(move |_, _| {
+            let (view, route, error) = (view.clone(), route.clone(), error.clone());
+            crate::theme::toast_retry("retry-provider-model-discovery").on_click(
+                move |_, window, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        if view.visible
+                            && view.page == crate::settings_view::SettingsPage::Providers
+                            && view
+                                .provider_profiles
+                                .is_current_discovery_failure(&route, &error, false)
+                        {
+                            view.provider_profiles.find_models(window, cx);
+                        }
+                    });
+                },
+            )
+        })
+}
+
 #[derive(Clone)]
 enum FailedModelOperation {
     Save(Rc<[String]>),
@@ -81,15 +126,6 @@ impl ProviderProfiles {
             {
                 self.update_model_settings(route.clone(), None, window, cx);
             }
-            FailedModelOperation::Discover(error)
-                if self.model_page.as_ref() == Some(route)
-                    && page
-                        .load_error
-                        .as_ref()
-                        .is_some_and(|live| Rc::ptr_eq(live, error)) =>
-            {
-                self.find_models(window, cx);
-            }
             _ => {}
         }
     }
@@ -98,22 +134,82 @@ impl ProviderProfiles {
         &self,
         window: &Window,
         cx: &mut Context<SettingsView>,
-    ) -> Option<impl IntoElement> {
+    ) -> Option<gpui::AnyElement> {
         use crate::toast_stack::ToastWindowExt as _;
+        let (route, message, failure) = self.failed_model_operation()?;
+        if let FailedModelOperation::Discover(error) = failure {
+            if !self.is_current_discovery_failure(&route, &error, true) {
+                return None;
+            }
+            return Some(
+                crate::components::action_button(
+                    "provider-model-content-retry",
+                    crate::components::ActionVariant::Outline,
+                    crate::components::ActionSize::Small,
+                )
+                .label("Retry model discovery")
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if view.visible
+                        && view.page == crate::settings_view::SettingsPage::Providers
+                        && view
+                            .provider_profiles
+                            .is_current_discovery_failure(&route, &error, true)
+                    {
+                        view.provider_profiles.find_models(window, cx);
+                    }
+                }))
+                .into_any_element(),
+            );
+        }
         if window.has_toast::<Self>(cx) {
             return None;
         }
-        let (route, message, failure) = self.failed_model_operation()?;
-        Some(crate::components::error_state(
-            "provider-model-content-retry",
-            message,
-            false,
-            cx.listener(move |view, _, window, cx| {
-                view.provider_profiles
-                    .retry_model_operation(&route, &failure, window, cx);
-            }),
-            cx,
-        ))
+        Some(
+            crate::components::error_state(
+                "provider-model-content-retry",
+                message,
+                false,
+                cx.listener(move |view, _, window, cx| {
+                    view.provider_profiles
+                        .retry_model_operation(&route, &failure, window, cx);
+                }),
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+
+    fn is_current_discovery_failure(
+        &self,
+        route: &RouteId,
+        error: &Rc<str>,
+        dismissed: bool,
+    ) -> bool {
+        matches!(self.failed_model_operation(), Some((current, _, FailedModelOperation::Discover(live)))
+            if &current == route && Rc::ptr_eq(&live, error))
+            && self
+                .model_drafts
+                .get(route)
+                .is_some_and(|page| page.discovery_dismissed == dismissed)
+    }
+
+    pub(in crate::settings_view::providers) fn sync_discovery_toast(
+        &self,
+        active: bool,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
+        use crate::toast_stack::ToastWindowExt as _;
+        if matches!(
+            self.failed_model_operation(),
+            Some((_, _, FailedModelOperation::Discover(_)))
+        ) {
+            if active {
+                self.refresh_model_toast(window, cx);
+            } else {
+                window.remove_toast::<Self>(cx);
+            }
+        }
     }
 
     pub(super) fn refresh_model_toast(&self, window: &mut Window, cx: &mut Context<SettingsView>) {
@@ -122,6 +218,14 @@ impl ProviderProfiles {
             window.remove_toast::<Self>(cx);
             return;
         };
+        if let FailedModelOperation::Discover(error) = failure {
+            if self.is_current_discovery_failure(&route, &error, false) {
+                window.push_toast(discovery_notice(route, error, message, cx), cx);
+            } else {
+                window.remove_toast::<Self>(cx);
+            }
+            return;
+        }
         let weak = cx.weak_entity();
         window.push_toast(
             crate::toast_stack::Notice::error()

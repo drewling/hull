@@ -143,6 +143,7 @@ pub(super) struct ModelPage {
     save_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) loading: bool,
     load_error: Option<Rc<str>>,
+    discovery_dismissed: bool,
     discovery_unsupported: bool,
     cancellation: CancellationToken,
     task: Option<Task<()>>,
@@ -181,7 +182,10 @@ impl ProviderProfiles {
             return;
         }
         if let Some(page) = self.model_drafts.get(&base) {
-            let refresh = !page.loading && !page.has_save_failure() && !page.discovery_unsupported;
+            let refresh = !page.loading
+                && !page.has_save_failure()
+                && page.load_error.is_none()
+                && !page.discovery_unsupported;
             self.model_page = Some(base);
             if !refresh {
                 self.refresh_model_toast(window, cx);
@@ -235,6 +239,7 @@ impl ProviderProfiles {
                 save_was_focused: std::rc::Rc::default(),
                 loading: false,
                 load_error: None,
+                discovery_dismissed: false,
                 discovery_unsupported: false,
                 cancellation: CancellationToken::new(),
                 task: None,
@@ -256,6 +261,7 @@ impl ProviderProfiles {
         page.cancellation = CancellationToken::new();
         page.loading = true;
         page.load_error = None;
+        page.discovery_dismissed = false;
         page.discovery_unsupported = false;
         let route = page.route.clone();
         let cancellation = page.cancellation.clone();
@@ -292,7 +298,10 @@ impl ProviderProfiles {
                                 Some(format!("Couldn’t load {} models.", page.name).into());
                         }
                     }
-                    view.provider_profiles.refresh_model_toast(window, cx);
+                    let active =
+                        view.visible && view.page == crate::settings_view::SettingsPage::Providers;
+                    view.provider_profiles
+                        .sync_discovery_toast(active, window, cx);
                     cx.notify();
                 })
                 .ok();
