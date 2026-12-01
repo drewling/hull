@@ -9,6 +9,27 @@ use super::{
 use hull_providers::CredentialRef;
 use std::fs;
 
+#[test]
+fn sign_in_reports_a_missing_default_keychain_without_exposing_the_cause() {
+    use hull_providers::adapters::OAuthError;
+    use std::sync::Arc;
+
+    let cause = Arc::new(std::io::Error::other("private keychain detail"));
+    let missing =
+        super::provider_auth_failure("begin", &OAuthError::NoDefaultKeychainCause(cause.clone()));
+    assert!(matches!(missing, AuthError::NoDefaultKeychain));
+    assert_eq!(
+        missing.to_string(),
+        "No default Keychain is available. Set a default Keychain in Keychain Access, then try again."
+    );
+    let denied = super::provider_auth_failure("complete", &OAuthError::KeychainDeniedCause(cause));
+    assert!(matches!(denied, AuthError::Provider));
+    assert!(matches!(
+        super::provider_auth_failure("begin", &OAuthError::Other),
+        AuthError::Provider
+    ));
+}
+
 #[derive(Clone)]
 struct TraceBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 

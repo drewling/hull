@@ -29,6 +29,9 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             ProviderConnectionError::Authentication(AuthError::NoClaudeCodeLogin) => {
                 hull_runtime::auth::NO_CLAUDE_CODE_LOGIN_MESSAGE
             }
+            ProviderConnectionError::Authentication(AuthError::NoDefaultKeychain) => {
+                "No default Keychain is available. Set a default Keychain in Keychain Access, then try again."
+            }
             ProviderConnectionError::Authentication(AuthError::Provider) => {
                 "Provider connection couldn't be completed. Check your provider account and try again."
             }
@@ -114,6 +117,19 @@ pub(super) fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> Action
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_default_keychain_explains_the_local_problem_and_offers_retry() {
+        let error = ProviderConnectionError::Authentication(AuthError::NoDefaultKeychain);
+        let completion = sign_in_error_completion(&error);
+        let feedback = completion.feedback.expect("sign-in failure shows feedback");
+        assert_eq!(
+            feedback.message,
+            "No default Keychain is available. Set a default Keychain in Keychain Access, then try again."
+        );
+        assert!(feedback.is_error);
+        assert!(feedback.retry_sign_in);
+    }
 
     #[test]
     fn sign_in_metadata_failure_offers_save_retry() {
