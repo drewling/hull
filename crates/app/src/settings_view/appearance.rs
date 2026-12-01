@@ -11,7 +11,52 @@ use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 const SETTINGS_APPEARANCE_MENU_WIDTH: f32 = 160.0;
 const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
 
+struct AppearanceSaveToast;
+
 impl SettingsView {
+    fn save_appearance(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        use crate::toast_stack::ToastWindowExt as _;
+        window.remove_toast::<AppearanceSaveToast>(cx);
+        self.appearance_failure = None;
+        let appearance = self.appearance;
+        if cx
+            .global_mut::<crate::voice_preferences::VoicePreferences>()
+            .set_appearance(appearance)
+            .is_ok()
+        {
+            return;
+        }
+        let failure = std::rc::Rc::new(());
+        self.appearance_failure = Some(failure.clone());
+        let weak = cx.weak_entity();
+        window.push_toast(
+            crate::toast_stack::Notice::error()
+                .id::<AppearanceSaveToast>()
+                .message("Couldn’t save appearance.")
+                .persistent()
+                .action(move |_, _| {
+                    let weak = weak.clone();
+                    let failure = failure.clone();
+                    crate::theme::toast_retry("appearance-save-retry").on_click(
+                        move |_, window, cx| {
+                            weak.update(cx, |view, cx| {
+                                if view.appearance == appearance
+                                    && view
+                                        .appearance_failure
+                                        .as_ref()
+                                        .is_some_and(|live| std::rc::Rc::ptr_eq(live, &failure))
+                                {
+                                    view.save_appearance(window, cx);
+                                }
+                            })
+                            .ok();
+                        },
+                    )
+                }),
+            cx,
+        );
+    }
+
     fn appearance_select(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = self.appearance;
         let label = match selected {
@@ -37,11 +82,12 @@ impl SettingsView {
                         menu.item(
                             PopupMenuItem::new(label)
                                 .checked(selected == appearance)
-                                .on_click(move |_, _, cx| {
+                                .on_click(move |_, window, cx| {
                                     weak.update(cx, |view, cx| {
                                         if view.page == SettingsPage::Appearance {
                                             view.appearance = appearance;
                                             cx.emit(SettingsEvent::AppearanceChanged(appearance));
+                                            view.save_appearance(window, cx);
                                             cx.notify();
                                         }
                                     })

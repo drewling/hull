@@ -7,6 +7,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VoicePreferences {
     pub hold_to_talk: bool,
+    pub appearance: Option<gpui::WindowAppearance>,
     path: PathBuf,
 }
 
@@ -16,7 +17,29 @@ impl VoicePreferences {
     pub(crate) fn load(data_dir: Option<&Path>) -> Self {
         let path = preferences_path(data_dir);
         let hold_to_talk = load_hold_to_talk(&path);
-        Self { hold_to_talk, path }
+        let appearance = load_appearance(&path);
+        Self {
+            hold_to_talk,
+            appearance,
+            path,
+        }
+    }
+
+    pub(crate) fn set_appearance(
+        &mut self,
+        appearance: Option<gpui::WindowAppearance>,
+    ) -> Result<(), String> {
+        let value = match appearance {
+            None => "system",
+            Some(gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight) => "light",
+            Some(gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark) => "dark",
+        };
+        update_preferences(&self.path, |preferences| {
+            preferences.insert("appearance".to_owned(), value.into());
+            Ok(())
+        })?;
+        self.appearance = appearance;
+        Ok(())
     }
 
     pub(crate) fn set_hold_to_talk(&mut self, enabled: bool) -> Result<(), String> {
@@ -49,6 +72,14 @@ pub(crate) fn preferences_path(data_dir: Option<&Path>) -> PathBuf {
         || PathBuf::from("preferences.json"),
         |home| PathBuf::from(home).join(".config/hull/preferences.json"),
     )
+}
+
+fn load_appearance(path: &Path) -> Option<gpui::WindowAppearance> {
+    match read_preferences(path).ok()?.get("appearance")?.as_str()? {
+        "light" => Some(gpui::WindowAppearance::Light),
+        "dark" => Some(gpui::WindowAppearance::Dark),
+        _ => None,
+    }
 }
 
 fn load_hold_to_talk(path: &Path) -> bool {
@@ -272,6 +303,27 @@ fn read_preferences(path: &Path) -> Result<serde_json::Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appearance_reopens_and_preserves_other_preferences() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        fs::write(&path, br#"{"hold_to_talk":false,"unrelated":"keep"}"#).unwrap();
+        let mut preferences = VoicePreferences::load(Some(root.path()));
+        assert_eq!(preferences.appearance, None);
+        for appearance in [
+            Some(gpui::WindowAppearance::Dark),
+            Some(gpui::WindowAppearance::Light),
+            None,
+        ] {
+            preferences.set_appearance(appearance).unwrap();
+            let reopened = VoicePreferences::load(Some(root.path()));
+            assert_eq!(reopened.appearance, appearance);
+            assert!(!reopened.hold_to_talk);
+        }
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved["unrelated"], "keep");
+    }
 
     #[test]
     fn preference_updates_preserve_existing_keys_and_unrelated_temp_file() {
