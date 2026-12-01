@@ -568,7 +568,7 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
                 .action_focus
                 .cloned()
                 .or_else(|| props.focus_handles.map(|handles| handles.voice.clone())),
-            tooltip: "Stop and transcribe".into(),
+            tooltip: "Stop and transcribe · Esc to cancel".into(),
             show_shortcut: false,
             variant: ButtonVariant::Custom(
                 ButtonCustomVariant::new(props.cx)
