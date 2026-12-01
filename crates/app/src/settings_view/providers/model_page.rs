@@ -479,6 +479,7 @@ impl ModelPage {
             .when(self.discovery_unsupported, |page| {
                 page.child(
                     div()
+                        .id("provider-models-unsupported")
                         .role(gpui::Role::Status)
                         .aria_label(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED)
                         .text_size(px(BODY_SIZE))
