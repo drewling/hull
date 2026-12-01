@@ -137,7 +137,7 @@ async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-async fn learned_failure_toast_dismissal_and_retry_only_refresh(
+async fn retrying_a_stale_learned_profile_reads_newer_changes_without_replay(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use crate::toast_stack::ToastWindowExt as _;
@@ -234,6 +234,19 @@ async fn learned_failure_toast_dismissal_and_retry_only_refresh(
             .bounds()
             .center()
     });
+    executor
+        .block_on(runtime.set_profile_learning(revision, false))
+        .unwrap();
+    let newer = executor.block_on(runtime.user_profile()).unwrap();
+    assert_ne!(newer.revision, revision);
+    window.update(|_, cx| {
+        let profile = view.read(cx).profile.as_ref().unwrap();
+        assert_eq!(
+            profile.revision, revision,
+            "keep the last loaded snapshot until Retry"
+        );
+        assert!(profile.learning_enabled);
+    });
     window.simulate_click(retry, gpui::Modifiers::default());
     window
         .condition(&view, |view, _| {
@@ -243,12 +256,16 @@ async fn learned_failure_toast_dismissal_and_retry_only_refresh(
     clock.advance_clock(std::time::Duration::from_secs(1));
     window.run_until_parked();
     window.update(|window, cx| {
-        assert!(view.read(cx).notice.is_none());
+        let view = view.read(cx);
+        assert!(view.notice.is_none());
+        let profile = view.profile.as_ref().unwrap();
+        assert_eq!(profile.revision, newer.revision);
+        assert!(!profile.learning_enabled, "Retry must show the saved pause");
         assert!(window.toasts(cx).is_empty());
     });
     assert_eq!(
         executor.block_on(runtime.user_profile()).unwrap().revision,
-        revision,
+        newer.revision,
         "Retry must not replay a change"
     );
 }
