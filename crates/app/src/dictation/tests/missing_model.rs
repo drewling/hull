@@ -43,7 +43,6 @@ impl Harness {
                     max_width: 720.,
                     show_routine: false,
                     show_schedule: false,
-                    retry_button: false,
                     show_model_chip: false,
                     provider_sign_in: false,
                     reserve_model_status_line: false,

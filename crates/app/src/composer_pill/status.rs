@@ -123,14 +123,10 @@ impl Composer {
             }
             _ => format!("{retry_id}.{action:?}"),
         };
-        let retry = self
-            .status
-            .error_action
-            .or_else(|| self.config.retry_button.then_some("Retry"))
-            .map(|label| {
-                let event = action.map_or(ComposerEvent::Retry, ComposerEvent::ErrorAction);
-                (label, Self::emit(cx, event))
-            });
+        let retry = self.status.error_action.map(|label| {
+            let event = action.map_or(ComposerEvent::Retry, ComposerEvent::ErrorAction);
+            (label, Self::emit(cx, event))
+        });
         Some(
             div()
                 .id(format!("{id_prefix}.error"))
