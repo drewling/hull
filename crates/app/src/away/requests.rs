@@ -158,6 +158,8 @@ impl AwayView {
             return;
         }
         self.page_failure = None;
+        self.page_refresh_required = false;
+        self.page_first_new = None;
         self.start(Stage::More(interval, cursor.to_owned()), cx);
         self.page_loading = true;
         cx.notify();
@@ -207,8 +209,14 @@ impl AwayView {
                         .await
                         .inspect_err(
                             |error| tracing::warn!(%error, "could not load more Away briefing"),
-                        )
-                        .ok();
+                        );
+                    let invalid_cursor = matches!(
+                        &page,
+                        Err(crate::runtime_data::ProjectLoadError::Runtime(error))
+                            if error.store_error_kind()
+                                == Some(hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor)
+                    );
+                    let page = page.ok();
                     Self::apply(&this, &data, cx, |view, _| {
                         if view.page_loading
                             && view.interval.as_ref().map(|value| value.id) == Some(interval)
@@ -216,11 +224,14 @@ impl AwayView {
                         {
                             view.page_loading = false;
                             if let Some(page) = page.filter(|page| page.interval == interval) {
+                                view.page_first_new =
+                                    page.items.first().map(|item| item.id.clone());
                                 view.items.extend(page.items);
                                 view.next_cursor = page.next_cursor;
                                 view.page_identity = Rc::new(());
                             } else {
                                 view.page_failure = Some(Rc::new(()));
+                                view.page_refresh_required = invalid_cursor;
                             }
                         }
                         None
@@ -331,6 +342,8 @@ impl AwayView {
         self.next_cursor = briefing.next_cursor;
         self.page_identity = Rc::new(());
         self.page_failure = None;
+        self.page_refresh_required = false;
+        self.page_first_new = None;
         self.briefing_failure = None;
         #[cfg(feature = "offscreen-capture")]
         if cx

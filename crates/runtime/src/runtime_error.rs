@@ -291,7 +291,11 @@ impl RuntimeError {
         let Self::Store(failure @ RuntimeStoreFailure(error)) = self else {
             return None;
         };
-        if error.is_kind(&StoreError::Read(hull_store::ReadErrorKind::InvalidCursor)) {
+        if error.is_kind(&StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
+            || error.is_kind(&StoreError::AwayBriefing(
+                hull_store::AwayBriefingErrorKind::ScopeChanged,
+            ))
+        {
             return Some(RuntimeStoreErrorKind::InvalidContinuationCursor);
         }
         let mut cause = error;

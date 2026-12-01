@@ -31,23 +31,7 @@ impl AwayView {
                 Rc::as_ptr(&identity),
                 failure.as_ref().map(Rc::as_ptr),
             );
-            let button_focus = window.with_id("away-briefing-scroll", |window| {
-                window.with_id(std::any::type_name::<Button>(), |window| {
-                    window.use_keyed_state(control_id.clone(), cx, |_, cx| cx.focus_handle())
-                })
-            });
-            let button_focus = button_focus.read(cx).clone();
-            if let Some(previous) = self.page_focus.replace(button_focus.clone())
-                && previous != button_focus
-                && previous.is_focused(window)
-            {
-                let current = self.page_identity.clone();
-                cx.on_next_frame(window, move |view, window, cx| {
-                    if Rc::ptr_eq(&current, &view.page_identity) && previous.is_focused(window) {
-                        button_focus.focus(window, cx);
-                    }
-                });
-            }
+            self.retain_page_focus(&control_id, window, cx);
             let control = action_button(control_id, ActionVariant::Outline, ActionSize::Small)
                 .label(label)
                 .disabled(self.page_loading || self.work != Work::Idle || self.briefing_loading)
@@ -58,17 +42,34 @@ impl AwayView {
                         _ => false,
                     };
                     if Rc::ptr_eq(&identity, &view.page_identity) && same_failure {
-                        view.load_more(interval, &cursor, cx);
+                        if view.page_refresh_required {
+                            if view.work == Work::Idle
+                                && !view.briefing_loading
+                                && !view.page_loading
+                                && view.interval.as_ref().map(|value| value.id) == Some(interval)
+                                && view.next_cursor.as_deref() == Some(cursor.as_str())
+                            {
+                                view.load_briefing(cx);
+                                view.focus_done_pending = false;
+                            }
+                        } else {
+                            view.load_more(interval, &cursor, cx);
+                        }
                     }
                 }));
             let mut page = div().px(px(spacing::SM)).pt(px(spacing::SM));
             if self.page_failure.is_some() {
+                let message = if self.page_refresh_required {
+                    "The briefing changed. Retry to reload it."
+                } else {
+                    "Couldn’t load more updates."
+                };
                 page = page.child(
                     div()
                         .id("away-page-error")
                         .role(gpui::Role::Status)
-                        .aria_label("Couldn’t load more updates.")
-                        .child("Couldn’t load more updates."),
+                        .aria_label(message)
+                        .child(message),
                 );
             }
             return Some(page.child(
@@ -87,5 +88,33 @@ impl AwayView {
             self.focus_done_when_pending(&region, window, cx);
         }
         None
+    }
+
+    fn retain_page_focus(&mut self, control_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let button_focus = window.with_id("away-briefing-scroll", |window| {
+            window.with_id(std::any::type_name::<Button>(), |window| {
+                window.use_keyed_state(control_id.to_owned(), cx, |_, cx| cx.focus_handle())
+            })
+        });
+        let button_focus = button_focus.read(cx).clone();
+        if let Some(previous) = self.page_focus.replace(button_focus.clone())
+            && previous != button_focus
+            && previous.is_focused(window)
+        {
+            let current = self.page_identity.clone();
+            let request = tokio_util::sync::CancellationToken::new();
+            if let Some(previous_request) = self.page_focus_request.replace(request.clone()) {
+                previous_request.cancel();
+            }
+            cx.on_next_frame(window, move |view, window, cx| {
+                if request.is_cancelled() {
+                    return;
+                }
+                view.page_focus_request = None;
+                if Rc::ptr_eq(&current, &view.page_identity) && previous.is_focused(window) {
+                    button_focus.focus(window, cx);
+                }
+            });
+        }
     }
 }
