@@ -77,6 +77,7 @@ impl SeatView {
     }
 
     pub(super) fn clear_effort_retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.effort_save_owner = Rc::new(());
         self.effort_retry = None;
         window.remove_toast1::<EffortSaveNotice>(("effort", cx.entity_id()), cx);
     }
@@ -225,12 +226,16 @@ impl SeatView {
         }
         let data = self.data.clone();
         let target = self.target;
+        let owner = self.effort_save_owner.clone();
         self.effort_task = Some(cx.spawn_in(window, async move |view, cx| {
             let result = data.save_provider_route_effort(route.clone(), effort).await;
             // The seat or window may close while the save finishes.
             drop(view.update_in(cx, |view, window, cx| {
                 view.effort_task = None;
-                if result.is_err() && view.target == target {
+                if result.is_err()
+                    && view.target == target
+                    && Rc::ptr_eq(&view.effort_save_owner, &owner)
+                {
                     let failure = Rc::new(EffortSaveFailure {
                         route: route.clone(),
                         effort,

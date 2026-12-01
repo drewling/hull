@@ -132,6 +132,7 @@ pub(crate) struct SeatView {
     attachment_retry: Option<std::rc::Rc<()>>,
     effort_task: Option<Task<()>>,
     effort_retry: Option<std::rc::Rc<effort::EffortSaveFailure>>,
+    effort_save_owner: std::rc::Rc<()>,
     command_task: Option<Task<()>>,
     command_registry: Option<
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
@@ -471,6 +472,7 @@ impl SeatView {
             attachment_retry: None,
             effort_task: None,
             effort_retry: None,
+            effort_save_owner: std::rc::Rc::new(()),
             command_task: None,
             command_registry: None,
             command_dismissed: None,
@@ -616,12 +618,11 @@ impl SeatView {
             self.pending_sent_drafts.clear();
             self.failed_sent_drafts.clear();
             self.dismiss_provider_recovery_toast(cx);
-            self.dismiss_effort_retry_toast(cx);
+            self.clear_effort_retry(window, cx);
             self.target = target;
             self.context_usage = hull_runtime::ContextUsageState::Unknown;
             self.message_task = None;
             self.attachment_task = None;
-            self.effort_retry = None;
             self.command_task = None;
             self.command_registry = None;
             self.command_dismissed = None;
