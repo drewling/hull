@@ -826,7 +826,7 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
             view.request_older_run(cx);
             assert!(view.loaded_runs.iter().any(|run| run.metadata.run == older
                 && run.page_load_state == TranscriptPageLoadState::LoadingFirstPage));
-            view.attach_started_run(started, None, cx);
+            view.attach_started_run(started, cx);
         })
     });
     window
@@ -902,7 +902,7 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
             view.load_next_page(cx);
             assert!(view.loaded_runs.iter().any(|run| run.metadata.run == old
                 && run.page_load_state == TranscriptPageLoadState::LoadingNextPage));
-            view.attach_started_run(started, None, cx);
+            view.attach_started_run(started, cx);
         })
     });
     window

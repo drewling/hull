@@ -362,23 +362,6 @@ fn merge_run_descriptor(
     merged
 }
 
-fn run_metadata_with_authored_message(
-    run: RunId,
-    task: Option<TaskId>,
-    authored_message: Option<Message>,
-) -> SeatTranscriptRun {
-    SeatTranscriptRun {
-        run,
-        state: Some(hull_core::RunState::Running),
-        task,
-        user_messages: authored_message
-            .filter(|_| task.is_some())
-            .filter(|message| message.role() == Role::User)
-            .into_iter()
-            .collect(),
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum TranscriptMessageKey {
     Prompt {
@@ -633,12 +616,7 @@ impl TranscriptView {
         cx.notify();
     }
 
-    pub(crate) fn attach_started_run(
-        &mut self,
-        started: StartedRun,
-        authored_message: Option<Message>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn attach_started_run(&mut self, started: StartedRun, cx: &mut Context<Self>) {
         if started.project != self.target.project || started.owner != self.target.seat {
             return;
         }
@@ -650,13 +628,7 @@ impl TranscriptView {
         let initial_attempt = initial_activity
             .as_ref()
             .map_or(started.attempt, |activity| activity.attempt);
-        self.reset_for_started_run(
-            &started,
-            authored_message,
-            initial_activity,
-            initial_attempt,
-            cx,
-        );
+        self.reset_for_started_run(&started, initial_activity, initial_attempt, cx);
         let target = self.target;
         let run = started.run;
         let mut activity = started.tool_activity;
@@ -681,7 +653,6 @@ impl TranscriptView {
     fn reset_for_started_run(
         &mut self,
         started: &StartedRun,
-        authored_message: Option<Message>,
         initial_activity: Option<hull_runtime::ToolActivitySnapshot>,
         initial_attempt: AttemptId,
         cx: &mut Context<Self>,
@@ -708,8 +679,12 @@ impl TranscriptView {
         self.pending_run_refresh = None;
         self.history_reload_pending = false;
         self.remove_run(started.run);
-        let metadata =
-            run_metadata_with_authored_message(started.run, started.task, authored_message);
+        let metadata = SeatTranscriptRun {
+            run: started.run,
+            state: Some(hull_core::RunState::Running),
+            task: started.task,
+            user_messages: Vec::new(),
+        };
         self.run_descriptors
             .retain(|descriptor| descriptor.run != started.run);
         self.run_descriptors.insert(0, metadata.clone());

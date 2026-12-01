@@ -716,7 +716,7 @@ impl SeatView {
                                 .any(|pending| pending.run == admitted.run)
                         {
                             match data.observe_admitted_run(admitted) {
-                                Ok(started) => this.attach_started_run(started, None, cx),
+                                Ok(started) => this.attach_started_run(started, cx),
                                 Err(error) => {
                                     tracing::warn!(%error, "could not observe active seat run");
                                     this.refresh_transcript_for(target, cx);
@@ -960,7 +960,6 @@ impl SeatView {
     pub(crate) fn attach_started_run(
         &mut self,
         mut started: crate::runtime_data::StartedRun,
-        authored_message: Option<hull_core::Message>,
         cx: &mut Context<Self>,
     ) {
         if started.project != self.target.project || started.owner != self.target.seat {
@@ -1020,7 +1019,7 @@ impl SeatView {
         })
         .detach();
         self.transcript.update(cx, |transcript, cx| {
-            transcript.attach_started_run(started, authored_message, cx);
+            transcript.attach_started_run(started, cx);
         });
         cx.notify();
     }
