@@ -265,7 +265,7 @@ pub(super) fn retry_connection(
         return;
     };
     let row = &view.provider_profiles.rows[index];
-    let focus = if dismissed {
+    let focus = if dismissed && matches!(action, ProfileAction::RetryRoutes) {
         row.route_retry_focus.clone()
     } else {
         row.action_focus.clone()

@@ -449,24 +449,43 @@ fn render_profile_action(
             })),
         kind @ (ProfileActionKind::TryAgain | ProfileActionKind::SignIn) => {
             let restore_focus = action_focus.clone();
+            let retry_id = row.feedback_id.clone();
+            let retry_action = row.retry_sign_in_action;
+            let retry_import = matches!(retry_action, ProfileAction::ImportClaudeCode);
             button
                 .label(if kind == ProfileActionKind::TryAgain {
                     "Try again"
                 } else {
                     "Connect"
                 })
-                .accessibility_label(if kind == ProfileActionKind::TryAgain {
+                .accessibility_label(if kind == ProfileActionKind::TryAgain && retry_import {
+                    "Try importing Claude Code login again".to_owned()
+                } else if kind == ProfileActionKind::TryAgain {
                     format!("Try connecting {provider} again")
                 } else {
                     format!("Connect {provider}")
                 })
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let parent_focus = this.focus.clone();
-                    let context =
-                        provider_action_context(this, restore_focus.clone(), parent_focus);
-                    this.provider_profiles
-                        .start_action(index, ProfileAction::SignIn, context, cx);
+                    if kind == ProfileActionKind::TryAgain {
+                        super::completion::retry_connection(
+                            this,
+                            &route_id,
+                            &retry_id,
+                            (retry_action, true),
+                            cx,
+                        );
+                    } else {
+                        let parent_focus = this.focus.clone();
+                        let context =
+                            provider_action_context(this, restore_focus.clone(), parent_focus);
+                        this.provider_profiles.start_action(
+                            index,
+                            ProfileAction::SignIn,
+                            context,
+                            cx,
+                        );
+                    }
                 }))
         }
         ProfileActionKind::Disabled => button
