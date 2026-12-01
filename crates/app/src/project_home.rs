@@ -154,6 +154,7 @@ pub(crate) struct ProjectHomeModel {
     pub archived: Option<bool>,
     pub pods: ProjectHomeSection<Vec<PodRecord>>,
     pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
+    pub mission_tree_read: ProjectSelection,
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
     pub active_work_read: ProjectSelection,
     pub folder_issue: Option<ProjectRecoveryIssue>,
@@ -212,6 +213,7 @@ impl ProjectHomeModel {
             archived: None,
             pods: ProjectHomeSection::Loading,
             mission_tree: ProjectHomeSection::Loading,
+            mission_tree_read: selection,
             active_work: ProjectHomeSection::Loading,
             active_work_read: selection,
             folder_issue: None,
@@ -389,6 +391,7 @@ impl ProjectHomeModel {
     fn apply_section_data(&mut self, outcome: ProjectHomeLoadOutcome) -> bool {
         root_recovery::apply(self, &outcome);
         self.active_work_read = outcome.selection;
+        self.mission_tree_read = outcome.selection;
         self.metadata_read = outcome.selection;
         self.seats_read = outcome.selection;
         let ProjectHomeLoadOutcome {
