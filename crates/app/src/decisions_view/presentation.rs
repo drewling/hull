@@ -52,6 +52,10 @@ impl DecisionsView {
 
     fn render_tabs(&self, _window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
+        #[cfg(target_os = "macos")]
+        let glass = crate::composer_pill::control_glass::enabled(_window);
+        #[cfg(not(target_os = "macos"))]
+        let glass = false;
         let (tabs, track) = inbox_tab_shell(cx);
         let mut segments = track.track_focus(&self.segment_group_focus);
         let count = self.inbox_count(cx);
@@ -148,12 +152,13 @@ impl DecisionsView {
                         .active(theme.raised.into())
                         .foreground(theme.text.into()),
                 );
+                if !glass && !self.state.answer_in_flight {
+                    button = button.bg(theme.raised);
+                }
             }
             #[cfg(target_os = "macos")]
             let button = button.when(
-                selected
-                    && !self.state.answer_in_flight
-                    && crate::composer_pill::control_glass::enabled(_window),
+                selected && !self.state.answer_in_flight && glass,
                 |button| {
                     button
                         .relative()
