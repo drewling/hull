@@ -57,6 +57,51 @@ fn show_save_error(
     window.push_toast(notification, cx);
 }
 
+fn show_command_error(
+    view: gpui::WeakEntity<RoutinesView>,
+    selection: ProjectSelection,
+    (command, failure): (PendingCommand, Rc<str>),
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    window.push_toast(
+        crate::toast_stack::Notice::error()
+            .id::<RoutinesView>()
+            .message(failure.to_string())
+            .action(move |_, cx| {
+                let view = view.clone();
+                let notice = cx.weak_entity();
+                let command = command.clone();
+                let failure = failure.clone();
+                crate::theme::toast_retry("retry-routine-command").on_click(move |_, window, cx| {
+                    let admitted = view
+                        .update(cx, |view, cx| {
+                            if view.selection != selection
+                                || view.revision_conflict.is_some()
+                                || view.pending_command.as_ref() != Some(&command)
+                                || !view.can_submit_command(&command)
+                                || !view
+                                    .mutation_error
+                                    .as_ref()
+                                    .is_some_and(|live| Rc::ptr_eq(live, &failure))
+                            {
+                                return false;
+                            }
+                            view.submit_command(command.clone(), cx);
+                            true
+                        })
+                        .unwrap_or(false);
+                    if admitted {
+                        notice
+                            .update(cx, |notice, cx| notice.dismiss(window, cx))
+                            .ok();
+                    }
+                })
+            }),
+        cx,
+    );
+}
+
 impl RoutinesView {
     pub(super) fn matches_author_draft(&self, author: &PendingAuthor, cx: &Context<Self>) -> bool {
         self.outcome_input.read(cx).value().trim() == author.title
@@ -468,7 +513,7 @@ impl RoutinesView {
             let outcome = this.update(cx, move |view, cx| {
                 let matches_pending = view.pending_command.as_ref() == Some(&submitted);
                 if view.selection != selection || !matches_pending {
-                    return (None, None);
+                    return (None, None, None);
                 }
                 let mut closed_owner = None;
                 let current_editor = view.editor_dialog.as_ref().zip(editor_intent.as_ref())
@@ -522,16 +567,17 @@ impl RoutinesView {
                                 view.save_failure.clone(),
                                 view.pending_command.clone(),
                                 view.pending_author.as_ref().map(|author| author.request),
-                            )), None);
+                            )), None, None);
                         }
-                        view.mutation_error =
-                            Some(Rc::from("Routine change failed. Retry the same command."));
+                        let failure: Rc<str> = Rc::from("Couldn’t change the routine.");
+                        view.mutation_error = Some(failure.clone());
                         cx.notify();
+                        return (None, None, Some((submitted, failure)));
                     }
                 }
-                (None, closed_owner)
+                (None, closed_owner, None)
             }).ok();
-            if let Some((retry, owner)) = outcome {
+            if let Some((retry, owner, failure)) = outcome {
                 cx.update_window(window_handle, |_, window, cx| {
                     if let Some(owner) = owner {
                         use gpui_component::WindowExt as _;
@@ -539,6 +585,8 @@ impl RoutinesView {
                     }
                     if let Some(retry) = retry {
                         show_save_error(this, selection, retry, window, cx);
+                    } else if let Some(failure) = failure {
+                        show_command_error(this, selection, failure, window, cx);
                     }
                 }).ok();
             }
