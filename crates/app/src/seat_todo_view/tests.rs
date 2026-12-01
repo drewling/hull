@@ -867,7 +867,8 @@ fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
         });
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
-        view.read(cx).toast_scope.focus().focus(window, cx);
+        let focus = view.read(cx).toast_scope.focus().clone();
+        focus.focus(window, cx);
         assert_eq!(window.toasts(cx).len(), 1);
         assert!(
             !gpui_kit::base::test_support::snapshots(window)
@@ -906,7 +907,8 @@ fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
         });
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
-        view.read(cx).toast_scope.focus().focus(window, cx);
+        let focus = view.read(cx).toast_scope.focus().clone();
+        focus.focus(window, cx);
     });
     let retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
