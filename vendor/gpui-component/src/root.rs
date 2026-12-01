@@ -258,7 +258,12 @@ impl WindowState {
 
         // Use pending focus restore if available to maintain correct focus chain
         // when a new dialog is opened immediately after closing another dialog.
-        if let Some((pending_handle, _, _)) = self.pending_focus_restore.take() {
+        if let Some((pending_handle, _, dismissed)) = self.pending_focus_restore.take()
+            && dismissed
+                .as_ref()
+                .and_then(WeakFocusHandle::upgrade)
+                .is_some_and(|dismissed| window.focused(cx).as_ref() == Some(&dismissed))
+        {
             previous_focused_handle = Some(pending_handle);
         }
 
