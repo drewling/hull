@@ -62,7 +62,7 @@ pub(super) fn scan(root: &Path, id: GitHubSkillRepositoryId) -> GitHubSkillScan 
         }
         candidates.push(GitHubSkillCandidate {
             repository: id.clone(),
-            // Capture candidates cannot enter install preview; these are not remote identities.
+            // Empty identities prevent this synthetic candidate from reaching a real install.
             commit_sha: String::new(),
             tree_sha: String::new(),
             directory_tree_sha: String::new(),
