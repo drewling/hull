@@ -271,6 +271,11 @@ impl SeatView {
                         && self.schedule_selected) =>
             {
                 self.schedule_selected = *selected;
+                self.data.composer_attachments().set_schedule(
+                    self.target.project,
+                    self.target.seat,
+                    *selected,
+                );
                 let text = self.editor.read(cx).value().to_string();
                 self.persist_draft(&text, cx);
                 let lead = self.project_lead == Some(true);
@@ -345,8 +350,10 @@ impl SeatView {
                         self.target.project,
                         self.target.seat,
                         attachment,
+                        self.schedule_selected,
                     );
                 }
+                self.restoring_draft = Some(text.clone());
                 self.editor
                     .update(cx, |editor, cx| editor.set_value(content, window, cx));
                 self.persist_draft(&text, cx);

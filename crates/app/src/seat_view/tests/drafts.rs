@@ -583,6 +583,229 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Exercises attachment-only Schedule through remount, clear and host changes."
+)]
+async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let directory = TempDir::new().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(Runtime::open_local(directory.path()))
+        .unwrap();
+    let seat = seat_view_with_route(Ok(None));
+    let target = SeatViewTarget {
+        project: Some(seat.project),
+        seat: seat.seat,
+    };
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        seat.project,
+        "project",
+        directory.path().to_path_buf(),
+    );
+    let attachment = Arc::new(crate::runtime_data::PendingAttachment {
+        display_name: "schedule.txt".to_owned(),
+        contents: crate::runtime_data::AttachmentContent::File(
+            b"scratch attachment payload".to_vec(),
+        ),
+    });
+    data.host_data()
+        .composer_attachments()
+        .set(target.project, target.seat, attachment, false);
+    let path = directory.path().join("preferences.json");
+    let (first, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat.clone())),
+            path.clone(),
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| {
+        first.update(cx, |view, cx| view.set_project_lead(Some(true), cx));
+        window.draw(cx).clear(cx);
+    });
+    let picker = window.update(|_, cx| first.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let schedule = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Schedule"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(schedule, gpui::Modifiers::default());
+    assert!(window.update(|_, cx| first.read(cx).schedule_selected));
+    window.update(|window, cx| first.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("typed");
+    window.simulate_keystrokes("cmd-a backspace");
+    assert!(
+        window.update(|_, cx| first.read(cx).schedule_selected),
+        "the retained attachment keeps Schedule when text is cleared"
+    );
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("scratch attachment payload")
+    );
+    let (reopened, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat.clone())),
+            path.clone(),
+            window,
+            cx,
+        )
+    });
+    window.update(|_, cx| {
+        let view = reopened.read(cx);
+        assert!(
+            view.schedule_selected,
+            "the retained attachment keeps its schedule intent"
+        );
+        assert!(
+            view.data
+                .composer_attachments()
+                .get(target.project, target.seat)
+                .is_some()
+        );
+        assert!(view.editor.read(cx).value().is_empty());
+    });
+    let fresh = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        seat.project,
+        "project",
+        directory.path().to_path_buf(),
+    );
+    let (restarted, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            fresh.host_data(),
+            target,
+            Some((fresh.clone(), seat.clone())),
+            path.clone(),
+            window,
+            cx,
+        )
+    });
+    window.update(|_, cx| {
+        let view = restarted.read(cx);
+        assert!(
+            !view.schedule_selected,
+            "a new host has no retained attachment to schedule"
+        );
+        assert!(
+            view.data
+                .composer_attachments()
+                .get(target.project, target.seat)
+                .is_none()
+        );
+        assert!(view.editor.read(cx).value().is_empty());
+    });
+    let (same_host, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat.clone())),
+            path.clone(),
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let remove = window
+        .debug_bounds("seat-chat.attachment-remove")
+        .unwrap()
+        .center();
+    window.simulate_click(remove, gpui::Modifiers::default());
+    assert!(
+        !window.update(|_, cx| same_host.read(cx).schedule_selected),
+        "removing the last draft item clears Schedule immediately"
+    );
+    window.update(|window, cx| same_host.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("new unrelated message");
+    assert!(!window.update(|_, cx| same_host.read(cx).schedule_selected));
+    assert!(window.update(|_, cx| {
+        same_host
+            .read(cx)
+            .data
+            .composer_attachments()
+            .get(target.project, target.seat)
+            .is_none()
+    }));
+    window.update(|window, cx| {
+        same_host.update(cx, |view, cx| {
+            view.set_project_lead(Some(true), cx);
+            view.data.composer_attachments().set(
+                target.project,
+                target.seat,
+                Arc::new(crate::runtime_data::PendingAttachment {
+                    display_name: "second.txt".to_owned(),
+                    contents: crate::runtime_data::AttachmentContent::File(b"second".to_vec()),
+                }),
+                false,
+            );
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let schedule_again = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Schedule"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(schedule_again, gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let remove_again = window
+        .debug_bounds("seat-chat.attachment-remove")
+        .unwrap()
+        .center();
+    window.simulate_click(remove_again, gpui::Modifiers::default());
+    assert!(
+        window.update(|_, cx| same_host.read(cx).schedule_selected),
+        "removing an attachment keeps Schedule while text remains"
+    );
+    let (after_removal, window) = test_cx.add_window_view(|window, cx| {
+        SeatView::new_with_draft_preferences_path(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat.clone())),
+            path.clone(),
+            window,
+            cx,
+        )
+    });
+    assert!(window.update(|_, cx| after_removal.read(cx).schedule_selected));
+    window
+        .update(|window, cx| after_removal.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_keystrokes("cmd-a backspace");
+    assert!(
+        !window.update(|_, cx| after_removal.read(cx).schedule_selected),
+        "clearing the last text with no attachment clears Schedule"
+    );
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "Exercises scheduling draft persistence through the mounted composer and remount."
 )]
 async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
