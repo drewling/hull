@@ -16,6 +16,8 @@ use std::{any::TypeId, cell::Cell, rc::Rc, time::Duration};
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 
 const WIDE_TOAST_WIDTH: f32 = 400.0;
+const TOAST_BOTTOM_MARGIN: f32 = 36.0;
+const TOAST_OBSTRUCTION_GAP: f32 = 12.0;
 
 fn toast_motion(cx: &App) -> ToastMotion {
     let motion = cx.theme().motion_tokens();
@@ -428,55 +430,6 @@ impl ToastLayer {
         })
     }
 
-    pub(crate) fn overlay_top(window: &Window, cx: &App) -> Option<impl gpui::IntoElement + use<>> {
-        let layer = Self::get(window, cx)?;
-        let layer = layer.read(cx);
-        if layer.top.notices.is_empty() {
-            return None;
-        }
-        let viewport = window.viewport_size();
-        let width = (viewport.width - px(2. * spacing::LG))
-            .max(px(0.))
-            .min(px(WIDE_TOAST_WIDTH));
-        let max_height = ((viewport.height - px(crate::shell::TITLEBAR_HEIGHT)).max(px(0.)) / 2.
-            - px(2. * spacing::XS))
-        .max(px(0.));
-        Some(
-            div()
-                .id("hull-toasts-flow")
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .w_full()
-                .py(px(spacing::XS))
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .id("hull-toasts-flow-scroll")
-                        .debug_selector(|| "hull-toasts-flow-scroll".to_owned())
-                        .w(width)
-                        .max_w_full()
-                        .min_h(px(TOAST_HEIGHT).min(max_height))
-                        .max_h(max_height)
-                        .overflow_y_scroll()
-                        .track_focus(&layer.top.flow_focus)
-                        .track_scroll(&layer.top.flow_scroll)
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XS))
-                        .children(
-                            layer
-                                .top
-                                .notices
-                                .iter()
-                                .map(|(_, notice, _)| div().flex_shrink_0().child(notice.clone())),
-                        ),
-                ),
-        )
-    }
-
     fn start_timer(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.advancing {
             return;
@@ -566,6 +519,9 @@ impl ToastWindowExt for Window {
         layer.update(cx, |layer, cx| {
             let now = cx.background_executor().now();
             let lane = &mut layer.top;
+            if !lane.flow_focus.contains_focused(self, cx) {
+                lane.flow_scroll.scroll_to_bottom();
+            }
             lane.notices.push(key, notice, ToastOptions::default(), now);
             lane.sync(cx);
             layer.start_timer(self, cx);
@@ -596,6 +552,8 @@ impl ToastWindowExt for Window {
             .collect()
     }
 }
+
+mod placement;
 
 #[cfg(test)]
 mod tests;
