@@ -96,7 +96,7 @@ struct PendingSentDraft {
     target: SeatViewTarget,
     run: RunId,
     text: String,
-    token: Option<(usize, usize)>,
+    content: gpui_component::input::InputContent,
     attachment: Option<Arc<PendingAttachment>>,
     schedule: bool,
     previous_failures: Vec<RunId>,

@@ -858,6 +858,35 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         assert_eq!(view.read(cx).editor.read(cx).value(), "original draft");
     });
 
+    let token_run = RunId::new();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("/review ", window, cx);
+                editor
+                    .replace_range_with_token(
+                        0..8,
+                        gpui_component::input::InlineToken::new("review", "/review ")
+                            .with_label("/review"),
+                        window,
+                        cx,
+                    )
+                    .unwrap();
+            });
+            view.record_pending_sent_draft(target, token_run, "/review ".into(), None, cx);
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("/review ", window, cx);
+            });
+            view.apply_run_transition(target, token_run, RunState::Completed, cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let editor = view.read(cx).editor.read(cx);
+        assert_eq!(editor.value(), "/review ");
+        assert!(editor.tokens().is_empty());
+    });
+
     let first_run = RunId::new();
     let second_run = RunId::new();
     window.update(|_, cx| {
