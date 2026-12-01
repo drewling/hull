@@ -11,6 +11,15 @@ use super::{
 };
 
 impl DecisionsView {
+    pub(super) fn retained_load_failure(&self) -> Option<CommandId> {
+        let (request, _) = self.failed_load?;
+        (!self.inline
+            && self.state.status != InboxStatus::Disconnected
+            && self.state.error.as_deref() != Some(super::INBOX_DISCONNECTED)
+            && (!self.state.rows.is_empty() || !self.state.handling_rows.is_empty()))
+        .then_some(request)
+    }
+
     pub(super) fn refresh_answer_continuation(
         &mut self,
         project: Option<ProjectId>,
@@ -303,10 +312,10 @@ impl DecisionsView {
                     this.refresh_history(cx);
                     this.schedule_pending_row_focus(window, cx);
                     cx.notify();
-                    Some(load_succeeded)
+                    Some((load_succeeded, this.retained_load_failure().is_some()))
                 });
-                if matches!(applied, Ok(Some(false)))
-                    || matches!(applied, Ok(Some(true))) && handling_failed
+                if matches!(applied, Ok(Some((false, false))))
+                    || matches!(applied, Ok(Some((true, false)))) && handling_failed
                 {
                     super::retry_toast(
                         window,
@@ -320,7 +329,13 @@ impl DecisionsView {
             });
             if let Some(completion) = completion.take()
                 && completion
-                    .send(applied.ok().and_then(Result::ok).flatten().unwrap_or(false))
+                    .send(
+                        applied
+                            .ok()
+                            .and_then(Result::ok)
+                            .flatten()
+                            .is_some_and(|(success, _)| success),
+                    )
                     .is_err()
             {
                 tracing::debug!("Completion receiver was dropped");
@@ -349,9 +364,9 @@ impl DecisionsView {
                     this.schedule_pending_row_focus(window, cx);
                     cx.notify();
                 }
-                accepted
+                (accepted, this.retained_load_failure().is_some())
             });
-            if matches!(accepted, Ok(true)) {
+            if matches!(accepted, Ok((true, false))) {
                 super::retry_toast(
                     window,
                     app,
