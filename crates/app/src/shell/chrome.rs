@@ -198,7 +198,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if window.bounds().size.width < px(960.) || !self.ui.roster.sidebar_overlay {
+        if window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT)
+            || !self.ui.roster.sidebar_overlay
+        {
             return;
         }
         let overlay_root_focused = self.overlay_focus_handle.is_focused(window);
