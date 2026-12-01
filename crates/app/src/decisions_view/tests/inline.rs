@@ -153,6 +153,10 @@ async fn definitive_retry_rejection_removes_the_old_retry_toast(
         },
     )
     .await;
+    window.update(|_, cx| view.update(cx, |view, cx| view.reload(false, cx)));
+    window
+        .condition(&view, |view, _| view.failed_load.is_some())
+        .await;
     window
         .executor()
         .advance_clock(std::time::Duration::from_secs(9));
@@ -180,48 +184,49 @@ async fn definitive_retry_rejection_removes_the_old_retry_toast(
             1,
             "answer Retry remains after the toast expires"
         );
-        let list_retry = view.read(cx).failed_load.and_then(|(request, _)| {
-            if window.has_toast1::<DecisionsView>("Couldn’t load the Inbox.", cx) {
-                return None;
-            }
-            let id = if view.read(cx).retained_load_failure().is_some() {
-                "retry-inbox-refresh"
-            } else {
-                "retry-inbox-load"
-            };
-            assert_eq!(
-                retry_count(id),
-                1,
-                "independent Inbox read remains recoverable"
-            );
-            let retry = snapshots
-                .iter()
-                .find(|item| {
-                    item.visible()
-                        && item.label() == Some("Retry")
-                        && item.path().contains(&gpui::ElementId::from(id))
-                        && item.disabled() != Some(true)
-                })
-                .expect("enabled Inbox read Retry");
-            Some((request, retry.bounds().center()))
-        });
+        let (request, _) = view
+            .read(cx)
+            .failed_load
+            .expect("independent Inbox read failed");
+        assert!(
+            !window.has_toast1::<DecisionsView>("Couldn’t load the Inbox.", cx),
+            "read toast has fully expired"
+        );
+        let id = if view.read(cx).retained_load_failure().is_some() {
+            "retry-inbox-refresh"
+        } else {
+            "retry-inbox-load"
+        };
+        assert_eq!(
+            retry_count(id),
+            1,
+            "independent Inbox read remains recoverable"
+        );
+        let retry = snapshots
+            .iter()
+            .find(|item| {
+                item.visible()
+                    && item.label() == Some("Retry")
+                    && item.path().contains(&gpui::ElementId::from(id))
+                    && item.disabled() != Some(true)
+            })
+            .expect("enabled Inbox read Retry");
         assert!(view.read(cx).state.can_retry_answer());
         assert_eq!(view.read(cx).state.draft, "Preserve this draft");
-        list_retry
+        (request, retry.bounds().center())
     });
-    if let Some((previous, position)) = list_retry {
-        window.simulate_click(position, gpui::Modifiers::default());
-        window
-            .condition(&view, |view, _| {
-                view.failed_load
-                    .is_some_and(|(request, _)| request != previous)
-            })
-            .await;
-        window.update(|_, cx| {
-            assert!(view.read(cx).state.can_retry_answer());
-            assert_eq!(view.read(cx).state.draft, "Preserve this draft");
-        });
-    }
+    let (previous, position) = list_retry;
+    window.simulate_click(position, gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.failed_load
+                .is_some_and(|(request, _)| request != previous)
+        })
+        .await;
+    window.update(|_, cx| {
+        assert!(view.read(cx).state.can_retry_answer());
+        assert_eq!(view.read(cx).state.draft, "Preserve this draft");
+    });
     let recovered = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
