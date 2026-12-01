@@ -15,6 +15,7 @@ use footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 const AWAY_BADGE_WIDTH: f32 = 112.0;
 
 pub(crate) mod footer;
+mod paging;
 mod rendering;
 mod requests;
 
@@ -89,6 +90,14 @@ pub(crate) struct AwayView {
     briefing_loaded: bool,
     pub(crate) items: Vec<BriefingItem>,
     briefing_loading: bool,
+    next_cursor: Option<String>,
+    page_loading: bool,
+    page_failure: Option<Rc<()>>,
+    page_refresh_required: bool,
+    page_first_new: Option<String>,
+    page_identity: Rc<()>,
+    page_focus: Option<gpui::FocusHandle>,
+    page_focus_request: Option<tokio_util::sync::CancellationToken>,
     pub(crate) briefing_failure: Option<Rc<()>>,
     /// The user asked to return; cleared when they navigate elsewhere before the return lands.
     returning: bool,
@@ -150,6 +159,9 @@ impl AwayView {
         if let Some(request) = self.done_focus_request.take() {
             request.cancel();
         }
+        if let Some(request) = self.page_focus_request.take() {
+            request.cancel();
+        }
     }
 
     /// Leaving for another screen withdraws a pending "open the briefing on return".
@@ -197,6 +209,12 @@ impl AwayView {
     fn clear_loaded(&mut self) {
         self.interval = None;
         self.briefing_loaded = false;
+        self.next_cursor = None;
+        self.page_loading = false;
+        self.page_failure = None;
+        self.page_refresh_required = false;
+        self.page_first_new = None;
+        self.page_identity = Rc::new(());
         self.items.clear();
     }
 
