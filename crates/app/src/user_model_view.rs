@@ -225,6 +225,7 @@ impl UserModelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::toast_stack::ToastWindowExt as _;
         if self.active
             && Rc::ptr_eq(&self.failure, failure)
             && !self.loading
