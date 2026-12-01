@@ -5,6 +5,7 @@ use crate::settings_view::{SettingsPage, SettingsView};
 fn shortcut_save_failure_keeps_binding_and_retries_after_dismiss(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    use gpui::AppContext as _;
     use std::{cell::RefCell, rc::Rc};
     let root = tempfile::tempdir().unwrap();
     let blocker = root.path().join("not-a-directory");
