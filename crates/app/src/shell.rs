@@ -175,6 +175,7 @@ pub struct AppShell {
     archive_retry_visible: bool,
     rename_project: Option<ProjectId>,
     rename_dialog: Option<(gpui::FocusHandle, Rc<()>)>,
+    rename_failure: Option<(Rc<()>, Entity<crate::toast_stack::Notice>)>,
     rename_input: Entity<InputState>,
     _rename_subscription: Subscription,
     project_notice: Option<String>,
@@ -372,6 +373,7 @@ impl AppShell {
         let rename_subscription = cx.subscribe(&rename_input, |shell, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 shell.project_notice = None;
+                shell.rename_failure = None;
                 cx.notify();
             }
         });
@@ -443,6 +445,7 @@ impl AppShell {
             rename_project: None,
             rename_dialog: None,
             rename_input,
+            rename_failure: None,
             _rename_subscription: rename_subscription,
             project_notice: None,
             project_picker_failure: None,

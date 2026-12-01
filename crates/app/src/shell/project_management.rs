@@ -337,6 +337,7 @@ impl AppShell {
         }
         self.rename_project = None;
         self.project_notice = None;
+        self.rename_failure = None;
         cx.notify();
         self.rename_dialog.take().map(|(owner, _)| owner)
     }
@@ -361,6 +362,7 @@ impl AppShell {
             return;
         }
         self.project_notice = None;
+        self.rename_failure = None;
         self.submit_project_command(
             move |runtime| async move {
                 runtime
@@ -387,11 +389,11 @@ impl AppShell {
             + 'static,
     {
         let Some(data) = self.host_runtime_data() else {
-            self.project_notice = Some(if self.rename_project.is_some() {
-                PROJECT_RENAME_SAVE_ERROR.to_owned()
+            if self.rename_project.is_some() {
+                self.show_project_rename_failure(cx);
             } else {
-                "Hull is not connected".to_owned()
-            });
+                self.project_notice = Some("Hull is not connected".to_owned());
+            }
             cx.notify();
             return;
         };
@@ -459,16 +461,18 @@ impl AppShell {
                     Ok(ProjectCommandOutcome::Saved) => {
                         if shell.rename_project.take().is_some() {
                             shell.project_notice = None;
+                            shell.rename_failure = None;
                             rename_owner = shell.rename_dialog.take().map(|(owner, _)| owner);
                         }
                         shell.request_project_list(cx);
                     }
                     Err(_) => {
-                        shell.project_notice = Some(if shell.rename_project.is_some() {
-                            PROJECT_RENAME_SAVE_ERROR.to_owned()
+                        if shell.rename_project.is_some() {
+                            shell.show_project_rename_failure(cx);
                         } else {
-                            "Could not save project changes. Try again.".to_owned()
-                        });
+                            shell.project_notice =
+                                Some("Could not save project changes. Try again.".to_owned());
+                        }
                     }
                 }
                 cx.notify();
