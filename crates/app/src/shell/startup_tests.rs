@@ -136,7 +136,7 @@ fn preserved_data_notice_expires_without_a_persistent_banner(test_cx: &mut gpui:
 }
 
 #[gpui::test]
-fn durable_toast_does_not_move_the_sidebar(test_cx: &mut gpui::TestAppContext) {
+fn toast_does_not_move_settings_content(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{px, size};
     use std::time::Duration;
@@ -146,10 +146,14 @@ fn durable_toast_does_not_move_the_sidebar(test_cx: &mut gpui::TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
-    let (_, window) = mount_shell_with_toasts(test_cx, launch);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
     window.simulate_resize(size(px(1280.), px(800.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let before = window.debug_bounds("sidebar-list").unwrap();
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    let sidebar_before = window.debug_bounds("settings-sidebar").unwrap();
+    let back_before = window.debug_bounds("settings-back").unwrap();
     window.update(|window, cx| {
         window.push_toast(
             Notice::default()
@@ -163,17 +167,14 @@ fn durable_toast_does_not_move_the_sidebar(test_cx: &mut gpui::TestAppContext) {
     clock.advance_clock(Duration::from_secs(1));
     window.run_until_parked();
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let after = window.debug_bounds("sidebar-list").unwrap();
-    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let sidebar_after = window.debug_bounds("settings-sidebar").unwrap();
+    let back_after = window.debug_bounds("settings-back").unwrap();
     assert_eq!(
-        before.top(),
-        after.top(),
-        "durable shelf must not move sidebar"
+        sidebar_before, sidebar_after,
+        "toast must not move Settings"
     );
-    assert!(
-        shelf.left() >= after.right(),
-        "shelf {shelf:?} must be in content beside sidebar {after:?}"
-    );
+    assert_eq!(back_before, back_after, "toast must not move Back");
+    assert!(window.debug_bounds("hull-toast-pill").is_some());
 }
 
 #[gpui::test]

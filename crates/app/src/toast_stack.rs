@@ -377,7 +377,7 @@ impl ToastLayer {
         })
     }
 
-    pub(crate) fn flow_top(window: &Window, cx: &App) -> Option<impl gpui::IntoElement + use<>> {
+    pub(crate) fn overlay_top(window: &Window, cx: &App) -> Option<impl gpui::IntoElement + use<>> {
         let layer = Self::get(window, cx)?;
         let layer = layer.read(cx);
         if layer.top.notices.is_empty() {
@@ -393,9 +393,11 @@ impl ToastLayer {
         Some(
             div()
                 .id("hull-toasts-flow")
-                .bg(cx.hull_theme().bg)
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
                 .w_full()
-                .flex_shrink_0()
                 .py(px(spacing::XS))
                 .flex()
                 .justify_center()
