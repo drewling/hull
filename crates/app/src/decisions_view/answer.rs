@@ -205,6 +205,7 @@ impl DecisionsView {
 
     pub(super) fn begin_submission(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
         if self.state.begin_answer(input.clone()) {
+            self.schedule_detail_toast(cx);
             if let Some(snapshot) = self.state.selected() {
                 self.submitted_decisions
                     .insert(snapshot.request.id, snapshot.request.scope.project());
@@ -268,6 +269,7 @@ impl DecisionsView {
                     }
                 }
                 this.refresh_pending_inline_answer(cx);
+                this.schedule_detail_toast(cx);
                 cx.notify();
                 (this.state.can_retry_answer(), confirmed)
             });
@@ -322,6 +324,13 @@ impl DecisionsView {
         }
         if let Some(input) = self.state.retry_answer() {
             self.submit(input, true, cx);
+        } else if let Some(error) = self.detail_read_error.clone() {
+            let target = (
+                self.project_scope,
+                self.state.selected,
+                self.direct_decision_target,
+            );
+            self.retry_detail_read(target, &error, self.detail_read_dismissed, cx);
         } else {
             self.retry_read(cx);
         }

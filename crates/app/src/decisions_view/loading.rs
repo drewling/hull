@@ -397,6 +397,7 @@ impl DecisionsView {
         self.direct_decision_target = Some((project, decision));
         self.direct_decision_loading = Some(decision);
         self.notices.error = None;
+        self.clear_detail_read_error(cx);
         let data = self.data.clone();
         let inline = self.inline;
         self.direct_decision_task = Some(cx.spawn(async move |this, cx| {
@@ -481,7 +482,7 @@ impl DecisionsView {
                     }
                     Err(error) => {
                         this.state.finish_direct_detail(decision, None);
-                        this.notices.error = Some(read_error(&error).to_owned());
+                        this.set_detail_read_error(read_error(&error), cx);
                         if matches!(error, ProjectLoadError::ExecutorStopped) {
                             this.notices.disconnected = true;
                             this.state.status = InboxStatus::Disconnected;
@@ -515,6 +516,7 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) {
         self.history.clear();
+        self.clear_detail_read_error(cx);
         let Some(selected) = self.state.selected() else {
             return;
         };
@@ -559,7 +561,7 @@ impl DecisionsView {
                                 Some(answer)
                             }
                             Ok(None) if answered => {
-                                this.notices.error = Some("Couldn’t load the answer.".to_owned());
+                                this.set_detail_read_error("Couldn’t load the answer.", cx);
                                 None
                             }
                             Ok(None) => {
@@ -567,7 +569,7 @@ impl DecisionsView {
                                 None
                             }
                             Err(error) => {
-                                this.notices.error = Some(read_error(&error).to_owned());
+                                this.set_detail_read_error(read_error(&error), cx);
                                 None
                             }
                         };
@@ -582,7 +584,7 @@ impl DecisionsView {
                             .collect();
                     }
                     Err(error) => {
-                        this.notices.error = Some(read_error(&error).to_owned());
+                        this.set_detail_read_error(read_error(&error), cx);
                     }
                 }
                 cx.notify();

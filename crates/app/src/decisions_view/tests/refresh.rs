@@ -128,7 +128,7 @@ async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
     window
         .condition(&view, |view, _| {
-            !view.history.is_empty() && view.notices.error.is_some()
+            !view.history.is_empty() && view.detail_read_error.is_some()
         })
         .await;
     window.update(|_, cx| {
@@ -136,18 +136,42 @@ async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
         assert!(view.recorded_answer.is_none());
         assert!(view.history.iter().any(|line| line.starts_with("Answered")));
     });
+    let (retry, dismiss) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let retry = items
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds();
+        let dismiss = items
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds();
+        (retry, dismiss)
+    });
+    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        assert!(view.read(cx).detail_read_dismissed);
+        assert!(
+            view.read(cx).detail_read_error.is_some(),
+            "dismissed stale Retry must not read"
+        );
+        window.draw(cx).clear(cx);
+    });
     connection
         .execute(
             "UPDATE decisions SET answer_command_json=?2 WHERE decision_id=?1",
             rusqlite::params![decision.to_string(), original],
         )
         .unwrap();
-    let retry = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
+    let retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.label() == Some("Retry"))
-            .expect("visible Retry")
+            .find(|item| item.label() == Some("Retry loading"))
+            .expect("dismissed failure retains read-only recovery")
             .bounds()
     });
     window.simulate_click(retry.center(), gpui::Modifiers::default());
@@ -156,7 +180,7 @@ async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
             view.recorded_answer
                 .as_ref()
                 .is_some_and(|(id, _)| *id == decision)
-                && view.notices.error.is_none()
+                && view.detail_read_error.is_none()
         })
         .await;
     window.update(|_, cx| {

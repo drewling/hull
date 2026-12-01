@@ -45,6 +45,12 @@ impl AppShell {
     }
 
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
+        if destination.is_inbox()
+            && !self.destination.is_inbox()
+            && let Some(inbox) = &self.inbox
+        {
+            inbox.update(cx, |inbox, cx| inbox.set_detail_active(true, cx));
+        }
         if destination != AppDestination::ProjectHome {
             drop(self.lead_read_retry_task.take());
         }
@@ -55,7 +61,12 @@ impl AppShell {
             && destination != self.destination
             && let Some(inbox) = &self.inbox
         {
-            inbox.update(cx, |inbox, _| inbox.cancel_pending_focus());
+            inbox.update(cx, |inbox, cx| {
+                inbox.cancel_pending_focus();
+                if !destination.is_inbox() {
+                    inbox.set_detail_active(false, cx);
+                }
+            });
         }
         if self.destination == AppDestination::Settings && destination != AppDestination::Settings {
             self.settings_return = None;

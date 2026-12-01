@@ -5,6 +5,7 @@ use answer::manual_answer_payload;
 use answer::{default_accept_payload, footer_can_answer, option_payloads};
 mod correction;
 mod detail;
+mod detail_recovery;
 mod key_dispatch;
 mod keyboard;
 mod loading;
@@ -203,6 +204,9 @@ pub(crate) struct DecisionsView {
     notices: Notices,
     detail_open: bool,
     detail_visible: bool,
+    detail_active: bool,
+    detail_read_error: Option<Rc<str>>,
+    detail_read_dismissed: bool,
     direct_decision_target: Option<(Option<ProjectId>, DecisionId)>,
     direct_decision_projects: Vec<ProjectId>,
     direct_decision_task: Option<Task<()>>,
@@ -259,6 +263,7 @@ impl DecisionsView {
         self.history.clear();
         self.history_for = None;
         self.notices.error = None;
+        self.clear_detail_read_error(cx);
         self.reload(false, cx);
     }
 
@@ -462,6 +467,9 @@ impl DecisionsView {
             notices: Notices::default(),
             detail_open: false,
             detail_visible: window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT),
+            detail_active: true,
+            detail_read_error: None,
+            detail_read_dismissed: false,
             direct_decision_target: None,
             direct_decision_projects: Vec::new(),
             direct_decision_task: None,
@@ -656,7 +664,10 @@ impl DecisionsView {
     }
 
     fn can_retry_selected(&self) -> bool {
-        self.state.can_retry_answer() || self.state.error.is_some() || self.notices.error.is_some()
+        self.state.can_retry_answer()
+            || self.state.error.is_some()
+            || self.notices.error.is_some()
+            || self.detail_read_error.is_some()
     }
 
     pub(crate) fn open_decision(
@@ -745,6 +756,7 @@ impl DecisionsView {
         }
         if self.detail_visible != detail_visible {
             self.detail_visible = detail_visible;
+            self.schedule_detail_toast(cx);
             cx.notify();
         }
     }
@@ -755,7 +767,10 @@ impl DecisionsView {
                 self.cancel_pending_focus();
                 self.cancel_answer_recording(cx);
             }
-            self.detail_visible = visible;
+            if self.detail_visible != visible {
+                self.detail_visible = visible;
+                self.schedule_detail_toast(cx);
+            }
         }
     }
 }
