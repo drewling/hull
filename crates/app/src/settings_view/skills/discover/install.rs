@@ -14,7 +14,9 @@ use gpui_component::{
     dialog::{DialogAction, DialogContent, DialogFooter},
     menu::{DropdownMenu, PopupMenuItem},
     scroll::ScrollableElement as _,
+    tooltip::{ManagedTooltipExt as _, Tooltip},
 };
+use gpui_kit::TestSupportExt as _;
 use hull_runtime::skills::discovery::{GitHubSkillCandidate, GitHubSkillInstallIssue};
 use hull_runtime::{SkillSourceScope, SkillSourceView};
 use std::{cell::Cell, rc::Rc};
@@ -312,6 +314,11 @@ fn render_install_content(
                     )),
             )
             .when_some(display.target.clone(), |content, path| {
+                let (parent, target) = match path.rsplit_once('/') {
+                    Some((parent, target)) => (Some(format!("{parent}/")), target.to_owned()),
+                    None => (None, path.clone()),
+                };
+                let tooltip = path.clone();
                 content.child(
                     div()
                         .w_full()
@@ -327,13 +334,21 @@ fn render_install_content(
                         )
                         .child(
                             div()
+                                .id("skill-install-destination")
+                                .role(gpui::Role::Label)
+                                .aria_label(path)
                                 .w_full()
                                 .min_w_0()
+                                .flex()
+                                .flex_col()
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.text)
-                                .whitespace_nowrap()
-                                .text_ellipsis_start()
-                                .child(path),
+                                .managed_tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                                .when_some(parent, |element, parent| {
+                                    element.child(div().w_full().min_w_0().whitespace_nowrap().text_ellipsis_start().child(parent))
+                                })
+                                .child(div().id("skill-install-target").w_full().min_w_0().whitespace_normal().child(target))
+                                .test_support(),
                         ),
                 )
             })
@@ -664,7 +679,13 @@ mod tests {
             total_bytes: 1,
         };
         window.update(|window, cx| {
-            open_install_dialog(window, cx, view.downgrade(), candidate, "fixture".into());
+            open_install_dialog(
+                window,
+                cx,
+                view.downgrade(),
+                candidate.clone(),
+                "fixture".into(),
+            );
             window.draw(cx).clear(cx);
         });
         let (position, footer_top) = window.update(|window, cx| {
@@ -711,13 +732,22 @@ mod tests {
         });
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.destinations.push(SkillSourceView {
+                let source = SkillSourceView {
                     id: hull_runtime::skills::SkillSourceId("fixture-source".to_owned()),
                     scope: Some(SkillSourceScope::User),
                     path: Some(std::path::PathBuf::from("/tmp/skills")),
                     kind: hull_runtime::SkillSourceKind::Custom,
                     availability: hull_runtime::SkillSourceAvailability::Available,
                     can_unregister: true,
+                };
+                view.destinations.push(source.clone());
+                view.install = Some(super::super::CandidateInstall {
+                    candidate: candidate.clone(),
+                    destination: source,
+                    state: CandidateInstallState::Conflict(std::path::PathBuf::from(format!(
+                        "/tmp/skills/{}",
+                        "a".repeat(255)
+                    ))),
                 });
                 cx.notify();
             });
@@ -745,5 +775,27 @@ mod tests {
             reached_destination,
             "Tab reveals the destination inside the scroll viewport"
         );
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let path = format!("/tmp/skills/{}", "a".repeat(255));
+            let items = gpui_kit::base::test_support::snapshots(window);
+            let destination = items
+                .iter()
+                .find(|item| item.label() == Some(path.as_str()))
+                .unwrap();
+            assert!(
+                destination.bounds().size.height > px(40.),
+                "long final component must wrap"
+            );
+            assert_eq!(
+                items
+                    .iter()
+                    .find(|item| item.label() == Some("Cancel"))
+                    .unwrap()
+                    .bounds()
+                    .top(),
+                footer_top
+            );
+        });
     }
 }
