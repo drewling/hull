@@ -6,7 +6,7 @@ use crate::{
     button::ButtonIcon,
     h_flex,
     select::Caret,
-    styled::{FocusLine, focus_style},
+    styled::{FocusLine, focus_ring_outline, focus_style},
     tooltip::{ManagedTooltipExt as _, Tooltip},
 };
 use gpui::{
@@ -951,7 +951,32 @@ impl RenderOnce for Button {
             }
         })
         .when(is_focused && self.focus_ring_enabled, |this| {
-            focus_style(this, focus_line, window, cx)
+            if matches!(style, ButtonVariant::Primary) && !self.outline {
+                if !keyboard_focus || disabled {
+                    return this;
+                }
+                let theme = cx.theme();
+                this.child(focus_ring_outline(
+                    Edges::all(-px(3.)),
+                    Corners::all(rounding + px(3.)),
+                    px(3.),
+                    theme.foreground,
+                ))
+                .child(focus_ring_outline(
+                    Edges::all(-px(2.)),
+                    Corners::all(rounding + px(2.)),
+                    px(2.),
+                    theme.primary_foreground,
+                ))
+                .child(focus_ring_outline(
+                    Edges::all(px(2.)),
+                    Corners::all((rounding - px(2.)).max(Pixels::ZERO)),
+                    px(2.),
+                    theme.foreground,
+                ))
+            } else {
+                focus_style(this, focus_line, window, cx)
+            }
         })
     }
 }
@@ -1526,6 +1551,56 @@ mod tests {
         assert_eq!(button_clicks.get(), 0);
         assert_eq!(parent_clicks.get(), 0);
         cx.update(|window, cx| assert!(window.focused(cx).is_none()));
+    }
+
+    #[gpui::test]
+    fn primary_keyboard_focus_is_visible_without_changing_the_hit_target(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{cell::Cell, rc::Rc};
+
+        use gpui::{Context, Modifiers, Render, point};
+
+        struct Harness(Rc<Cell<usize>>);
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let clicks = self.0.clone();
+                div().tab_group().p_4().child(
+                    div()
+                        .debug_selector(|| "primary-target".into())
+                        .w(px(144.))
+                        .h(px(28.))
+                        .child(
+                            Button::new("primary-focus")
+                                .primary()
+                                .label("Save")
+                                .size_full()
+                                .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                        ),
+                )
+            }
+        }
+        cx.update(crate::init);
+        let clicks = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let clicks = clicks.clone();
+            move |_, _| Harness(clicks)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let target = cx.debug_bounds("primary-target").unwrap();
+        assert!(cx.debug_bounds("focus-ring").is_none());
+        cx.simulate_click(target.center(), Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(clicks.get(), 1);
+        assert!(cx.debug_bounds("focus-ring").is_none());
+        cx.simulate_keystrokes("tab");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let ring = cx.debug_bounds("focus-ring").expect("keyboard focus is visible");
+        assert_eq!(cx.debug_bounds("primary-target"), Some(target));
+        assert!(ring.left() >= target.left() - px(3.) && ring.right() <= target.right() + px(3.));
+        assert!(ring.top() >= target.top() - px(3.) && ring.bottom() <= target.bottom() + px(3.));
+        cx.simulate_click(point(target.left() + px(4.), target.center().y), Modifiers::default());
+        assert_eq!(clicks.get(), 2);
     }
 
     #[gpui::test]
