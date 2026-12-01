@@ -644,11 +644,26 @@ impl RenderOnce for Dialog {
             && !cx.reduce_motion()
             && !motion.duration_normal.is_zero();
         let travel = motion.distance_short.to_pixels(window.rem_size());
+        let content = window
+            .root::<gpui_base::Root>()
+            .flatten()
+            .and_then(|root| root.read(cx).content_bounds());
+        let left = content.map_or(px(0.), |bounds| {
+            (bounds.origin.x - window_paddings.left).clamp(px(0.), view_size.width)
+        });
+        let right = content.map_or(view_size.width, |bounds| {
+            (bounds.origin.x + bounds.size.width - window_paddings.left)
+                .clamp(left, view_size.width)
+        });
+        let content_width = right - left;
         let width = self
             .props
             .width
-            .min((view_size.width - margin * 2.).max(px(0.)));
-        let x = (view_size.width - width) / 2.;
+            .min((content_width - margin * 2.).max(px(0.)));
+        let x = left + (content_width - width) / 2.;
+        let scrim_top = content.map_or(TITLE_BAR_HEIGHT, |bounds| {
+            (bounds.origin.y - window_paddings.top).clamp(px(0.), view_size.height)
+        });
         let max_height = (view_size.height - margin * 2. - layer_offset).max(px(0.));
 
         let below_surface = self.below_surface.take();
@@ -703,7 +718,10 @@ impl RenderOnce for Dialog {
                                 this.backdrop(
                                     div()
                                         .absolute()
-                                        .size_full()
+                                        .top(scrim_top)
+                                        .bottom_0()
+                                        .left_0()
+                                        .right_0()
                                         .window_control_area(WindowControlArea::Drag)
                                         .when(self.props.overlay_visible, |overlay| {
                                             overlay.bg(overlay_color(true, cx))
