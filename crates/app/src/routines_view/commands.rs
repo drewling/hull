@@ -8,6 +8,27 @@ fn show_save_error(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
+    let local = view
+        .update(cx, |view, cx| {
+            failure.as_ref().is_some_and(|failure| {
+                view.selection == selection
+                    && view.editor_open
+                    && view.editor_dialog.is_some()
+                    && !view.mutation_busy
+                    && view
+                        .save_failure
+                        .as_ref()
+                        .is_some_and(|current| Rc::ptr_eq(current, failure))
+                    && view.pending_command == command
+                    && view.pending_author.as_ref().map(|author| author.request) == author
+                    && view.editor_retry_matches(cx)
+            })
+        })
+        .unwrap_or(false);
+    if local {
+        window.remove_toast::<RoutinesView>(cx);
+        return;
+    }
     let notification = crate::toast_stack::Notice::error()
         .id::<RoutinesView>()
         .message("Couldn’t save routine.");
