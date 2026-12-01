@@ -6,6 +6,12 @@ use hull_core::{DecisionId, ProjectId};
 use super::DecisionsView;
 use crate::toast_stack::ToastWindowExt as _;
 
+type DetailReadTarget = (
+    Option<ProjectId>,
+    Option<DecisionId>,
+    Option<(Option<ProjectId>, DecisionId)>,
+);
+
 impl DecisionsView {
     pub(super) fn set_detail_read_error(
         &mut self,
@@ -104,11 +110,7 @@ impl DecisionsView {
 
     pub(super) fn retry_detail_read(
         &mut self,
-        target: (
-            Option<ProjectId>,
-            Option<DecisionId>,
-            Option<(Option<ProjectId>, DecisionId)>,
-        ),
+        target: DetailReadTarget,
         error: &Rc<str>,
         dismissed: bool,
         cx: &mut Context<Self>,
