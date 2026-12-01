@@ -672,7 +672,10 @@ fn provider_auth_failures_log_only_finite_stages_and_safe_classes() {
         errors.0.to_string(),
         "provider authentication failed; check Keychain access and try again"
     );
-    assert_eq!(errors.1.to_string(), errors.0.to_string());
+    assert_eq!(
+        errors.1.to_string(),
+        "No default Keychain is available. Set a default Keychain in Keychain Access, then try again."
+    );
     assert_eq!(errors.2.to_string(), errors.0.to_string());
     assert_eq!(errors.3.to_string(), errors.0.to_string());
     let diagnostics = String::from_utf8(trace_bytes.lock().unwrap().clone()).unwrap();
