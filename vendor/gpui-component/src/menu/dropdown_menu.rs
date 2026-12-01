@@ -36,7 +36,7 @@ impl DropdownMenu for Button {}
 pub struct DropdownMenuPopover<T: Selectable + IntoElement + 'static> {
     id: ElementId,
     anchor: Anchor,
-    offset: Pixels,
+    offset: Option<Pixels>,
     match_trigger_width: bool,
     trigger: T,
     builder: Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>,
@@ -56,7 +56,7 @@ where
         Self {
             id: SharedString::from(format!("dropdown-menu:{:?}", id)).into(),
             anchor: anchor.into(),
-            offset: Pixels::ZERO,
+            offset: None,
             match_trigger_width: false,
             trigger,
             builder: Rc::new(builder),
@@ -72,7 +72,7 @@ where
 
     /// Set the gap from the trigger along the popup's placement direction.
     pub fn offset(mut self, offset: Pixels) -> Self {
-        self.offset = offset;
+        self.offset = Some(offset);
         self
     }
 
@@ -131,7 +131,7 @@ where
             .overlay_closable(false)
             .trigger(self.trigger)
             .anchor(self.anchor)
-            .offset(self.offset)
+            .when_some(self.offset, |popover, offset| popover.offset(offset))
             .match_trigger_width(match_trigger_width)
             .constrain_height(true)
             .when_some(self.on_open_change, |this, callback| {
