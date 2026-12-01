@@ -266,6 +266,17 @@ impl KeymapState {
         self.chord(id) != binding(id).map(|item| item.chord)
     }
 
+    pub(crate) fn matches_disk(&self, contents: Option<&[u8]>) -> bool {
+        if self.file_error_line.is_some() {
+            return false;
+        }
+        match contents {
+            Some(contents) => serde_json::from_slice::<BTreeMap<String, Option<String>>>(contents)
+                .is_ok_and(|disk| disk == self.overrides),
+            None => self.overrides.is_empty(),
+        }
+    }
+
     pub(crate) fn validate(&self, id: ActionId, chord: Option<&str>) -> Result<(), String> {
         if let Some(chord) = chord {
             let parsed_chord = Keystroke::parse(chord)
