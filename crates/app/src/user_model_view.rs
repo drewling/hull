@@ -241,6 +241,9 @@ impl UserModelView {
         if self.confirmation || self.busy {
             return;
         }
+        let Some(revision) = self.profile.as_ref().map(|profile| profile.revision) else {
+            return;
+        };
         self.confirmation = true;
         let view = cx.weak_entity();
         let cancel_focus = self.cancel_focus.clone();
@@ -264,7 +267,7 @@ impl UserModelView {
                     keyboard_view
                         .update(app, |view, cx| {
                             if keyboard_confirm.is_focused(window) {
-                                view.confirm(cx);
+                                view.confirm(revision, cx);
                             } else {
                                 view.cancel_confirmation(window, cx);
                             }
@@ -311,7 +314,9 @@ impl UserModelView {
                             .tab_stop(false)
                             .on_click(move |_, window, app| {
                                 window.close_dialog(app);
-                                confirm_view.update(app, |view, cx| view.confirm(cx)).ok();
+                                confirm_view
+                                    .update(app, |view, cx| view.confirm(revision, cx))
+                                    .ok();
                             }),
                             &confirm_focus,
                             window,
@@ -342,14 +347,9 @@ impl UserModelView {
         cx.notify();
     }
 
-    fn confirm(&mut self, cx: &mut Context<Self>) {
-        if let (true, Some(profile)) = (self.confirmation, self.profile.as_ref()) {
-            self.change(
-                ProfileChange::Reset {
-                    revision: profile.revision,
-                },
-                cx,
-            );
+    fn confirm(&mut self, revision: u64, cx: &mut Context<Self>) {
+        if self.confirmation {
+            self.change(ProfileChange::Reset { revision }, cx);
         }
     }
 
