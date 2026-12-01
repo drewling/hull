@@ -708,6 +708,7 @@ impl DecisionsView {
             self.focus_handle.focus(window, cx);
             cx.on_next_frame(window, |view, window, cx| {
                 if !view.detail_open
+                    && !view.state.answer_in_flight
                     && view.focus_handle.is_focused(window)
                     && !view
                         .state
