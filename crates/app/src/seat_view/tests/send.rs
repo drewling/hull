@@ -935,7 +935,22 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         assert!(view.read(cx).editor.read(cx).value().is_empty());
         let composer = view.read(cx).composer.clone();
         composer.update(cx, |_, cx| {
-            cx.emit(crate::composer_pill::ComposerEvent::Retry);
+            cx.emit(crate::composer_pill::ComposerEvent::ErrorAction(
+                crate::composer_pill::ComposerErrorAction::Edit(later_run),
+            ));
+            cx.emit(crate::composer_pill::ComposerEvent::ErrorAction(
+                crate::composer_pill::ComposerErrorAction::SaveDraft,
+            ));
+            cx.emit(crate::composer_pill::ComposerEvent::ErrorAction(
+                crate::composer_pill::ComposerErrorAction::Copy(failed_image_run),
+            ));
+        });
+        assert!(view.read(cx).editor.read(cx).value().is_empty());
+        assert_eq!(view.read(cx).failed_sent_drafts[0].0.run, failed_image_run);
+        composer.update(cx, |_, cx| {
+            cx.emit(crate::composer_pill::ComposerEvent::ErrorAction(
+                crate::composer_pill::ComposerErrorAction::Edit(failed_image_run),
+            ));
         });
     });
     window.update(|_, cx| {
