@@ -222,7 +222,10 @@ fn render_submit_action(
     };
     let form = display.server_url.as_ref().map(|input| input.entity_id());
     let selected = display.selected_model_id.clone();
-    let preview_focus = display.model_focus.first().map(|(focus, _)| focus.clone());
+    let preview_focus = display
+        .model_focus
+        .first()
+        .map(|(focus, _, _)| focus.clone());
     let checking = display.models.is_empty();
     let rendered_enabled = enabled && !display.previewing && can_submit;
     crate::components::action_button(
@@ -254,7 +257,7 @@ fn render_submit_action(
                     } else {
                         flow.selected_model_id == selected
                             && preview_focus.is_some()
-                            && flow.model_focus.first().map(|(focus, _)| focus)
+                            && flow.model_focus.first().map(|(focus, _, _)| focus)
                                 == preview_focus.as_ref()
                     }
                 });
@@ -546,7 +549,19 @@ fn render_model_list(
             .flex_col()
             .gap(px(spacing::XXXS))
             .child(div().text_size(px(BODY_SIZE)).child("Available models"))
-            .children(rows)
+            .child(
+                div()
+                    .id("provider-preview-models")
+                    .w_full()
+                    .h(px(match display.models.len() {
+                        1 => 28.,
+                        2 => 56.,
+                        _ => 84.,
+                    }))
+                    .overflow_y_scrollbar()
+                    .scroll_handle(&display.model_scroll)
+                    .children(rows),
+            )
             .into_any_element(),
     )
 }
@@ -579,12 +594,13 @@ fn render_model_choice(
     let row_focus = display
         .model_focus
         .get(index)
-        .map(|(focus, _)| focus.clone());
+        .map(|(focus, _, _)| focus.clone());
     let name = crate::model_display::name(model);
     let button = Button::new(format!("provider-model-{index}"));
     let button = apply_action_variant(button, crate::components::ActionVariant::Ghost)
         .w_full()
         .small()
+        .h(px(28.))
         .toggled(selected)
         .disabled(display.previewing)
         .accessibility_label(name.clone())
@@ -610,7 +626,8 @@ fn render_model_choice(
                 if management.flow.as_ref().is_some_and(|flow| {
                     !flow.previewing
                         && Some(flow.server_url.entity_id()) == form
-                        && flow.model_focus.get(index).map(|(focus, _)| focus) == row_focus.as_ref()
+                        && flow.model_focus.get(index).map(|(focus, _, _)| focus)
+                            == row_focus.as_ref()
                 }) && row_focus.is_some()
                 {
                     management.select_model(model_id.clone(), cx);
@@ -619,9 +636,17 @@ fn render_model_choice(
             .ok();
         })
         .into_any_element();
-    if let Some((focus, was_focused)) = display.model_focus.get(index) {
-        focus_reveal_region(display.scroll.clone(), focus, was_focused)
-            .child(button)
+    if let Some((focus, outer_was_focused, inner_was_focused)) = display.model_focus.get(index) {
+        div()
+            .on_prepaint(crate::components::reveal_focused(
+                display.scroll.clone(),
+                focus.clone(),
+                outer_was_focused.clone(),
+            ))
+            .child(
+                focus_reveal_region(display.model_scroll.clone(), focus, inner_was_focused)
+                    .child(button),
+            )
             .into_any_element()
     } else {
         button
