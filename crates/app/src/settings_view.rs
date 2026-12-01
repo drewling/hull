@@ -258,6 +258,7 @@ impl SettingsView {
                     view.scroll = scroll;
                     view
                 }));
+                self.sync_learned_active(cx);
             }
             (None, _) => self.learned = None,
         }
