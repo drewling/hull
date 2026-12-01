@@ -12,8 +12,8 @@ use rows::PaletteResults;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, Focusable, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Render, ScrollStrategy, StatefulInteractiveElement, Styled,
-    Subscription, Task, Window, div, px,
+    ParentElement, Render, ScrollStrategy, StatefulInteractiveElement, Styled, Subscription, Task,
+    Window, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::list::{List, ListEvent, ListState};
@@ -502,14 +502,11 @@ impl Render for CommandPalette {
             .left(px(0.0))
             .size_full()
             .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, _, cx| {
-                    cx.emit(PaletteEvent::Dismissed);
-                    cx.stop_propagation();
-                }),
-            )
-            .child(panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+            .on_any_mouse_down(cx.listener(|_, _, _, cx| {
+                cx.emit(PaletteEvent::Dismissed);
+                cx.stop_propagation();
+            }))
+            .child(panel.on_any_mouse_down(|_, _, cx| cx.stop_propagation()))
     }
 }
 
