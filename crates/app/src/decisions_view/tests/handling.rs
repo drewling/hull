@@ -162,7 +162,7 @@ async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
         std::time::Duration::from_secs(5),
         |items| {
             items.iter().any(|item| {
-                item.label() == Some("Retry")
+                item.label() == Some("Couldn’t load more questions.")
                     && item.bounds().top() >= gpui::px(0.)
                     && item.bounds().bottom() <= gpui::px(900.)
             })
@@ -172,7 +172,7 @@ async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
     window.update(|window, cx| {
         use crate::toast_stack::ToastWindowExt as _;
         assert_eq!(view.read(cx).state.handling_next, Some(cursor));
-        assert_eq!(window.toasts(cx).len(), 1);
+        assert!(window.has_toast1::<DecisionsView>("Couldn’t load more questions.", cx));
         view.update(cx, |view, cx| {
             view.state.handling_count = Some(1);
             view.state.handling_expanded = true;
@@ -189,11 +189,9 @@ async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
         window.draw(cx).clear(cx);
         assert!(!window.has_toast1::<DecisionsView>("Couldn’t load more questions.", cx));
         assert_eq!(view.read(cx).state.handling_next, Some(cursor));
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.visible() && item.label() == Some("Retry"))
-        );
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(items.iter().any(|item| item.visible() && item.label() == Some("Couldn’t load more questions.")));
+        assert!(items.iter().any(|item| item.visible() && item.label() == Some("Retry")));
     });
 }
 
