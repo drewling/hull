@@ -124,9 +124,7 @@ impl Runtime {
             Err(ProviderError::ModelCatalogLimit) => Ok(RouteModelDiscovery::Failed {
                 reason: ProviderError::ModelCatalogLimit.to_string(),
             }),
-            Err(ProviderError::Caused { ref source, .. })
-                if std::error::Error::source(source.as_ref())
-                    .is_some_and(|cause| cause.is::<hull_providers::adapters::AuthError>()) =>
+            Err(ref error) if error.is_local_credential_failure() =>
             {
                 Ok(RouteModelDiscovery::Failed {
                     reason: "Hull couldn’t access the provider credential. Check the connection in Settings, then try again.".to_owned(),
