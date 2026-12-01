@@ -219,17 +219,22 @@ async fn retrying_a_stale_learned_profile_reads_newer_changes_without_replay(
             window.toasts(cx).is_empty(),
             "explicit dismissal survives navigation"
         );
-        view.update(cx, |view, cx| {
-            view.failure = std::rc::Rc::new(());
-            view.dismissed = false;
-            view.show_failure(window, cx);
-        });
         window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Retry loading profile"))
+        );
+        assert!(
+            !snapshots.iter().any(|item| item.visible()
+                && item.label() == Some("Couldn’t refresh. Showing last loaded."))
+        );
     });
     let retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.label() == Some("Retry"))
+            .find(|item| item.label() == Some("Retry loading profile"))
             .unwrap()
             .bounds()
             .center()
