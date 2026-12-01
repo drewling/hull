@@ -244,11 +244,11 @@ impl TranscriptView {
 
     fn move_find_match(&mut self, previous: bool, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
+        find.results.pending_query_reveal.clear();
         let count = find.results.matches.len();
         if count == 0 {
             return;
         }
-        find.results.pending_query_reveal.clear();
         find.results.selected = if previous {
             (find.results.selected + count - 1) % count
         } else {
