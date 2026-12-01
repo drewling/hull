@@ -145,7 +145,7 @@ impl VoiceInstall {
 
     fn activate(
         &mut self,
-        rendered_state: &InstallState,
+        (rendered_state, rendered_visit): (&InstallState, Option<&Arc<()>>),
         cancellation: Option<&CancellationToken>,
         keyboard: bool,
         window: &mut Window,
@@ -159,7 +159,13 @@ impl VoiceInstall {
             }
         } else if match (rendered_state, &self.state) {
             (InstallState::Failed(rendered), InstallState::Failed(current)) => {
-                self.active.is_some() && self.failure_dismissed && Arc::ptr_eq(rendered, current)
+                self.failure_dismissed
+                    && self
+                        .active
+                        .as_ref()
+                        .zip(rendered_visit)
+                        .is_some_and(|(active, visit)| Arc::ptr_eq(active, visit))
+                    && Arc::ptr_eq(rendered, current)
             }
             (InstallState::Failed(_), _) | (_, InstallState::Failed(_)) => false,
             (rendered, current) => rendered == current,
@@ -356,6 +362,7 @@ impl Render for VoiceInstall {
         let theme = cx.hull_theme();
         let (status, detail, action) = self.copy();
         let rendered_state = self.state.clone();
+        let rendered_visit = self.active.clone();
         let cancellation = self.cancellation.clone();
         if action.is_none()
             && !self.focus_anchor.is_focused(window)
@@ -419,7 +426,7 @@ impl Render for VoiceInstall {
                             .on_click(cx.listener(
                                 move |this, event, window, cx| {
                                     this.activate(
-                                        &rendered_state,
+                                        (&rendered_state, rendered_visit.as_ref()),
                                         cancellation.as_ref(),
                                         matches!(event, gpui::ClickEvent::Keyboard(_)),
                                         window,

@@ -41,7 +41,8 @@ async fn retained_retry_does_not_start_a_later_failed_install(test_cx: &mut gpui
             view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
             let second_failure = view.state.clone();
             view.failure_dismissed = true;
-            view.activate(&first_failure, None, false, window, cx);
+            let visit = view.active.clone();
+            view.activate((&first_failure, visit.as_ref()), None, false, window, cx);
             let (InstallState::Failed(current), InstallState::Failed(second)) =
                 (&view.state, &second_failure)
             else {
@@ -50,6 +51,34 @@ async fn retained_retry_does_not_start_a_later_failed_install(test_cx: &mut gpui
             assert!(Arc::ptr_eq(current, second));
             assert!(view.task.is_none());
             assert_eq!(view.copy().2, Some("Retry voice install"));
+        });
+    });
+}
+
+#[gpui::test]
+async fn dismissed_retry_accepts_only_the_current_voice_visit(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    // The parent file prevents the installer from creating its local staging folder or downloading.
+    let blocked_parent = root.path().join("file");
+    std::fs::write(&blocked_parent, b"fixture").unwrap();
+    let (view, window, _runtime) = card(test_cx, blocked_parent.join("artifacts"));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
+            view.failure_dismissed = true;
+            let failure = view.state.clone();
+            let old_visit = view.active.clone();
+            view.set_active(false, cx);
+            view.set_active(true, cx);
+
+            view.activate((&failure, old_visit.as_ref()), None, false, window, cx);
+            assert!(matches!(view.state, InstallState::Failed(_)));
+            assert!(view.task.is_none());
+
+            let current_visit = view.active.clone();
+            view.activate((&failure, current_visit.as_ref()), None, false, window, cx);
+            assert!(matches!(view.state, InstallState::Installing(_)));
+            assert!(view.task.is_some());
         });
     });
 }
