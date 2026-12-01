@@ -311,6 +311,7 @@ pub struct Dialog {
     title: Option<AnyElement>,
     pub(crate) header: Option<AnyElement>,
     pub(crate) footer: Option<AnyElement>,
+    below_surface: Option<AnyElement>,
     pub(crate) content_builder: Option<ContentBuilderFn>,
     pub(crate) props: DialogProps,
 
@@ -360,6 +361,7 @@ impl Dialog {
             title: None,
             header: None,
             footer: None,
+            below_surface: None,
             content_builder: None,
             props: DialogProps::default(),
             children: Vec::new(),
@@ -408,6 +410,12 @@ impl Dialog {
     /// footer from `button_props` when no footer is set.
     pub fn footer(mut self, footer: impl IntoElement) -> Self {
         self.footer = Some(footer.into_any_element());
+        self
+    }
+
+    /// Place owner-scoped content below the surface inside the dialog's focus trap.
+    pub fn below_surface(mut self, content: impl IntoElement) -> Self {
+        self.below_surface = Some(content.into_any_element());
         self
     }
 
@@ -643,6 +651,8 @@ impl RenderOnce for Dialog {
         let x = (view_size.width - width) / 2.;
         let max_height = (view_size.height - margin * 2. - layer_offset).max(px(0.));
 
+        let below_surface = self.below_surface.take();
+        let has_below_surface = below_surface.is_some();
         let base_size = window.text_style().font_size;
         let rem_size = window.rem_size();
 
@@ -739,6 +749,9 @@ impl RenderOnce for Dialog {
                                         .w(width)
                                         .when_some(self.props.max_width, |this, w| this.max_w(w))
                                         .max_h(max_height)
+                                        .when(has_below_surface, |surface| {
+                                            surface.min_h_0().flex_shrink_1()
+                                        })
                                         .child(
                                             v_flex()
                                                 .flex_1()
@@ -837,6 +850,19 @@ impl RenderOnce for Dialog {
                                                     },
                                                 )
                                                 .into_any_element()
+                                            } else {
+                                                surface
+                                            }
+                                        })
+                                        .map(|surface| {
+                                            if let Some(content) = below_surface {
+                                                v_flex()
+                                                    .w(width)
+                                                    .max_h(max_height)
+                                                    .gap(px(8.))
+                                                    .child(surface)
+                                                    .child(div().flex_shrink_0().child(content))
+                                                    .into_any_element()
                                             } else {
                                                 surface
                                             }
