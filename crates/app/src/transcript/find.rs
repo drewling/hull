@@ -533,7 +533,10 @@ mod tests {
     )]
     async fn pending_markdown_find_reveals_only_the_live_query(test_cx: &mut gpui::TestAppContext) {
         test_cx.executor().allow_parking();
-        test_cx.update(crate::theme::init_test_app);
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(true);
+        });
         let directory = tempfile::tempdir().unwrap();
         let host = crate::runtime_data::test_support::start_test_host(directory.path().to_owned())
             .unwrap();
@@ -616,18 +619,22 @@ mod tests {
                 });
             }
             assert!(before > 0, "matching row starts outside the viewport");
-            window
-                .condition(&view, |view, cx| {
-                    view.find
-                        .as_ref()
-                        .unwrap()
-                        .results
-                        .segments
-                        .values()
-                        .filter_map(|segment| segment.rich.as_ref())
-                        .all(|rich| !rich.read(cx).is_parsing())
-                })
-                .await;
+            let rich_segments: Vec<_> = window.update(|_, cx| {
+                view.read(cx)
+                    .find
+                    .as_ref()
+                    .unwrap()
+                    .results
+                    .segments
+                    .values()
+                    .filter_map(|segment| segment.rich.clone())
+                    .collect()
+            });
+            for rich in rich_segments {
+                window
+                    .condition(&rich, |state, _| !state.is_parsing())
+                    .await;
+            }
             window.update(|window, cx| {
                 window.draw(cx).clear(cx);
                 window.simulate_next_frame(cx);
