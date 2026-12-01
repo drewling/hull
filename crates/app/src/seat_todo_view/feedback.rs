@@ -79,11 +79,23 @@ impl SeatTodoView {
                             }
                             view.feedback_visible = false;
                             if focused {
-                                if dismiss_cursor.is_some() {
-                                    view.continuation_focus.focus(window, cx);
+                                let focus = if dismiss_cursor.is_some() {
+                                    view.continuation_focus.clone()
                                 } else {
-                                    view.retry_focus.focus(window, cx);
-                                }
+                                    view.retry_focus.clone()
+                                };
+                                focus.focus(window, cx);
+                                let failure = dismiss_failure.clone();
+                                let cursor = dismiss_cursor.clone();
+                                cx.on_next_frame(window, move |view, window, cx| {
+                                    if view.popup_open
+                                        && view.target == target
+                                        && view.matches_failure(&failure, &cursor)
+                                        && focus.is_focused(window)
+                                    {
+                                        window.focus_next(cx);
+                                    }
+                                });
                             }
                             cx.notify();
                         })
@@ -109,6 +121,7 @@ impl SeatTodoView {
                                         view.plan_scroll_focus.focus(window, cx);
                                     } else {
                                         view.close_focus.focus(window, cx);
+                                        window.focus_next(cx);
                                     }
                                 }
                                 if cursor.is_some() {
