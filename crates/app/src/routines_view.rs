@@ -3,6 +3,7 @@
 mod commands;
 mod editor;
 mod loading;
+mod paging;
 mod presentation;
 
 use presentation::{
@@ -57,6 +58,7 @@ impl gpui::EventEmitter<RoutinesEvent> for RoutinesView {}
 pub(crate) struct RoutinesView {
     data: RuntimeProjectData,
     window_handle: gpui::AnyWindowHandle,
+    paging_visible: bool,
     selection: ProjectSelection,
     state: RoutinesViewState,
     seat_names: HashMap<SeatId, (String, Option<String>)>,
@@ -464,6 +466,7 @@ impl RoutinesView {
         let view = Self {
             data,
             window_handle: window.window_handle(),
+            paging_visible: true,
             selection,
             state: RoutinesViewState::default(),
             seat_names,
@@ -536,6 +539,7 @@ impl RoutinesView {
             self.roster_availability = crate::view_model::RosterAvailability::Loading;
             use crate::toast_stack::ToastWindowExt as _;
             window.remove_toast::<Self>(cx);
+            window.remove_toast1::<Self>(paging::TOAST_ID, cx);
             self.editor_open = false;
             if let Some((Some(owner), _)) = self.editor_dialog.take() {
                 use gpui_component::WindowExt as _;
