@@ -182,6 +182,73 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
+#[gpui::test]
+async fn dismissed_import_retry_is_labeled_and_stale_click_does_not_start_sign_in(
+    test_cx: &mut TestAppContext,
+) {
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    let route = window.update(|window, cx| {
+        let route = settings.update(cx, |view, cx| {
+            view.enter(cx);
+            let row = view
+                .provider_profiles
+                .rows
+                .iter_mut()
+                .find(|row| row.option.provider == hull_runtime::auth::AuthProvider::Anthropic)
+                .unwrap();
+            row.status = super::super::ProfileStatus::Observed(
+                hull_runtime::auth::OAuthCredentialObservationState::NoSavedSession,
+            );
+            row.feedback = super::super::completion::sign_in_error_completion(
+                &hull_runtime::ProviderConnectionError::Authentication(
+                    hull_runtime::auth::AuthError::NoClaudeCodeLogin,
+                ),
+            )
+            .feedback;
+            row.feedback_dismissed = true;
+            row.retry_sign_in_action = super::super::ProfileAction::ImportClaudeCode;
+            let route = row.option.route_id.clone();
+            cx.notify();
+            route
+        });
+        window.draw(cx).clear(cx);
+        route
+    });
+    let position = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Try importing Claude Code login again"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.update(|_, cx| {
+        settings.update(cx, |view, _| {
+            let row = view
+                .provider_profiles
+                .rows
+                .iter_mut()
+                .find(|row| row.option.route_id == route)
+                .unwrap();
+            row.feedback_id = std::rc::Rc::new(());
+        })
+    });
+    window.simulate_click(position, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert!(
+            !settings
+                .read(cx)
+                .provider_profiles
+                .rows
+                .iter()
+                .find(|row| row.option.route_id == route)
+                .unwrap()
+                .busy
+        )
+    });
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
 async fn settings_model_reveal_after_wheel(test_cx: &mut TestAppContext, horizontal: bool) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
