@@ -18,11 +18,19 @@ fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppConte
     });
     let replacement = Arc::new(first.as_ref().clone());
     drafts.set(target.project, target.seat, first.clone(), false);
-    let (_harness, window) = test_cx.add_window_view(|window, cx| {
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
         SeatViewFocusHarness { view }
     });
-    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("Keep this draft", window, cx);
+            })
+        });
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window.run_until_parked();
     for replace in [false, true] {
         drafts.set(target.project, target.seat, first.clone(), false);
@@ -44,6 +52,11 @@ fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppConte
                 cx,
             );
             if replace {
+                view.read(cx)
+                    .editor
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx);
                 drafts.set(target.project, target.seat, replacement.clone(), false);
                 assert!(
                     drafts
@@ -61,6 +74,37 @@ fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppConte
                 .to_platform_input(),
                 cx,
             );
+        });
+        window.update(|window, cx| {
+            assert_eq!(view.read(cx).editor.read(cx).value(), "Keep this draft");
+            if replace {
+                assert!(
+                    view.read(cx)
+                        .editor
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                );
+            } else {
+                window.draw(cx).clear(cx);
+                assert!(
+                    view.read(cx)
+                        .composer
+                        .read(cx)
+                        .focus
+                        .attach_file
+                        .is_focused(window)
+                );
+                assert!(
+                    gpui_kit::base::test_support::snapshots(window)
+                        .iter()
+                        .any(|item| {
+                            item.label() == Some("Attach file. Files up to 5 MiB.")
+                                && item.visible()
+                        }),
+                    "successful removal should focus visible Attach"
+                );
+            }
         });
         let current = drafts.get(target.project, target.seat);
         if replace {
