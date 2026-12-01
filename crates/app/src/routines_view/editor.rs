@@ -85,6 +85,7 @@ impl RoutinesView {
                         .title(title)
                         .width(px(ROUTINES_EDITOR_MAX_WIDTH))
                         .keyboard(true)
+                        .confirm_on_enter(false)
                         .overlay_closable(false)
                         .close_button(false)
                         .on_ok(|_, _, _| false)
