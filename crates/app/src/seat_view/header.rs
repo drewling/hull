@@ -48,7 +48,7 @@ impl SeatView {
         .accessibility_label("Seat actions")
         .icon(IconName::Ellipsis)
         .tooltip("Seat actions")
-        .dropdown_menu(move |menu, _, _| {
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             menu.min_w(px(SEAT_ACTIONS_MENU_WIDTH)).item(
                 PopupMenuItem::new("Copy seat ID")
                     .icon(IconName::Copy)
