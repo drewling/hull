@@ -554,7 +554,8 @@ async fn reset_confirmation_keeps_the_reviewed_profile_revision(
         })
         .await;
     window.update(|window, cx| {
-        view.read(cx).confirm_focus.focus(window, cx);
+        let confirm_focus = view.read(cx).confirm_focus.clone();
+        confirm_focus.focus(window, cx);
         window.draw(cx).clear(cx);
     });
     window.simulate_keystrokes("enter");
