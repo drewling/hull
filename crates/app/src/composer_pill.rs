@@ -183,7 +183,6 @@ pub(crate) struct ComposerConfig {
     pub max_width: f32,
     pub show_routine: bool,
     pub show_schedule: bool,
-    pub retry_button: bool,
     pub show_model_chip: bool,
     pub provider_sign_in: bool,
     pub reserve_model_status_line: bool,
