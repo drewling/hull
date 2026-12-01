@@ -282,7 +282,11 @@ fn provider_choices(
         groups.entry(route.provider_name).or_default().push(route);
     }
     let mut choices = ProviderGroups::new();
-    for (provider_name, routes) in groups {
+    for (provider_name, mut routes) in groups {
+        // A duplicate model must not hide the route the seat actually selected.
+        routes.sort_by_key(|route| {
+            !selected.is_some_and(|saved| saved.route_id == route.id.as_str())
+        });
         let signed_out = routes.iter().copied().all(is_disconnected_route);
         let disconnected = include_catalog && signed_out;
         let group = choices.entry((signed_out, provider_name)).or_default();
@@ -296,7 +300,11 @@ fn provider_choices(
                 continue;
             }
             let identity = model_identity(route, &route.model);
-            if include_catalog && !disconnected && !seen_models.insert(identity) {
+            if include_catalog
+                && !disconnected
+                && !seen_models.insert(identity)
+                && !(current && !saved)
+            {
                 continue;
             }
             let target = SeatModelRoute {
