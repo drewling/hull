@@ -1621,6 +1621,36 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
             .is_some_and(|flow| !flow.previewing && flow.preview.is_some())
     })
     .await;
+    let (position, outer_before) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let management = &settings.read(cx).provider_profiles.route_management;
+        (
+            management.model_scroll.bounds().center(),
+            management.dialog_scroll.offset(),
+        )
+    });
+    window.simulate_mouse_move(position, None, gpui::Modifiers::default());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-40.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let management = &settings.read(cx).provider_profiles.route_management;
+        assert!(
+            management.model_scroll.offset().y < px(0.),
+            "wheel scrolls model viewport"
+        );
+        assert_eq!(
+            management.dialog_scroll.offset(),
+            outer_before,
+            "wheel stays in model viewport"
+        );
+        management
+            .model_scroll
+            .set_offset(gpui::point(px(0.), px(0.)));
+    });
     let mut saw_first = false;
     let mut saw_last = false;
     for _ in 0..30 {
@@ -1648,7 +1678,7 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
                                 .read(cx)
                                 .provider_profiles
                                 .route_management
-                                .dialog_scroll
+                                .model_scroll
                                 .bounds(),
                         )
                     })
@@ -1663,6 +1693,10 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
             );
             assert!(saw_first, "Tab reaches first model before last");
             assert!(
+                bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
+                "focused model must be inside the model viewport: {bounds:?}, {viewport:?}"
+            );
+            assert!(
                 bounds.bottom() <= footer_top,
                 "focused last model {bounds:?} under footer at {footer_top:?}"
             );
@@ -1672,6 +1706,24 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
     }
     assert!(saw_first, "Tab reaches the first preview model");
     assert!(saw_last, "Tab reveals the last preview model");
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let management = &settings.read(cx).provider_profiles.route_management;
+        assert_eq!(
+            management
+                .flow
+                .as_ref()
+                .and_then(|flow| flow.selected_model_id.as_deref()),
+            Some("model-9")
+        );
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Add selected provider route") && item.visible()),
+            "footer remains reachable"
+        );
+    });
     server.join().unwrap();
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
