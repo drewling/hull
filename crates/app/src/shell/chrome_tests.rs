@@ -2023,6 +2023,65 @@ async fn fixed_width_dropdown_fits_a_narrow_viewport(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+async fn dropdown_keyboard_skips_disabled_first_item(cx: &mut gpui::TestAppContext) {
+    use gpui_component::{
+        button::Button,
+        menu::{DropdownMenu as _, PopupMenuItem},
+    };
+    struct Root(std::rc::Rc<std::cell::Cell<usize>>);
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let hits = self.0.clone();
+            div().size_full().child(
+                Button::new("disabled-first-trigger")
+                    .label("Choose")
+                    .dropdown_menu(move |menu, _, _| {
+                        let disabled_hits = hits.clone();
+                        let enabled_hits = hits.clone();
+                        menu.item(
+                            PopupMenuItem::new("Unavailable")
+                                .disabled(true)
+                                .on_click(move |_, _, _| disabled_hits.set(1)),
+                        )
+                        .item(
+                            PopupMenuItem::new("Available")
+                                .on_click(move |_, _, _| enabled_hits.set(2)),
+                        )
+                    }),
+            )
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let hits = std::rc::Rc::new(std::cell::Cell::new(0));
+    let capture = hits.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        gpui_kit::base::Root::new(cx.new(|_| Root(capture)), window, cx)
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(point(px(20.), px(15.)), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("down enter");
+    window.update(|_, _| assert_eq!(hits.get(), 2, "initial Down skips disabled"));
+    hits.set(0);
+    window.simulate_click(point(px(20.), px(15.)), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("down down enter");
+    window.update(|_, _| assert_eq!(hits.get(), 2, "wrapping Down skips disabled"));
+}
+
+#[gpui::test]
 async fn long_dropdown_stays_on_one_side_and_scrolls(test_cx: &mut gpui::TestAppContext) {
     use gpui_component::{
         button::Button,
@@ -3044,7 +3103,7 @@ async fn project_archive_menu_focus_survives_row_reorder(cx: &mut gpui::TestAppC
             "restore menu opens"
         );
     });
-    window.simulate_keystrokes("down down down enter");
+    window.simulate_keystrokes("down down enter");
     window
         .real_condition(&sidebar, "target restored", |sidebar, _| {
             sidebar
