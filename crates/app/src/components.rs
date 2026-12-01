@@ -659,14 +659,18 @@ mod tests {
     fn retiring_a_dialog_preserves_deferred_focus_restoration(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;
         use gpui_component::WindowExt as _;
-        struct Host(gpui::FocusHandle);
+        struct Host(gpui::FocusHandle, gpui::FocusHandle);
         impl gpui::Render for Host {
             fn render(
                 &mut self,
                 _: &mut gpui::Window,
                 _: &mut gpui::Context<Self>,
             ) -> impl IntoElement {
-                div().id("host").size_full().track_focus(&self.0)
+                div()
+                    .id("host")
+                    .size_full()
+                    .track_focus(&self.0)
+                    .child(div().id("newer").track_focus(&self.1))
             }
         }
         cx.update(|cx| {
@@ -676,7 +680,7 @@ mod tests {
         let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
         let capture = slot.clone();
         let (_, window) = cx.add_window_view(move |window, cx| {
-            let host = cx.new(|cx| Host(cx.focus_handle()));
+            let host = cx.new(|cx| Host(cx.focus_handle(), cx.focus_handle()));
             *capture.borrow_mut() = Some(host.clone());
             gpui_component::Root::new(host, window, cx)
         });
@@ -732,6 +736,31 @@ mod tests {
                 "retiring the pending target restores original focus without a replacement"
             );
         });
+        let lower = window.update(|window, cx| {
+            let lower = window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Lower"));
+            window.draw(cx).clear(cx);
+            window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Upper"));
+            window.draw(cx).clear(cx);
+            lower
+        });
+        window.simulate_keystrokes("enter");
+        window.update(|window, cx| {
+            host.read(cx).1.clone().focus(window, cx);
+            window.close_owned_dialog(&lower, cx);
+            let replacement =
+                window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Replacement"));
+            window.draw(cx).clear(cx);
+            window.close_owned_dialog(&replacement, cx);
+            assert!(
+                host.read(cx).1.is_focused(window),
+                "replacement must restore newer external focus"
+            );
+        });
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        window.run_until_parked();
+        window.update(|window, cx| assert!(host.read(cx).1.is_focused(window)));
     }
 
     #[gpui::test]
