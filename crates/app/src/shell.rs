@@ -649,7 +649,7 @@ impl AppShell {
     }
 
     fn toggle_sidebar_from_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let narrow = window.bounds().size.width < px(960.);
+        let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let hiding = if narrow {
             self.ui.roster.sidebar_overlay
         } else {
@@ -665,7 +665,7 @@ impl AppShell {
     }
 
     fn toggle_sidebar_with_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let narrow = window.bounds().size.width < px(960.);
+        let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let hiding = if narrow {
             self.ui.roster.sidebar_overlay
         } else {
