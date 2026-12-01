@@ -14,7 +14,7 @@ impl DecisionsView {
     pub(super) fn retained_load_failure(&self) -> Option<CommandId> {
         let (request, _) = self.failed_load?;
         (!self.inline
-            && self.state.status != InboxStatus::Disconnected
+            && self.state.status == InboxStatus::Failed
             && self.state.error.as_deref() != Some(super::INBOX_DISCONNECTED)
             && (!self.state.rows.is_empty() || !self.state.handling_rows.is_empty()))
         .then_some(request)
