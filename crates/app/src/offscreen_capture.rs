@@ -152,6 +152,7 @@ enum Step {
     },
     Sleep(Duration),
     LogFocus,
+    ClickControl(String),
     WaitForControl {
         label: String,
         focused: bool,
@@ -292,6 +293,38 @@ impl OffscreenCapture {
                     value,
                 } => {
                     wait_for_control(window, cx, label, *focused, value.as_deref()).await?;
+                }
+                Step::ClickControl(label) => {
+                    wait_for_control(window, cx, label, false, None).await?;
+                    cx.update_window(window, |_, window, cx| {
+                        next_frame(window, cx);
+                        let snapshots = gpui_kit::base::test_support::snapshots(window);
+                        let mut matches = snapshots.iter().filter(|item| {
+                            item.role() == Some(gpui::Role::Button)
+                                && item.visible()
+                                && item.label() == Some(label)
+                                && item.disabled() != Some(true)
+                        });
+                        let Some(item) = matches.next() else {
+                            return Err(format!("button {label:?} disappeared"));
+                        };
+                        if matches.next().is_some() {
+                            return Err(format!("button {label:?} is ambiguous"));
+                        }
+                        let position = item.bounds().center();
+                        dispatch(
+                            &Step::Pointer {
+                                x: position.x.into(),
+                                y: position.y.into(),
+                                click: true,
+                            },
+                            window,
+                            cx,
+                        );
+                        Ok(())
+                    })
+                    .map_err(|error| error.to_string())??;
+                    advance_frames_for(window, cx, STEP).await?;
                 }
                 Step::Shot(name) => {
                     advance_frames_for(window, cx, BEFORE_SHOT).await?;
@@ -459,7 +492,11 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 window.dispatch_keystroke(char_keystroke(ch), cx);
             }
         }
-        Step::Sleep(_) | Step::LogFocus | Step::WaitForControl { .. } | Step::Shot(_) => {}
+        Step::Sleep(_)
+        | Step::LogFocus
+        | Step::ClickControl(_)
+        | Step::WaitForControl { .. }
+        | Step::Shot(_) => {}
     }
 }
 
@@ -497,6 +534,10 @@ fn parse_scenario(text: &str) -> Result<Vec<Step>, String> {
             continue;
         }
         let at = |error: String| format!("scenario line {}: {error}", index + 1);
+        if let Some(label) = line.strip_prefix("click-button ") {
+            steps.push(Step::ClickControl(label.trim().to_owned()));
+            continue;
+        }
         if let Some((command @ ("wait-for-button" | "wait-for-focused-button"), label)) =
             line.split_once(' ')
         {
