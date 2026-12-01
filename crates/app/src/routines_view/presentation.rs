@@ -614,11 +614,23 @@ impl RoutinesView {
             return;
         }
         self.focus_title_after_open = false;
-        cx.on_next_frame(window, |this, window, cx| {
-            this.outcome_input
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
+        let Some((owner, intent)) = self.editor_dialog.clone() else {
+            return;
+        };
+        let focused = window.focused(cx);
+        cx.on_next_frame(window, move |this, window, cx| {
+            if this
+                .editor_dialog
+                .as_ref()
+                .is_some_and(|(_, current)| Rc::ptr_eq(current, &intent))
+                && window.focused(cx) == focused
+                && owner.contains_focused(window, cx)
+            {
+                this.outcome_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx);
+            }
         });
     }
 }
