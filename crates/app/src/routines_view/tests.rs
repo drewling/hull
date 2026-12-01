@@ -1722,7 +1722,7 @@ async fn wait_for_routine_rows(
     reason = "Exercises the mounted save failure and explicit retry through the routine list."
 )]
 async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::TestAppContext) {
-    use gpui::AppContext as _;
+    use gpui::{AppContext as _, Focusable as _};
     use hull_core::{
         CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition,
         RoutineId, RoutineRevision, Scope, SeatId, ValidatedZone,
@@ -1825,13 +1825,73 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
             view.open_editor(None, window, cx);
             view.frequency = Frequency::Daily;
             view.outcome_input
-                .update(cx, |input, cx| input.set_value("Retry check", window, cx));
+                .update(cx, |input, cx| input.set_value("Earlier draft", window, cx));
             view.instruction_input
                 .update(cx, |input, cx| input.set_value("Do the work", window, cx));
             view.time_input
                 .update(cx, |input, cx| input.set_value("09:00", window, cx));
             view.begin_save(window, cx);
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Retry check", window, cx));
         })
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t save the previous draft."))
+        },
+    )
+    .await;
+    let stale_dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(!items.iter().any(|item| item.label() == Some("Retry")));
+        items
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(stale_dismiss.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.editor_open);
+            assert_eq!(view.outcome_input.read(cx).value(), "Retry check");
+            assert!(view.stale_save_failure.is_none());
+            view.begin_save(window, cx);
+        });
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Retry")),
+    )
+    .await;
+    let dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.editor_open);
+            assert!(view.save_failure.is_none());
+            assert_eq!(view.outcome_input.read(cx).value(), "Retry check");
+            assert!(
+                view.outcome_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+            );
+            view.begin_save(window, cx);
+        });
     });
     crate::notification_test_support::wait_for_rendered_view(
         window,
