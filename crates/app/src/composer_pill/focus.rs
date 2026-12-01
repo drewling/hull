@@ -141,10 +141,7 @@ impl Composer {
             VoiceControlState::Starting | VoiceControlState::Transcribing => {
                 order.push(handles.voice_cancel.clone());
             }
-            VoiceControlState::Recording => {
-                order.push(handles.voice_cancel.clone());
-                order.push(handles.voice_stop.clone());
-            }
+            VoiceControlState::Recording => order.push(handles.voice_stop.clone()),
             VoiceControlState::Draft | VoiceControlState::DraftEdited => {
                 order.push(handles.voice_discard.clone());
             }

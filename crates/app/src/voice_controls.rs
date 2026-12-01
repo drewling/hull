@@ -18,7 +18,7 @@ use gpui_component::{
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    theme::{CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, ICON_SIZE_SM, META_SIZE, spacing},
+    theme::{CONTROL_HEIGHT, ICON_SIZE, META_SIZE, spacing},
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -392,7 +392,7 @@ pub(crate) fn render_voice_controls(
     }
     let pointer_started = Rc::new(Cell::new(None::<Instant>));
     let hold_click_pending = Rc::new(Cell::new(false));
-    let mut status = props.status.clone();
+    let status = props.status.clone();
     let mut children = match props.state {
         VoiceControlState::Hidden => return None,
         VoiceControlState::Ready => {
@@ -412,9 +412,9 @@ pub(crate) fn render_voice_controls(
                 .collect()
         }
         VoiceControlState::Starting | VoiceControlState::Transcribing => {
-            render_cancel_control(props, false).into_iter().collect()
+            render_cancel_control(props).into_iter().collect()
         }
-        VoiceControlState::Recording => render_recording_controls(props, status.take()),
+        VoiceControlState::Recording => render_stop_control(props).into_iter().collect(),
         VoiceControlState::Draft | VoiceControlState::DraftEdited => {
             render_discard(props).into_iter().collect()
         }
@@ -532,16 +532,12 @@ fn render_ready_control(
     )
 }
 
-fn render_cancel_control(props: &VoiceControlProps<'_>, recording: bool) -> Option<AnyElement> {
+fn render_cancel_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     render_button(
         props,
         ButtonSpec {
             suffix: "voice-cancel",
-            label: if recording {
-                "Cancel recording"
-            } else {
-                "Cancel voice capture"
-            },
+            label: "Cancel voice capture",
             icon: Icon::new(IconName::Close),
             handler: props.handlers.cancel.clone(),
             focus: props.action_focus.cloned().or_else(|| {
@@ -549,11 +545,7 @@ fn render_cancel_control(props: &VoiceControlProps<'_>, recording: bool) -> Opti
                     .focus_handles
                     .map(|handles| handles.voice_cancel.clone())
             }),
-            tooltip: if recording {
-                "Cancel recording and discard captured audio (Esc)".into()
-            } else {
-                "Cancel voice capture (Esc)".into()
-            },
+            tooltip: "Cancel voice capture (Esc)".into(),
             show_shortcut: false,
             variant: ButtonVariant::Ghost,
             pointer_started: None,
@@ -593,35 +585,6 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
             hold_press: None,
         },
     )
-}
-
-fn render_recording_controls(
-    props: &VoiceControlProps<'_>,
-    status: Option<String>,
-) -> Vec<AnyElement> {
-    let indicator = div()
-        .id(format!("{}.voice-recording-indicator", props.id_prefix))
-        .size(px(CONTROL_HEIGHT))
-        .flex()
-        .items_center()
-        .justify_center()
-        .border_1()
-        .border_color(props.cx.hull_theme().accent)
-        .rounded(px(CONTROL_RADIUS))
-        .text_color(props.cx.hull_theme().accent)
-        .role(gpui::Role::Status)
-        .aria_label("Recording")
-        .child(Icon::new(IconName::Mic).size(px(ICON_SIZE_SM)))
-        .into_any_element();
-    std::iter::once(indicator)
-        .chain(
-            status
-                .filter(|text| !text.is_empty())
-                .map(|text| status_element(text, props.id_prefix, false, props.cx)),
-        )
-        .chain(render_stop_control(props))
-        .chain(render_cancel_control(props, true))
-        .collect()
 }
 
 #[cfg(test)]
