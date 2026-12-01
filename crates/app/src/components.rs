@@ -514,7 +514,6 @@ mod tests {
             (bounds("Edit"), bounds("Previous Edit"))
         });
         assert_eq!(bounds.size.height, px(24.));
-        eprintln!("Small Outline Edit: 8pt padding {bounds:?}; 12pt padding {previous:?}");
         assert_eq!(previous.size.width - bounds.size.width, px(8.));
         window.update(|window, cx| {
             window.focus_next(cx);
