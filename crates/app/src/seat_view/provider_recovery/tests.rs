@@ -31,6 +31,100 @@ impl io::Write for CapturedLog {
     }
 }
 
+#[gpui::test]
+fn displayed_retry_does_not_follow_equal_failure_or_reactivated_seat(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Entity, IntoElement, ParentElement as _, Render, Styled as _, div, prelude::*};
+    use hull_runtime::Runtime;
+
+    struct Harness {
+        view: Entity<super::super::SeatView>,
+        opened: bool,
+    }
+    impl Render for Harness {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .on_action(
+                    cx.listener(|this, _: &super::super::OpenProviderSettings, _, cx| {
+                        this.opened = true;
+                        cx.notify();
+                    }),
+                )
+                .child(self.view.clone())
+        }
+    }
+
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        hull_core::ProjectId::new(),
+        "scratch",
+        root.path().to_owned(),
+    )
+    .host_data();
+    let target = super::super::SeatViewTarget {
+        project: None,
+        seat: data.hull_seat_id(),
+    };
+    let (harness, window) = cx.add_window_view(|window, cx| Harness {
+        view: super::super::SeatView::new(data.clone(), target, None, window, cx).unwrap(),
+        opened: false,
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    let feedback = Feedback {
+        message: "Connect a provider.".into(),
+        action_label: "Connect".into(),
+        actions: vec![Action::OpenProviders],
+        blocks_send: true,
+    };
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.model_picker = None;
+            view.provider_recovery = Some(feedback.clone());
+            view.provider_toast = Some((feedback.clone(), false));
+            let first = view.provider_recovery_id.clone();
+            let presentation = view.provider_toast_failure_id.clone();
+            presentation.replace(first.clone());
+            view.provider_recovery_id = std::rc::Rc::new(());
+            view.sync_provider_recovery_toast(window, cx);
+            let second = view.provider_recovery_id.clone();
+            assert!(std::rc::Rc::ptr_eq(&presentation.borrow(), &second));
+            view.retry_displayed_provider_recovery((target, &data, &first), &feedback, window, cx);
+            view.set_active(false, cx);
+            view.set_active(true, cx);
+            view.sync_provider_recovery_toast(window, cx);
+            assert!(std::rc::Rc::ptr_eq(&presentation.borrow(), &second));
+            view.retry_displayed_provider_recovery((target, &data, &second), &feedback, window, cx);
+        });
+        assert!(
+            !harness.read(cx).opened,
+            "retained Retry must not open settings"
+        );
+        view.update(cx, |view, cx| {
+            let current = view.provider_recovery_id.clone();
+            view.retry_displayed_provider_recovery(
+                (target, &data, &current),
+                &feedback,
+                window,
+                cx,
+            );
+        });
+        assert!(
+            harness.read(cx).opened,
+            "current Retry still opens settings"
+        );
+    });
+}
+
 #[test]
 fn recovery_failure_log_correlates_safe_class_without_source_text() {
     let writer = CapturedLog::default();
