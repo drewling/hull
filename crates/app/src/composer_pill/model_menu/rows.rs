@@ -84,7 +84,10 @@ impl ModelMenu {
         keyboard: bool,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        if matches!(choice.target, Some(ModelChoiceTarget::RefreshSelection)) {
+        if matches!(
+            choice.target,
+            Some(ModelChoiceTarget::RefreshSelection | ModelChoiceTarget::RetryDiscovery(_))
+        ) {
             return self.retry_row(index, choice, keyboard, cx);
         }
         let theme = cx.hull_theme();

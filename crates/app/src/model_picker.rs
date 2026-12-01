@@ -130,11 +130,7 @@ impl ModelPicker {
             self.cancel_discovery();
             *self.menu.borrow_mut() = None;
         }
-        if open && !self.saving {
-            if self.discovery_error.take().is_some() {
-                window
-                    .remove_toast1::<discovery::DiscoveryToast>(("discovery", cx.entity_id()), cx);
-            }
+        if open && !self.saving && self.discovery_error.is_none() {
             self.reload_selection(true, Some(window.window_handle()), cx);
         }
         cx.notify();
@@ -192,16 +188,15 @@ impl ModelPicker {
         });
     }
 
-    pub(crate) fn expired_discovery_error(
-        &self,
-        window: &Window,
-        cx: &gpui::App,
-        id: gpui::EntityId,
-    ) -> Option<(&'static str, CancellationToken)> {
-        self.discovery_error.clone().filter(|_| {
-            self.discovery_active
-                && !window.has_toast1::<discovery::DiscoveryToast>(("discovery", id), cx)
-        })
+    fn can_retry_discovery(&self, failure: &CancellationToken) -> bool {
+        self.discovery_active
+            && !self.saving
+            && !self.loading
+            && self.discovery_cancellation.is_none()
+            && self
+                .discovery_error
+                .as_ref()
+                .is_some_and(|(_, token)| token == failure)
     }
 
     pub(crate) fn retry_discovery(
@@ -210,15 +205,7 @@ impl ModelPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.discovery_active
-            || self.saving
-            || self.loading
-            || self.discovery_cancellation.is_some()
-            || !self
-                .discovery_error
-                .as_ref()
-                .is_some_and(|(_, token)| token == failure)
-        {
+        if !self.can_retry_discovery(failure) {
             return;
         }
         self.discovery_error = None;
@@ -252,6 +239,10 @@ impl ModelPicker {
                 if !self.loading && !self.saving {
                     self.reload_selection(false, None, cx);
                 }
+                return;
+            }
+            ModelChoiceTarget::RetryDiscovery(failure) => {
+                self.retry_discovery(&failure, window, cx);
                 return;
             }
             target => target,
@@ -470,7 +461,9 @@ async fn save_model_choice(
             })
             .await
         }
-        ModelChoiceTarget::OpenSettings | ModelChoiceTarget::RefreshSelection => {
+        ModelChoiceTarget::OpenSettings
+        | ModelChoiceTarget::RefreshSelection
+        | ModelChoiceTarget::RetryDiscovery(_) => {
             return Err(());
         }
     };
