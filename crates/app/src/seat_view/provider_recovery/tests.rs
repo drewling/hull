@@ -32,12 +32,13 @@ impl io::Write for CapturedLog {
 }
 
 #[gpui::test]
-fn displayed_retry_does_not_follow_equal_failure_or_reactivated_seat(
+async fn displayed_retry_does_not_follow_equal_failure_or_reactivated_seat(
     cx: &mut gpui::TestAppContext,
 ) {
     use gpui::{Entity, IntoElement, ParentElement as _, Render, Styled as _, div, prelude::*};
     use hull_runtime::Runtime;
 
+    cx.executor().allow_parking();
     struct Harness {
         view: Entity<super::super::SeatView>,
         opened: bool,
@@ -80,6 +81,11 @@ fn displayed_retry_does_not_follow_equal_failure_or_reactivated_seat(
         opened: false,
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None)) && view.transcript.read(cx).is_empty_hull_chat()
+        })
+        .await;
     let feedback = Feedback {
         message: "Connect a provider.".into(),
         action_label: "Connect".into(),
