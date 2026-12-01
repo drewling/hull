@@ -56,7 +56,6 @@ pub(crate) enum SidebarEvent {
         keyboard: bool,
         owner: FocusHandle,
     },
-    RetryArchive(std::rc::Rc<ArchiveRetry>),
     OpenRoutines(ProjectId),
     OpenSeat(hull_core::SeatId),
     OpenHullChat,
@@ -127,7 +126,6 @@ pub(crate) struct SidebarProps {
     pub away: AwayFooterState,
     pub command_busy: bool,
     pub notice: Option<String>,
-    pub archive_retry: Option<std::rc::Rc<ArchiveRetry>>,
     pub switcher_active: bool,
 }
 
