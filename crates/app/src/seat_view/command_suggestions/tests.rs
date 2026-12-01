@@ -686,9 +686,18 @@ async fn arrow_selection_inserts_a_hull_skill_without_sending(cx: &mut gpui::Tes
     window.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(view.editor.read(cx).value(), "/hull-team ");
+        assert_eq!(view.editor.read(cx).tokens().len(), 1);
         assert!(view.transcript.read(cx).is_empty_hull_chat());
         assert!(matches!(view.current_run, Ok(None)));
         assert!(!view.composer_sending);
+    });
+    window.simulate_keystrokes("backspace");
+    window.update(|_, cx| assert!(view.read(cx).editor.read(cx).value().is_empty()));
+    window.simulate_keystrokes("secondary-z");
+    window.update(|_, cx| {
+        let editor = view.read(cx).editor.read(cx);
+        assert_eq!(editor.value(), "/hull-team ");
+        assert_eq!(editor.tokens().len(), 1);
     });
     assert!(matches!(
         admitted.try_recv(),

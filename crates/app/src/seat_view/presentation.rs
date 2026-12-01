@@ -333,7 +333,8 @@ impl SeatView {
                 .get(self.target.project, self.target.seat)
                 .is_some();
             if self.can_restore_failed_draft(has_attachment, cx) {
-                let text = failed.text.clone();
+                let content = failed.content.clone();
+                let text = content.text().to_string();
                 let attachment = failed.attachment.clone();
                 self.schedule_selected = failed.schedule;
                 if let Some(attachment) = attachment {
@@ -343,18 +344,20 @@ impl SeatView {
                         attachment,
                     );
                 }
+                self.editor
+                    .update(cx, |editor, cx| editor.set_value(content, window, cx));
                 self.persist_draft(&text, cx);
                 self.failed_sent_drafts.remove(0);
                 let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
-                self.editor
-                    .update(cx, |editor, cx| editor.set_value(text, window, cx));
                 self.transcript.update(cx, |transcript, cx| {
                     transcript.live_failure = shown;
                     cx.notify();
                 });
                 self.focus_composer(window, cx);
             } else {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(failed.text.clone()));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                    failed.content.text().to_string(),
+                ));
             }
             cx.notify();
         }
