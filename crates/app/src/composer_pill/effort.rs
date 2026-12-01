@@ -2,7 +2,9 @@ use gpui::{
     Anchor, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, IntoElement, WeakEntity,
     Window, prelude::*, px,
 };
-use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, ThemeStyled as _};
+use gpui_component::{
+    Disableable as _, Icon, IconName, Selectable as _, Sizable as _, ThemeStyled as _,
+};
 use gpui_kit::TestSupportExt as _;
 use hull_runtime::{ProviderEffort, RouteId};
 
@@ -180,7 +182,7 @@ impl Composer {
             .anchor(Anchor::BottomLeft)
             .trigger_with(move |open, window, cx| {
                 crate::components::inset_focus_control(
-                    trigger,
+                    trigger.open(open),
                     &trigger_focus,
                     window,
                     cx,
