@@ -65,7 +65,7 @@ impl SeatView {
             return;
         }
         let run = RunId::new();
-        self.record_pending_sent_draft(self.target, run, submitted_draft, attachment.clone());
+        self.record_pending_sent_draft(self.target, run, submitted_draft, attachment.clone(), cx);
         self.composer_sending = true;
         self.composer_error = None;
         self.composer_notice = None;
@@ -147,12 +147,23 @@ impl SeatView {
         run: RunId,
         text: String,
         attachment: Option<Arc<PendingAttachment>>,
+        cx: &mut Context<Self>,
     ) {
+        let editor = self.editor.read(cx);
+        let token = if editor.value().as_str() == text {
+            editor.tokens().first().map(|token| {
+                let range = token.range();
+                (range.start, range.end)
+            })
+        } else {
+            None
+        };
         self.latest_submitted_run = Some(run);
         self.pending_sent_drafts.push(PendingSentDraft {
             target,
             run,
             text,
+            token,
             attachment,
             schedule: self.project_lead == Some(true) && self.schedule_selected,
             previous_failures: self
