@@ -51,6 +51,66 @@ fn mount_tool_history<'a>(
 }
 
 #[gpui::test]
+fn tool_disclosure_accepts_keyboard_and_clicks_inside_each_edge(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let id = ToolCallId::new();
+    let call = ToolCall::new(id, "project.list_projects", serde_json::json!({})).unwrap();
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(call)],
+    );
+    let (_executor, _, window) = mount_tool_history(cx, root.path(), vec![message]);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    let header = |window: &mut gpui::VisualTestContext, expanded: bool| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let prefix = if expanded {
+                "Hide details for"
+            } else {
+                "Show details for"
+            };
+            let items = gpui_kit::base::test_support::snapshots(window);
+            let button = items
+                .iter()
+                .find(|item| {
+                    item.visible() && item.label().is_some_and(|label| label.starts_with(prefix))
+                })
+                .expect("visible tool disclosure in the requested state");
+            (button.bounds(), button.focused())
+        })
+    };
+    header(window, false);
+    assert!((0..12).any(|_| {
+        window.update(|window, cx| window.focus_next(cx));
+        header(window, false).1 == Some(true)
+    }));
+    for expanded in [true, false] {
+        window.simulate_keystrokes("enter");
+        window.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        assert_eq!(header(window, expanded).1, Some(true));
+    }
+    let inset = gpui::px(1.);
+    let (bounds, _) = header(window, false);
+    for (index, point) in [
+        gpui::point(bounds.left() + inset, bounds.center().y),
+        gpui::point(bounds.right() - inset, bounds.center().y),
+        gpui::point(bounds.center().x, bounds.top() + inset),
+        gpui::point(bounds.center().x, bounds.bottom() - inset),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        window.simulate_click(point, gpui::Modifiers::default());
+        assert_eq!(header(window, index % 2 == 0).0, bounds);
+    }
+}
+
+#[gpui::test]
 fn stale_tool_row_does_not_pause_new_transcript(test_cx: &mut gpui::TestAppContext) {
     use crate::seat_view::SeatViewTarget;
     use gpui::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
