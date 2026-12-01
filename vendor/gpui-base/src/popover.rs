@@ -198,6 +198,7 @@ pub struct Popover {
     content: Option<ContentBuilder>,
     mouse_button: MouseButton,
     overlay_closable: bool,
+    outside_interaction: Option<Box<dyn Fn(&gpui::MouseDownEvent, &Window, &App) -> bool>>,
     on_open_change: Option<OpenChangeHandler>,
 }
 
@@ -221,6 +222,7 @@ impl Popover {
             content: None,
             mouse_button: MouseButton::Left,
             overlay_closable: true,
+            outside_interaction: None,
             on_open_change: None,
         }
     }
@@ -314,6 +316,15 @@ impl Popover {
 
     pub fn overlay_closable(mut self, closable: bool) -> Self {
         self.overlay_closable = closable;
+        self
+    }
+
+    /// Keeps the popover open for an interaction belonging to an associated surface.
+    pub fn outside_interaction(
+        mut self,
+        contains: impl Fn(&gpui::MouseDownEvent, &Window, &App) -> bool + 'static,
+    ) -> Self {
+        self.outside_interaction = Some(Box::new(contains));
         self
     }
 
@@ -432,7 +443,11 @@ impl RenderOnce for Popover {
             .when(self.overlay_closable, |this| {
                 this.on_mouse_down_out({
                     let state = state.clone();
-                    move |_, window, cx| {
+                    let outside_interaction = self.outside_interaction;
+                    move |event, window, cx| {
+                        if outside_interaction.as_ref().is_some_and(|contains| contains(event, window, cx)) {
+                            return;
+                        }
                         state.update(cx, |state, cx| state.dismiss(window, cx));
                         cx.notify(parent_view_id);
                     }
@@ -543,6 +558,63 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("base-popover-content").is_none());
         assert_eq!(&*changes.borrow(), &[true, false]);
+    }
+
+    struct AssociatedSurfaceHarness {
+        hitbox: Rc<RefCell<Option<gpui::Hitbox>>>,
+        clicks: Rc<Cell<usize>>,
+    }
+
+    impl Render for AssociatedSurfaceHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let hitbox = self.hitbox.clone();
+            let surface_hitbox = self.hitbox.clone();
+            let clicks = self.clicks.clone();
+            div()
+                .size(px(400.))
+                .child(
+                    Popover::new("associated-popover")
+                        .default_open(true)
+                        .trigger_with(|_, _, _| div().child("Open").into_any_element())
+                        .outside_interaction(move |event, window, _| {
+                            hitbox.borrow().as_ref().is_some_and(|hitbox| {
+                                hitbox.is_hovered_at(event.position, window)
+                            })
+                        })
+                        .content(|_, _, _| {
+                            div().debug_selector(|| "associated-content".into()).size(px(40.))
+                        }),
+                )
+                .child(
+                    div().id("associated-surface").absolute().top(px(150.)).left(px(150.))
+                        .size(px(50.))
+                        .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
+                        .child(gpui::canvas(
+                            move |bounds, window, _| {
+                                *surface_hitbox.borrow_mut() = Some(window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal));
+                            },
+                            |_, _, _, _| {},
+                        ).size_full()),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn associated_surface_accepts_clicks_but_other_outside_clicks_dismiss(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let clicks = Rc::new(Cell::new(0));
+        let (_, window) = cx.add_window_view({
+            let clicks = clicks.clone();
+            move |_, _| AssociatedSurfaceHarness { hitbox: Rc::default(), clicks }
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.simulate_click(point(px(175.), px(175.)), Default::default());
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(clicks.get(), 1);
+        assert!(window.debug_bounds("associated-content").is_some());
+        window.simulate_click(point(px(300.), px(300.)), Default::default());
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(window.debug_bounds("associated-content").is_none());
     }
 
     #[gpui::test]
