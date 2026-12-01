@@ -258,7 +258,8 @@ fn recording_shows_only_stop_and_escape_discards_audio_without_changing_draft(
     let root = tempfile::tempdir().unwrap();
     let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
     window.update(|window, cx| {
-        harness.read(cx).editor.update(cx, |editor, cx| {
+        let editor = harness.read(cx).editor.clone();
+        editor.update(cx, |editor, cx| {
             editor.set_value("keep draft".to_owned(), window, cx);
             editor.set_selected_range(10..10, cx);
         });
@@ -319,9 +320,11 @@ fn recording_stop_control_transcribes_audio(cx: &mut TestAppContext) {
     assert!(is_capturing(&harness, window));
     let stop = window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        window
-            .debug_bounds("dictation-key-release.voice-stop")
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Stop and transcribe"))
             .unwrap()
+            .bounds()
             .center()
     });
     window.simulate_click(stop, gpui::Modifiers::default());
