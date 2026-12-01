@@ -235,6 +235,7 @@ pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> 
     let theme = cx.hull_theme();
     apply_action_variant(button.dropdown_caret(true).small(), ActionVariant::Outline)
         .h(px(crate::theme::CONTROL_HEIGHT))
+        .px(px(9.))
         .focus_ring(false)
         .when(!disabled, |button| {
             button
