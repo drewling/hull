@@ -71,11 +71,13 @@ async fn configured_openrouter_route_is_visible_without_duplicate_subscription_r
 
 #[gpui::test]
 async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestAppContext) {
+    let clock = test_cx.executor();
     let (root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
     let provider = hull_runtime::auth::AuthProvider::Anthropic;
     let reference = "synthetic-metadata-reference";
     let route = window.update(|_, cx| {
         settings.update(cx, |view, cx| {
+            view.enter(cx);
             let row = view
                 .provider_profiles
                 .rows
@@ -95,10 +97,76 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
                     None,
                 )),
             });
+            super::super::completion::schedule_toasts(cx);
             cx.notify();
             route
         })
     });
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let stale_retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry saving Anthropic"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.update(|_, cx| settings.update(cx, |view, cx| view.leave(cx)));
+    window.simulate_click(stale_retry, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            assert!(
+                !view
+                    .provider_profiles
+                    .rows
+                    .iter()
+                    .find(|row| row.option.route_id == route)
+                    .unwrap()
+                    .busy,
+                "off-page Retry must not start an operation"
+            );
+            view.enter(cx);
+        })
+    });
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    click_label(&mut window, "Dismiss");
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            let row = view
+                .provider_profiles
+                .rows
+                .iter()
+                .find(|row| row.option.route_id == route)
+                .unwrap();
+            assert!(row.feedback_dismissed);
+            view.leave(cx);
+            view.enter(cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        assert!(
+            window.toasts(cx).is_empty(),
+            "dismissed error does not return on re-entry"
+        );
+        settings.update(cx, |view, cx| {
+            let row = view
+                .provider_profiles
+                .rows
+                .iter_mut()
+                .find(|row| row.option.route_id == route)
+                .unwrap();
+            row.feedback_id = std::rc::Rc::new(());
+            row.feedback_dismissed = false;
+            super::super::completion::schedule_toasts(cx);
+        });
+    });
+    window.run_until_parked();
     window.update(|window, cx| window.draw(cx).clear(cx));
     click_label(&mut window, "Retry saving Anthropic");
     wait_for_route_management_state(&mut window, &settings, "metadata retry finishes", |view| {

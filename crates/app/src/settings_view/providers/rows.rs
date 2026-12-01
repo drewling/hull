@@ -95,48 +95,10 @@ pub(super) fn render_profile_row(
     let theme = cx.hull_theme();
     let row_id = format!("settings-provider-profile-{index}");
     let action_focus = row.action_focus.clone();
-    let route_retry_focus = row.route_retry_focus.clone();
     let is_saved = has_saved_session(row.status);
     let status_line = render_profile_status_line(row, is_saved, cx);
     let action = render_profile_action(index, &row_id, row, &action_focus, cx);
-    let actions = h_flex()
-        .items_center()
-        .gap(px(spacing::XS))
-        .child(action)
-        .when_some(
-            row.feedback
-                .as_ref()
-                .filter(|feedback| feedback.retry_route_refresh && !row.busy)
-                .map(|feedback| {
-                    let provider = provider_label(row.option.provider);
-                    let metadata = feedback.retry_metadata.is_some();
-                    let restore_focus = route_retry_focus.clone();
-                    crate::components::action_button(
-                        format!("{row_id}-retry-routes"),
-                        crate::components::ActionVariant::Outline,
-                        crate::components::ActionSize::Small,
-                    )
-                    .label("Retry")
-                    .accessibility_label(if metadata {
-                        format!("Retry saving {provider}")
-                    } else {
-                        format!("Retry updating {provider}")
-                    })
-                    .track_focus(&route_retry_focus)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let parent_focus = this.focus.clone();
-                        let context =
-                            provider_action_context(this, restore_focus.clone(), parent_focus);
-                        this.provider_profiles.start_action(
-                            index,
-                            ProfileAction::RetryRoutes,
-                            context,
-                            cx,
-                        );
-                    }))
-                }),
-            gpui::ParentElement::child,
-        );
+    let actions = h_flex().items_center().child(action);
 
     let content = div()
         .w_full()
@@ -182,17 +144,7 @@ pub(super) fn render_profile_row(
                                 .child(label)
                         })),
                 )
-                .child(status_line)
-                .children(row.feedback.as_ref().map(|feedback| {
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(if feedback.is_error {
-                            theme.status_error
-                        } else {
-                            theme.status_running
-                        })
-                        .child(feedback.message)
-                })),
+                .child(status_line),
         )
         .child(actions)
         .when(is_saved, |content| {
