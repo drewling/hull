@@ -97,7 +97,7 @@ impl RoutinesView {
                                     div().into_any_element()
                                 }
                             }) {
-                                Ok(body) => content.child(body),
+                                Ok(body) => content.min_h_0().child(body),
                                 Err(_) => content,
                             }
                         })
