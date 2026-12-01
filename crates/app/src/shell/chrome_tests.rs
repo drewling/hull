@@ -322,6 +322,63 @@ async fn full_shell_window(
     (app_root, shell, window)
 }
 
+#[gpui::test]
+async fn modal_dialog_keeps_flow_toast_retry_clickable(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use gpui_component::WindowExt as _;
+    use std::{cell::Cell, rc::Rc};
+
+    let (_root, _shell, mut window) = full_shell_window(test_cx).await;
+    let called = Rc::new(Cell::new(false));
+    let owner = window.update(|window, cx| {
+        let owner = window.open_owned_dialog(cx, |dialog, _, _| {
+            dialog
+                .title("Test dialog")
+                .overlay_closable(false)
+                .child(div().child("Dialog content"))
+        });
+        let called = called.clone();
+        window.push_toast(
+            Notice::error()
+                .message("Couldn’t save.")
+                .action(move |_, _| {
+                    let called = called.clone();
+                    crate::theme::toast_retry("test-modal-toast-retry")
+                        .on_click(move |_, _, _| called.set(true))
+                }),
+            cx,
+        );
+        owner
+    });
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.path().last() == Some(&gpui::ElementId::from("test-modal-toast-retry"))
+            })
+        },
+    )
+    .await;
+    let retry = snapshots
+        .iter()
+        .find(|item| item.path().last() == Some(&gpui::ElementId::from("test-modal-toast-retry")))
+        .unwrap()
+        .bounds()
+        .center();
+    window.simulate_click(retry, Modifiers::default());
+    window.update(|window, cx| {
+        assert!(
+            called.get(),
+            "the modal backdrop must not block the toast Retry"
+        );
+        assert!(
+            owner.contains_focused(window, cx),
+            "Retry must not dismiss or steal focus from the dialog"
+        );
+    });
+}
+
 async fn full_shell_with_test_host(
     test_cx: &mut gpui::TestAppContext,
 ) -> (

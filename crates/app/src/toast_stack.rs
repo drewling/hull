@@ -16,6 +16,8 @@ use std::{any::TypeId, cell::Cell, rc::Rc, time::Duration};
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 
 const WIDE_TOAST_WIDTH: f32 = 400.0;
+// Dialog backdrops are deferred; toast actions must remain above them.
+const TOAST_DRAW_PRIORITY: usize = usize::MAX;
 
 fn toast_motion(cx: &App) -> ToastMotion {
     let motion = cx.theme().motion_tokens();
@@ -399,26 +401,27 @@ impl ToastLayer {
                 .flex()
                 .justify_center()
                 .child(
-                    div()
-                        .id("hull-toasts-flow-scroll")
-                        .debug_selector(|| "hull-toasts-flow-scroll".to_owned())
-                        .w(width)
-                        .max_w_full()
-                        .min_h(px(56.).min(max_height))
-                        .max_h(max_height)
-                        .overflow_y_scroll()
-                        .track_focus(&layer.top.flow_focus)
-                        .track_scroll(&layer.top.flow_scroll)
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XS))
-                        .children(
-                            layer
-                                .top
-                                .notices
-                                .iter()
-                                .map(|(_, notice, _)| div().flex_shrink_0().child(notice.clone())),
-                        ),
+                    gpui::deferred(
+                        div()
+                            .id("hull-toasts-flow-scroll")
+                            .debug_selector(|| "hull-toasts-flow-scroll".to_owned())
+                            .w(width)
+                            .max_w_full()
+                            .min_h(px(56.).min(max_height))
+                            .max_h(max_height)
+                            .overflow_y_scroll()
+                            .track_focus(&layer.top.flow_focus)
+                            .track_scroll(&layer.top.flow_scroll)
+                            .flex()
+                            .flex_col()
+                            .gap(px(spacing::XS))
+                            .children(
+                                layer.top.notices.iter().map(|(_, notice, _)| {
+                                    div().flex_shrink_0().child(notice.clone())
+                                }),
+                            ),
+                    )
+                    .with_priority(TOAST_DRAW_PRIORITY),
                 ),
         )
     }
@@ -458,18 +461,21 @@ impl Render for ToastLayer {
             .min(px(WIDE_TOAST_WIDTH));
         div().size_full().children(
             (!Self::flow_host(window, cx) && !self.top.notices.is_empty()).then(|| {
-                self.top
-                    .render("hull-toasts-top", Anchor::TopCenter)
-                    .absolute()
-                    .w(width)
-                    .max_h(viewport.height)
-                    .left((viewport.width - width) / 2.)
-                    .top(
-                        gpui_component::notification::NotificationSettings::default()
-                            .margins
-                            .top
-                            + px(spacing::XXS),
-                    )
+                gpui::deferred(
+                    self.top
+                        .render("hull-toasts-top", Anchor::TopCenter)
+                        .absolute()
+                        .w(width)
+                        .max_h(viewport.height)
+                        .left((viewport.width - width) / 2.)
+                        .top(
+                            gpui_component::notification::NotificationSettings::default()
+                                .margins
+                                .top
+                                + px(spacing::XXS),
+                        ),
+                )
+                .with_priority(TOAST_DRAW_PRIORITY)
             }),
         )
     }
