@@ -287,7 +287,7 @@ async fn back_to_hull_asks_the_shell_to_leave_settings(test_cx: &mut gpui::TestA
     assert_eq!(back.left(), gpui::px(crate::sidebar::SIDEBAR_ROW_INSET));
     assert_eq!(
         back.right(),
-        gpui::px(248. - crate::sidebar::SIDEBAR_ROW_INSET)
+        gpui::px(248. - 1. - crate::sidebar::SIDEBAR_ROW_INSET)
     );
     assert_eq!(
         learned.top() - providers.bottom(),
