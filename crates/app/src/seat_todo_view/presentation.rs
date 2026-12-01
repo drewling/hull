@@ -136,7 +136,7 @@ fn render_plan_continuation(
         }
         return Some(
             action
-                .label("Retry loading more")
+                .label("Retry loading more saved steps")
                 .accessibility_label("Retry loading more saved steps")
                 .into_any_element(),
         );
