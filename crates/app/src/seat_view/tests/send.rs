@@ -990,6 +990,61 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
 }
 
 #[gpui::test]
+fn narrow_whitespace_draft_cannot_be_sent_by_pointer_or_enter(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat.clone())),
+            window,
+            cx,
+        )
+        .unwrap();
+        SeatViewFocusHarness { view }
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.model_picker = None;
+            view.provider_recovery = None;
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("  \t ".to_owned(), window, cx)
+            });
+            view.focus_composer(window, cx);
+        });
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(items.iter().any(|item| item.label()
+            == Some("Send message unavailable: Write a message")
+            && item.disabled() == Some(true)));
+    });
+    let send = window.debug_bounds("seat-chat.send").unwrap();
+    window.simulate_click(send.center(), gpui::Modifiers::default());
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "  \t ");
+        assert!(!view.composer_sending && view.message_task.is_none());
+        assert!(view.pending_sent_drafts.is_empty());
+        assert!(view.failed_sent_drafts.is_empty());
+    });
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 fn unknown_run_does_not_block_a_new_message(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
