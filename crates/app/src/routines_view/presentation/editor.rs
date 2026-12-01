@@ -139,100 +139,139 @@ impl RoutinesView {
         )
     }
 
-    pub(in crate::routines_view) fn render_delete_confirmation(
-        &self,
+    pub(crate) fn set_delete_visible(
+        &mut self,
+        visible: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let theme = cx.hull_theme();
+    ) {
+        use gpui_component::WindowExt as _;
+        if visible {
+            if let Some((None, intent)) = self.delete_dialog.as_ref() {
+                self.mount_delete_dialog(intent.clone(), window, cx);
+            }
+        } else if let Some((owner, _)) = self.delete_dialog.as_mut()
+            && let Some(owner) = owner.take()
+        {
+            window.close_owned_dialog(&owner, cx);
+        }
+    }
+
+    pub(in crate::routines_view) fn mount_delete_dialog(
+        &mut self,
+        intent: Rc<()>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_component::WindowExt as _;
+        let mounted = Rc::new(std::cell::RefCell::new(None::<FocusHandle>));
+        let slot = mounted.clone();
+        let rendered_intent = intent.clone();
+        let view = cx.weak_entity();
+        let owner = window.open_owned_dialog(cx, move |dialog, _, app| {
+            let Some(owner) = slot.borrow().clone() else {
+                return dialog;
+            };
+            let Some(view) = view.upgrade() else {
+                return dialog;
+            };
+            view.update(app, |view, cx| {
+                view.render_delete_dialog(dialog, &owner, &rendered_intent, cx)
+            })
+        });
+        *mounted.borrow_mut() = Some(owner.clone());
+        self.delete_dialog = Some((Some(owner), intent));
+    }
+
+    fn render_delete_dialog(
+        &self,
+        dialog: gpui_component::dialog::Dialog,
+        owner: &FocusHandle,
+        intent: &Rc<()>,
+        cx: &mut Context<Self>,
+    ) -> gpui_component::dialog::Dialog {
         let Some(routine) = self.confirm_delete.as_ref() else {
-            return div().into_any_element();
+            return dialog;
         };
         let selection = self.selection;
         let id = routine.id;
         let revision = routine.revision;
+        let current_owner = owner.clone();
+        let current_intent = intent.clone();
         let current = move |view: &RoutinesView| {
             view.selection == selection
                 && view
                     .confirm_delete
                     .as_ref()
                     .is_some_and(|routine| routine.id == id && routine.revision == revision)
+                && view.delete_dialog.as_ref().is_some_and(|(owner, intent)| {
+                    owner.as_ref() == Some(&current_owner) && Rc::ptr_eq(intent, &current_intent)
+                })
         };
-        let cancel_current = current;
-        crate::components::view_dialog_scrim(theme)
+        let cancel_current = current.clone();
+        let cancel_owner = owner.clone();
+        let confirm_owner = owner.clone();
+        dialog
+            .alert(cx)
+            .title("Delete routine?")
+            .width(px(crate::components::STANDARD_DIALOG_WIDTH))
+            .keyboard(false)
+            .overlay_closable(false)
+            .close_button(false)
+            .on_ok(|_, _, _| false)
+            .on_cancel(|_, _, _| false)
             .child(
-                crate::components::view_dialog_panel(theme)
-                    .bg(theme.raised)
-                    .id("routine-delete-dialog")
-                    .role(gpui::Role::AlertDialog)
-                    .aria_label("Delete routine?")
-                    .w_full()
-                    .max_w(px(crate::components::STANDARD_DIALOG_WIDTH))
-                    .max_h_full()
-                    .mx(px(spacing::LG))
-                    .shadow_lg()
+                div()
+                    .debug_selector(|| "routine-delete-copy".to_owned())
+                    .text_size(px(META_SIZE))
+                    .line_height(px(15.0))
+                    .child(format!(
+                        "\"{}\" will be removed from this project.",
+                        routine.work.outcome
+                    )),
+            )
+            .footer(
+                gpui_component::dialog::DialogFooter::new()
                     .child(
-                        div()
-                            .id("routine-delete-body")
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px(px(spacing::LG))
-                            .pt(px(spacing::LG))
-                            .pb(px(spacing::MD))
-                            .flex()
-                            .flex_col()
-                            .gap(px(spacing::MD))
-                            .child(
-                                gpui_component::dialog::DialogTitle::new()
-                                    .text_size(px(TITLE_SIZE))
-                                    .line_height(px(20.0))
-                                    .child("Delete routine?"),
-                            )
-                            .child(div().text_size(px(META_SIZE)).line_height(px(15.0)).child(
-                                format!(
-                                    "\"{}\" will be removed from this project.",
-                                    routine.work.outcome
-                                ),
-                            )),
+                        action_button(
+                            "routine-delete-cancel",
+                            ActionVariant::Outline,
+                            ActionSize::Default,
+                        )
+                        .label("Cancel")
+                        .w(px(CANCEL_WIDTH))
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if cancel_current(this) {
+                                    use gpui_component::WindowExt as _;
+                                    this.confirm_delete = None;
+                                    this.delete_dialog = None;
+                                    window.close_owned_dialog(&cancel_owner, cx);
+                                    cx.notify();
+                                }
+                            },
+                        )),
                     )
                     .child(
-                        gpui_component::dialog::DialogFooter::new()
-                            .flex_shrink_0()
-                            .child(
-                                action_button(
-                                    "routine-delete-cancel",
-                                    ActionVariant::Outline,
-                                    ActionSize::Default,
-                                )
-                                .label("Cancel")
-                                .w(px(CANCEL_WIDTH))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        if cancel_current(this) {
-                                            this.confirm_delete = None;
-                                            cx.notify();
-                                        }
-                                    },
-                                )),
-                            )
-                            .child(
-                                action_button(
-                                    "routine-delete-confirm",
-                                    ActionVariant::Destructive,
-                                    ActionSize::Default,
-                                )
-                                .label("Delete routine")
-                                .w(px(DELETE_WIDTH))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        if current(this) {
-                                            this.confirm_delete(cx);
-                                        }
-                                    },
-                                )),
-                            ),
+                        action_button(
+                            "routine-delete-confirm",
+                            ActionVariant::Destructive,
+                            ActionSize::Default,
+                        )
+                        .label("Delete routine")
+                        .w(px(DELETE_WIDTH))
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if current(this) {
+                                    use gpui_component::WindowExt as _;
+                                    this.delete_dialog = None;
+                                    window.close_owned_dialog(&confirm_owner, cx);
+                                    this.confirm_delete(cx);
+                                }
+                            },
+                        )),
                     ),
             )
-            .into_any_element()
     }
 
     pub(in crate::routines_view) fn render_editor_fields(

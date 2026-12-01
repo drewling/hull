@@ -54,6 +54,7 @@ async fn long_routine_delete_confirmation_keeps_actions_in_short_window(
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.confirm_delete = Some(routine);
+            view.mount_delete_dialog(Rc::new(()), window, cx);
             cx.notify();
         });
         window.draw(cx).clear(cx);
@@ -70,6 +71,29 @@ async fn long_routine_delete_confirmation_keeps_actions_in_short_window(
                 action.bounds()
             );
         }
+    });
+    let before = window.debug_bounds("routine-delete-copy").unwrap();
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(380.), gpui::px(220.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-200.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let after = window.debug_bounds("routine-delete-copy").unwrap();
+    assert!(after.top() < before.top(), "long confirmation must scroll");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let old = view.delete_dialog.as_ref().unwrap().0.clone().unwrap();
+            view.set_delete_visible(false, window, cx);
+            assert!(view.confirm_delete.is_some());
+            assert!(view.delete_dialog.as_ref().unwrap().0.is_none());
+            view.set_delete_visible(true, window, cx);
+            assert_ne!(view.delete_dialog.as_ref().unwrap().0.as_ref(), Some(&old));
+            assert!(view.confirm_delete.is_some());
+        });
     });
 }
 

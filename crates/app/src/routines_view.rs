@@ -35,7 +35,7 @@ use hull_core::{CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, SetRou
 use crate::components::{empty_state, error_state, loading_status};
 use crate::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
 use crate::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
-use crate::theme::{BODY_SIZE, META_SIZE, TITLE_SIZE, spacing};
+use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 
 const ROUTINES_MAX_WIDTH: f32 = 1120.;
 const ROUTINES_EDITOR_MAX_WIDTH: f32 = 520.;
@@ -88,6 +88,7 @@ pub(crate) struct RoutinesView {
     editor_return: Option<EditorReturnTarget>,
     editing: Option<RoutineDefinition>,
     confirm_delete: Option<RoutineDefinition>,
+    delete_dialog: Option<(Option<FocusHandle>, Rc<()>)>,
     editor_error: Option<&'static str>,
     time_edited: bool,
     time_error_visible: bool,
@@ -494,6 +495,7 @@ impl RoutinesView {
             editor_return: None,
             editing: None,
             confirm_delete: None,
+            delete_dialog: None,
             editor_error: None,
             time_edited: false,
             time_error_visible: false,
@@ -548,6 +550,10 @@ impl RoutinesView {
             self.accepted_runs.clear();
             self.pending_author = None;
             self.confirm_delete = None;
+            if let Some((Some(owner), _)) = self.delete_dialog.take() {
+                use gpui_component::WindowExt as _;
+                window.close_owned_dialog(&owner, cx);
+            }
             self.mutation_busy = false;
             self.mutation_error = None;
             self.save_failure = None;

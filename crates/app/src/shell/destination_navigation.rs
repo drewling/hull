@@ -126,7 +126,12 @@ impl AppShell {
                                 destination == AppDestination::Routines,
                                 window,
                                 cx,
-                            )
+                            );
+                            view.set_delete_visible(
+                                destination == AppDestination::Routines,
+                                window,
+                                cx,
+                            );
                         });
                     });
                     if let Err(error) = result {
