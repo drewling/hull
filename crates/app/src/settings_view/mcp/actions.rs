@@ -234,12 +234,16 @@ impl McpSettingsView {
         let context = self.context.clone();
         let weak = cx.weak_entity();
         let label = super::safe_server_name(Some(&item.name));
+        let consent = CancellationToken::new();
         window.open_dialog(cx, move |dialog, _, _| {
-            let weak = weak.clone();
-            let item = item.clone();
-            let context = context.clone();
+            let (weak, item, context) = (weak.clone(), item.clone(), context.clone());
+            let consent = consent.clone();
+            let cancel_consent = consent.clone();
+            let close_consent = consent.clone();
             dialog
                 .title("Remove MCP server?")
+                .on_cancel(move |_, _, _| !cancel_consent.is_cancelled())
+                .on_close(move |_, _, _| close_consent.cancel())
                 .width(gpui::px(crate::components::STANDARD_DIALOG_WIDTH))
                 .child(format!(
                     "Remove {label}? Its tools will no longer be available to seats."
@@ -255,17 +259,17 @@ impl McpSettingsView {
                             )
                             .label("Remove")
                             .on_click(move |_, window, app| {
-                                if context.is_cancelled() {
-                                    return;
-                                }
                                 let accepted = weak
                                     .update(app, |view, cx| {
-                                        if view.busy
+                                        if consent.is_cancelled()
+                                            || context.is_cancelled()
+                                            || view.busy
                                             || view.restart_required
                                             || !view.current(&item)
                                         {
                                             return false;
                                         }
+                                        consent.cancel();
                                         view.run_action(PendingAction::Remove(item.clone()), cx);
                                         true
                                     })
