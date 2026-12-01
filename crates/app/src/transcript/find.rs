@@ -51,7 +51,7 @@ impl TranscriptView {
             let input =
                 cx.new(|cx| InputState::new(window, cx).placeholder("Find in loaded messages"));
             let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
-                InputEvent::Change => this.refresh_find_matches(cx),
+                InputEvent::Change => this.refresh_find_matches(true, false, cx),
                 InputEvent::PressEnter { shift, .. } => this.move_find_match(*shift, cx),
                 _ => {}
             });
@@ -120,8 +120,9 @@ impl TranscriptView {
                 };
                 let rich = markdown.then(|| cx.new(|cx| TextViewState::markdown(&text, cx)));
                 if let Some(rich) = &rich {
-                    subscriptions
-                        .push(cx.observe(rich, |this, _, cx| this.refresh_find_matches(cx)));
+                    subscriptions.push(cx.observe(rich, |this, _, cx| {
+                        this.refresh_find_matches(false, false, cx)
+                    }));
                 }
                 segments.insert(
                     (key, index),
@@ -137,12 +138,11 @@ impl TranscriptView {
         if let Some(find) = &mut self.find {
             find._text_subscriptions = subscriptions;
             find.results.segments = segments;
-            find.results.matches.clear();
         }
-        self.refresh_find_matches(cx);
+        self.refresh_find_matches(false, true, cx);
     }
 
-    fn refresh_find_matches(&mut self, cx: &mut Context<Self>) {
+    fn refresh_find_matches(&mut self, query_changed: bool, rebuilt: bool, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
         let query = find.input.read(cx).value();
         let needle: Vec<_> = if query.trim().is_empty() {
@@ -169,13 +169,27 @@ impl TranscriptView {
             }
         }
         matches.sort_by_key(|item| (item.row, item.segment.1, item.range.start));
-        if matches == find.results.matches {
+        if matches == find.results.matches && !rebuilt {
             return;
         }
+        let selected = find.results.matches.get(find.results.selected);
+        let selected = if query_changed {
+            0
+        } else {
+            selected
+                .and_then(|selected| {
+                    matches.iter().position(|item| {
+                        item.segment == selected.segment && item.range == selected.range
+                    })
+                })
+                .unwrap_or(0)
+        };
         find.results.matches = matches;
-        find.results.selected = 0;
+        find.results.selected = selected;
         self.apply_find_highlights(cx);
-        self.reveal_find_match(cx);
+        if query_changed {
+            self.reveal_find_match(cx);
+        }
         cx.notify();
     }
 
@@ -582,6 +596,31 @@ mod tests {
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
                 assert_eq!(view.find.as_ref().unwrap().results.selected, 2);
+                let selected = view.find.as_ref().unwrap().results.matches[2].clone();
+                view.rows.insert(
+                    0,
+                    TranscriptRow {
+                        run,
+                        kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                            sequence: 0,
+                            message: Message::new(
+                                MessageId::new(),
+                                Role::User,
+                                vec![ContentBlock::Text {
+                                    text: "écho older".into(),
+                                }],
+                            ),
+                            committed_at: None,
+                        }),
+                    },
+                );
+                view.list.splice(0..0, 1);
+                view.rebuild_find(cx);
+                let results = &view.find.as_ref().unwrap().results;
+                let current = &results.matches[results.selected];
+                assert_eq!(current.segment, selected.segment);
+                assert_eq!(current.range, selected.range);
+                assert_eq!(current.row, selected.row + 1);
                 let input = view.find.as_ref().unwrap().input.clone();
                 input.update(cx, |input, cx| {
                     input.set_value(" ", window, cx);
