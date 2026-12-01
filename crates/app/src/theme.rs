@@ -120,7 +120,6 @@ pub struct Theme {
     pub status_running: Rgba,
     pub status_waiting: Rgba,
     pub status_error: Rgba,
-    pub overlay_scrim: Rgba,
     /// Five hues for seat symbols (FigCraft color/seat-symbol-blue, teal, violet, amber, rose).
     pub seat_tones: [Rgba; 5],
 }
@@ -223,7 +222,6 @@ impl Theme {
                 status_running: rgb(0x004a_de80),
                 status_waiting: rgb(0x00fb_bf24),
                 status_error: rgb(0x00f8_7171),
-                overlay_scrim: rgba(0x0000_00a6),
                 seat_tones: [
                     0x008a_a0ff,
                     0x0066_d5c6,
@@ -267,7 +265,6 @@ impl Theme {
                 status_running: rgb(0x0011_6932),
                 status_waiting: rgb(0x008a_4d00),
                 status_error: rgb(0x00b4_2318),
-                overlay_scrim: rgba(0x0000_008c),
                 seat_tones: [
                     0x0036_51d4,
                     0x0012_736e,
