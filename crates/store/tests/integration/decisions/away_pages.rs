@@ -276,6 +276,24 @@ fn continuation_freezes_activity_membership_and_authorization_scope() {
         authorized_projects: vec![project, other_project],
         include_host: false,
     };
+    let mut local_cursor = None;
+    let mut local_items = Vec::new();
+    loop {
+        let page = store
+            .local_user_away_briefing_page(interval, local_cursor)
+            .unwrap();
+        local_items.extend(page.items);
+        local_cursor = page.next_cursor;
+        if local_cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        local_items,
+        store.local_user_away_briefing(interval).unwrap().items
+    );
+    assert_eq!(local_items.len(), 205);
+
     let first = store
         .away_briefing_page(page_input(briefing.clone(), None))
         .unwrap();

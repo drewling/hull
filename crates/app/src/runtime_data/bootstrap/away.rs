@@ -1,5 +1,5 @@
 use super::{ProjectLoadError, RuntimeHostData};
-use hull_core::{AwayBriefing, AwayInterval, AwayIntervalId, AwayPolicy, SetPresenceInput};
+use hull_core::{AwayBriefingPage, AwayInterval, AwayIntervalId, AwayPolicy, SetPresenceInput};
 
 impl RuntimeHostData {
     pub(crate) fn is_accepting_reads(&self) -> bool {
@@ -39,14 +39,15 @@ impl RuntimeHostData {
         .await
     }
 
-    pub async fn load_away_briefing(
+    pub async fn load_away_briefing_page(
         &self,
         interval: AwayIntervalId,
-    ) -> Result<AwayBriefing, ProjectLoadError> {
+        cursor: Option<String>,
+    ) -> Result<AwayBriefingPage, ProjectLoadError> {
         let runtime = self.runtime.clone();
         self.run_on_executor(async move {
             runtime
-                .away_briefing(interval)
+                .away_briefing_page(interval, cursor)
                 .await
                 .map_err(ProjectLoadError::from)
         })
