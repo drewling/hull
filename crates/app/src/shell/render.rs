@@ -16,6 +16,14 @@ const NARROW_SETTINGS_SIDEBAR_WIDTH: f32 = 200.0;
 struct RuntimeStartupToast;
 struct DataResetToast;
 
+fn same_startup_failure(left: Option<&Rc<str>>, right: Option<&Rc<str>>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => Rc::ptr_eq(left, right),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 impl AppShell {
     fn trace_first_usable_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(feature = "offscreen-capture")]
@@ -882,47 +890,115 @@ impl AppShell {
             .into_any_element()
     }
 
-    fn show_runtime_startup_toast(&self) -> bool {
-        // Settings already offers Reconnect when the runtime is unavailable.
-        self.destination != AppDestination::Settings
-            && self.runtime_startup_error.is_some()
-            && self.runtime_bootstrap_task.is_none()
+    fn startup_toast_failure(&self) -> Option<Rc<str>> {
+        if self.destination == AppDestination::Settings || self.runtime_bootstrap_task.is_some() {
+            return None;
+        }
+        let failure = self.runtime_startup_error.as_ref()?;
+        if self
+            .runtime_startup_toast_dismissed
+            .as_ref()
+            .is_some_and(|dismissed| Rc::ptr_eq(dismissed, failure))
+        {
+            return None;
+        }
+        Some(failure.clone())
     }
 
     fn sync_runtime_startup_toast(&self, window: &Window, cx: &mut Context<Self>) {
         use crate::toast_stack::{Notice, ToastWindowExt as _};
 
-        if self.show_runtime_startup_toast() == self.runtime_startup_toast_visible {
+        let current = self.startup_toast_failure();
+        if same_startup_failure(
+            current.as_ref(),
+            self.runtime_startup_toast_failure.as_ref(),
+        ) {
             return;
         }
         cx.defer_in(window, |shell, window, cx| {
-            let visible = shell.show_runtime_startup_toast();
-            if visible == shell.runtime_startup_toast_visible {
+            let current = shell.startup_toast_failure();
+            if same_startup_failure(
+                current.as_ref(),
+                shell.runtime_startup_toast_failure.as_ref(),
+            ) {
                 return;
             }
-            shell.runtime_startup_toast_visible = visible;
-            if !visible {
+            shell.runtime_startup_toast_failure = current.clone();
+            let Some(failure) = current else {
                 window.remove_toast::<RuntimeStartupToast>(cx);
                 return;
-            }
+            };
             let weak = cx.weak_entity();
+            let retry_view = weak.clone();
+            let retry_failure = failure.clone();
+            let details_view = weak.clone();
+            let details_failure = failure.clone();
             window.push_toast(
                 Notice::error()
                     .id::<RuntimeStartupToast>()
                     .message("Couldn’t start agents.")
-                    .action(move |_, cx| {
-                        let failure = weak
-                            .upgrade()
-                            .and_then(|shell| shell.read(cx).runtime_startup_error.clone());
-                        let button = crate::theme::toast_retry("runtime-bootstrap-retry");
-                        let Some(failure) = failure else {
-                            return button.disabled(true);
-                        };
-                        let weak = weak.clone();
-                        button.on_click(move |_, window, cx| {
+                    .persistent()
+                    .with_dismiss("runtime-bootstrap-dismiss")
+                    .on_dismiss(move |_, cx| {
+                        // The shell may close before this toast is dismissed.
+                        drop(weak.update(cx, |shell, cx| {
+                            if same_startup_failure(
+                                shell.runtime_startup_error.as_ref(),
+                                Some(&failure),
+                            ) && same_startup_failure(
+                                shell.runtime_startup_toast_failure.as_ref(),
+                                Some(&failure),
+                            ) {
+                                shell.runtime_startup_toast_failure = None;
+                                shell.runtime_startup_toast_dismissed = Some(failure.clone());
+                                cx.notify();
+                            }
+                        }));
+                    })
+                    .action(move |_, _| {
+                        let weak = retry_view.clone();
+                        let failure = retry_failure.clone();
+                        crate::theme::toast_retry("runtime-bootstrap-retry").on_click(
+                            move |_, window, cx| {
+                                // The failure may have changed since this action was painted.
+                                drop(weak.update(cx, |shell, cx| {
+                                    if same_startup_failure(
+                                        shell.runtime_startup_toast_failure.as_ref(),
+                                        Some(&failure),
+                                    ) {
+                                        shell.retry_startup_failure(&failure, window, cx);
+                                    }
+                                }));
+                            },
+                        )
+                    })
+                    .secondary_action(move |_, _| {
+                        let weak = details_view.clone();
+                        let failure = details_failure.clone();
+                        crate::components::action_button(
+                            "runtime-bootstrap-details",
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Default,
+                        )
+                        .label("Details")
+                        .on_click(move |_, _, cx| {
                             // The failure may have changed since this action was painted.
                             drop(weak.update(cx, |shell, cx| {
-                                shell.retry_startup_failure(&failure, window, cx);
+                                if shell.destination != AppDestination::Settings
+                                    && shell.runtime_bootstrap_task.is_none()
+                                    && same_startup_failure(
+                                        shell.runtime_startup_error.as_ref(),
+                                        Some(&failure),
+                                    )
+                                    && same_startup_failure(
+                                        shell.runtime_startup_toast_failure.as_ref(),
+                                        Some(&failure),
+                                    )
+                                {
+                                    shell.runtime_startup_details_expanded =
+                                        !shell.runtime_startup_details_expanded;
+                                    cx.notify();
+                                }
                             }));
                         })
                     }),
@@ -939,14 +1015,16 @@ impl AppShell {
     ) {
         use crate::toast_stack::ToastWindowExt as _;
 
-        if self.show_runtime_startup_toast()
+        if self.destination != AppDestination::Settings
+            && self.runtime_bootstrap_task.is_none()
             && self
                 .runtime_startup_error
                 .as_ref()
                 .is_some_and(|current| Rc::ptr_eq(current, failure))
         {
             window.remove_toast::<RuntimeStartupToast>(cx);
-            self.runtime_startup_toast_visible = false;
+            self.runtime_startup_toast_failure = None;
+            self.runtime_startup_toast_dismissed = None;
             self.retry_runtime_host(cx);
         }
     }
@@ -959,11 +1037,16 @@ impl AppShell {
     ) -> gpui::AnyElement {
         use crate::toast_stack::ToastWindowExt as _;
 
-        if !self.runtime_startup_toast_visible || window.has_toast::<RuntimeStartupToast>(cx) {
+        let dismissed = self
+            .runtime_startup_toast_dismissed
+            .as_ref()
+            .is_some_and(|failure| Rc::ptr_eq(failure, &error));
+        let show_recovery = dismissed && !window.has_toast::<RuntimeStartupToast>(cx);
+        let details_expanded = self.runtime_startup_details_expanded;
+        if !show_recovery && !details_expanded {
             return div().into_any_element();
         }
         let theme = cx.hull_theme();
-        let details_expanded = self.runtime_startup_details_expanded;
         let details_shell = cx.entity().downgrade();
         let destination = self.destination;
         let displayed_error = error.clone();
@@ -973,67 +1056,74 @@ impl AppShell {
             .flex_col()
             .items_start()
             .flex_shrink_0()
-            .child(crate::components::error_state(
-                "runtime-bootstrap-content-retry",
-                "Couldn’t start agents.",
-                false,
-                cx.listener({
-                    let failure = error.clone();
-                    move |shell, _, window, cx| shell.retry_startup_failure(&failure, window, cx)
-                }),
-                cx,
-            ))
-            .child(
-                crate::components::apply_action_variant(
-                    Button::new((
-                        "runtime-bootstrap-error-details-toggle",
-                        error.as_ptr() as usize,
-                    )),
-                    crate::components::ActionVariant::Ghost,
+            .when(show_recovery, |content| {
+                content.child(
+                    crate::components::action_button(
+                        "runtime-bootstrap-content-retry",
+                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionSize::Default,
+                    )
+                    .label("Retry starting Hull")
+                    .on_click(cx.listener({
+                        let failure = error.clone();
+                        move |shell, _, window, cx| {
+                            shell.retry_startup_failure(&failure, window, cx)
+                        }
+                    })),
                 )
-                .accessibility_label("Details")
-                .w(px(STARTUP_DETAILS_ROW_WIDTH))
-                .max_w_full()
-                .h(px(crate::theme::LIST_ROW_HEIGHT))
-                .px_2()
-                .mt(px(spacing::XS))
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Details")
-                        .child(
-                            Icon::new(if details_expanded {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
+            })
+            .when(show_recovery, |content| {
+                content.child(
+                    crate::components::apply_action_variant(
+                        Button::new((
+                            "runtime-bootstrap-error-details-toggle",
+                            error.as_ptr() as usize,
+                        )),
+                        crate::components::ActionVariant::Ghost,
+                    )
+                    .accessibility_label("Details")
+                    .w(px(STARTUP_DETAILS_ROW_WIDTH))
+                    .max_w_full()
+                    .h(px(crate::theme::LIST_ROW_HEIGHT))
+                    .px_2()
+                    .mt(px(spacing::XS))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(px(BODY_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Details")
+                            .child(
+                                Icon::new(if details_expanded {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                })
+                                .size(px(crate::theme::ICON_SIZE)),
+                            ),
+                    )
+                    .on_click(move |_, _, app| {
+                        // The view or window may already be closed.
+                        details_shell
+                            .update(app, |shell, cx| {
+                                if shell.destination == destination
+                                    && shell.runtime_bootstrap_task.is_none()
+                                    && shell.runtime_startup_error.as_ref().is_some_and(|current| {
+                                        Rc::ptr_eq(current, &displayed_error)
+                                    })
+                                    && shell.runtime_startup_details_expanded == details_expanded
+                                {
+                                    shell.runtime_startup_details_expanded = !details_expanded;
+                                    cx.notify();
+                                }
                             })
-                            .size(px(crate::theme::ICON_SIZE)),
-                        ),
+                            .ok();
+                    }),
                 )
-                .on_click(move |_, _, app| {
-                    // The view or window may already be closed.
-                    details_shell
-                        .update(app, |shell, cx| {
-                            if shell.destination == destination
-                                && shell.runtime_bootstrap_task.is_none()
-                                && shell
-                                    .runtime_startup_error
-                                    .as_ref()
-                                    .is_some_and(|current| Rc::ptr_eq(current, &displayed_error))
-                                && shell.runtime_startup_details_expanded == details_expanded
-                            {
-                                shell.runtime_startup_details_expanded = !details_expanded;
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                }),
-            )
+            })
             .when(details_expanded, |this| {
                 this.child(
                     div()

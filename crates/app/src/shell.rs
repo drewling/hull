@@ -164,7 +164,8 @@ pub struct AppShell {
     runtime_startup_error: Option<Rc<str>>,
     startup_composer: Option<gpui::Entity<crate::composer_pill::Composer>>,
     startup_welcome_scroll: gpui::ScrollHandle,
-    runtime_startup_toast_visible: bool,
+    runtime_startup_toast_failure: Option<Rc<str>>,
+    runtime_startup_toast_dismissed: Option<Rc<str>>,
     runtime_startup_details_expanded: bool,
     runtime_data: Option<RuntimeProjectData>,
     project_picker_task: Option<Task<()>>,
@@ -275,6 +276,7 @@ impl AppShell {
             self.destination_restore_overridden = false;
         }
         self.runtime_startup_error = None;
+        self.runtime_startup_toast_dismissed = None;
         self.runtime_startup_details_expanded = false;
         self.runtime_data = host.selected_project_data();
         let provider_data = host.data();
@@ -429,7 +431,8 @@ impl AppShell {
             runtime_startup_error: None,
             startup_composer: None,
             startup_welcome_scroll: gpui::ScrollHandle::new(),
-            runtime_startup_toast_visible: false,
+            runtime_startup_toast_failure: None,
+            runtime_startup_toast_dismissed: None,
             runtime_startup_details_expanded: false,
             runtime_data: None,
             sidebar,
