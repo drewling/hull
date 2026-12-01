@@ -276,7 +276,12 @@ impl SettingsView {
         self.clear_shortcut_save_failure(window, cx);
         self.notice = None;
         let base = cx.global::<KeymapState>().clone();
-        let disk = keymap_disk_snapshot(&base.file_path);
+        let disk = keymap_disk_snapshot(&base.file_path).filter(|disk| {
+            base.matches_disk(match disk {
+                KeymapDiskSnapshot::Missing => None,
+                KeymapDiskSnapshot::Present(bytes) => Some(bytes),
+            })
+        });
         let result = match &intent {
             ShortcutSaveIntent::Set(id, chord) => {
                 cx.global_mut::<KeymapState>().set(*id, chord.clone())
