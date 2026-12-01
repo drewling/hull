@@ -1,7 +1,7 @@
 //! Model selection for seat chat.
 use crate::toast_stack::ToastWindowExt as _;
 use gpui::{
-    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use gpui_kit::TestSupportExt as _;
@@ -50,6 +50,7 @@ pub(crate) struct ModelPicker {
     discovery_cancellation: Option<CancellationToken>,
     discovery_error: Option<(&'static str, CancellationToken)>,
     discovery_active: bool,
+    discovery_focus: Option<FocusHandle>,
     reload_task: Option<Task<()>>,
     pub open: bool,
     pub menu: ModelMenuState,
@@ -74,6 +75,7 @@ impl ModelPicker {
             discovery_cancellation: None,
             discovery_error: None,
             discovery_active: true,
+            discovery_focus: None,
             reload_task: None,
             open: false,
             menu: std::rc::Rc::default(),
@@ -161,6 +163,10 @@ impl ModelPicker {
         {
             self.select(choice.as_ref().clone(), window, cx);
         }
+    }
+
+    pub(crate) fn set_discovery_focus(&mut self, focus: FocusHandle) {
+        self.discovery_focus = Some(focus);
     }
 
     pub(crate) fn set_discovery_active(
