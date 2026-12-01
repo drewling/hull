@@ -1410,6 +1410,56 @@ fn seat_stop_test_route() -> Route {
 }
 
 #[gpui::test]
+async fn newer_model_choice_suppresses_in_flight_effort_failure(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::new();
+    let (_target, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, cx| view.route_effort(cx).is_some())
+        .await;
+    std::fs::write(
+        fixture.root.path().join("provider-routes.json"),
+        b"invalid synthetic configuration",
+    )
+    .unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let (route, _) = view.route_effort(cx).unwrap();
+            let choice = crate::composer_pill::ModelChoiceTarget::Configured(
+                hull_core::SeatModelRoute::new(route.as_str()).unwrap(),
+            );
+            view.save_effort(route, Some(hull_runtime::ProviderEffort::High), window, cx);
+            assert!(view.effort_task.is_some());
+            let composer = view.composer.clone();
+            view.on_composer_event(
+                &composer,
+                &crate::composer_pill::ComposerEvent::ModelChanged(choice),
+                window,
+                cx,
+            );
+        });
+    });
+    window
+        .condition(&view, |view, _| view.effort_task.is_none())
+        .await;
+    window.update(|window, cx| {
+        assert!(view.read(cx).effort_retry.is_none());
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t save reasoning effort."))
+        );
+    });
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn effort_save_failure_stays_until_dismissed_and_retries_only_current_value(
     test_cx: &mut gpui::TestAppContext,
 ) {
