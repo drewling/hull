@@ -346,7 +346,7 @@ pub async fn login(
             let attempt = sessions
                 .begin_sign_in(existing.clone())
                 .await
-                .map_err(|_| AuthError::Provider)?;
+                .map_err(|error| provider_auth_failure("begin", &error))?;
             open_browser(attempt.authorization_url().as_str()).await?;
             sessions.complete_sign_in(attempt).await.map_err(|error| {
                 if error.is_user_cancelled() {
@@ -391,7 +391,7 @@ async fn login_anthropic(
             .await
             .map_err(|error| match error {
                 OAuthError::NoClaudeCodeLogin => AuthError::NoClaudeCodeLogin,
-                _ => AuthError::Provider,
+                error => provider_auth_failure("import", &error),
             })?;
     } else {
         let attempt = sessions
