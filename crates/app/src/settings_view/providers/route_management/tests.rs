@@ -1070,6 +1070,13 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
             .iter()
             .any(|label| label == "Couldn’t load this provider’s models.")
     );
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Retry model discovery")
+    );
     click_label(&mut window, "Retry model discovery");
     wait_for_route_management_state(
         &mut window,
