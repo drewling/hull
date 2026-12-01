@@ -57,6 +57,5 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P8-24 · Cleanup:** every action button uses one shared button primitive with explicit variants; old less-rounded button builders and bespoke button styles are deleted.
   - **P8-26 · Store:** menus, selects, popovers and dialog containers share one geometry: anchor, clamp to the available viewport, pinned header and footer, list-only scroll, focused-row reveal and one Escape and outside-click policy (destructive dialogs and manual answers keep their existing dismissal rules); duplicate styles and per-menu bounds are deleted. P8-25 and P8-28 use the same core.
   - **P8-28 · Runtime:** dialogs and their footers use the shared dialog builder and DialogFooter; duplicate layouts are deleted.
-  - **P8-29 · App:** cards, rows and notices use shared treatments; duplicate styles are deleted.
 
 Retired by ruling: the Hull chat project selector (thread `128849038356`).
