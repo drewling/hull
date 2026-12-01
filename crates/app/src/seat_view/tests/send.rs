@@ -1471,7 +1471,12 @@ async fn effort_save_failure_stays_until_dismissed_and_retries_only_current_valu
         .condition(&view, |view, cx| view.route_effort(cx).is_some())
         .await;
     let path = fixture.root.path().join("provider-routes.json");
-    let original = std::fs::read(&path).unwrap();
+    let mut valid_routes: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    valid_routes["routes"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("api_key_env");
     std::fs::write(&path, b"invalid synthetic configuration").unwrap();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -1512,7 +1517,7 @@ async fn effort_save_failure_stays_until_dismissed_and_retries_only_current_valu
     window.simulate_click(dismiss, gpui::Modifiers::default());
     clock.advance_clock(std::time::Duration::from_secs(1));
     window.run_until_parked();
-    std::fs::write(&path, original).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&valid_routes).unwrap()).unwrap();
     let retry = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert_eq!(view.read(cx).editor.read(cx).value(), "retain draft");
@@ -1525,14 +1530,11 @@ async fn effort_save_failure_stays_until_dismissed_and_retries_only_current_valu
     });
     window.simulate_click(retry, gpui::Modifiers::default());
     window
-        .condition(&view, |view, cx| {
-            view.effort_task.is_none()
-                && view.effort_retry.is_none()
-                && view
-                    .route_effort(cx)
-                    .is_some_and(|(_, value)| value == Some(hull_runtime::ProviderEffort::High))
-        })
+        .condition(&view, |view, _| view.effort_task.is_none())
         .await;
+    window.update(|_, cx| assert!(view.read(cx).effort_retry.is_none(), "retry save failed"));
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["routes"][0]["effort"], "high");
     window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "retain draft"));
     fixture
         .executor
