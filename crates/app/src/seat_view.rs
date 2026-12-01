@@ -95,7 +95,6 @@ impl SeatViewTarget {
 struct PendingSentDraft {
     target: SeatViewTarget,
     run: RunId,
-    text: String,
     content: gpui_component::input::InputContent,
     attachment: Option<Arc<PendingAttachment>>,
     schedule: bool,

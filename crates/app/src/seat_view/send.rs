@@ -159,7 +159,6 @@ impl SeatView {
         self.pending_sent_drafts.push(PendingSentDraft {
             target,
             run,
-            text,
             content,
             attachment,
             schedule: self.project_lead == Some(true) && self.schedule_selected,
