@@ -145,6 +145,7 @@ impl UserModelView {
             return;
         }
         self.active = active;
+        self.failure = Rc::new(());
         let handle = self.window_handle;
         let view = cx.weak_entity();
         cx.defer(move |cx| {
@@ -189,9 +190,10 @@ impl UserModelView {
             .persistent()
             .with_dismiss("profile-toast-dismiss")
             .on_dismiss(move |_, cx| {
-                view.update(cx, |view, _| {
+                view.update(cx, |view, cx| {
                     if Rc::ptr_eq(&view.failure, &failure) {
                         view.dismissed = true;
+                        cx.notify();
                     }
                 })
                 .ok();
@@ -205,19 +207,8 @@ impl UserModelView {
                 let failure = failure.clone();
                 crate::theme::toast_retry("profile-toast-retry").on_click(move |_, window, cx| {
                     view.update(cx, |view, cx| {
-                        if view.active
-                            && !view.dismissed
-                            && Rc::ptr_eq(&view.failure, &failure)
-                            && !view.loading
-                            && !view.busy
-                            && view.confirmation.is_none()
-                            && view
-                                .reload_error
-                                .as_ref()
-                                .is_some_and(|live| Rc::ptr_eq(live, &rendered))
-                        {
-                            window.remove_toast1::<Self>(("profile", cx.entity_id()), cx);
-                            view.reload(None, cx);
+                        if !view.dismissed {
+                            view.retry_reload(&failure, &rendered, window, cx);
                         }
                     })
                     .ok();
@@ -225,6 +216,28 @@ impl UserModelView {
             });
         }
         window.push_toast(toast, cx);
+    }
+
+    fn retry_reload(
+        &mut self,
+        failure: &Rc<()>,
+        rendered: &Rc<str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active
+            && Rc::ptr_eq(&self.failure, failure)
+            && !self.loading
+            && !self.busy
+            && self.confirmation.is_none()
+            && self
+                .reload_error
+                .as_ref()
+                .is_some_and(|live| Rc::ptr_eq(live, rendered))
+        {
+            window.remove_toast1::<Self>(("profile", cx.entity_id()), cx);
+            self.reload(None, cx);
+        }
     }
 
     pub(crate) fn focus_scope(&self, window: &mut Window, cx: &mut Context<Self>) {
