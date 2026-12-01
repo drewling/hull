@@ -605,7 +605,7 @@ async fn failed_palette_lead_read_keeps_exact_draft_without_overwriting_new_inpu
     let second = std::rc::Rc::new(crate::palette::PaletteDraft::new(&data, second_query));
     window.update(|_, cx| {
         palette.update(cx, |palette, cx| {
-            palette.remember_command_draft(second.clone(), cx)
+            palette.retain_command_draft(second.clone(), cx)
         });
     });
     window
