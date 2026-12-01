@@ -1,4 +1,7 @@
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 use gpui::{
     Context, Entity, FocusHandle, Focusable, HighlightStyle, Subscription, Window, prelude::*,
@@ -27,7 +30,7 @@ pub(super) struct FindResults {
     segments: HashMap<SegmentKey, FindSegment>,
     matches: Vec<FindMatch>,
     selected: usize,
-    pending_query_reveal: bool,
+    pending_query_reveal: HashSet<gpui::EntityId>,
 }
 
 #[derive(Clone)]
@@ -52,7 +55,7 @@ impl TranscriptView {
             let input =
                 cx.new(|cx| InputState::new(window, cx).placeholder("Find in loaded messages"));
             let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
-                InputEvent::Change => this.refresh_find_matches(true, false, cx),
+                InputEvent::Change => this.refresh_find_matches(true, false, None, cx),
                 InputEvent::PressEnter { shift, .. } => this.move_find_match(*shift, cx),
                 _ => {}
             });
@@ -121,8 +124,8 @@ impl TranscriptView {
                 };
                 let rich = markdown.then(|| cx.new(|cx| TextViewState::markdown(&text, cx)));
                 if let Some(rich) = &rich {
-                    subscriptions.push(cx.observe(rich, |this, _, cx| {
-                        this.refresh_find_matches(false, false, cx)
+                    subscriptions.push(cx.observe(rich, |this, rich, cx| {
+                        this.refresh_find_matches(false, false, Some(rich.entity_id()), cx)
                     }));
                 }
                 segments.insert(
@@ -139,11 +142,18 @@ impl TranscriptView {
         if let Some(find) = &mut self.find {
             find._text_subscriptions = subscriptions;
             find.results.segments = segments;
+            find.results.pending_query_reveal.clear();
         }
-        self.refresh_find_matches(false, true, cx);
+        self.refresh_find_matches(false, true, None, cx);
     }
 
-    fn refresh_find_matches(&mut self, query_changed: bool, rebuilt: bool, cx: &mut Context<Self>) {
+    fn refresh_find_matches(
+        &mut self,
+        query_changed: bool,
+        rebuilt: bool,
+        changed_rich: Option<gpui::EntityId>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(find) = &mut self.find else { return };
         let query = find.input.read(cx).value();
         let needle: Vec<_> = if query.trim().is_empty() {
@@ -171,7 +181,36 @@ impl TranscriptView {
         }
         matches.sort_by_key(|item| (item.row, item.segment.1, item.range.start));
         if query_changed {
-            find.results.pending_query_reveal = !needle.is_empty() && matches.is_empty();
+            find.results.pending_query_reveal.clear();
+            if !needle.is_empty() && matches.is_empty() {
+                find.results.pending_query_reveal.extend(
+                    find.results.segments.values().filter_map(|segment| {
+                        let rich = segment.rich.as_ref()?;
+                        rich.read(cx).is_parsing().then(|| rich.entity_id())
+                    }),
+                );
+            }
+        }
+        let pending_match = changed_rich
+            .filter(|id| find.results.pending_query_reveal.contains(id))
+            .and_then(|id| {
+                matches.iter().position(|item| {
+                    find.results
+                        .segments
+                        .get(&item.segment)
+                        .and_then(|segment| segment.rich.as_ref())
+                        .is_some_and(|rich| rich.entity_id() == id)
+                })
+            });
+        if let Some(id) = changed_rich
+            && find
+                .results
+                .segments
+                .values()
+                .filter_map(|segment| segment.rich.as_ref())
+                .any(|rich| rich.entity_id() == id && !rich.read(cx).is_parsing())
+        {
+            find.results.pending_query_reveal.remove(&id);
         }
         if matches == find.results.matches && !rebuilt {
             return;
@@ -179,6 +218,8 @@ impl TranscriptView {
         let selected = find.results.matches.get(find.results.selected);
         let selected = if query_changed {
             0
+        } else if let Some(index) = pending_match {
+            index
         } else {
             selected
                 .and_then(|selected| {
@@ -188,9 +229,9 @@ impl TranscriptView {
                 })
                 .unwrap_or(0)
         };
-        let reveal = query_changed || (find.results.pending_query_reveal && !matches.is_empty());
+        let reveal = query_changed || pending_match.is_some();
         if reveal && !matches.is_empty() {
-            find.results.pending_query_reveal = false;
+            find.results.pending_query_reveal.clear();
         }
         find.results.matches = matches;
         find.results.selected = selected;
@@ -207,7 +248,7 @@ impl TranscriptView {
         if count == 0 {
             return;
         }
-        find.results.pending_query_reveal = false;
+        find.results.pending_query_reveal.clear();
         find.results.selected = if previous {
             (find.results.selected + count - 1) % count
         } else {

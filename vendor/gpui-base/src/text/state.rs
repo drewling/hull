@@ -265,6 +265,11 @@ impl TextViewState {
         this
     }
 
+    /// Whether the current full replacement is still being parsed.
+    pub fn is_parsing(&self) -> bool {
+        self.parsed_error.is_none() && self.committed_revision < self.full_update_revision
+    }
+
     /// Get the text content.
     pub(crate) fn source(&self) -> SharedString {
         self.parsed_content.document.source.clone()
