@@ -347,30 +347,20 @@ impl AppShell {
         intent: &Rc<()>,
         cx: &mut Context<Self>,
     ) {
-        if self.project_command_task.is_none()
-            && self.rename_project == Some(project)
-            && self
+        if self.project_command_task.is_some()
+            || self.rename_project != Some(project)
+            || !self
                 .rename_dialog
                 .as_ref()
                 .is_some_and(|(_, live)| Rc::ptr_eq(live, intent))
-            && !self.rename_input.read(cx).value().trim().is_empty()
         {
-            self.commit_project_rename(cx);
-        }
-    }
-
-    pub(super) fn commit_project_rename(&mut self, cx: &mut Context<Self>) {
-        let Some(project) = self.rename_project else {
             return;
-        };
-        let name = self.rename_input.read(cx).value().to_string();
-        if name.trim().is_empty() {
-            self.project_notice = Some("Project name can’t be empty.".to_owned());
-            cx.notify();
+        }
+        let name = self.rename_input.read(cx).value().trim().to_owned();
+        if name.is_empty() {
             return;
         }
         self.project_notice = None;
-        let name = name.trim().to_owned();
         self.submit_project_command(
             move |runtime| async move {
                 runtime
