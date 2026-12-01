@@ -391,7 +391,8 @@ async fn compact_install_failure_keeps_retry_visible_and_keyboard_reachable(
     window.simulate_click(dismiss, gpui::Modifiers::default());
     labels(window);
     window.update(|window, cx| {
-        view.read(cx).focus_anchor.focus(window, cx);
+        let anchor = view.read(cx).focus_anchor.clone();
+        anchor.focus(window, cx);
         window.focus_next(cx);
     });
     window.update(|window, cx| {
