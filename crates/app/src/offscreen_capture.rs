@@ -37,6 +37,7 @@ pub struct OffscreenCapture {
 pub(crate) enum ProjectHomeState {
     Loading,
     Error,
+    MissingWithoutSavedPath,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -100,6 +101,7 @@ impl OffscreenCapture {
         let project_home = match std::env::var("HULL_CAPTURE_PROJECT_HOME_STATE").as_deref() {
             Ok("loading") => Some(ProjectHomeState::Loading),
             Ok("error") => Some(ProjectHomeState::Error),
+            Ok("missing-without-saved-path") => Some(ProjectHomeState::MissingWithoutSavedPath),
             _ => None,
         };
         let scenario = CaptureScenario {
@@ -519,6 +521,24 @@ impl CaptureScenario {
         })
     }
 
+    pub(crate) fn project_home_outcome(
+        mut outcome: crate::runtime_data::ProjectHomeLoadOutcome,
+        cx: &App,
+    ) -> crate::runtime_data::ProjectHomeLoadOutcome {
+        if cx.try_global::<Self>().is_some_and(|scenario| {
+            matches!(
+                scenario.project_home,
+                Some(ProjectHomeState::MissingWithoutSavedPath)
+            )
+        }) {
+            // Normal folder health comes from a roster that also carries the saved path.
+            outcome.roster = Err(crate::runtime_data::ProjectLoadError::ExecutorStopped);
+            outcome.folder_issue = Some(crate::runtime_data::ProjectRecoveryIssue::MissingRoot);
+            outcome.folder_health_confirmed = false;
+        }
+        outcome
+    }
+
     pub(crate) fn initialize_project_home(
         model: Option<&mut crate::project_home::ProjectHomeModel>,
         cx: &mut App,
@@ -526,7 +546,12 @@ impl CaptureScenario {
         use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
         use crate::runtime_data::ProjectLoadError;
         let Some(model) = model else { return };
-        if cx.try_global::<Self>().is_none() {
+        if cx.try_global::<Self>().is_none_or(|scenario| {
+            matches!(
+                scenario.project_home,
+                Some(ProjectHomeState::MissingWithoutSavedPath)
+            )
+        }) {
             return;
         }
         let state = cx.update_global::<Self, _>(|scenario, _| scenario.project_home.take());
