@@ -713,7 +713,7 @@ impl RenderOnce for Dialog {
                             .close_on_escape(self.props.keyboard)
                             .confirm_on_enter(self.props.confirm_on_enter)
                             .close_on_backdrop_press(self.props.overlay_closable)
-                            .dismiss_below_y(TITLE_BAR_HEIGHT)
+                            .dismiss_below_y(window_paddings.top + scrim_top)
                             .when(self.props.overlay, |this| {
                                 this.backdrop(
                                     div()
