@@ -113,6 +113,7 @@ impl RoutinesView {
                 let footer = view.render_editor_footer(&rendered_intent, &rendered_owner, cx);
                 dialog
                     .title(title)
+                    .px(px(24.0))
                     .width(px(ROUTINES_EDITOR_MAX_WIDTH))
                     .keyboard(true)
                     .confirm_on_enter(false)
