@@ -2,8 +2,11 @@ use super::{AppDestination, AppShell, WideFocusTarget};
 use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
 use crate::runtime_data::ProjectRecoveryIssue;
 use crate::sidebar::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps, WideFocus};
+use crate::toast_stack::{Notice, ToastWindowExt as _};
 use gpui::{AppContext as _, Context, Entity, Window};
 use hull_core::ProjectId;
+
+struct ArchiveFailureToast;
 
 impl AppShell {
     pub(super) fn on_sidebar_event(
@@ -35,18 +38,7 @@ impl AppShell {
                 let focus = (*keyboard && owner.contains_focused(window, cx))
                     .then(|| window.focused(cx))
                     .flatten();
-                self.submit_archive_project(intent, focus, cx);
-            }
-            SidebarEvent::RetryArchive(intent) => {
-                if self.archive_retry_visible
-                    && self
-                        .archive_retry
-                        .as_ref()
-                        .is_some_and(|current| std::rc::Rc::ptr_eq(current, intent))
-                    && self.project_command_task.is_none()
-                {
-                    self.submit_archive_project(intent.clone(), None, cx);
-                }
+                self.submit_archive_project(intent, focus, window, cx);
             }
             SidebarEvent::OpenRoutines(id) => {
                 let current = self.runtime_data.as_ref().map(|data| data.project());
@@ -88,6 +80,7 @@ impl AppShell {
                 {
                     self.archive_retry = None;
                     self.archive_retry_visible = false;
+                    window.remove_toast::<ArchiveFailureToast>(cx);
                 }
             }
             SidebarEvent::ProjectsChanged(projects) => {
@@ -105,18 +98,19 @@ impl AppShell {
         &mut self,
         intent: std::rc::Rc<crate::sidebar::ArchiveRetry>,
         focus: Option<gpui::FocusHandle>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.project_command_task.is_some() {
             return;
         }
+        window.remove_toast::<ArchiveFailureToast>(cx);
         let intent = std::rc::Rc::new((*intent).clone());
         self.archive_retry = Some(intent.clone());
         self.archive_retry_visible = false;
         self.project_notice = None;
         let Some(data) = self.host_runtime_data() else {
-            self.archive_retry_visible = true;
-            cx.notify();
+            self.show_archive_failure(intent, window, cx);
             return;
         };
         let project = intent.project;
@@ -144,8 +138,11 @@ impl AppShell {
                 })
                 .ok();
             }
-            this.update(cx, |shell, cx| {
-                shell.finish_archive_project(&intent, result.ok(), cx);
+            cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |shell, cx| {
+                    shell.finish_archive_project(&intent, result.ok(), window, cx);
+                })
+                .ok();
             })
             .ok();
         });
@@ -153,10 +150,71 @@ impl AppShell {
         cx.notify();
     }
 
+    fn show_archive_failure(
+        &mut self,
+        intent: std::rc::Rc<crate::sidebar::ArchiveRetry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.archive_retry_visible = true;
+        let retry_shell = cx.weak_entity();
+        let dismiss_shell = retry_shell.clone();
+        let dismiss_intent = intent.clone();
+        window.push_toast(
+            Notice::error()
+                .id::<ArchiveFailureToast>()
+                .message("Could not save project changes.")
+                .persistent()
+                .with_dismiss("dismiss-archive-project-error")
+                .on_dismiss(move |_, cx| {
+                    drop(dismiss_shell.update(cx, |shell, cx| {
+                        if shell
+                            .archive_retry
+                            .as_ref()
+                            .is_some_and(|current| std::rc::Rc::ptr_eq(current, &dismiss_intent))
+                        {
+                            shell.archive_retry = None;
+                            shell.archive_retry_visible = false;
+                            cx.notify();
+                        }
+                    }));
+                })
+                .action(move |_, cx| {
+                    let shell = retry_shell.clone();
+                    let intent = intent.clone();
+                    let notification = cx.weak_entity();
+                    crate::theme::toast_retry("retry-archive-project-error").on_click(
+                        move |_, window, cx| {
+                            let accepted = shell.update(cx, |shell, cx| {
+                                if !shell.archive_retry_visible
+                                    || shell.project_command_task.is_some()
+                                    || !shell.archive_retry.as_ref().is_some_and(|current| {
+                                        std::rc::Rc::ptr_eq(current, &intent)
+                                    })
+                                {
+                                    return false;
+                                }
+                                shell.submit_archive_project(intent.clone(), None, window, cx);
+                                true
+                            });
+                            if accepted.unwrap_or(false) {
+                                notification
+                                    .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                    .ok();
+                            }
+                        },
+                    )
+                }),
+            cx,
+        );
+        cx.notify();
+    }
+
     fn finish_archive_project(
         &mut self,
         intent: &std::rc::Rc<crate::sidebar::ArchiveRetry>,
         outcome: Option<hull_runtime::ArchiveProjectOutcome>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.project_command_task = None;
@@ -178,7 +236,7 @@ impl AppShell {
                         Some("Project changed. Review it and try again.".to_owned());
                     self.request_project_list(cx);
                 }
-                None => self.archive_retry_visible = true,
+                None => self.show_archive_failure(intent.clone(), window, cx),
             }
         }
         cx.notify();
@@ -305,10 +363,6 @@ impl AppShell {
                 .project_notice
                 .clone()
                 .filter(|_| self.rename_project.is_none()),
-            archive_retry: self
-                .archive_retry
-                .clone()
-                .filter(|_| self.archive_retry_visible),
             switcher_active: destination == AppDestination::Seats && self.selected_index.is_none(),
         };
         self.sidebar

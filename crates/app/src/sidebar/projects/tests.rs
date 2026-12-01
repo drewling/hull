@@ -63,7 +63,6 @@ fn stale_project_context_action_does_not_dispatch(test_cx: &mut gpui::TestAppCon
                 },
                 command_busy: false,
                 notice: None,
-                archive_retry: None,
                 switcher_active: false,
             });
             sidebar
@@ -247,7 +246,6 @@ async fn project_context_menu_closes_when_runtime_reorders_its_row(
             },
             command_busy: false,
             notice: None,
-            archive_retry: None,
             switcher_active: false,
         });
         let sidebar = cx.new(|_| sidebar);
@@ -454,7 +452,6 @@ fn project_context_menu_does_not_return_after_its_row_is_clipped_by_resize(
             },
             command_busy: false,
             notice: None,
-            archive_retry: None,
             switcher_active: false,
         });
         let sidebar = cx.new(|_| sidebar);
@@ -630,7 +627,6 @@ fn stale_sidebar_load_more_cannot_page_a_new_host_or_offset(test_cx: &mut gpui::
                 },
                 command_busy: false,
                 notice: None,
-                archive_retry: None,
                 switcher_active: false,
             });
             sidebar
@@ -778,7 +774,6 @@ fn empty_project_sidebar_has_one_empty_state_and_a_named_add_control(
             },
             command_busy: false,
             notice: None,
-            archive_retry: None,
             switcher_active: false,
         });
         sidebar
@@ -858,7 +853,6 @@ fn old_switcher_dismissal_does_not_close_reopened_menu(test_cx: &mut gpui::TestA
                 },
                 command_busy: false,
                 notice: None,
-                archive_retry: None,
                 switcher_active: false,
             });
             sidebar
@@ -1020,7 +1014,6 @@ fn stale_project_row_does_not_dispatch(test_cx: &mut gpui::TestAppContext) {
                 },
                 command_busy: false,
                 notice: None,
-                archive_retry: None,
                 switcher_active: false,
             });
             sidebar
@@ -1234,7 +1227,6 @@ fn sidebar_add_rechecks_live_project_command_busy(test_cx: &mut gpui::TestAppCon
             },
             command_busy: false,
             notice: None,
-            archive_retry: None,
             switcher_active: false,
         });
         sidebar
