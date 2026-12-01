@@ -26,12 +26,16 @@ impl RoutinesView {
     pub(in crate::routines_view) fn render_editor_content(
         &self,
         intent: &Rc<()>,
+        owner: &FocusHandle,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         use crate::toast_stack::ToastWindowExt as _;
         let theme = cx.hull_theme();
         let intent = intent.clone();
+        let owner = owner.clone();
+        let retry_intent = intent.clone();
+        let retry_owner = owner.clone();
         let target_name = self
             .selected_target
             .and_then(|id| self.seat_names.get(&id))
@@ -44,7 +48,9 @@ impl RoutinesView {
                     if this
                         .editor_dialog
                         .as_ref()
-                        .is_some_and(|(_, current)| Rc::ptr_eq(current, &intent))
+                        .is_some_and(|(current_owner, current)| {
+                            current_owner.as_ref() == Some(&owner) && Rc::ptr_eq(current, &intent)
+                        })
                     {
                         this.handle_editor_key_down(event, window, cx);
                     }
@@ -86,7 +92,14 @@ impl RoutinesView {
                         "Couldn’t save routine.",
                         false,
                         cx.listener(move |view, _, _, cx| {
-                            view.retry_save(selection, (&failure, &command, author), cx);
+                            if view.editor_dialog.as_ref().is_some_and(
+                                |(current_owner, current)| {
+                                    current_owner.as_ref() == Some(&retry_owner)
+                                        && Rc::ptr_eq(current, &retry_intent)
+                                },
+                            ) {
+                                view.retry_save(selection, (&failure, &command, author), cx);
+                            }
                         }),
                         cx,
                     ))
@@ -98,9 +111,11 @@ impl RoutinesView {
     pub(in crate::routines_view) fn render_editor_footer(
         &self,
         intent: &Rc<()>,
+        owner: &FocusHandle,
         cx: &mut Context<Self>,
     ) -> gpui_component::dialog::DialogFooter {
         let key_intent = intent.clone();
+        let key_owner = owner.clone();
         gpui_component::dialog::DialogFooter::new().child(
             div()
                 .id("routine-editor-footer")
@@ -110,14 +125,17 @@ impl RoutinesView {
                         if this
                             .editor_dialog
                             .as_ref()
-                            .is_some_and(|(_, current)| Rc::ptr_eq(current, &key_intent))
+                            .is_some_and(|(current_owner, current)| {
+                                current_owner.as_ref() == Some(&key_owner)
+                                    && Rc::ptr_eq(current, &key_intent)
+                            })
                         {
                             this.handle_editor_key_down(event, window, cx);
                         }
                     },
                 ))
                 .w_full()
-                .child(self.render_editor_actions(intent, cx).w_full()),
+                .child(self.render_editor_actions(intent, owner, cx).w_full()),
         )
     }
 
@@ -600,10 +618,13 @@ impl RoutinesView {
     pub(in crate::routines_view) fn render_editor_actions(
         &self,
         intent: &Rc<()>,
+        owner: &FocusHandle,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let cancel_intent = intent.clone();
         let save_intent = intent.clone();
+        let cancel_owner = owner.clone();
+        let save_owner = owner.clone();
         h_flex()
             .justify_end()
             .gap(px(spacing::XS))
@@ -619,7 +640,10 @@ impl RoutinesView {
                     if this
                         .editor_dialog
                         .as_ref()
-                        .is_some_and(|(_, current)| Rc::ptr_eq(current, &cancel_intent))
+                        .is_some_and(|(current_owner, current)| {
+                            current_owner.as_ref() == Some(&cancel_owner)
+                                && Rc::ptr_eq(current, &cancel_intent)
+                        })
                     {
                         this.close_editor(window, cx);
                     }
@@ -647,7 +671,10 @@ impl RoutinesView {
                     if this
                         .editor_dialog
                         .as_ref()
-                        .is_some_and(|(_, current)| Rc::ptr_eq(current, &save_intent))
+                        .is_some_and(|(current_owner, current)| {
+                            current_owner.as_ref() == Some(&save_owner)
+                                && Rc::ptr_eq(current, &save_intent)
+                        })
                     {
                         this.begin_save(window, cx);
                     }

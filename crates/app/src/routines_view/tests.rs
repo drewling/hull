@@ -74,6 +74,58 @@ async fn long_routine_delete_confirmation_keeps_actions_in_short_window(
 }
 
 #[gpui::test]
+async fn routine_editor_hides_and_restores_its_draft_with_destination(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use gpui_component::WindowExt as _;
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let seat = hull_core::SeatId::new();
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                std::collections::HashMap::from([(seat, ("Worker".into(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    wait_for_routine_view_idle(window, &view).await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_editor(None, window, cx);
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Kept draft", window, cx));
+            view.set_editor_visible(false, window, cx);
+        });
+        assert!(!window.has_active_dialog(cx));
+        assert_eq!(view.read(cx).outcome_input.read(cx).value(), "Kept draft");
+        view.update(cx, |view, cx| view.set_editor_visible(true, window, cx));
+        assert!(window.has_active_dialog(cx));
+        assert_eq!(view.read(cx).outcome_input.read(cx).value(), "Kept draft");
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        assert!(
+            !window.has_active_dialog(cx),
+            "Escape closes the remounted editor"
+        );
+        assert!(!view.read(cx).editor_open);
+    });
+}
+
+#[gpui::test]
 async fn invalid_time_disables_save_and_shows_feedback_after_blur(
     test_cx: &mut gpui::TestAppContext,
 ) {
