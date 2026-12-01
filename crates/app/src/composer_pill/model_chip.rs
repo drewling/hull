@@ -1,9 +1,7 @@
 //! Anchored model picker using the same cached-menu lifecycle as the workspace switcher.
 use crate::theme::ActiveHullTheme as _;
 use gpui::{Anchor, AnyElement, Context, Focusable, Window, div, prelude::*, px};
-use gpui_component::{
-    FocusableExt as _, Icon, IconName, Sizable, button::Button, popover::Popover,
-};
+use gpui_component::{FocusableExt as _, Icon, IconName, button::Button, popover::Popover};
 use std::rc::Rc;
 
 use super::focus::{ModelFocusTarget, UnavailablePickerPolicy, model_focus_target};
@@ -17,14 +15,32 @@ use crate::theme::{
 
 const CHIP_STABLE_WIDTH: f32 = CHIP_LABEL_MAX_WIDTH + ICON_SIZE_SM + spacing::ICON_GAP * 2.0;
 
-fn model_trigger_radius(composer: &Composer, label: &str) -> f32 {
-    if label == crate::model_picker::NO_MODEL_SELECTED
-        || composer.status.model_chip_state == ModelChipState::Ready
-        || composer.status.model_provider.is_some()
-    {
-        CONTROL_HEIGHT_SM / 2.0
+pub(super) fn picker_trigger(id: String, transparent: bool) -> Button {
+    use crate::components::{ActionSize, ActionVariant, action_button};
+    let variant = if transparent {
+        ActionVariant::Ghost
     } else {
+        ActionVariant::Outline
+    };
+    action_button(id, variant, ActionSize::Small)
+        .px(px(spacing::XS))
+        .gap(px(spacing::ICON_GAP))
+        .text_size(px(META_SIZE))
+        .dropdown_caret(true)
+        .focus_ring(false)
+        .tab_stop(false)
+}
+
+fn is_model_status_trigger(state: ModelChipState, label: &str) -> bool {
+    label != crate::model_picker::NO_MODEL_SELECTED
+        && matches!(state, ModelChipState::Loading | ModelChipState::Unavailable)
+}
+
+fn model_trigger_radius(state: ModelChipState, label: &str) -> f32 {
+    if is_model_status_trigger(state, label) {
         CONTROL_RADIUS
+    } else {
+        CONTROL_HEIGHT_SM / 2.
     }
 }
 
@@ -32,7 +48,7 @@ fn model_trigger(
     composer: &Composer,
     id: String,
     label: &str,
-    quiet: bool,
+    (quiet, glass): (bool, bool),
     cx: &gpui::App,
 ) -> Button {
     let theme = cx.hull_theme();
@@ -40,7 +56,11 @@ fn model_trigger(
     let provider = composer.status.model_provider.filter(|_| !no_model);
     let configured = !no_model
         && (composer.status.model_chip_state == ModelChipState::Ready || provider.is_some());
-    let button = Button::new(id.clone())
+    let state = composer.status.model_chip_state;
+    let radius = model_trigger_radius(state, label);
+    let transparent = quiet || glass || is_model_status_trigger(state, label);
+    picker_trigger(id.clone(), transparent)
+        .rounded(px(radius))
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
         .accessibility_label(format!("Model: {label}"))
@@ -55,33 +75,26 @@ fn model_trigger(
             Icon::new(IconName::Cpu)
         })
         .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
-        .small();
-    crate::components::apply_action_variant(button, crate::components::ActionVariant::Ghost)
-        .rounded(px(model_trigger_radius(composer, label)))
-        .h(px(CONTROL_HEIGHT_SM))
         .max_w(px(CHIP_MAX_WIDTH))
         .when(composer.config.reserve_model_status_line, |this| {
             this.w(px(CHIP_STABLE_WIDTH))
         })
         .min_w_0()
         .flex_shrink_1()
-        .px(px(spacing::XS))
-        .gap(px(spacing::ICON_GAP))
-        .text_size(px(META_SIZE))
         .text_color(if no_model || configured {
             theme.text
         } else {
             theme.text_muted
         })
-        .border_1()
-        .border_color(if quiet {
-            theme.border.opacity(0.)
-        } else {
-            theme.border
+        .when(transparent, |button| {
+            button.border_1().border_color(if quiet {
+                theme.border.opacity(0.)
+            } else if !no_model && state == ModelChipState::Unavailable {
+                theme.status_waiting
+            } else {
+                theme.border
+            })
         })
-        .dropdown_caret(true)
-        .focus_ring(false)
-        .tab_stop(false)
 }
 
 fn inactive_model_chip(
@@ -318,9 +331,9 @@ impl Composer {
             && label != crate::model_picker::NO_MODEL_SELECTED
             && can_open
             && super::control_glass::enabled(window);
-        let trigger = model_trigger(self, id.to_owned(), label, quiet, cx);
-        #[cfg(target_os = "macos")]
-        let trigger = trigger.when(glass, |button| button.rounded(px(CONTROL_HEIGHT_SM / 2.0)));
+        #[cfg(not(target_os = "macos"))]
+        let glass = false;
+        let trigger = model_trigger(self, id.to_owned(), label, (quiet, glass), cx);
         let return_focus = focus.clone();
         let provider_focus = self.focus.provider_settings.clone();
         let focus_state = self.focus.model_chip_state.clone();
@@ -506,7 +519,10 @@ impl Composer {
                 window,
                 cx,
                 (
-                    model_trigger_radius(self, &self.model_chip_presentation().label),
+                    model_trigger_radius(
+                        self.status.model_chip_state,
+                        &self.model_chip_presentation().label,
+                    ),
                     !open,
                 ),
             ))
