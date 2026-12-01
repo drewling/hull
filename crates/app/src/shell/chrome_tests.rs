@@ -2955,7 +2955,7 @@ async fn project_archive_menu_focus_survives_row_reorder(cx: &mut gpui::TestAppC
             "restore menu opens"
         );
     });
-    window.simulate_keystrokes("down down down enter");
+    window.simulate_keystrokes("down down enter");
     window
         .real_condition(&sidebar, "target restored", |sidebar, _| {
             sidebar
