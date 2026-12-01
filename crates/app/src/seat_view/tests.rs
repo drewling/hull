@@ -107,6 +107,6 @@ mod live_failure;
 mod live_questions;
 mod queued_failure;
 mod schedule_transcript;
-mod send;
+pub(crate) mod send;
 mod two_failures;
 mod welcome;

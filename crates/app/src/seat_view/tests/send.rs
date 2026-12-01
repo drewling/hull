@@ -1026,7 +1026,7 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
         .unwrap();
 }
 
-struct HullChatResponseFixture {
+pub(crate) struct HullChatResponseFixture {
     root: TempDir,
     runtime: Runtime,
     executor: tokio::runtime::Runtime,
@@ -1142,7 +1142,7 @@ impl HullChatResponseFixture {
         (target, view, window)
     }
 
-    fn host_runtime(
+    pub(crate) fn host_runtime(
         root: &TempDir,
         executor: &tokio::runtime::Runtime,
         input_tokens: Option<u32>,

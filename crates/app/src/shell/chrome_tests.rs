@@ -675,6 +675,159 @@ async fn sidebar_toggle_preserves_keyboard_focus_and_button_restores_its_focus(
     });
 }
 
+#[gpui::test]
+async fn project_effort_failure_recovers_only_after_returning_to_its_chat(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use std::time::Duration;
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, _, _) = crate::seat_view::tests::send::HullChatResponseFixture::host_runtime(
+        &root,
+        &executor,
+        None,
+        Vec::new(),
+    );
+    let project = hull_core::ProjectId::new();
+    let seat_id = hull_core::SeatId::new();
+    executor
+        .block_on(runtime.create_project(project, "Project".into(), root.path().to_path_buf()))
+        .unwrap();
+    executor
+        .block_on(runtime.create_seat(project, seat_id, "Lead".into(), "lead".into()))
+        .unwrap();
+    let seat = executor
+        .block_on(runtime.seat_view_snapshot(project, 20))
+        .unwrap()
+        .seats
+        .remove(0);
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Project",
+        root.path().to_path_buf(),
+    );
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.runtime_host = None;
+            shell.selected_index = Some(0);
+            shell.set_destination(AppDestination::Seats, cx);
+            shell.sync_seat_view(window, cx);
+        });
+    });
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Effort: Default"))
+        },
+    )
+    .await;
+    let trigger = snapshots
+        .iter()
+        .find(|item| item.label() == Some("Effort: Default"))
+        .unwrap()
+        .bounds()
+        .center();
+    window.simulate_click(trigger, Modifiers::default());
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("High")),
+    )
+    .await;
+    let high = snapshots
+        .iter()
+        .find(|item| item.label() == Some("High"))
+        .unwrap()
+        .bounds()
+        .center();
+    let routes = root.path().join("provider-routes.json");
+    let original = std::fs::read(&routes).unwrap();
+    std::fs::write(&routes, b"{").unwrap();
+    window.simulate_click(high, Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t save reasoning effort."))
+        },
+    )
+    .await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(AppDestination::ProjectHome, cx)
+        })
+    });
+    let hidden = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            !items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t save reasoning effort."))
+        },
+    )
+    .await;
+    assert!(
+        !hidden.iter().any(|item| item.path().last()
+            == Some(&gpui::ElementId::from("composer-effort-content-retry")))
+    );
+    std::fs::write(&routes, original).unwrap();
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(AppDestination::Seats, cx);
+            shell.sync_seat_view(window, cx);
+        })
+    });
+    let restored = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.path().last() == Some(&gpui::ElementId::from("composer-effort-content-retry"))
+            })
+        },
+    )
+    .await;
+    let retry = restored
+        .iter()
+        .find(|item| {
+            item.path().last() == Some(&gpui::ElementId::from("composer-effort-content-retry"))
+        })
+        .unwrap()
+        .bounds()
+        .center();
+    window.simulate_click(retry, Modifiers::default());
+    window
+        .real_condition(&shell, "explicit effort retry saved", |_, _| {
+            runtime
+                .active_host_provider_route_settings()
+                .ok()
+                .flatten()
+                .is_some_and(|settings| {
+                    settings.request_defaults.iter().any(|(route, defaults)| {
+                        route.as_str() == "hull-chat-focus-route"
+                            && defaults.effort == Some(hull_runtime::ProviderEffort::High)
+                    })
+                })
+        })
+        .await;
+}
+
 fn seat_fixture(
     root: &std::path::Path,
     executor: &tokio::runtime::Runtime,
