@@ -115,7 +115,8 @@ impl SettingsView {
             .items_center()
             .gap(px(SIDEBAR_STATUS_GAP))
             .h(px(SIDEBAR_NAV_ROW_HEIGHT))
-            .px(px(SIDEBAR_ROW_PAD_X))
+            .px(px(spacing::XXS))
+            .rounded(px(CONTROL_RADIUS))
             .text_size(px(BODY_SIZE))
             .font_weight(gpui::FontWeight::NORMAL)
             .text_color(theme.text_faint)
@@ -160,6 +161,7 @@ impl SettingsView {
                 div()
                     .debug_selector(|| "settings-back".to_owned())
                     .w_full()
+                    .px(px(SIDEBAR_ROW_INSET))
                     .child(back),
             )
             .child(
@@ -177,6 +179,7 @@ impl SettingsView {
                     .w_full()
                     .flex()
                     .flex_col()
+                    .gap(px(spacing::XXS))
                     .pt(px(spacing::XXXS + NAV_ROWS_EXTRA_TOP_INSET))
                     .children(items),
             )
