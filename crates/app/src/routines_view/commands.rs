@@ -4,16 +4,35 @@ use crate::toast_stack::ToastWindowExt as _;
 fn show_save_error(
     view: gpui::WeakEntity<RoutinesView>,
     selection: ProjectSelection,
-    (failure, command, author): (Option<Rc<()>>, Option<PendingCommand>, Option<CommandId>),
+    (failure, command, author, stale): (
+        Option<Rc<()>>,
+        Option<PendingCommand>,
+        Option<CommandId>,
+        Option<Rc<()>>,
+    ),
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
     let local = view
         .update(cx, |view, cx| {
-            failure.as_ref().is_some_and(|failure| {
+            stale.as_ref().is_some_and(|stale| {
                 view.selection == selection
                     && view.editor_open
-                    && view.editor_dialog.is_some()
+                    && view
+                        .editor_dialog
+                        .as_ref()
+                        .is_some_and(|(owner, _)| owner.is_some())
+                    && view
+                        .stale_save_failure
+                        .as_ref()
+                        .is_some_and(|live| Rc::ptr_eq(live, stale))
+            }) || failure.as_ref().is_some_and(|failure| {
+                view.selection == selection
+                    && view.editor_open
+                    && view
+                        .editor_dialog
+                        .as_ref()
+                        .is_some_and(|(owner, _)| owner.is_some())
                     && !view.mutation_busy
                     && view
                         .save_failure
@@ -309,6 +328,7 @@ impl RoutinesView {
         self.mutation_busy = true;
         self.editor_error = None;
         self.save_failure = None;
+        self.stale_save_failure = None;
         let window_handle = self.window_handle;
         cx.spawn(async move |this, cx| {
             let artifact = data
@@ -325,24 +345,26 @@ impl RoutinesView {
                     }
                     let Ok(pins) = artifact.result else {
                         view.mutation_busy = false;
-                        let retry = view.editor_open
+                        let current_editor = view.editor_open
                             && view
                                 .editor_dialog
                                 .as_ref()
                                 .zip(author.editor_intent.as_ref())
                                 .is_some_and(|((_, current), submitted)| {
                                     Rc::ptr_eq(current, submitted)
-                                })
-                            && view.matches_author_draft(&author, cx);
+                                });
+                        let retry = current_editor && view.matches_author_draft(&author, cx);
                         if !retry {
                             view.pending_author = None;
                         }
                         view.save_failure = retry.then(|| Rc::new(()));
+                        view.stale_save_failure = (current_editor && !retry).then(|| Rc::new(()));
                         cx.notify();
                         return Some((
                             view.save_failure.clone(),
                             view.pending_command.clone(),
                             view.pending_author.as_ref().map(|author| author.request),
+                            view.stale_save_failure.clone(),
                         ));
                     };
                     let command = if let Some(mut original) = author.editing {
@@ -474,6 +496,7 @@ impl RoutinesView {
         self.mutation_busy = true;
         self.mutation_error = None;
         self.save_failure = None;
+        self.stale_save_failure = None;
         if self.conflict_draft.is_none() {
             self.revision_conflict = None;
         }
@@ -563,11 +586,14 @@ impl RoutinesView {
                                 view.pending_author = None;
                             }
                             view.save_failure = retry.then(|| Rc::new(()));
+                            view.stale_save_failure = (view.editor_open && current_editor && draft_changed)
+                                .then(|| Rc::new(()));
                             cx.notify();
                             return (Some((
                                 view.save_failure.clone(),
                                 view.pending_command.clone(),
                                 view.pending_author.as_ref().map(|author| author.request),
+                                view.stale_save_failure.clone(),
                             )), None, None);
                         }
                         let failure: Rc<str> = Rc::from("Couldn’t change the routine.");
