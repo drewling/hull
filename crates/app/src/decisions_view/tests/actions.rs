@@ -93,6 +93,59 @@ async fn enter_activates_the_selected_item_and_escape_restores_row_focus(
     });
 }
 
+#[gpui::test]
+async fn compact_back_focuses_a_visible_control_when_refresh_removes_the_last_row(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    crate::runtime_data::test_support::ask_routed_question(&data);
+    crate::runtime_data::test_support::ask_routed_question(&data);
+    let (view, window, first, _) = mount_waiting_inbox(test_cx, data).await;
+    window.simulate_keystrokes("enter");
+    let saved_row = window.update(|_, cx| {
+        view.read(cx)
+            .state
+            .rows
+            .iter()
+            .find(|row| row.request.id == first)
+            .unwrap()
+            .clone()
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.state.draft = "keep this answer".into();
+            view.state.rows.clear();
+            assert!(view.state.select(None));
+            view.detail_focus_handle.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert!(!view.detail_open);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items.iter().any(|item| item.visible()
+                && item.focused() == Some(true)
+                && item.role() == Some(gpui::Role::Button)),
+            "fallback focus must be a visible button"
+        );
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.state.rows.push(saved_row);
+            assert!(view.state.select(Some(first)));
+            assert_eq!(view.state.draft, "keep this answer");
+        })
+    });
+}
+
 async fn mount_inline_answer(
     test_cx: &mut gpui::TestAppContext,
     data: crate::runtime_data::RuntimeProjectData,
