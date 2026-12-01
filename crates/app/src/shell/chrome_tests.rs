@@ -183,7 +183,14 @@ pub(super) async fn mount_roster_shell_at<'a>(
 ) -> (gpui::Entity<AppShell>, &'a mut gpui::VisualTestContext) {
     cx.executor().allow_parking();
     let launch = roster_launch(root);
-    let (shell, window) = cx.add_window_view(move |window, cx| AppShell::new(window, cx, launch));
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+        *mounted.borrow_mut() = Some(shell.clone());
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let shell = slot.borrow().clone().expect("mounted shell");
     restore_and_set_roster(&shell, window).await;
     (shell, window)
 }

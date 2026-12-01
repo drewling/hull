@@ -6,7 +6,7 @@ use crate::{
     notification::Notification,
     sheet::Sheet,
 };
-use gpui::{App, ElementId, Entity, Window};
+use gpui::{App, ElementId, Entity, FocusHandle, Window};
 use std::rc::Rc;
 
 /// Extension trait for [`Window`] to add dialog, sheet .. functionality.
@@ -75,6 +75,14 @@ pub trait WindowExt: Sized {
     fn open_dialog<F>(&mut self, cx: &mut App, build: F)
     where
         F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static;
+
+    /// Opens a dialog and returns its identity for owner-specific retirement.
+    fn open_owned_dialog<F>(&mut self, cx: &mut App, build: F) -> FocusHandle
+    where
+        F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static;
+
+    /// Retires only the dialog with this identity, preserving any dialog above it.
+    fn close_owned_dialog(&mut self, owner: &FocusHandle, cx: &mut App);
 
     /// Opens an AlertDialog.
     ///
@@ -177,6 +185,23 @@ impl WindowExt for Window {
         WindowState::update(self, cx, move |root, window, cx| {
             root.open_dialog(build, window, cx);
         })
+    }
+
+    #[inline]
+    fn open_owned_dialog<F>(&mut self, cx: &mut App, build: F) -> FocusHandle
+    where
+        F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
+    {
+        WindowState::update(self, cx, move |root, window, cx| {
+            root.open_dialog(build, window, cx)
+        })
+    }
+
+    #[inline]
+    fn close_owned_dialog(&mut self, owner: &FocusHandle, cx: &mut App) {
+        WindowState::update(self, cx, |root, window, cx| {
+            root.close_owned_dialog(owner, window, cx);
+        });
     }
 
     #[inline]

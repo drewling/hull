@@ -250,7 +250,8 @@ impl WindowState {
         build: F,
         window: &mut Window,
         cx: &mut Context<'_, WindowState>,
-    ) where
+    ) -> FocusHandle
+    where
         F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
     {
         let mut previous_focused_handle = window.focused(cx).map(|h| h.downgrade());
@@ -266,7 +267,7 @@ impl WindowState {
 
         let selection_scope = self.allocate_text_selection_scope();
         self.active_dialogs.push(ActiveDialog::new(
-            focus_handle,
+            focus_handle.clone(),
             previous_focused_handle,
             selection_scope,
             build,
@@ -275,6 +276,29 @@ impl WindowState {
         // selection so it cannot linger (or be copied) under the modal.
         gpui_base::TextSelection::clear(window, cx);
         cx.notify();
+        focus_handle
+    }
+
+    pub fn close_owned_dialog(
+        &mut self,
+        owner: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<'_, WindowState>,
+    ) {
+        let Some(index) = self
+            .active_dialogs
+            .iter()
+            .position(|dialog| &dialog.focus_handle == owner)
+        else {
+            return;
+        };
+        if index + 1 == self.active_dialogs.len() {
+            self.close_dialog(window, cx);
+        } else {
+            let removed = self.active_dialogs.remove(index);
+            self.active_dialogs[index].previous_focused_handle = removed.previous_focused_handle;
+            cx.notify();
+        }
     }
 
     fn close_dialog_internal(&mut self) -> Option<FocusHandle> {

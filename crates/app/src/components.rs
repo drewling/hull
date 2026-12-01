@@ -566,6 +566,57 @@ mod tests {
     }
 
     #[gpui::test]
+    fn retiring_a_lower_dialog_keeps_top_focus_and_restores_original_focus(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::AppContext as _;
+        use gpui_component::WindowExt as _;
+        struct Host(gpui::FocusHandle);
+        impl gpui::Render for Host {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                div().id("host").size_full().track_focus(&self.0)
+            }
+        }
+        cx.update(crate::theme::init_test_app);
+        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let capture = slot.clone();
+        let (_, window) = cx.add_window_view(move |window, cx| {
+            let host = cx.new(|cx| Host(cx.focus_handle()));
+            *capture.borrow_mut() = Some(host.clone());
+            gpui_component::Root::new(host, window, cx)
+        });
+        let host = slot.borrow().clone().unwrap();
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            host.read(cx).0.clone().focus(window, cx);
+        });
+        let (lower, upper) = window.update(|window, cx| {
+            let lower = window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Lower"));
+            window.draw(cx).clear(cx);
+            let upper = window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Upper"));
+            window.draw(cx).clear(cx);
+            (lower, upper)
+        });
+        window.update(|window, cx| {
+            assert!(upper.is_focused(window));
+            window.close_owned_dialog(&lower, cx);
+            assert!(
+                upper.is_focused(window),
+                "removing a lower dialog must not steal focus"
+            );
+            window.close_owned_dialog(&upper, cx);
+            assert!(
+                host.read(cx).0.is_focused(window),
+                "closing the survivor restores original focus"
+            );
+        });
+    }
+
+    #[gpui::test]
     fn vertical_focus_reveal_never_moves_the_horizontal_offset(cx: &mut gpui::TestAppContext) {
         use gpui_component::ElementExt as _;
         struct Root {
