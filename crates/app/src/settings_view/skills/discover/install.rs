@@ -308,7 +308,7 @@ fn render_install_content(
                         display.selected.as_ref().map(|source| &source.id),
                         candidate.clone(),
                         (weak, host, project, context),
-                        display.busy,
+                        (display.busy, cx),
                     )),
             )
             .when_some(display.target.clone(), |content, path| {
@@ -476,23 +476,18 @@ fn render_destination_picker(
         Option<hull_core::ProjectId>,
         tokio_util::sync::CancellationToken,
     ),
-    busy: bool,
+    (busy, cx): (bool, &gpui::App),
 ) -> AnyElement {
     let selected = sources
         .iter()
         .find(|source| Some(&source.id) == selected_id);
     let label = selected.map_or_else(|| "No destination".to_owned(), destination_label);
     let selected_id = selected_id.cloned();
-    Button::new("github-skill-destination")
+    let disabled = sources.is_empty() || busy;
+    crate::components::select_trigger(Button::new("github-skill-destination"), disabled, cx)
         .label(label)
-        .map(|button| {
-            crate::components::apply_action_variant(
-                button,
-                crate::components::ActionVariant::Outline,
-            )
-        })
         .w_full()
-        .disabled(sources.is_empty() || busy)
+        .disabled(disabled)
         .dropdown_menu(move |menu, _, _| {
             sources
                 .iter()
