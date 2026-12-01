@@ -335,7 +335,7 @@ async fn inline_history_error_during_press_preserves_record_target(
     window.simulate_mouse_down(target, gpui::MouseButton::Left, gpui::Modifiers::default());
     drop(reads);
     window
-        .condition(&view, |view, _| view.notices.error.is_some())
+        .condition(&view, |view, _| view.detail_read_error.is_some())
         .await;
     window.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::default());
     window.run_until_parked();
