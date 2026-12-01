@@ -1,7 +1,7 @@
 use super::*;
 use crate::theme::ActiveHullTheme as _;
 use gpui::px;
-use gpui_component::{Disableable as _, WindowExt as _, dialog::DialogFooter};
+use gpui_component::{WindowExt as _, dialog::DialogFooter};
 
 pub(super) fn open_project_rename(
     shell: gpui::WeakEntity<AppShell>,
