@@ -329,48 +329,7 @@ impl RoutinesView {
         } else if !self.state.rows.is_empty() {
             content = content.child(self.render_rows(cx));
         }
-        if self.state.next_offset.is_some() {
-            let selection = self.selection;
-            let offset = self.state.next_offset;
-            let control = if self.state.paging_state == super::RoutinePagingState::Loading {
-                loading_status("routines-loading-more", "Loading more routines…", cx)
-                    .into_any_element()
-            } else if let super::RoutinePagingState::Error(failure) = &self.state.paging_state {
-                let failure = failure.clone();
-                error_state(
-                    "routines-page-retry",
-                    "Couldn't load more routines.",
-                    false,
-                    cx.listener(move |this, _, _, cx| {
-                        if this.selection == selection
-                            && this.state.next_offset == offset
-                            && matches!(&this.state.paging_state, super::RoutinePagingState::Error(current)
-                                if std::rc::Rc::ptr_eq(current, &failure))
-                        {
-                            this.load_more_routines(cx);
-                        }
-                    }),
-                    cx,
-                )
-                .into_any_element()
-            } else {
-                action_button(
-                    "routine-load-more",
-                    ActionVariant::Outline,
-                    ActionSize::Small,
-                )
-                .label("Load more")
-                .disabled(self.state.loading)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.selection == selection
-                        && this.state.next_offset == offset
-                        && this.state.paging_state == super::RoutinePagingState::Idle
-                    {
-                        this.load_more_routines(cx);
-                    }
-                }))
-                .into_any_element()
-            };
+        if let Some(control) = self.render_page_control(cx) {
             content = content.child(h_flex().w_full().mt(px(spacing::XS)).child(control));
         }
         if let Some(notice) = self.revision_conflict {
