@@ -46,14 +46,11 @@ pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
     keyboard_focused: bool,
 ) -> T {
     let (hover_fill, hover_border) = theme.accent_hover();
-    button
+    outlined_surface(button, theme)
         .h(px(crate::theme::WELCOME_CARD_HEIGHT))
         .flex_1()
         .justify_start()
         .px(px(crate::theme::WELCOME_CARD_PADDING))
-        .rounded(px(crate::theme::SURFACE_RADIUS))
-        .border_1()
-        .border_color(theme.border)
         .bg(theme.bg)
         .text_color(theme.text)
         .text_size(px(crate::theme::BODY_SIZE))
