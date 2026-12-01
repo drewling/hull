@@ -96,8 +96,11 @@ async fn reopening_failed_briefing_keeps_retry_after_toast_expiry(cx: &mut gpui:
         assert!(away.read(cx).briefing_failure.is_some());
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
-        let mut retries = items.iter().filter(|item| item.label() == Some("Retry"));
+        let mut retries = items
+            .iter()
+            .filter(|item| matches!(item.label(), Some("Retry" | "Retry briefing")));
         let retry = retries.next().expect("content Retry after expiry");
+        assert_eq!(retry.label(), Some("Retry briefing"));
         assert_eq!(
             retry.path().last(),
             Some(&gpui::ElementId::from("away-briefing-content-retry"))
