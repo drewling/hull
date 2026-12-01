@@ -54,7 +54,7 @@ impl RenderOnce for DialogFooter {
             .px(px(24.))
             .pt(px(23.))
             .pb(px(24.))
-            .gap_2()
+            .gap_3()
             .justify_end()
             .line_height(relative(1.25))
             .rounded_b(cx.theme().radius_lg)
