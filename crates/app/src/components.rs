@@ -456,6 +456,7 @@ mod tests {
     fn small_outline_edit_keeps_its_compact_target_and_keyboard_action(
         cx: &mut gpui::TestAppContext,
     ) {
+        use gpui::AppContext as _;
         use std::{cell::Cell, rc::Rc};
         struct Host(Rc<Cell<bool>>);
         impl gpui::Render for Host {
@@ -465,7 +466,7 @@ mod tests {
                 _: &mut gpui::Context<Self>,
             ) -> impl IntoElement {
                 let clicked = self.0.clone();
-                div().child(
+                div().flex().items_start().child(
                     action_button(
                         "small-outline-edit",
                         ActionVariant::Outline,
@@ -479,7 +480,10 @@ mod tests {
         cx.update(crate::theme::init_test_app);
         let clicked = Rc::new(Cell::new(false));
         let state = clicked.clone();
-        let (_, window) = cx.add_window_view(|_, _| Host(state));
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host(state));
+            gpui_kit::base::Root::new(host, window, cx)
+        });
         window.update(|window, cx| {
             window.activate_window();
             window.draw(cx).clear(cx);
@@ -492,7 +496,22 @@ mod tests {
                 .bounds()
         });
         assert_eq!(bounds.size, gpui::size(px(42.), px(24.)));
-        window.simulate_keystrokes("tab enter");
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() == Some("Edit") && item.focused() == Some(true))
+            );
+        });
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        window.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        window.simulate_event(gpui::KeyUpEvent { keystroke });
         assert!(clicked.get(), "keyboard activation remains available");
     }
 
