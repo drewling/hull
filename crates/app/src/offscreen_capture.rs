@@ -24,7 +24,13 @@ pub(crate) fn failed_image_runtime(
         .map_err(|_| crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable)?;
     let data = std::fs::canonicalize(root)
         .map_err(|_| crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable)?;
-    if data == scratch || !data.starts_with(&scratch) {
+    let marked = std::fs::symlink_metadata(data.join(".hull-capture-scratch"))
+        .is_ok_and(|metadata| metadata.is_file());
+    let named = data
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("hull-shot."));
+    if data == scratch || !data.starts_with(&scratch) || !marked || !named {
         return Err(crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable.into());
     }
     let route = RouteId::from("capture-image-route");
@@ -119,6 +125,18 @@ pub(crate) struct CaptureScenario {
 }
 
 impl gpui::Global for CaptureScenario {}
+
+#[cfg(test)]
+#[test]
+fn failed_image_capture_rejects_unmarked_data_before_opening_store() {
+    let root = tempfile::Builder::new()
+        .prefix("hull-shot.")
+        .tempdir()
+        .unwrap();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    assert!(failed_image_runtime(&tokio, root.path()).is_err());
+    assert!(!root.path().join("hull.sqlite").exists());
+}
 
 enum Step {
     Key(Keystroke),
