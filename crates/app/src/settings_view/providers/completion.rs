@@ -5,7 +5,7 @@ use super::{
 };
 use crate::settings_view::{SettingsPage, SettingsView};
 use crate::toast_stack::ToastWindowExt as _;
-use gpui::{AppContext as _, Context, InteractiveElement as _, Window};
+use gpui::{Context, Window};
 use hull_runtime::{ProviderConnectionError, ProviderReconnectOutcome, auth::AuthError};
 use std::rc::Rc;
 
@@ -161,10 +161,14 @@ impl ProviderProfiles {
                 row.option.route_id.as_str(),
                 cx.entity_id()
             );
-            let toast = connection_toast(row, &feedback, key.clone(), cx);
-            if !feedback.is_error {
+            let toast = if feedback.is_error {
+                connection_toast(row, &feedback, key.clone(), cx)
+            } else {
                 row.feedback = None;
-            }
+                crate::toast_stack::Notice::default()
+                    .id1::<SettingsView>(key.clone())
+                    .message(feedback.message)
+            };
             window.push_toast(toast, cx);
             self.feedback_toasts.insert(key);
         }
@@ -177,15 +181,9 @@ fn connection_toast(
     key: String,
     cx: &mut Context<SettingsView>,
 ) -> crate::toast_stack::Notice {
-    let mut toast = if feedback.is_error {
-        crate::toast_stack::Notice::error()
-    } else {
-        crate::toast_stack::Notice::default()
-    };
-    toast = toast.id1::<SettingsView>(key).message(feedback.message);
-    if !feedback.is_error {
-        return toast;
-    }
+    let mut toast = crate::toast_stack::Notice::error()
+        .id1::<SettingsView>(key)
+        .message(feedback.message);
     let route = row.option.route_id.clone();
     let identity = row.feedback_id.clone();
     let view = cx.weak_entity();
@@ -213,22 +211,17 @@ fn connection_toast(
         } else {
             row.retry_sign_in_action
         };
-        let accessible = if feedback.retry_metadata.is_some() {
-            format!(
-                "Retry saving {}",
-                super::rows::provider_label(row.option.provider)
-            )
+        let verb = if feedback.retry_metadata.is_some() {
+            "saving"
         } else if feedback.retry_route_refresh {
-            format!(
-                "Retry updating {}",
-                super::rows::provider_label(row.option.provider)
-            )
+            "updating"
         } else {
-            format!(
-                "Retry connecting {}",
-                super::rows::provider_label(row.option.provider)
-            )
+            "connecting"
         };
+        let accessible = format!(
+            "Retry {verb} {}",
+            super::rows::provider_label(row.option.provider)
+        );
         toast = toast.action(move |_, _| {
             let accessible = accessible.clone();
             let route = route.clone();
