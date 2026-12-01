@@ -201,6 +201,91 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn retry_project_mission_tree(
+        &mut self,
+        selection: ProjectSelection,
+        failed_read: ProjectSelection,
+        destination: AppDestination,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(data) = self
+            .runtime_data
+            .as_ref()
+            .filter(|data| data.project() == selection.project())
+            .cloned()
+        else {
+            return;
+        };
+        let Some(home) = self.project_home.as_mut().filter(|home| {
+            self.destination == destination
+                && home.selection == selection
+                && home.mission_tree_read == failed_read
+                && matches!(
+                    home.root_recovery_issue,
+                    None | Some(crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable)
+                )
+        }) else {
+            return;
+        };
+        let ProjectHomeSection::Failed(failure) = &home.mission_tree else {
+            return;
+        };
+        let failure = failure.clone();
+        let read = ProjectSelection::new(selection.project(), CommandId::new());
+        home.mission_tree_read = read;
+        home.mission_tree = ProjectHomeSection::Loading;
+        drop(self.project_mission_tree_task.take());
+        let task = cx.spawn(async move |this, cx| {
+            let result = data.load_project_mission_tree().await;
+            this.update(cx, |shell, cx| {
+                shell.finish_project_mission_tree(
+                    (selection, read),
+                    destination,
+                    failure,
+                    result,
+                    cx,
+                );
+            })
+            .ok();
+        });
+        self.project_mission_tree_task = Some((read, task));
+        cx.notify();
+    }
+
+    fn finish_project_mission_tree(
+        &mut self,
+        (selection, read): (ProjectSelection, ProjectSelection),
+        destination: AppDestination,
+        failure: ProjectLoadError,
+        result: Result<hull_core::ProjectMissionSnapshot, ProjectLoadError>,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .project_mission_tree_task
+            .as_ref()
+            .is_none_or(|(current, _)| *current != read)
+        {
+            return;
+        }
+        drop(self.project_mission_tree_task.take());
+        let Some(home) = self.project_home.as_mut().filter(|home| {
+            home.selection == selection
+                && home.mission_tree_read == read
+                && matches!(home.mission_tree, ProjectHomeSection::Loading)
+        }) else {
+            return;
+        };
+        home.mission_tree = if self.destination == destination {
+            match result {
+                Ok(snapshot) => ProjectHomeSection::Ready(snapshot),
+                Err(error) => ProjectHomeSection::Failed(error),
+            }
+        } else {
+            ProjectHomeSection::Failed(failure)
+        };
+        cx.notify();
+    }
+
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
         self.request_project_home_load_inner(false, cx);
     }
