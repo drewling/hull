@@ -18,6 +18,7 @@ pub(super) struct CompletedResults {
     pub(super) loading_offset: Option<usize>,
     pub(super) accepting: Option<hull_core::TaskId>,
     pub(super) error: Option<String>,
+    pub(super) accept_error: bool,
     pub(super) notice: Option<String>,
     pub(super) focus: FocusHandle,
     pub(super) action_context: tokio_util::sync::CancellationToken,
@@ -95,6 +96,7 @@ impl CompletedResults {
             loading_offset: None,
             accepting: None,
             error: None,
+            accept_error: false,
             notice: None,
             focus: cx.focus_handle().tab_stop(true),
             action_context: tokio_util::sync::CancellationToken::new(),
@@ -107,7 +109,18 @@ impl CompletedResults {
 
     pub(super) fn status(&self, items: &[hull_core::ProjectCompletedWorkItem]) -> String {
         self.error
-            .clone()
+            .as_ref()
+            .map(|error| {
+                if self.accept_error {
+                    format!("Couldn't accept this result. Try again. {error}")
+                } else {
+                    error.clone()
+                }
+            })
+            .or_else(|| {
+                self.accept_error
+                    .then(|| "Couldn't accept this result. Try again.".to_owned())
+            })
             .or_else(|| self.notice.clone())
             .unwrap_or_else(|| {
                 if self.accepting.is_some() {
@@ -180,6 +193,7 @@ impl CompletedResults {
         self.refresh_pending = false;
         self.accepting = Some(task);
         self.error = None;
+        self.accept_error = false;
         self.notice = None;
         let data = self.data.clone();
         cx.notify();
@@ -188,7 +202,7 @@ impl CompletedResults {
             this.update(cx, |view, cx| {
                 view.accepting = None;
                 if result.is_err() {
-                    view.error = Some("Couldn't accept this result. Try again.".into());
+                    view.accept_error = true;
                     if std::mem::take(&mut view.refresh_pending) {
                         view.refresh(cx);
                     }
@@ -206,6 +220,7 @@ impl CompletedResults {
     pub(super) fn load_page(&mut self, offset: usize, cx: &mut Context<Self>) {
         drop(self.task.take());
         self.refresh_pending = false;
+        self.accept_error = false;
         self.request_page(offset, cx);
     }
 

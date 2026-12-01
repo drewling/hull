@@ -1365,14 +1365,34 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     let rejected_button = window
         .debug_bounds("project-home-accept")
         .expect("unaccepted result remains actionable");
-    window.simulate_click(rejected_button.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        results.update(cx, |results, cx| {
+            results.accept(&rejected_result, results.selection, window, cx);
+            results.refresh(cx);
+            assert!(results.refresh_pending);
+        });
+    });
 
     let error = "Couldn't accept this result. Try again.";
     window
         .condition(&results, |results, _| {
-            results.error.as_deref() == Some(error)
+            results.accept_error && results.task.is_none() && !results.refresh_pending
         })
         .await;
+    window.update(|_, cx| {
+        let results = results.read(cx);
+        assert_eq!(results.status(&[]), error);
+    });
+    window.update(|_, cx| {
+        results.update(cx, |results, cx| {
+            results.items = CompletedResultsPage::Ready(hull_runtime::ProjectCompletedWorkPage {
+                items: vec![rejected_result.clone()],
+                next_offset: None,
+            });
+            cx.notify();
+        });
+    });
+    assert!(rejected_button.size.width > gpui::px(0.));
     // Make the previously missing task valid before retrying, so completion is observed
     // through the durable result rather than racing an immediately restored error.
     executor
@@ -1398,7 +1418,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     window.simulate_click(retry_button.center(), gpui::Modifiers::default());
     window
         .condition(&results, |results, _| {
-            results.error.is_none() && results.notice.is_some()
+            !results.accept_error && results.error.is_none() && results.notice.is_some()
         })
         .await;
     assert!(
