@@ -499,6 +499,12 @@ impl DecisionsView {
     pub(super) fn refresh_history(&mut self, cx: &mut Context<Self>) {
         let Some(selected) = self.state.selected() else {
             self.history.clear();
+            let direct_selected = self.direct_decision_target.is_some_and(|(_, id)| {
+                self.state.selected == Some(id) && self.state.direct_detail_id() == Some(id)
+            });
+            if !direct_selected {
+                self.clear_detail_read_error(cx);
+            }
             return;
         };
         let id = selected.request.id;
