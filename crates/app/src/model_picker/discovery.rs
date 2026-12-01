@@ -129,21 +129,14 @@ async fn run_reload(
     if request.discover_models && selection_loaded && !request.discovery_routes.is_empty() {
         let (models, result) = discover_models(&request, cx).await;
         if !request.discovery_cancellation.is_cancelled() {
-            let incomplete =
-                matches!(result, Ok(DiscoveryStatus::Incomplete)) && !models.is_empty();
-            let message = if matches!(result, Ok(DiscoveryStatus::Incomplete)) && !incomplete {
-                Some(super::MODEL_DISCOVERY_FAILED)
-            } else {
-                discovery_status(result)
-            };
             if let Some(handle) = request.window {
                 cx.update_window(handle, |_, window, cx| {
                     this.update(cx, |this, cx| {
                         update_discovered_models(
                             this,
                             &request,
-                            (models, incomplete),
-                            message.map(|message| (window, message)),
+                            (models, result),
+                            Some(window),
                             cx,
                         );
                     })
@@ -152,7 +145,7 @@ async fn run_reload(
                 .ok();
             } else {
                 this.update(cx, |this, cx| {
-                    update_discovered_models(this, &request, (models, incomplete), None, cx);
+                    update_discovered_models(this, &request, (models, result), None, cx);
                 })
                 .ok();
             }
@@ -302,18 +295,30 @@ async fn discover_models(
 fn update_discovered_models(
     this: &mut ModelPicker,
     request: &ReloadRequest,
-    (models, incomplete): (Vec<(RouteId, String)>, bool),
-    error_window: Option<(&mut Window, &'static str)>,
+    (models, result): (Vec<(RouteId, String)>, Result<DiscoveryStatus, ()>),
+    error_window: Option<&mut Window>,
     cx: &mut Context<ModelPicker>,
 ) {
     if request.discovery_cancellation.is_cancelled() {
         return;
     }
     this.discovery_cancellation = None;
+    let incomplete = matches!(result, Ok(DiscoveryStatus::Incomplete)) && !models.is_empty();
+    let unsupported = matches!(result, Ok(DiscoveryStatus::Unsupported));
+    let message = if matches!(result, Ok(DiscoveryStatus::Incomplete)) && !incomplete {
+        Some(super::MODEL_DISCOVERY_FAILED)
+    } else if unsupported {
+        None
+    } else {
+        discovery_status(result)
+    };
     this.discovered_models = models;
-    this.status =
-        incomplete.then(|| "This endpoint did not confirm the model list is complete.".to_owned());
-    if let Some((window, message)) = error_window {
+    this.status = if unsupported {
+        Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED.to_owned())
+    } else {
+        incomplete.then(|| "This endpoint did not confirm the model list is complete.".to_owned())
+    };
+    if let Some((window, message)) = error_window.zip(message) {
         let failure = request.discovery_cancellation.clone();
         this.discovery_error = Some((message, failure.clone()));
         if this.discovery_active {

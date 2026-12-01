@@ -44,6 +44,9 @@ pub(crate) struct Notice {
     message: Option<SharedString>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
+    dismiss_id: Option<&'static str>,
+    on_dismiss: Option<Builder<()>>,
+    persistent: bool,
     action_focus: Option<FocusHandle>,
     action_was_focused: Rc<Cell<bool>>,
     status: Option<ToastTransitionStatus>,
@@ -86,17 +89,22 @@ impl Notice {
         self
     }
 
-    pub(crate) fn with_dismiss(self, id: &'static str) -> Self {
-        self.action(move |_, cx| {
-            crate::components::action_button(
-                id,
-                crate::components::ActionVariant::Outline,
-                crate::components::ActionSize::Default,
-            )
-            .label("Dismiss")
-            .flex_shrink_0()
-            .on_click(cx.listener(|notice, _, window, cx| notice.dismiss(window, cx)))
-        })
+    pub(crate) fn with_dismiss(mut self, id: &'static str) -> Self {
+        self.dismiss_id = Some(id);
+        self
+    }
+
+    pub(crate) fn persistent(mut self) -> Self {
+        self.persistent = true;
+        self
+    }
+
+    pub(crate) fn on_dismiss(
+        mut self,
+        callback: impl Fn(&mut Window, &mut Context<Self>) + 'static,
+    ) -> Self {
+        self.on_dismiss = Some(Rc::new(callback));
+        self
     }
 
     pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -105,10 +113,15 @@ impl Notice {
         if let Some(layer) = ToastLayer::get(window, cx) {
             let dismissed = layer.update(cx, |layer, cx| {
                 let lane = &mut layer.top;
-                lane.notices
+                let dismissed = lane
+                    .notices
                     .get(&key)
                     .is_some_and(|notice| notice.entity_id() == id)
-                    && lane.notices.dismiss(&key, cx.background_executor().now())
+                    && lane.notices.dismiss(&key, cx.background_executor().now());
+                if dismissed {
+                    layer.start_timer(window, cx);
+                }
+                dismissed
             });
             if dismissed {
                 if ToastLayer::flow_host(window, cx)
@@ -136,6 +149,26 @@ impl Render for Notice {
             .action
             .as_ref()
             .map(|build| build(window, cx).flex_shrink_0());
+        let dismiss = self.dismiss_id.map(|id| {
+            crate::components::action_button(
+                id,
+                crate::components::ActionVariant::Outline,
+                crate::components::ActionSize::Default,
+            )
+            .label("Dismiss")
+            .flex_shrink_0()
+            .on_click(cx.listener(|notice, _, window, cx| {
+                let was_ending = notice.status == Some(ToastTransitionStatus::Ending);
+                notice.dismiss(window, cx);
+                if !was_ending
+                    && notice.status == Some(ToastTransitionStatus::Ending)
+                    && let Some(callback) = notice.on_dismiss.clone()
+                {
+                    callback(window, cx);
+                }
+            }))
+        });
+        let has_actions = action.is_some() || dismiss.is_some();
         let content = self.content.as_ref().map(|build| build(window, cx));
         let mut card = Toast::new("hull-toast");
         if let Some(message) = &self.message {
@@ -157,9 +190,14 @@ impl Render for Notice {
         };
         let fade = Animation::new(duration).with_easing(move |t| easing.sample(t));
         let in_flow = ToastLayer::flow_host(window, cx);
-        let action = action.map(|button| {
+        let actions = has_actions.then(|| {
+            let buttons = gpui_component::h_flex()
+                .flex_shrink_0()
+                .gap(px(spacing::XS))
+                .children(action)
+                .children(dismiss);
             let Some(layer) = layer.filter(|_| in_flow) else {
-                return button.into_any_element();
+                return buttons.into_any_element();
             };
             let scroll = layer.read(cx).top.flow_scroll.clone();
             let focus = self
@@ -167,9 +205,10 @@ impl Render for Notice {
                 .get_or_insert_with(|| cx.focus_handle())
                 .clone();
             focus_reveal_region(scroll, &focus, &self.action_was_focused)
-                .child(button)
+                .child(buttons)
                 .into_any_element()
         });
+        let persistent = self.persistent;
         #[cfg(target_os = "macos")]
         let glass_id = ((self.front || in_flow)
             && crate::composer_pill::control_glass::enabled(window))
@@ -181,7 +220,7 @@ impl Render for Notice {
                 if visible.size.width <= px(0.) || visible.size.height <= px(0.) {
                     return;
                 }
-                if let Some(layer) = ToastLayer::get(window, cx) {
+                if !persistent && let Some(layer) = ToastLayer::get(window, cx) {
                     layer.update(cx, |layer, cx| {
                         let notices = &mut layer.top.notices;
                         if notices
@@ -210,7 +249,7 @@ impl Render for Notice {
                     .when(in_flow, |card| card.block_mouse_except_scroll())
                     .when(!in_flow, |card| card.occlude())
                     .pl(px(20.))
-                    .pr(px(if action.is_some() { 13. } else { 20. }))
+                    .pr(px(if has_actions { 13. } else { 20. }))
                     .gap(px(12.))
                     .rounded(px(TOAST_RADIUS))
                     .border_1()
@@ -233,7 +272,7 @@ impl Render for Notice {
                             .children(self.message.clone())
                             .children(content),
                     )
-                    .children(action)
+                    .children(actions)
                     .with_animation(
                         ElementId::NamedInteger("toast-fade".into(), u64::from(closing)),
                         fade,
@@ -441,7 +480,9 @@ impl ToastLayer {
                         cx.notify();
                         cx.refresh_windows();
                     }
-                    layer.advancing = !layer.top.notices.is_empty();
+                    layer.advancing = layer.top.notices.iter().any(|(_, notice, status)| {
+                        status != ToastTransitionStatus::Present || !notice.read(cx).persistent
+                    });
                     layer.advancing
                 });
                 if !matches!(active, Ok(true)) {
@@ -553,6 +594,7 @@ fn remove(window: &Window, key: Key, cx: &mut App) {
             let now = cx.background_executor().now();
             if layer.top.notices.dismiss(&key, now) {
                 layer.top.sync(cx);
+                layer.start_timer(window, cx);
             }
             cx.notify();
             cx.refresh_windows();
