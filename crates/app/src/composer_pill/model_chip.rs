@@ -33,8 +33,13 @@ pub(super) fn picker_trigger(id: String, transparent: bool) -> Button {
         .tab_stop(false)
 }
 
-fn model_trigger_radius(state: ModelChipState) -> f32 {
-    if matches!(state, ModelChipState::Loading | ModelChipState::Unavailable) {
+fn is_model_status_trigger(state: ModelChipState, label: &str) -> bool {
+    label != crate::model_picker::NO_MODEL_SELECTED
+        && matches!(state, ModelChipState::Loading | ModelChipState::Unavailable)
+}
+
+fn model_trigger_radius(state: ModelChipState, label: &str) -> f32 {
+    if is_model_status_trigger(state, label) {
         CONTROL_RADIUS
     } else {
         CONTROL_HEIGHT_SM / 2.
@@ -54,10 +59,10 @@ fn model_trigger(
     let configured = !no_model
         && (composer.status.model_chip_state == ModelChipState::Ready || provider.is_some());
     let state = composer.status.model_chip_state;
-    let transparent =
-        quiet || glass || matches!(state, ModelChipState::Loading | ModelChipState::Unavailable);
+    let radius = model_trigger_radius(state, label);
+    let transparent = quiet || glass || is_model_status_trigger(state, label);
     picker_trigger(id.clone(), transparent)
-        .rounded(px(model_trigger_radius(state)))
+        .rounded(px(radius))
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
         .accessibility_label(format!("Model: {label}"))
@@ -86,7 +91,7 @@ fn model_trigger(
         .when(transparent, |button| {
             button.border_1().border_color(if quiet {
                 theme.border.opacity(0.)
-            } else if state == ModelChipState::Unavailable {
+            } else if !no_model && state == ModelChipState::Unavailable {
                 theme.status_waiting
             } else {
                 theme.border
@@ -515,7 +520,13 @@ impl Composer {
                 focus,
                 window,
                 cx,
-                (model_trigger_radius(self.status.model_chip_state), !open),
+                (
+                    model_trigger_radius(
+                        self.status.model_chip_state,
+                        &self.model_chip_presentation().label,
+                    ),
+                    !open,
+                ),
             ))
             .when_some(legend, |column, legend| column.child(legend))
             .into_any_element()
