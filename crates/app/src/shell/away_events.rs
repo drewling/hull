@@ -17,19 +17,25 @@ impl AppShell {
                 use crate::toast_stack::ToastWindowExt as _;
                 let away = self.away.downgrade();
                 let failure = failure.clone();
+                let dismissed = std::rc::Rc::new(std::cell::Cell::new(false));
+                let dismissal = dismissed.clone();
                 window.push_toast(
                     crate::toast_stack::Notice::error()
                         .id::<crate::away::AwayView>()
                         .message("Couldn’t load the briefing.")
+                        .with_dismiss("dismiss-away-briefing-failure")
+                        .on_dismiss(move |_, _| dismissal.set(true))
                         .action(move |_, cx| {
+                            let dismissed = dismissed.clone();
                             let away = away.clone();
                             let failure = failure.clone();
                             let notification = cx.weak_entity();
                             crate::theme::toast_retry("retry-away-briefing").on_click(
                                 move |_, window, cx| {
-                                    if away
-                                        .update(cx, |away, cx| away.retry(&failure, cx))
-                                        .unwrap_or(false)
+                                    if !dismissed.get()
+                                        && away
+                                            .update(cx, |away, cx| away.retry(&failure, cx))
+                                            .unwrap_or(false)
                                     {
                                         notification
                                             .update(cx, |notice, cx| notice.dismiss(window, cx))
