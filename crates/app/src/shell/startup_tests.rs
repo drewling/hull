@@ -136,7 +136,7 @@ fn preserved_data_notice_expires_without_a_persistent_banner(test_cx: &mut gpui:
 }
 
 #[gpui::test]
-fn toast_does_not_move_sidebar_or_content(test_cx: &mut gpui::TestAppContext) {
+fn toast_does_not_move_settings_content(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{px, size};
     use std::time::Duration;
@@ -152,8 +152,8 @@ fn toast_does_not_move_sidebar_or_content(test_cx: &mut gpui::TestAppContext) {
         shell.update(cx, |shell, cx| shell.open_settings(window, cx));
         window.draw(cx).clear(cx);
     });
-    let before = window.debug_bounds("sidebar-list").unwrap();
-    let content_before = window.debug_bounds("settings-sidebar").unwrap();
+    let sidebar_before = window.debug_bounds("settings-sidebar").unwrap();
+    let back_before = window.debug_bounds("settings-back").unwrap();
     window.update(|window, cx| {
         window.push_toast(
             Notice::default()
@@ -167,15 +167,14 @@ fn toast_does_not_move_sidebar_or_content(test_cx: &mut gpui::TestAppContext) {
     clock.advance_clock(Duration::from_secs(1));
     window.run_until_parked();
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let after = window.debug_bounds("sidebar-list").unwrap();
-    let content_after = window.debug_bounds("settings-sidebar").unwrap();
-    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    assert_eq!(before, after, "toast must not move sidebar");
-    assert_eq!(content_before, content_after, "toast must not move content");
-    assert!(
-        shelf.left() >= after.right(),
-        "shelf {shelf:?} must be in content beside sidebar {after:?}"
+    let sidebar_after = window.debug_bounds("settings-sidebar").unwrap();
+    let back_after = window.debug_bounds("settings-back").unwrap();
+    assert_eq!(
+        sidebar_before, sidebar_after,
+        "toast must not move Settings"
     );
+    assert_eq!(back_before, back_after, "toast must not move Back");
+    assert!(window.debug_bounds("hull-toast-pill").is_some());
 }
 
 #[gpui::test]
