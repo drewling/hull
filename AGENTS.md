@@ -33,7 +33,7 @@ Follow `docs/RUST.md`. In particular:
 - Store is synchronous; runtime calls it through `spawn_blocking`. Never hold a lock across `.await`. Cancel with `CancellationToken` or by dropping the GPUI `Task`; no generation/epoch counters.
 - Keep keys and tokens out of commits. Tests and captures use `--data-dir <scratch>`, scratch `HOME`/`TMPDIR` and a unique `HULL_KEYCHAIN_SERVICE_SUFFIX`. Use real data, provider accounts, credentials and system permissions only within the user's existing grants; ask before expanding that authority.
 - Confirm agent-supplied URLs and paths before opening; strip control and bidi characters.
-- Do not retry or route around a provider refusal.
+- Do not retry or route around an actual provider refusal, credential or access denial, or quota limit. A generic local or authentication error alone does not establish a refusal; within existing authorization, use at most one materially informative supported diagnostic or retry.
 
 ## Tests
 
