@@ -27,6 +27,7 @@ pub(super) struct FindResults {
     segments: HashMap<SegmentKey, FindSegment>,
     matches: Vec<FindMatch>,
     selected: usize,
+    pending_query_reveal: bool,
 }
 
 #[derive(Clone)]
@@ -169,6 +170,9 @@ impl TranscriptView {
             }
         }
         matches.sort_by_key(|item| (item.row, item.segment.1, item.range.start));
+        if query_changed {
+            find.results.pending_query_reveal = !needle.is_empty() && matches.is_empty();
+        }
         if matches == find.results.matches && !rebuilt {
             return;
         }
@@ -184,10 +188,14 @@ impl TranscriptView {
                 })
                 .unwrap_or(0)
         };
+        let reveal = query_changed || (find.results.pending_query_reveal && !matches.is_empty());
+        if reveal && !matches.is_empty() {
+            find.results.pending_query_reveal = false;
+        }
         find.results.matches = matches;
         find.results.selected = selected;
         self.apply_find_highlights(cx);
-        if query_changed {
+        if reveal {
             self.reveal_find_match(cx);
         }
         cx.notify();
@@ -199,6 +207,7 @@ impl TranscriptView {
         if count == 0 {
             return;
         }
+        find.results.pending_query_reveal = false;
         find.results.selected = if previous {
             (find.results.selected + count - 1) % count
         } else {
