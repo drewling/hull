@@ -48,8 +48,7 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> Option<impl gpui::IntoElement> {
         let failure = self.effort_retry.clone()?;
-        if window
-            .has_toast1::<EffortSaveNotice>((failure.route.as_str().to_owned(), cx.entity_id()), cx)
+        if window.has_toast1::<EffortSaveNotice>(("effort", cx.entity_id()), cx)
             || self.effort_task.is_some()
             || !self
                 .route_effort(cx)
@@ -84,7 +83,7 @@ impl SeatView {
             route: failure.route.clone(),
             effort: failure.effort,
         });
-        let key = (replacement.route.as_str().to_owned(), cx.entity_id());
+        let key = ("effort", cx.entity_id());
         self.effort_retry = Some(replacement.clone());
         let seat = cx.weak_entity();
         let window = self.window_handle;
@@ -120,7 +119,7 @@ impl SeatView {
         {
             return;
         }
-        window.remove_toast1::<EffortSaveNotice>((route.as_str().to_owned(), cx.entity_id()), cx);
+        window.remove_toast1::<EffortSaveNotice>(("effort", cx.entity_id()), cx);
         self.effort_retry = None;
         let data = self.data.clone();
         let target = self.target;
@@ -139,10 +138,7 @@ impl SeatView {
                     if view.active {
                         window.push_toast(
                             Notice::error()
-                                .id1::<EffortSaveNotice>((
-                                    route.as_str().to_owned(),
-                                    cx.entity_id(),
-                                ))
+                                .id1::<EffortSaveNotice>(("effort", cx.entity_id()))
                                 .message("Couldn’t save reasoning effort.")
                                 .action(move |_, _| {
                                     let weak = weak.clone();
