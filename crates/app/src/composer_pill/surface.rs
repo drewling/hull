@@ -1,11 +1,15 @@
 use super::*;
 use crate::theme::{
-    COMPOSER_RADIUS, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, INLINE_ICON_SIZE,
-    LABEL_SIZE, META_SIZE, spacing,
+    BODY_SIZE, COMPOSER_RADIUS, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
+    INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing,
 };
 use gpui::AnyElement;
 use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::{Disableable, Icon, IconName, Sizable, input::Textarea, tooltip::Tooltip};
+use gpui_component::{
+    Disableable, Icon, IconName, Sizable,
+    input::{InputToken, Textarea},
+    tooltip::Tooltip,
+};
 use gpui_kit::TestSupportExt;
 
 const COMPOSER_SHADOW_OFFSET: f32 = 2.0;
@@ -14,6 +18,9 @@ const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
 /// The single-file chip shown in a composer draft.
 const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;
+const SKILL_TOKEN_HEIGHT: f32 = 18.0;
+const SKILL_TOKEN_RADIUS: f32 = 4.0;
+const SKILL_TOKEN_HORIZONTAL_PADDING: f32 = 7.0;
 
 impl Composer {
     pub(super) fn open_folder_element(
@@ -274,6 +281,20 @@ impl Composer {
             })
             .child(
                 Textarea::new(&self.editor)
+                    .token(|token, _, cx| {
+                        let theme = cx.hull_theme();
+                        InputToken::new(token)
+                            .h(px(SKILL_TOKEN_HEIGHT))
+                            .rounded(px(SKILL_TOKEN_RADIUS))
+                            .px(px(SKILL_TOKEN_HORIZONTAL_PADDING))
+                            .text_size(px(BODY_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .when(!token.is_selected(), |chip| {
+                                chip.bg(theme.surface)
+                                    .border_color(theme.border)
+                                    .text_color(theme.accent)
+                            })
+                    })
                     .xsmall()
                     .ml(px(-spacing::XXS))
                     .appearance(false)
