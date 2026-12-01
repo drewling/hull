@@ -211,7 +211,7 @@ impl RoutinesView {
         let edit_handler = Rc::new(cx.listener(move |this, _, window, cx| {
             this.open_editor(Some(&routine_for_edit), window, cx);
         }));
-        let delete_handler = Rc::new(cx.listener(move |this, _, _, cx| {
+        let delete_handler = Rc::new(cx.listener(move |this, _, window, cx| {
             if this.selection == delete_selection
                 && this.confirm_delete.is_none()
                 && this.state.rows.iter().any(|routine| {
@@ -220,6 +220,7 @@ impl RoutinesView {
                 })
             {
                 this.confirm_delete = Some(routine_for_delete.clone());
+                this.mount_delete_dialog(Rc::new(()), window, cx);
                 cx.notify();
             }
         }));
@@ -642,7 +643,6 @@ impl Render for RoutinesView {
         let content_max_width = px(ROUTINES_MAX_WIDTH);
         let header = self.render_page_header(cx);
         let content = self.render_content(window, cx);
-        let delete_confirmation = self.render_delete_confirmation(cx);
 
         div()
             .id("routines-view")
@@ -666,6 +666,5 @@ impl Render for RoutinesView {
                         .child(content),
                 ),
             )
-            .child(delete_confirmation)
     }
 }

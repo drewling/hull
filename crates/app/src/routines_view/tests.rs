@@ -54,6 +54,7 @@ async fn long_routine_delete_confirmation_keeps_actions_in_short_window(
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.confirm_delete = Some(routine);
+            view.mount_delete_dialog(Rc::new(()), window, cx);
             cx.notify();
         });
         window.draw(cx).clear(cx);
@@ -70,6 +71,15 @@ async fn long_routine_delete_confirmation_keeps_actions_in_short_window(
                 action.bounds()
             );
         }
+        view.update(cx, |view, cx| {
+            let old = view.delete_dialog.as_ref().unwrap().0.clone().unwrap();
+            view.set_delete_visible(false, window, cx);
+            assert!(view.confirm_delete.is_some());
+            assert!(view.delete_dialog.as_ref().unwrap().0.is_none());
+            view.set_delete_visible(true, window, cx);
+            assert_ne!(view.delete_dialog.as_ref().unwrap().0.as_ref(), Some(&old));
+            assert!(view.confirm_delete.is_some());
+        });
     });
 }
 
