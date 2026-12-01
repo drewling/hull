@@ -1725,16 +1725,24 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
     assert!(saw_first, "Tab reaches the first preview model");
     assert!(saw_last, "Tab reveals the last preview model");
     window.simulate_keystrokes("enter");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let management = &settings.read(cx).provider_profiles.route_management;
-        assert_eq!(
-            management
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "last model selected by Enter",
+        |view| {
+            view.provider_profiles
+                .route_management
                 .flow
                 .as_ref()
-                .and_then(|flow| flow.selected_model_id.as_deref()),
-            Some("model-9")
-        );
+                .is_some_and(|flow| flow.selected_model_id.as_deref() == Some("model-9"))
+        },
+    )
+    .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
