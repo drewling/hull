@@ -1108,8 +1108,12 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
         let clip = view.read(cx).editor_scroll.bounds();
         clip.bottom() - date.size.height / 2. - date.top()
     });
+    let scroll_position = window.update(|_, cx| {
+        let clip = view.read(cx).editor_scroll.bounds();
+        gpui::point(clip.right() - gpui::px(2.), clip.top() + gpui::px(10.))
+    });
     window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(140.), gpui::px(220.)),
+        position: scroll_position,
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), partial_delta)),
         ..Default::default()
     });
@@ -1133,12 +1137,8 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
             "partially visible date keeps calendar open"
         );
     });
-    let body_wheel = window.update(|_, cx| {
-        let clip = view.read(cx).editor_scroll.bounds();
-        gpui::point(clip.right() - gpui::px(2.), clip.top() + gpui::px(10.))
-    });
     window.simulate_event(gpui::ScrollWheelEvent {
-        position: body_wheel,
+        position: scroll_position,
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
         ..Default::default()
     });
@@ -1184,7 +1184,7 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
         );
     });
     window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(140.), gpui::px(220.)),
+        position: scroll_position,
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
         ..Default::default()
     });
@@ -1209,7 +1209,7 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
         focus
     });
     window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(140.), gpui::px(220.)),
+        position: scroll_position,
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
         ..Default::default()
     });
@@ -1235,7 +1235,7 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
         );
     });
     window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(140.), gpui::px(220.)),
+        position: scroll_position,
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
         ..Default::default()
     });
