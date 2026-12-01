@@ -887,6 +887,71 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         assert!(editor.tokens().is_empty());
     });
 
+    let failed_image_run = RunId::new();
+    let later_run = RunId::new();
+    let image = Arc::new(crate::runtime_data::PendingAttachment {
+        display_name: "draft.png".into(),
+        contents: crate::runtime_data::AttachmentContent::Image {
+            media_type: "image/png".into(),
+            bytes: b"image".to_vec(),
+        },
+    });
+    let recovered_content = window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("/review ", window, cx);
+                editor
+                    .replace_range_with_token(
+                        0..8,
+                        gpui_component::input::InlineToken::new("review", "/review ")
+                            .with_label("/review"),
+                        window,
+                        cx,
+                    )
+                    .unwrap();
+            });
+            let content = view.editor.read(cx).content();
+            view.record_pending_sent_draft(
+                target,
+                failed_image_run,
+                "/review ".into(),
+                Some(image.clone()),
+                cx,
+            );
+            view.record_failed_sent_draft(failed_image_run, "failed".into(), cx);
+            view.record_pending_sent_draft(target, later_run, "/review ".into(), None, cx);
+            let pending = view.pending_sent_drafts.last().unwrap().clone();
+            view.clear_submitted_draft(&pending, cx);
+            content
+        })
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(view.read(cx).editor.read(cx).value().is_empty());
+        let composer = view.read(cx).composer.clone();
+        composer.update(cx, |_, cx| {
+            cx.emit(crate::composer_pill::ComposerEvent::Retry);
+        });
+    });
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).content(), recovered_content);
+        assert!(Arc::ptr_eq(
+            &selected_attachment(view.read(cx)).unwrap(),
+            &image
+        ));
+        view.update(cx, |view, cx| {
+            view.apply_run_transition(target, later_run, RunState::Completed, cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).content(), recovered_content);
+        assert!(Arc::ptr_eq(
+            &selected_attachment(view.read(cx)).unwrap(),
+            &image
+        ));
+    });
+
     let first_run = RunId::new();
     let second_run = RunId::new();
     window.update(|_, cx| {
