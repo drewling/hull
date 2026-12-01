@@ -122,14 +122,18 @@ impl UserModelView {
         self.dismissed = false;
         self.failure = Rc::new(());
         let failure = self.failure.clone();
-        cx.defer(move |this, cx| {
-            if Rc::ptr_eq(&this.failure, &failure) {
-                let id = cx.entity_id();
-                let _ = this.window_handle.update(cx, |_, window, cx| {
-                    use crate::toast_stack::ToastWindowExt as _;
-                    window.remove_toast1::<Self>(("profile", id), cx);
-                });
-            }
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            view.update(cx, |this, cx| {
+                if Rc::ptr_eq(&this.failure, &failure) {
+                    let id = cx.entity_id();
+                    let _ = this.window_handle.update(cx, |_, window, cx| {
+                        use crate::toast_stack::ToastWindowExt as _;
+                        window.remove_toast1::<Self>(("profile", id), cx);
+                    });
+                }
+            })
+            .ok();
         });
     }
 
