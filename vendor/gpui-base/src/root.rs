@@ -2,9 +2,9 @@
 use crate::input::Copy;
 use crate::{StyledExt, TextSelectionLayer};
 use gpui::{
-    AnyElement, AnyView, App, AppContext, ClipboardItem, Context, Div, Entity, Global,
-    InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, Stateful, StyleRefinement,
-    Styled, Window, actions, div,
+    AnyElement, AnyView, App, AppContext, Bounds, ClipboardItem, Context, Div, Entity, Global,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, Pixels, Render, Stateful,
+    StyleRefinement, Styled, Window, actions, div,
 };
 use std::{any::TypeId, rc::Rc};
 
@@ -115,6 +115,7 @@ struct Plugin {
 pub struct Root {
     view: AnyView,
     style: StyleRefinement,
+    content_bounds: Option<Bounds<Pixels>>,
     plugins: Vec<Plugin>,
 }
 
@@ -177,6 +178,7 @@ impl Root {
         Self {
             view: view.into(),
             style: StyleRefinement::default(),
+            content_bounds: None,
             plugins: factories
                 .into_iter()
                 .map(|(_, build)| build(window, cx))
@@ -187,6 +189,19 @@ impl Root {
     /// The original application content entity.
     pub fn view(&self) -> &AnyView {
         &self.view
+    }
+
+    /// The application content region, excluding persistent navigation.
+    pub fn content_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.content_bounds
+    }
+
+    /// Update the measured content region when its layout changes.
+    pub fn set_content_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        if self.content_bounds != Some(bounds) {
+            self.content_bounds = Some(bounds);
+            cx.notify();
+        }
     }
 
     /// Find a presentation plugin owned by this window.
