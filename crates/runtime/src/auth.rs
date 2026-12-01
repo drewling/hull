@@ -111,6 +111,10 @@ pub enum AuthError {
     UnsupportedProvider(String),
     #[error("provider authentication failed; check Keychain access and try again")]
     Provider,
+    #[error(
+        "No default Keychain is available. Set a default Keychain in Keychain Access, then try again."
+    )]
+    NoDefaultKeychain,
     #[error("provider sign-in was cancelled")]
     SignInCancelled,
     #[error("{}", NO_CLAUDE_CODE_LOGIN_MESSAGE)]
@@ -312,7 +316,11 @@ fn provider_auth_failure(stage: &'static str, error: &OAuthError) -> AuthError {
         "other"
     };
     log_auth_failure(stage, error_class);
-    AuthError::Provider
+    if error.is_no_default_keychain() {
+        AuthError::NoDefaultKeychain
+    } else {
+        AuthError::Provider
+    }
 }
 
 /// Run the provider-owned OAuth browser flow, then atomically bind the resulting reference to a
