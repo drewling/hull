@@ -97,6 +97,7 @@ async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
     use crate::runtime_data::test_support;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
+    let clock = test_cx.executor();
     let (root, runtime, executor, data) = test_support::routed_question_runtime_fixture();
     let input = test_support::ask_routed_question(&data);
     let decision = input.answer.decision;
@@ -194,6 +195,16 @@ async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
                 "wide Inbox keeps the detail pane visible"
             );
             view.set_detail_read_error("Couldn’t load the answer.", cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        assert!(
+            !window.toasts(cx).is_empty(),
+            "detail failure has a visible toast"
+        );
+        view.update(cx, |view, cx| {
             let request = view.state.begin_load(view.state.filter);
             assert!(view.state.finish_load(
                 request,
@@ -209,6 +220,18 @@ async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
                 view.detail_read_error.is_none(),
                 "removed selection clears its error"
             );
+        });
+    });
+    window.run_until_parked();
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        assert!(
+            window.toasts(cx).is_empty(),
+            "removed selection dismisses its toast"
+        );
+        view.update(cx, |view, cx| {
             assert!(view.state.begin_direct_detail(decision));
             view.direct_decision_target = Some((None, decision));
             view.set_detail_read_error("Couldn’t load the question.", cx);
