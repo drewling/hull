@@ -803,6 +803,22 @@ async fn failed_model_save_toast_retries_without_changing_the_selected_model(
             .center()
     });
     window.simulate_click(dismiss, gpui::Modifiers::default());
+    let fading_retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(fading_retry, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert!(
+            picker.read(cx).submission_blocker().is_none(),
+            "dismissed toast Retry must not start a save"
+        );
+    });
     window
         .executor()
         .advance_clock(std::time::Duration::from_secs(1));
