@@ -15,6 +15,7 @@ Use `1280x1000` for the checked page scenarios below. Each waits for a button sp
 | Target | Scenario | Scratch fixture |
 | --- | --- | --- |
 | Project Home | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1` |
+| Project Home, folder not saved | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1 HULL_CAPTURE_PROJECT_HOME_STATE=missing-without-saved-path` |
 | Away briefing | `away-briefing.scn` | `HULL_AWAY_CAPTURE=rows` |
 | Open Work Plan | `work-plan.scn` | `HULL_CAPTURE_WORK_PLAN=working` |
 | Markdown preview and project tree | `file-viewer-browser.scn` | `HULL_CAPTURE_VIEWER=1` |
@@ -35,6 +36,8 @@ When changing offscreen-capture Rust code or fixtures, compile with `cargo check
 For other Away briefing states, `HULL_AWAY_CAPTURE` also accepts `long`, `empty`, `partial`, `loading`, and `failed`.
 
 For a read-only Work Plan with more steps than fit in the compact panel, set `HULL_CAPTURE_WORK_PLAN=long` and use `work-plan-overflow.scn` at 760×480. It scrolls the first page without loading more steps. This scratch fixture does not hold or demonstrate the transient Loading state.
+
+`missing-without-saved-path` supplies a synthetic missing-folder outcome with no roster path. The notice should say “Project folder not saved” with no folder Retry. It does not change or delete the seeded directory or prove a normal Runtime read can produce that outcome.
 
 For completed-result evidence, set `HULL_CAPTURE_COMPLETED_RESULTS=1` and use `completed-results-evidence.scn` at 1280x1000. It restores scratch Project Home, opens the completed result, expands its conversation evidence and selects an unsupported ZIP.
 
