@@ -72,7 +72,7 @@ impl AwayView {
                 let message = if self.page_refresh_required {
                     "The briefing changed. Retry to reload it."
                 } else {
-                    "Couldn’t load more updates."
+                    "Couldn’t load more items."
                 };
                 page = page.child(
                     div()
