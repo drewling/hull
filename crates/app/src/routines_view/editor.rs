@@ -78,15 +78,34 @@ impl RoutinesView {
                     };
                     let content_view = weak.clone();
                     let content_intent = rendered_intent.clone();
+                    let cancel_view = weak.clone();
+                    let cancel_intent = rendered_intent.clone();
                     let footer = view.render_editor_footer(&rendered_intent, cx);
                     dialog
                         .title(title)
                         .width(px(ROUTINES_EDITOR_MAX_WIDTH))
-                        .keyboard(false)
+                        .keyboard(true)
                         .overlay_closable(false)
                         .close_button(false)
                         .on_ok(|_, _, _| false)
-                        .on_cancel(|_, _, _| false)
+                        .on_cancel(move |_, window, app| {
+                            drop(cancel_view.update(app, |view, cx| {
+                                if !view
+                                    .editor_dialog
+                                    .as_ref()
+                                    .is_some_and(|(_, intent)| Rc::ptr_eq(intent, &cancel_intent))
+                                {
+                                    return;
+                                }
+                                if !view
+                                    .date_picker
+                                    .update(cx, |picker, cx| picker.dismiss(window, cx))
+                                {
+                                    view.close_editor(window, cx);
+                                }
+                            }));
+                            false
+                        })
                         .content(move |content, window, app| {
                             match content_view.update(app, |view, cx| {
                                 if view.editor_dialog.as_ref().is_some_and(|(_, current)| {
