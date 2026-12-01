@@ -19,6 +19,14 @@ impl AppShell {
             .selected_index
             .and_then(|index| self.snapshot.seats.get(index))
             .cloned();
+        if let Some(view) = &self.seat_view {
+            let target = view.read(cx).target();
+            let visible = self.destination == AppDestination::Seats
+                && seat.as_ref().is_some_and(|seat| {
+                    target.project == Some(seat.project) && target.seat == seat.seat
+                });
+            view.update(cx, |view, cx| view.set_effort_visible(visible, cx));
+        }
         let (Some(host), Some(data), Some(seat)) =
             (self.host_runtime_data(), self.runtime_data.clone(), seat)
         else {
@@ -90,6 +98,7 @@ impl AppShell {
             }
         };
         view.update(cx, |view, cx| {
+            view.set_effort_visible(self.destination == AppDestination::Seats, cx);
             view.set_header_details(pod_name, cx);
             view.set_project_lead(is_project_lead, cx);
         });

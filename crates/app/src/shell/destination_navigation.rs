@@ -95,6 +95,20 @@ impl AppShell {
         } else if destination != self.destination {
             self.away_return_destination = None;
         }
+        if self.destination != destination
+            && (self.destination == AppDestination::Seats || destination == AppDestination::Seats)
+            && let Some(view) = &self.seat_view
+        {
+            let target = view.read(cx).target();
+            let visible = destination == AppDestination::Seats
+                && self
+                    .selected_index
+                    .and_then(|index| self.snapshot.seats.get(index))
+                    .is_some_and(|seat| {
+                        target.project == Some(seat.project) && target.seat == seat.seat
+                    });
+            view.update(cx, |view, cx| view.set_effort_visible(visible, cx));
+        }
         if self.destination == AppDestination::HullConversation
             && destination != AppDestination::HullConversation
             && let Some(view) = &self.hull_conversation

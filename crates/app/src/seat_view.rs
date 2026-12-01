@@ -126,6 +126,7 @@ pub(crate) struct SeatView {
     attachment_retry: Option<std::rc::Rc<()>>,
     effort_task: Option<Task<()>>,
     effort_retry: Option<std::rc::Rc<effort::EffortSaveFailure>>,
+    effort_visible: bool,
     command_task: Option<Task<()>>,
     command_registry: Option<
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
@@ -458,6 +459,7 @@ impl SeatView {
             attachment_retry: None,
             effort_task: None,
             effort_retry: None,
+            effort_visible: true,
             command_task: None,
             command_registry: None,
             command_dismissed: None,

@@ -13,6 +13,16 @@ pub(super) struct EffortSaveFailure {
 }
 
 impl SeatView {
+    pub(crate) fn set_effort_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.effort_visible != visible {
+            self.effort_visible = visible;
+            if !visible {
+                self.dismiss_effort_retry_toast(cx);
+            }
+            cx.notify();
+        }
+    }
+
     pub(super) fn route_effort(
         &self,
         cx: &Context<Self>,
@@ -48,7 +58,8 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> Option<impl gpui::IntoElement> {
         let failure = self.effort_retry.clone()?;
-        if window.has_toast1::<EffortSaveNotice>(("effort", cx.entity_id()), cx)
+        if !self.effort_visible
+            || window.has_toast1::<EffortSaveNotice>(("effort", cx.entity_id()), cx)
             || self.effort_task.is_some()
             || !self
                 .route_effort(cx)
@@ -110,7 +121,11 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.active || self.effort_task.is_some() || self.composer_sending {
+        if !self.active
+            || !self.effort_visible
+            || self.effort_task.is_some()
+            || self.composer_sending
+        {
             return;
         }
         if !self
@@ -135,7 +150,7 @@ impl SeatView {
                     });
                     view.effort_retry = Some(failure.clone());
                     let weak = cx.weak_entity();
-                    if view.active {
+                    if view.active && view.effort_visible {
                         window.push_toast(
                             Notice::error()
                                 .id1::<EffortSaveNotice>(("effort", cx.entity_id()))
