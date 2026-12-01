@@ -143,6 +143,7 @@ async fn learned_failure_toast_dismissal_and_retry_only_refresh(
     use crate::toast_stack::ToastWindowExt as _;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
+    let clock = test_cx.executor();
     let (_root, runtime, executor, data) =
         crate::runtime_data::test_support::local_project_fixture();
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -180,6 +181,8 @@ async fn learned_failure_toast_dismissal_and_retry_only_refresh(
             .center()
     });
     window.simulate_click(dismiss, gpui::Modifiers::default());
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             assert!(view.dismissed);
@@ -211,6 +214,8 @@ async fn learned_failure_toast_dismissal_and_retry_only_refresh(
             !view.loading && view.reload_error.is_none()
         })
         .await;
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
     window.update(|window, cx| {
         assert!(view.read(cx).notice.is_none());
         assert!(window.toasts(cx).is_empty());
