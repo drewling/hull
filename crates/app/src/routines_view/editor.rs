@@ -57,7 +57,7 @@ impl RoutinesView {
         cx.notify();
     }
 
-    fn open_editor_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_editor_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use gpui_component::WindowExt as _;
         if let Some((owner, _)) = self.editor_dialog.take() {
             window.close_owned_dialog(&owner, cx);

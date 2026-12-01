@@ -2374,6 +2374,7 @@ async fn refreshing_routines_discards_a_late_page_two(test_cx: &mut gpui::TestAp
     reason = "Exercises the first routine's mounted authoring and Store persistence path on a fresh Store."
 )]
 async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
     use std::collections::HashMap;
 
     use hull_core::{ProjectId, SeatId};
@@ -2464,6 +2465,7 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
 async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    use gpui::AppContext as _;
     use hull_core::{ProjectId, SeatId};
     use hull_runtime::Runtime;
     use std::collections::HashMap;
@@ -3100,7 +3102,15 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
     window.update(|window, cx| {
         view.update(cx, |view, cx| view.review_conflict_draft(window, cx));
     });
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Save routine") && item.visible()),
+            "Review draft must mount the editor dialog"
+        );
+    });
     let restored = window.update(|_, cx| {
         let view = view.read(cx);
         (
