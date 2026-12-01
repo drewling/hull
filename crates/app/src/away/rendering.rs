@@ -401,6 +401,7 @@ fn briefing_item(
     }
     let row = focus_reveal_region(scroll.clone(), &focus.0, &focus.1);
     let row = crate::components::outlined_surface(row, theme)
+        .focus_visible(crate::theme::inset_focus_ring(cx))
         .flex()
         .flex_col()
         .gap(px(BRIEFING_ROW_GAP))
