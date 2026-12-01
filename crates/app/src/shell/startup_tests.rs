@@ -214,16 +214,39 @@ fn owned_dialog_centers_in_shell_content_at_wide_and_narrow_widths(
     });
     for width in [1280., 760.] {
         window.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
         let content = window.debug_bounds("shell-main-content").unwrap();
         let dialog = window.debug_bounds("dialog-0").unwrap();
         assert!((f32::from(content.center().x - dialog.center().x)).abs() < 1.);
         assert!(dialog.origin.x >= content.origin.x);
         assert!(dialog.origin.x + dialog.size.width <= content.origin.x + content.size.width);
     }
+}
+
+#[gpui::test]
+fn dialog_backdrop_dismisses_below_but_not_inside_titlebar(test_cx: &mut gpui::TestAppContext) {
+    use gpui_component::WindowExt as _;
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (_, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Probe"));
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_click(
+        gpui::point(gpui::px(400.), gpui::px(36.)),
+        Modifiers::default(),
+    );
+    window.update(|window, cx| assert!(window.has_active_dialog(cx)));
+    window.simulate_click(
+        gpui::point(gpui::px(100.), gpui::px(45.)),
+        Modifiers::default(),
+    );
+    window.update(|window, cx| assert!(!window.has_active_dialog(cx)));
 }
 
 #[gpui::test]
