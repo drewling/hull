@@ -2562,6 +2562,68 @@ async fn submenu_keyboard_entry_skips_disabled_first_item(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+async fn disabled_submenu_does_not_open_on_hover_or_keyboard(cx: &mut gpui::TestAppContext) {
+    use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+    struct Root;
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div()
+                .id("disabled-submenu-target")
+                .size_full()
+                .context_menu(|menu, window, cx| {
+                    let child = PopupMenu::build(window, cx, |menu, _, _| {
+                        menu.item(PopupMenuItem::new("Hidden child"))
+                    });
+                    menu.item(PopupMenuItem::submenu("Unavailable submenu", child).disabled(true))
+                        .item(PopupMenuItem::new("Available"))
+                })
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx
+        .add_window_view(move |window, cx| gpui_kit::base::Root::new(cx.new(|_| Root), window, cx));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let press = point(px(100.), px(60.));
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    let disabled = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Unavailable submenu"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_mouse_move(disabled, None, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Hidden child"))
+        );
+    });
+    window.simulate_keystrokes("right");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Hidden child"))
+        );
+    });
+}
+
+#[gpui::test]
 async fn context_menu_dismisses_when_its_anchor_leaves_the_window(cx: &mut gpui::TestAppContext) {
     use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
     struct Root(gpui::FocusHandle);
