@@ -1,0 +1,10 @@
+# Use 760x800 with HULL_CAPTURE_VIEWER=read-error. Inspect the scratch file prompt;
+# an authorized operator must choose Open during the pause. Never auto-confirm.
+sleep:1200
+click:23,133
+sleep:700
+shot conversation
+click:165,211
+sleep:60000
+wait-for-button Retry
+shot file-viewer-read-error
