@@ -1326,6 +1326,7 @@ impl PopupMenu {
                 .h_auto()
                 .p_0()
                 .my_0p5()
+                .when(cx.theme().popup_menu_radius.is_some(), |this| this.my_0())
                 .mx_neg_1()
                 .border_b(px(2.))
                 .border_color(cx.theme().border)
