@@ -48,8 +48,6 @@ impl SeatTodoView {
             return;
         }
         self.announced_failure = Some(failure.clone());
-        self.feedback_visible = true;
-        cx.notify();
         let target = self.target;
         let dismiss_failure = failure.clone();
         let dismiss_cursor = cursor.clone();
@@ -125,6 +123,8 @@ impl SeatTodoView {
                 }),
             cx,
         );
+        self.feedback_visible = window.has_toast1::<Self>(("work-plan", cx.entity_id()), cx);
+        cx.notify();
     }
 
     fn matches_failure(&self, failure: &Rc<()>, cursor: &Option<TodoPlanCursor>) -> bool {
