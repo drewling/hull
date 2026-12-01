@@ -252,6 +252,88 @@ fn escape_cancels_a_remapped_hold_without_later_release_restarting_it(cx: &mut T
 }
 
 #[gpui::test]
+fn recording_shows_only_stop_and_escape_discards_audio_without_changing_draft(
+    cx: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
+    window.update(|window, cx| {
+        harness.read(cx).editor.update(cx, |editor, cx| {
+            editor.set_value("keep draft".to_owned(), window, cx);
+            editor.set_selected_range(10..10, cx);
+        });
+    });
+    key_down(window, "ctrl-k");
+    key_up(window, "k");
+    assert!(is_capturing(&harness, window));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let buttons = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            buttons
+                .iter()
+                .any(|item| item.label() == Some("Stop and transcribe"))
+        );
+        assert!(!buttons.iter().any(|item| matches!(
+            item.label(),
+            Some("Dictate" | "Cancel recording" | "Cancel voice capture" | "Recording")
+        )));
+    });
+    key_down(window, "escape");
+    assert!(!is_capturing(&harness, window));
+    assert_eq!(
+        window.update(|_, cx| harness.read(cx).editor.read(cx).value()),
+        "keep draft"
+    );
+}
+
+#[gpui::test]
+fn escape_after_keyboard_record_control_cancels_capture(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
+    for _ in 0..8 {
+        window.simulate_keystrokes("tab");
+        let focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Dictate") && item.focused() == Some(true))
+        });
+        if focused {
+            break;
+        }
+    }
+    window.simulate_keystrokes("space");
+    window.run_until_parked();
+    assert!(is_capturing(&harness, window));
+    key_down(window, "escape");
+    assert!(!is_capturing(&harness, window));
+}
+
+#[gpui::test]
+fn recording_stop_control_transcribes_audio(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
+    key_down(window, "ctrl-k");
+    key_up(window, "k");
+    assert!(is_capturing(&harness, window));
+    let stop = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window
+            .debug_bounds("dictation-key-release.voice-stop")
+            .unwrap()
+            .center()
+    });
+    window.simulate_click(stop, gpui::Modifiers::default());
+    window.run_until_parked();
+    assert!(!is_capturing(&harness, window));
+    assert_eq!(
+        window.update(|_, cx| harness.read(cx).editor.read(cx).value()),
+        "fix"
+    );
+}
+
+#[gpui::test]
 fn remapped_short_press_toggles_recording(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
