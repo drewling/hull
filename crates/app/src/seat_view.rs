@@ -391,13 +391,15 @@ impl SeatView {
                     cx.notify();
                     return;
                 }
-                if raw_text.is_empty() && view.schedule_selected {
+                if raw_text.is_empty()
+                    && view.schedule_selected
+                    && view
+                        .data
+                        .composer_attachments()
+                        .get(view.target.project, view.target.seat)
+                        .is_none()
+                {
                     view.schedule_selected = false;
-                    view.data.composer_attachments().set_schedule(
-                        view.target.project,
-                        view.target.seat,
-                        false,
-                    );
                     let lead = view.project_lead == Some(true);
                     view.composer.update(cx, |composer, cx| {
                         composer.set_schedule_available(lead, false, cx)
