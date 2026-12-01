@@ -32,6 +32,7 @@ enum Key {
     Typed(TypeId, Option<ElementId>),
 }
 
+const TOAST_HEIGHT: f32 = 48.;
 const TOAST_RADIUS: f32 = 24.;
 
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
@@ -204,7 +205,7 @@ impl Render for Notice {
                     .flex()
                     .items_center()
                     .max_w_full()
-                    .h(px(56.))
+                    .h(px(TOAST_HEIGHT))
                     .relative()
                     .when(in_flow, |card| card.block_mouse_except_scroll())
                     .when(!in_flow, |card| card.occlude())
@@ -404,7 +405,7 @@ impl ToastLayer {
                         .debug_selector(|| "hull-toasts-flow-scroll".to_owned())
                         .w(width)
                         .max_w_full()
-                        .min_h(px(56.).min(max_height))
+                        .min_h(px(TOAST_HEIGHT).min(max_height))
                         .max_h(max_height)
                         .overflow_y_scroll()
                         .track_focus(&layer.top.flow_focus)
