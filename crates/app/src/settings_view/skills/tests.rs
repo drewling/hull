@@ -723,6 +723,10 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
         });
         if let Some((bounds, viewport)) = found {
             let inset = gpui::px(crate::theme::spacing::XXS);
+            assert!(
+                bounds.right() + inset <= viewport.right(),
+                "focused Add folder ring crosses scroll clip: {bounds:?}, {viewport:?}"
+            );
             let overlay = window.debug_bounds("scrollbar-overlay").unwrap();
             let track_left = overlay.right() - gpui_component::scroll::Scrollbar::width();
             assert!(

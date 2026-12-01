@@ -155,6 +155,7 @@ fn folder_dialog_content(
                 .flex()
                 .items_center()
                 .justify_end()
+                .pr(px(spacing::XXS))
                 .child(add),
             )
             .children(rows)
