@@ -1,6 +1,22 @@
 use super::*;
 
 #[gpui::test]
+fn detail_question_keeps_final_question_mark_with_word_at_supported_widths(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(|cx| {
+        let original = "Should we merge the release now, or wait until the final cost estimate is available and the team has reviewed its impact?";
+        let text = join_question_punctuation(original.to_owned());
+        let mut font = gpui::font(".AppleSystemUIFont");
+        font.weight = gpui::FontWeight::SEMIBOLD;
+        let mut wrapper = cx.text_system().line_wrapper(font, gpui::px(20.));
+        for width in 384..=395 {
+            assert!(!wrapper.wrap_line(&[gpui::LineFragment::text(&text)], gpui::px(width as f32), gpui::IndentAdjustment::NoIndent).any(|boundary| text[boundary.ix..].trim_start_matches('\u{2060}') == "?"), "question mark orphaned at {width}pt");
+        }
+    });
+}
+
+#[gpui::test]
 fn question_punctuation_stays_with_its_final_word_when_it_fits(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         let text_system = gpui::WindowTextSystem::new(cx.text_system().clone());
