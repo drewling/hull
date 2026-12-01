@@ -57,7 +57,8 @@ enum Step {
     Pointer {
         x: f32,
         y: f32,
-        click: bool,
+        down: bool,
+        up: bool,
     },
     Scroll {
         dx: f32,
@@ -326,7 +327,7 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 cx,
             );
         }
-        Step::Pointer { x, y, click } => {
+        Step::Pointer { x, y, down, up } => {
             let position = point(px(*x), px(*y));
             window.dispatch_event(
                 PlatformInput::MouseMove(MouseMoveEvent {
@@ -335,25 +336,26 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 }),
                 cx,
             );
-            if !click {
-                return;
+            if *down {
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
             }
-            window.dispatch_event(
-                PlatformInput::MouseDown(MouseDownEvent {
-                    button: MouseButton::Left,
-                    position,
-                    ..Default::default()
-                }),
-                cx,
-            );
-            window.dispatch_event(
-                PlatformInput::MouseUp(MouseUpEvent {
-                    button: MouseButton::Left,
-                    position,
-                    ..Default::default()
-                }),
-                cx,
-            );
+            if *up {
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            }
         }
         Step::Scroll { dx, dy } => {
             window.dispatch_event(
@@ -471,7 +473,8 @@ fn parse_token(token: &str) -> Result<Step, String> {
     if let Some(text) = token.strip_prefix("text:") {
         return Ok(Step::Text(text.replace('_', " ")));
     }
-    if let Some((action @ ("click" | "hover"), coordinates)) = token.split_once(':') {
+    if let Some((action @ ("click" | "hover" | "down" | "up"), coordinates)) = token.split_once(':')
+    {
         let (x, y) = coordinates
             .split_once(',')
             .ok_or_else(|| format!("invalid pointer token {token}"))?;
@@ -485,7 +488,8 @@ fn parse_token(token: &str) -> Result<Step, String> {
         return Ok(Step::Pointer {
             x: parse_coordinate(x)?,
             y: parse_coordinate(y)?,
-            click: action == "click",
+            down: action == "click" || action == "down",
+            up: action == "click" || action == "up",
         });
     }
     if let Some(ms) = token.strip_prefix("sleep:") {
