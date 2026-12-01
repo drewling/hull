@@ -301,10 +301,13 @@ pub(crate) fn style_action_button(
             .h(px(height))
             .rounded(px(crate::theme::CONTROL_RADIUS))
     } else {
-        button
-            .h(px(height))
-            .rounded(px(height / 2.))
-            .px(px(crate::theme::spacing::SM))
+        button.h(px(height)).rounded(px(height / 2.)).px(px(
+            if matches!((variant, size), (ActionVariant::Outline, ActionSize::Small)) {
+                crate::theme::spacing::XS
+            } else {
+                crate::theme::spacing::SM
+            },
+        ))
     }
 }
 
@@ -448,6 +451,50 @@ pub(crate) fn section_heading(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn small_outline_edit_keeps_its_compact_target_and_keyboard_action(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{cell::Cell, rc::Rc};
+        struct Host(Rc<Cell<bool>>);
+        impl gpui::Render for Host {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let clicked = self.0.clone();
+                div().child(
+                    action_button(
+                        "small-outline-edit",
+                        ActionVariant::Outline,
+                        ActionSize::Small,
+                    )
+                    .label("Edit")
+                    .on_click(move |_, _, _| clicked.set(true)),
+                )
+            }
+        }
+        cx.update(crate::theme::init_test_app);
+        let clicked = Rc::new(Cell::new(false));
+        let state = clicked.clone();
+        let (_, window) = cx.add_window_view(|_, _| Host(state));
+        window.update(|window, cx| {
+            window.activate_window();
+            window.draw(cx).clear(cx);
+        });
+        let bounds = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Edit"))
+                .expect("Edit is accessible")
+                .bounds()
+        });
+        assert_eq!(bounds.size, gpui::size(px(42.), px(24.)));
+        window.simulate_keystrokes("tab enter");
+        assert!(clicked.get(), "keyboard activation remains available");
+    }
 
     #[gpui::test]
     fn tab_reveals_last_control_in_a_tall_shared_dialog(cx: &mut gpui::TestAppContext) {
