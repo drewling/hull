@@ -2548,8 +2548,8 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
     .await;
     let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     let (id, definition): (String, String) = database.query_row(
-        "SELECT routine_id, definition_json FROM routines WHERE project_id=?1 ORDER BY deleted_at IS NOT NULL, updated_at DESC, routine_id LIMIT 1 OFFSET 50",
-        [project.to_string()], |row| Ok((row.get(0)?, row.get(1)?)),
+        "SELECT routine_id, definition_json FROM routines WHERE project_id=?1 ORDER BY deleted_at IS NOT NULL, updated_at DESC, routine_id LIMIT 1 OFFSET ?2",
+        rusqlite::params![project.to_string(), i64::try_from(crate::runtime_data::routines::ROUTINE_PAGE_SIZE).unwrap()], |row| Ok((row.get(0)?, row.get(1)?)),
     ).unwrap();
     database
         .execute(
