@@ -35,8 +35,15 @@ pub(super) fn open_project_rename(
             error,
         );
         dialog
-            .title("Rename project")
+            .title(
+                div()
+                    .text_size(px(15.0))
+                    .line_height(px(18.0))
+                    .child("Rename project"),
+            )
             .px(px(24.0))
+            .pt(px(23.0))
+            .gap(px(20.0))
             .width(px(crate::components::STANDARD_DIALOG_WIDTH))
             .keyboard(false)
             .overlay_closable(false)
@@ -55,6 +62,7 @@ fn rename_content(
 ) -> gpui::Div {
     let theme = app.hull_theme();
     div()
+        .pt(px(6.0))
         .child(crate::components::text_input_state(
             gpui::Styled::h(Input::new(input).w_full(), px(crate::theme::CONTROL_HEIGHT)),
             saving,
