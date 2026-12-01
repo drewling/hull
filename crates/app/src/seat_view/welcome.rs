@@ -131,7 +131,6 @@ impl SeatView {
                     .flex_col()
                     .gap(px(spacing::XS))
                     .child(self.composer_with_suggestions(true, window, cx))
-                    .children(self.render_model_discovery_recovery(window, cx))
                     .children(self.render_attachment_recovery(window, cx))
                     .children(self.expired_provider_recovery(window, cx))
                     .children(self.expired_effort_recovery(window, cx))
@@ -506,37 +505,6 @@ impl SeatView {
         )
     }
 
-    fn render_model_discovery_recovery(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        let picker = self.model_picker.as_ref()?;
-        let (message, failure) =
-            picker
-                .read(cx)
-                .expired_discovery_error(window, cx, picker.entity_id())?;
-        let picker = picker.downgrade();
-        Some(
-            div()
-                .w_full()
-                .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-                .child(crate::components::error_state(
-                    "composer-discovery-content-retry",
-                    message,
-                    false,
-                    move |_, window, cx| {
-                        picker
-                            .update(cx, |picker, cx| {
-                                picker.retry_discovery(&failure, window, cx)
-                            })
-                            .ok();
-                    },
-                    cx,
-                )),
-        )
-    }
-
     fn composer_with_suggestions(
         &self,
         show: bool,
@@ -604,11 +572,6 @@ impl SeatView {
                             window,
                             cx,
                         )),
-                )
-                .children(
-                    (!initial_history_pending)
-                        .then(|| self.render_model_discovery_recovery(window, cx))
-                        .flatten(),
                 )
                 .children(
                     (!initial_history_pending)

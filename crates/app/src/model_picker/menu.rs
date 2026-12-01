@@ -204,13 +204,29 @@ impl ModelPicker {
                     choices
                 }),
             };
+        if let Some((_, failure)) = &self.discovery_error {
+            choices.insert(
+                0,
+                ModelPickerChoice {
+                    label: "Retry model discovery".to_owned(),
+                    target: Some(ModelChoiceTarget::RetryDiscovery(failure.clone())),
+                    style: ModelPickerChoiceStyle::StandaloneAction,
+                    disabled: !self.can_retry_discovery(failure),
+                    ..Default::default()
+                },
+            );
+        }
         if self.loading || self.saving || self.selection.is_none() {
             for choice in &mut choices {
                 if matches!(choice.target, Some(ModelChoiceTarget::OpenSettings)) {
                     continue;
                 }
-                if matches!(choice.target, Some(ModelChoiceTarget::RefreshSelection))
-                    && !self.loading
+                if matches!(
+                    choice.target,
+                    Some(
+                        ModelChoiceTarget::RefreshSelection | ModelChoiceTarget::RetryDiscovery(_)
+                    )
+                ) && !self.loading
                     && !self.saving
                 {
                     continue;

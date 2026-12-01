@@ -223,8 +223,9 @@ async fn refreshing_keeps_cached_models_visible(test_cx: &mut TestAppContext) {
 #[gpui::test]
 async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut TestAppContext) {
     use crate::toast_stack::ToastWindowExt as _;
+    use gpui::{InteractiveElement as _, ParentElement as _};
 
-    struct Harness;
+    struct Harness(gpui::FocusHandle);
     impl gpui::Render for Harness {
         fn render(
             &mut self,
@@ -232,6 +233,9 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
             _: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
             gpui::div()
+                .id("composer-focus")
+                .track_focus(&self.0)
+                .child("Composer")
         }
     }
     crate::theme::prepare_test_app_context(test_cx);
@@ -241,13 +245,16 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
         let model_data = RuntimeModelData::new(data.host_data(), Some(data.project()));
         cx.new(|_| ModelPicker::new(model_data))
     });
-    let (_, window) = test_cx.add_window_view(|window, cx| {
-        let harness = cx.new(|_| Harness);
+    let focus = test_cx.update(|cx| cx.focus_handle());
+    let target = focus.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|_| Harness(target));
         gpui_kit::base::Root::new(harness, window, cx)
     });
     let cancellation = tokio_util::sync::CancellationToken::new();
     window.update(|window, cx| {
         picker.update(cx, |picker, cx| {
+            picker.set_discovery_focus(focus.clone());
             picker.open = true;
             let seat = hull_core::SeatId::new();
             picker.seat = Some(seat);
@@ -277,6 +284,12 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 ))
             );
             assert!(picker.discovery_error.is_none());
+            assert!(!picker.choices().iter().any(|choice| {
+                matches!(
+                    choice.target,
+                    Some(crate::composer_pill::ModelChoiceTarget::RetryDiscovery(_))
+                )
+            }));
             assert!(
                 !window.has_toast1::<super::DiscoveryToast>(("discovery", cx.entity_id()), cx,)
             );
@@ -332,12 +345,33 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
         },
     )
     .await;
-    let retry = snapshots
-        .iter()
-        .find(|snapshot| snapshot.label() == Some("Retry"))
-        .unwrap();
-    window.simulate_click(retry.bounds().center(), gpui::Modifiers::default());
+    assert!(
+        snapshots
+            .iter()
+            .any(|snapshot| snapshot.label() == Some("Retry"))
+    );
     window.update(|window, cx| {
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!((0..32).any(|_| {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+        })
+    }));
+    let keystroke = gpui::Keystroke::parse("space").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
+    window.update(|window, cx| {
+        assert!(focus.is_focused(window));
         picker.update(cx, |picker, cx| picker.set_open(false, window, cx));
         let picker = picker.read(cx);
         assert!(

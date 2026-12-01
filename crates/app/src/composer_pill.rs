@@ -49,6 +49,7 @@ pub(crate) enum ModelMenuNotice {
 pub(crate) enum ModelChoiceTarget {
     OpenSettings,
     RefreshSelection,
+    RetryDiscovery(tokio_util::sync::CancellationToken),
     Configured(SeatModelRoute),
     Catalog {
         source_route: hull_runtime::RouteId,
