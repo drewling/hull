@@ -809,6 +809,7 @@ impl SeatView {
             self.provider_recovery_id = std::rc::Rc::new(());
             self.dismiss_provider_recovery_toast(cx);
             self.dismiss_attachment_retry_toast(cx);
+            self.dismiss_effort_retry_toast(cx);
             self.transcript
                 .update(cx, |transcript, cx| transcript.hide_question_answers(cx));
         }

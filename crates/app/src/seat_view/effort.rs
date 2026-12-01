@@ -48,7 +48,8 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> Option<impl gpui::IntoElement> {
         let failure = self.effort_retry.clone()?;
-        if window.has_toast1::<EffortSaveNotice>(failure.route.as_str().to_owned(), cx)
+        if window
+            .has_toast1::<EffortSaveNotice>((failure.route.as_str().to_owned(), cx.entity_id()), cx)
             || self.effort_task.is_some()
             || !self
                 .route_effort(cx)
@@ -75,6 +76,34 @@ impl SeatView {
         ))
     }
 
+    pub(super) fn dismiss_effort_retry_toast(&mut self, cx: &mut Context<Self>) {
+        let Some(failure) = self.effort_retry.as_ref() else {
+            return;
+        };
+        let replacement = Rc::new(EffortSaveFailure {
+            route: failure.route.clone(),
+            effort: failure.effort,
+        });
+        let key = (replacement.route.as_str().to_owned(), cx.entity_id());
+        self.effort_retry = Some(replacement.clone());
+        let seat = cx.weak_entity();
+        let window = self.window_handle;
+        cx.defer(move |cx| {
+            if seat
+                .read_with(cx, |view, _| {
+                    view.effort_retry
+                        .as_ref()
+                        .is_some_and(|current| Rc::ptr_eq(current, &replacement))
+                })
+                .unwrap_or(true)
+            {
+                drop(window.update(cx, |_, window, cx| {
+                    window.remove_toast1::<EffortSaveNotice>(key, cx);
+                }));
+            }
+        });
+    }
+
     pub(super) fn save_effort(
         &mut self,
         route: RouteId,
@@ -82,7 +111,7 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.effort_task.is_some() || self.composer_sending {
+        if !self.active || self.effort_task.is_some() || self.composer_sending {
             return;
         }
         if !self
@@ -91,7 +120,7 @@ impl SeatView {
         {
             return;
         }
-        window.remove_toast1::<EffortSaveNotice>(route.as_str().to_owned(), cx);
+        window.remove_toast1::<EffortSaveNotice>((route.as_str().to_owned(), cx.entity_id()), cx);
         self.effort_retry = None;
         let data = self.data.clone();
         let target = self.target;
@@ -107,35 +136,40 @@ impl SeatView {
                     });
                     view.effort_retry = Some(failure.clone());
                     let weak = cx.weak_entity();
-                    window.push_toast(
-                        Notice::error()
-                            .id1::<EffortSaveNotice>(route.as_str().to_owned())
-                            .message("Couldn’t save reasoning effort.")
-                            .action(move |_, _| {
-                                let weak = weak.clone();
-                                let failure = failure.clone();
-                                crate::theme::toast_retry("retry-effort-save").on_click(
-                                    move |_, window, cx| {
-                                        // The toast can outlive the seat that created it.
-                                        drop(weak.update(cx, |view, cx| {
-                                            if view.target == target
-                                                && view.effort_retry.as_ref().is_some_and(
-                                                    |current| Rc::ptr_eq(current, &failure),
-                                                )
-                                            {
-                                                view.save_effort(
-                                                    failure.route.clone(),
-                                                    failure.effort,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }
-                                        }));
-                                    },
-                                )
-                            }),
-                        cx,
-                    );
+                    if view.active {
+                        window.push_toast(
+                            Notice::error()
+                                .id1::<EffortSaveNotice>((
+                                    route.as_str().to_owned(),
+                                    cx.entity_id(),
+                                ))
+                                .message("Couldn’t save reasoning effort.")
+                                .action(move |_, _| {
+                                    let weak = weak.clone();
+                                    let failure = failure.clone();
+                                    crate::theme::toast_retry("retry-effort-save").on_click(
+                                        move |_, window, cx| {
+                                            // The toast can outlive the seat that created it.
+                                            drop(weak.update(cx, |view, cx| {
+                                                if view.target == target
+                                                    && view.effort_retry.as_ref().is_some_and(
+                                                        |current| Rc::ptr_eq(current, &failure),
+                                                    )
+                                                {
+                                                    view.save_effort(
+                                                        failure.route.clone(),
+                                                        failure.effort,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
+                                            }));
+                                        },
+                                    )
+                                }),
+                            cx,
+                        );
+                    }
                 }
                 cx.notify();
             }));
