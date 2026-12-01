@@ -338,7 +338,12 @@ fn render_import_claude_code_action(
     cx: &mut Context<SettingsView>,
 ) -> Option<Button> {
     let signed_out = matches!(
-        profile_action_kind(row.status, row.busy, row.feedback.as_ref()),
+        profile_action_kind(
+            row.status,
+            row.busy,
+            row.feedback.as_ref(),
+            row.feedback_dismissed
+        ),
         ProfileActionKind::SignIn | ProfileActionKind::TryAgain
     );
     if row.option.provider != AuthProvider::Anthropic || !signed_out {
@@ -373,7 +378,12 @@ fn render_profile_action(
     action_focus: &FocusHandle,
     cx: &mut Context<SettingsView>,
 ) -> Button {
-    let action_kind = profile_action_kind(row.status, row.busy, row.feedback.as_ref());
+    let action_kind = profile_action_kind(
+        row.status,
+        row.busy,
+        row.feedback.as_ref(),
+        row.feedback_dismissed,
+    );
     let is_saved = has_saved_session(row.status);
     // Every action names its provider, so two Connect buttons are not the same name to assistive technology.
     let provider_id = row.option.provider;
@@ -424,8 +434,12 @@ fn render_profile_action(
                 if row.option.provider != provider_id
                     || row.option.route_id != route_id
                     || row.feedback != feedback
-                    || profile_action_kind(row.status, row.busy, row.feedback.as_ref())
-                        != ProfileActionKind::RetryStatus
+                    || profile_action_kind(
+                        row.status,
+                        row.busy,
+                        row.feedback.as_ref(),
+                        row.feedback_dismissed,
+                    ) != ProfileActionKind::RetryStatus
                 {
                     return;
                 }
@@ -532,6 +546,7 @@ fn profile_action_kind(
     status: ProfileStatus,
     busy: bool,
     feedback: Option<&ProfileFeedback>,
+    dismissed: bool,
 ) -> ProfileActionKind {
     if busy || matches!(status, ProfileStatus::Checking) {
         ProfileActionKind::Loading
@@ -554,7 +569,11 @@ fn profile_action_kind(
         ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession)
     ) {
         if feedback.is_some_and(|feedback| feedback.retry_sign_in) {
-            ProfileActionKind::TryAgain
+            if dismissed {
+                ProfileActionKind::TryAgain
+            } else {
+                ProfileActionKind::Disabled
+            }
         } else {
             ProfileActionKind::SignIn
         }

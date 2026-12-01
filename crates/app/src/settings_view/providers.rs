@@ -50,7 +50,7 @@ pub(super) struct ProviderProfiles {
     default_task: Option<Task<()>>,
     model_page: Option<hull_runtime::RouteId>,
     model_drafts: HashMap<hull_runtime::RouteId, model_page::ModelPage>,
-    feedback_toasts: std::collections::HashSet<String>,
+    feedback_toasts: HashSet<String>,
 }
 
 struct ProviderProfileRow {
