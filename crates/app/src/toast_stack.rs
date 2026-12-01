@@ -179,7 +179,8 @@ impl Notice {
                 dismissed
             });
             if dismissed {
-                if ToastLayer::flow_host(window, cx)
+                if self.scope.is_none()
+                    && ToastLayer::flow_host(window, cx)
                     && self
                         .action_focus
                         .as_ref()
