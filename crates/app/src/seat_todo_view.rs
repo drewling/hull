@@ -63,6 +63,7 @@ pub(crate) struct SeatTodoView {
     pub(crate) toast_scope: crate::toast_stack::ToastScope,
     popup_open: bool,
     feedback_visible: bool,
+    feedback_owner: Rc<()>,
     announced_failure: Option<Rc<()>>,
     attention: SeatAttention,
 }
@@ -98,6 +99,7 @@ impl SeatTodoView {
             toast_scope: crate::toast_stack::ToastScope::new(cx),
             popup_open: false,
             feedback_visible: false,
+            feedback_owner: Rc::new(()),
             announced_failure: None,
             attention,
         };

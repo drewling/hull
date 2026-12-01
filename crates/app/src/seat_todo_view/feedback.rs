@@ -22,6 +22,7 @@ impl SeatTodoView {
     pub(super) fn clear_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.remove_toast1::<Self>(("work-plan", cx.entity_id()), cx);
         self.feedback_visible = false;
+        self.feedback_owner = Rc::new(());
         self.toast_scope = ToastScope::new(cx);
     }
 
@@ -56,6 +57,8 @@ impl SeatTodoView {
         let scope = self.toast_scope.clone();
         let dismiss_scope = scope.clone();
         let retry_scope = scope.clone();
+        let owner = self.feedback_owner.clone();
+        let dismiss_owner = owner.clone();
         window.push_toast(
             Notice::error()
                 .id1::<Self>(("work-plan", cx.entity_id()))
@@ -73,6 +76,8 @@ impl SeatTodoView {
                         .update(cx, |view, cx| {
                             if view.target != target
                                 || !view.popup_open
+                                || !view.feedback_visible
+                                || !Rc::ptr_eq(&view.feedback_owner, &dismiss_owner)
                                 || !view.matches_failure(&dismiss_failure, &dismiss_cursor)
                             {
                                 return;
@@ -106,11 +111,14 @@ impl SeatTodoView {
                     let failure = failure.clone();
                     let cursor = cursor.clone();
                     let scope = retry_scope.clone();
+                    let owner = owner.clone();
                     crate::theme::toast_retry("work-plan-toast-retry").on_click(
                         move |_, window, cx| {
                             view.update(cx, |view, cx| {
                                 if view.target != target
                                     || !view.popup_open
+                                    || !view.feedback_visible
+                                    || !Rc::ptr_eq(&view.feedback_owner, &owner)
                                     || !view.matches_failure(&failure, &cursor)
                                     || view.load_task.is_some()
                                 {
