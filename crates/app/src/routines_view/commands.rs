@@ -8,6 +8,27 @@ fn show_save_error(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
+    let local = view
+        .update(cx, |view, cx| {
+            failure.as_ref().is_some_and(|failure| {
+                view.selection == selection
+                    && view.editor_open
+                    && view.editor_dialog.is_some()
+                    && !view.mutation_busy
+                    && view
+                        .save_failure
+                        .as_ref()
+                        .is_some_and(|current| Rc::ptr_eq(current, failure))
+                    && view.pending_command == command
+                    && view.pending_author.as_ref().map(|author| author.request) == author
+                    && view.editor_retry_matches(cx)
+            })
+        })
+        .unwrap_or(false);
+    if local {
+        window.remove_toast::<RoutinesView>(cx);
+        return;
+    }
     let notification = crate::toast_stack::Notice::error()
         .id::<RoutinesView>()
         .message("Couldn’t save routine.");
@@ -219,6 +240,10 @@ impl RoutinesView {
         self.discard_failed_save(window, cx);
         self.editor_error = None;
         let author = PendingAuthor {
+            editor_intent: self
+                .editor_dialog
+                .as_ref()
+                .map(|(_, intent)| intent.clone()),
             selection: self.selection,
             request: CommandId::new(),
             instruction,
@@ -254,7 +279,15 @@ impl RoutinesView {
                     }
                     let Ok(pins) = artifact.result else {
                         view.mutation_busy = false;
-                        let retry = view.editor_open && view.matches_author_draft(&author, cx);
+                        let retry = view.editor_open
+                            && view
+                                .editor_dialog
+                                .as_ref()
+                                .zip(author.editor_intent.as_ref())
+                                .is_some_and(|((_, current), submitted)| {
+                                    Rc::ptr_eq(current, submitted)
+                                })
+                            && view.matches_author_draft(&author, cx);
                         if !retry {
                             view.pending_author = None;
                         }
@@ -406,6 +439,15 @@ impl RoutinesView {
         };
         let data = self.data.clone();
         let window_handle = self.window_handle;
+        let editor_intent = self
+            .pending_author
+            .as_ref()
+            .and_then(|author| author.editor_intent.clone())
+            .or_else(|| {
+                self.editor_dialog
+                    .as_ref()
+                    .map(|(_, intent)| intent.clone())
+            });
         cx.spawn(async move |this, cx| {
             let submitted = command.clone();
             let is_save = matches!(submitted, PendingCommand::Create(_) | PendingCommand::Edit(_));
@@ -419,11 +461,14 @@ impl RoutinesView {
                 PendingCommand::Edit(input) => data.edit_routine(selection, input).await,
             };
             // The view or window may already be closed.
-            let show_error = this.update(cx, move |view, cx| {
+            let outcome = this.update(cx, move |view, cx| {
                 let matches_pending = view.pending_command.as_ref() == Some(&submitted);
                 if view.selection != selection || !matches_pending {
-                    return None;
+                    return (None, None);
                 }
+                let mut closed_owner = None;
+                let current_editor = view.editor_dialog.as_ref().zip(editor_intent.as_ref())
+                    .is_some_and(|((_, current), submitted)| Rc::ptr_eq(current, submitted));
                 let draft_changed = match &submitted {
                     PendingCommand::Create(_) => view.pending_author.as_ref()
                         .is_some_and(|author| !view.matches_author_draft(author, cx)),
@@ -436,14 +481,15 @@ impl RoutinesView {
                         view.pending_command = None;
                         if is_save {
                             view.pending_author = None;
-                            if view.editor_open && draft_changed {
+                            if view.editor_open && current_editor && draft_changed {
                                 match &submitted {
                                     PendingCommand::Create(input) => view.editing = Some(input.definition.clone()),
                                     PendingCommand::Edit(input) => view.editing = Some(input.definition.clone()),
                                     _ => {}
                                 }
-                            } else {
+                            } else if current_editor {
                                 view.editor_open = false;
+                                closed_owner = view.editor_dialog.take().map(|(owner, _)| owner);
                             }
                         }
                         if let Some(accepted_run) = accepted_run {
@@ -461,29 +507,35 @@ impl RoutinesView {
                     }
                     Err(_) => {
                         if is_save {
-                            let retry = view.editor_open && !draft_changed;
+                            let retry = view.editor_open && current_editor && !draft_changed;
                             if !retry {
                                 view.pending_command = None;
                                 view.pending_author = None;
                             }
                             view.save_failure = retry.then(|| Rc::new(()));
                             cx.notify();
-                            return Some((
+                            return (Some((
                                 view.save_failure.clone(),
                                 view.pending_command.clone(),
                                 view.pending_author.as_ref().map(|author| author.request),
-                            ));
+                            )), None);
                         }
                         view.mutation_error =
                             Some(Rc::from("Routine change failed. Retry the same command."));
                         cx.notify();
                     }
                 }
-                None
-            }).ok().flatten();
-            if let Some(retry) = show_error {
+                (None, closed_owner)
+            }).ok();
+            if let Some((retry, owner)) = outcome {
                 cx.update_window(window_handle, |_, window, cx| {
-                    show_save_error(this, selection, retry, window, cx);
+                    if let Some(owner) = owner {
+                        use gpui_component::WindowExt as _;
+                        window.close_owned_dialog(&owner, cx);
+                    }
+                    if let Some(retry) = retry {
+                        show_save_error(this, selection, retry, window, cx);
+                    }
                 }).ok();
             }
         })
