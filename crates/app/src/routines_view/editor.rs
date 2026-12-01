@@ -53,7 +53,59 @@ impl RoutinesView {
         } else {
             None
         };
+        self.open_editor_dialog(window, cx);
         cx.notify();
+    }
+
+    fn open_editor_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_component::WindowExt as _;
+        if let Some((owner, _)) = self.editor_dialog.take() {
+            window.close_owned_dialog(&owner, cx);
+        }
+        let intent = Rc::new(());
+        let rendered_intent = intent.clone();
+        let weak = cx.weak_entity();
+        let owner =
+            window.open_owned_dialog(cx, move |dialog, _, app| {
+                let Some(view) = weak.upgrade() else {
+                    return dialog;
+                };
+                view.update(app, |view, cx| {
+                    let title = if view.editing.is_some() {
+                        "Edit routine"
+                    } else {
+                        "New routine"
+                    };
+                    let content_view = weak.clone();
+                    let content_intent = rendered_intent.clone();
+                    let footer = view.render_editor_footer(&rendered_intent, cx);
+                    dialog
+                        .title(title)
+                        .width(px(ROUTINES_EDITOR_MAX_WIDTH))
+                        .keyboard(false)
+                        .overlay_closable(false)
+                        .close_button(false)
+                        .on_ok(|_, _, _| false)
+                        .on_cancel(|_, _, _| false)
+                        .content(move |content, window, app| {
+                            match content_view.update(app, |view, cx| {
+                                if view.editor_dialog.as_ref().is_some_and(|(_, current)| {
+                                    Rc::ptr_eq(current, &content_intent)
+                                }) {
+                                    view.render_editor_content(&content_intent, window, cx)
+                                } else {
+                                    div().into_any_element()
+                                }
+                            }) {
+                                Ok(body) => content.child(body),
+                                Err(_) => content,
+                            }
+                        })
+                        .footer(footer)
+                })
+            });
+        self.editor_focus = owner.clone();
+        self.editor_dialog = Some((owner, intent));
     }
 
     pub(super) fn load_instruction(
@@ -146,6 +198,10 @@ impl RoutinesView {
             draft.instruction_editable = self.instruction_editable;
         }
         self.editor_open = false;
+        if let Some((owner, _)) = self.editor_dialog.take() {
+            use gpui_component::WindowExt as _;
+            window.close_owned_dialog(&owner, cx);
+        }
         self.editing = None;
         self.edit_base_state = EditBaseState::Current;
         self.editor_error = None;

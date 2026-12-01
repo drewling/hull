@@ -2410,14 +2410,21 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
         project,
         "Fresh routine test",
     );
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        super::RoutinesView::new(
-            data,
-            HashMap::from([(seat, ("Worker".to_owned(), None))]),
-            window,
-            cx,
-        )
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".to_owned(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = slot.borrow().clone().unwrap();
     window.update(|window, cx| window.draw(cx).clear(cx));
     wait_for_routine_view_idle(window, &view).await;
 
@@ -2487,14 +2494,21 @@ async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
         project,
         "Scratch",
     );
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        super::RoutinesView::new(
-            data,
-            HashMap::from([(seat, ("Worker".to_owned(), None))]),
-            window,
-            cx,
-        )
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".to_owned(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = slot.borrow().clone().unwrap();
     window.update(|window, cx| window.draw(cx).clear(cx));
     wait_for_routine_view_idle(window, &view).await;
     window.update(|window, cx| {
