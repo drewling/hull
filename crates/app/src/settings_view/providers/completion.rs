@@ -184,18 +184,22 @@ fn connection_toast(
     let mut toast = crate::toast_stack::Notice::error()
         .id1::<SettingsView>(key)
         .message(feedback.message);
-    let route = row.option.route_id.clone();
-    let identity = row.feedback_id.clone();
-    let view = cx.weak_entity();
-    let dismissed_view = view.clone();
-    let dismissed_route = route.clone();
-    let dismissed_id = identity.clone();
+    let (route, identity, view) = (
+        row.option.route_id.clone(),
+        row.feedback_id.clone(),
+        cx.weak_entity(),
+    );
+    let (dismissed_route, dismissed_id, dismissed_view) =
+        (route.clone(), identity.clone(), view.clone());
     toast = toast
         .persistent()
         .with_dismiss("provider-connection-dismiss")
         .on_dismiss(move |_, cx| {
             dismissed_view
                 .update(cx, |view, cx| {
+                    if !view.visible || view.page != SettingsPage::Providers {
+                        return;
+                    }
                     if let Some(row) = view.provider_profiles.rows.iter_mut().find(|row| {
                         row.option.route_id == dismissed_route
                             && Rc::ptr_eq(&row.feedback_id, &dismissed_id)
@@ -212,12 +216,13 @@ fn connection_toast(
         } else {
             row.retry_sign_in_action
         };
-        let verb = if feedback.retry_metadata.is_some() {
-            "saving"
-        } else if feedback.retry_route_refresh {
-            "updating"
-        } else {
-            "connecting"
+        let verb = match (
+            feedback.retry_metadata.is_some(),
+            feedback.retry_route_refresh,
+        ) {
+            (true, _) => "saving",
+            (_, true) => "updating",
+            _ => "connecting",
         };
         let accessible = format!(
             "Retry {verb} {}",
