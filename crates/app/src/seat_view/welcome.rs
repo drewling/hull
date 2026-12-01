@@ -365,15 +365,12 @@ impl Render for SeatView {
                 view.child(self.render_file_viewer(true, window, cx))
             })
             .when(!narrow, |view| {
-                let (duration, easing) = crate::interaction_motion::smooth();
-                let progress = gpui_kit::base::motion::transition(
+                let progress = crate::interaction_motion::panel_progress(
                     "file-viewer-split",
-                    if viewer_open { 1.0_f32 } else { 0.0 },
-                    gpui_kit::base::motion::Transition::new(duration).ease(move |t| easing(t)),
+                    viewer_open,
                     window,
                     cx,
-                )
-                .clamp(0., 1.);
+                );
                 let divider = super::file_resize::FileDivider::Viewer;
                 let width = self.file_panel_width(divider, window);
                 view.when(viewer_open || progress > 0., |view| {
