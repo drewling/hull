@@ -113,30 +113,28 @@ impl RoutinesView {
         intent: &Rc<()>,
         owner: &FocusHandle,
         cx: &mut Context<Self>,
-    ) -> gpui_component::dialog::DialogFooter {
+    ) -> gpui::Stateful<gpui::Div> {
         let key_intent = intent.clone();
         let key_owner = owner.clone();
-        gpui_component::dialog::DialogFooter::new().child(
-            div()
-                .id("routine-editor-footer")
-                .key_context("RoutineEditor")
-                .capture_key_down(cx.listener(
-                    move |this, event: &gpui::KeyDownEvent, window, cx| {
-                        if this
-                            .editor_dialog
-                            .as_ref()
-                            .is_some_and(|(current_owner, current)| {
-                                current_owner.as_ref() == Some(&key_owner)
-                                    && Rc::ptr_eq(current, &key_intent)
-                            })
-                        {
-                            this.handle_editor_key_down(event, window, cx);
-                        }
-                    },
-                ))
-                .w_full()
-                .child(self.render_editor_actions(intent, owner, cx).w_full()),
-        )
+        div()
+            .id("routine-editor-footer")
+            .key_context("RoutineEditor")
+            .capture_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if this
+                        .editor_dialog
+                        .as_ref()
+                        .is_some_and(|(current_owner, current)| {
+                            current_owner.as_ref() == Some(&key_owner)
+                                && Rc::ptr_eq(current, &key_intent)
+                        })
+                    {
+                        this.handle_editor_key_down(event, window, cx);
+                    }
+                }),
+            )
+            .w_full()
+            .child(self.render_editor_actions(intent, owner, cx).w_full())
     }
 
     pub(crate) fn set_delete_visible(
@@ -659,14 +657,12 @@ impl RoutinesView {
         intent: &Rc<()>,
         owner: &FocusHandle,
         cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    ) -> gpui_component::dialog::DialogFooter {
         let cancel_intent = intent.clone();
         let save_intent = intent.clone();
         let cancel_owner = owner.clone();
         let save_owner = owner.clone();
-        h_flex()
-            .justify_end()
-            .gap(px(spacing::XS))
+        gpui_component::dialog::DialogFooter::new()
             .child(
                 action_button(
                     "routine-editor-cancel",
