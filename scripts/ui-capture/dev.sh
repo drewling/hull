@@ -462,6 +462,9 @@ PYTHON
     set -- --data-dir "$DATA"
   fi
   ENV_ARGS=("HOME=$HOME_DIR")
+  if [[ $MODE == shot ]]; then
+    ENV_ARGS+=("HULL_CAPTURE_DATA_DIR=$DATA")
+  fi
   if [[ $MODE == shot && ${HULL_CAPTURE_LEARNED_REFRESH_FAILURE:-} == 1 ]]; then
     ENV_ARGS+=("HULL_CAPTURE_LEARNED_REFRESH_FAILURE=1")
   fi
