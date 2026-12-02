@@ -11,7 +11,6 @@ use gpui_component::{
     input::{Input, InputContentType},
     scroll::ScrollableElement,
 };
-use gpui_kit::TestSupportExt as _;
 use hull_runtime::ProviderRouteSetupKind;
 
 use crate::{
@@ -563,7 +562,13 @@ fn render_model_list(
             .flex()
             .flex_col()
             .gap(px(spacing::XXXS))
-            .child(div().text_size(px(BODY_SIZE)).child("Available models"))
+            .child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .line_height(px(RELAXED_LINE_HEIGHT))
+                    .font_semibold()
+                    .child("Available models"),
+            )
             .child(
                 div()
                     .id("provider-preview-models")
