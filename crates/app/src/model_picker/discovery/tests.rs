@@ -62,7 +62,7 @@ fn run(
     budget: impl FnMut() -> Budget,
     cancelled: bool,
 ) -> (Vec<(RouteId, String)>, Result<DiscoveryStatus, ()>) {
-    let (models, status, _, _) = list_routes_until(routes, list, budget, move || cancelled)
+    let (models, status, _, _, _) = list_routes_until(routes, list, budget, move || cancelled)
         .now_or_never()
         .expect("every route and budget is decided synchronously in these tests");
     (models, status)
@@ -97,7 +97,7 @@ fn completed_and_failed_routes_keep_successes_and_hide_failure_details() {
 #[test]
 fn retry_lists_only_retryable_routes_after_a_mixed_failure() {
     let routes = [route("healthy"), route("denied"), route("temporary")];
-    let (found, status, retry, completed) = list_routes_until(
+    let (found, status, retry, completed, denied) = list_routes_until(
         &routes,
         |id| match id.as_str() {
             "healthy" => models(&["m1"]),
@@ -118,6 +118,7 @@ fn retry_lists_only_retryable_routes_after_a_mixed_failure() {
     assert_eq!(status, Ok(DiscoveryStatus::Failed));
     assert_eq!(retry, vec![route("temporary")]);
     assert_eq!(completed, vec![route("healthy")]);
+    assert_eq!(denied, vec![route("denied")]);
     let calls = std::cell::RefCell::new(Vec::new());
     let _ = list_routes_until(
         &retry,
@@ -135,7 +136,7 @@ fn retry_lists_only_retryable_routes_after_a_mixed_failure() {
 
 #[test]
 fn denied_only_route_has_no_retry_target() {
-    let (_, status, retry, _) = list_routes_until(
+    let (_, status, retry, _, denied) = list_routes_until(
         &[route("denied")],
         |_| {
             Box::pin(async {
@@ -152,6 +153,7 @@ fn denied_only_route_has_no_retry_target() {
     .expect("synthetic discovery completes");
     assert_eq!(status, Ok(DiscoveryStatus::Failed));
     assert!(retry.is_empty());
+    assert_eq!(denied, vec![route("denied")]);
 }
 
 #[test]
@@ -338,6 +340,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                     Ok(DiscoveryStatus::Unsupported),
                     vec![],
                     vec![route("a")],
+                    vec![],
                 ),
                 Some(window),
                 cx,
@@ -370,6 +373,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                     Ok(DiscoveryStatus::Incomplete),
                     vec![],
                     vec![route("a")],
+                    vec![],
                 ),
                 None,
                 cx,
@@ -391,6 +395,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                     Ok(DiscoveryStatus::Failed),
                     vec![],
                     vec![],
+                    vec![],
                 ),
                 Some(window),
                 cx,
@@ -409,6 +414,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                     vec![(route("a"), "partial".to_owned())],
                     Ok(DiscoveryStatus::Failed),
                     vec![route("a")],
+                    vec![],
                     vec![],
                 ),
                 Some(window),
@@ -467,6 +473,43 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
             "Retry clears the discovery error"
         );
         assert!(picker.reload_task.is_some(), "Retry starts a model reload");
+    });
+    drop(picker);
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn reopening_during_and_after_retry_keeps_the_denial(test_cx: &mut TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let picker = test_cx.update(|cx| {
+        let model_data = RuntimeModelData::new(data.host_data(), Some(data.project()));
+        cx.new(|_| ModelPicker::new(model_data))
+    });
+    let (_, window) = test_cx.add_window_view(|window, cx| {
+        let view = cx.new(|_| gpui::EmptyView);
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    window.update(|window, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.seat = Some(hull_core::SeatId::new());
+            picker.discovery_denied_routes.push(route("denied"));
+            picker.discovery_cancellation = Some(cancellation.clone());
+            picker.set_open(true, window, cx);
+            assert!(
+                !cancellation.is_cancelled(),
+                "opening must not cancel the retry"
+            );
+            assert_eq!(picker.discovery_cancellation.as_ref(), Some(&cancellation));
+            picker.discovery_cancellation = None;
+            picker.open = false;
+            picker.set_open(true, window, cx);
+            assert_eq!(picker.discovery_denied_routes, vec![route("denied")]);
+        });
     });
     drop(picker);
     executor

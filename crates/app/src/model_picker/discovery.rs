@@ -85,14 +85,15 @@ impl ModelPicker {
                     .collect()
             })
             .unwrap_or_default();
-        let discovery_routes = if let Some(retry_routes) = retry_routes {
-            discovery_routes
-                .into_iter()
-                .filter(|route| retry_routes.contains(route))
-                .collect()
-        } else {
-            discovery_routes
-        };
+        let discovery_routes = discovery_routes
+            .into_iter()
+            .filter(|route| !self.discovery_denied_routes.contains(route))
+            .filter(|route| {
+                retry_routes
+                    .as_ref()
+                    .is_none_or(|retry| retry.contains(route))
+            })
+            .collect();
         let discovery_cancellation = CancellationToken::new();
         if !discovery_routes.is_empty() {
             self.discovery_cancellation = Some(discovery_cancellation.clone());
@@ -139,7 +140,8 @@ async fn run_reload(
         .ok()
         .is_some_and(|loaded| loaded);
     if request.discover_models && selection_loaded && !request.discovery_routes.is_empty() {
-        let (models, result, retry_routes, completed_routes) = discover_models(&request, cx).await;
+        let (models, result, retry_routes, completed_routes, denied_routes) =
+            discover_models(&request, cx).await;
         if !request.discovery_cancellation.is_cancelled() {
             if let Some(handle) = request.window {
                 cx.update_window(handle, |_, window, cx| {
@@ -147,7 +149,13 @@ async fn run_reload(
                         update_discovered_models(
                             this,
                             &request,
-                            (models, result, retry_routes, completed_routes),
+                            (
+                                models,
+                                result,
+                                retry_routes,
+                                completed_routes,
+                                denied_routes,
+                            ),
                             Some(window),
                             cx,
                         );
@@ -160,7 +168,13 @@ async fn run_reload(
                     update_discovered_models(
                         this,
                         &request,
-                        (models, result, retry_routes, completed_routes),
+                        (
+                            models,
+                            result,
+                            retry_routes,
+                            completed_routes,
+                            denied_routes,
+                        ),
                         None,
                         cx,
                     );
@@ -245,6 +259,7 @@ type DiscoveryResult = (
     Result<DiscoveryStatus, ()>,
     Vec<RouteId>,
     Vec<RouteId>,
+    Vec<RouteId>,
 );
 
 /// Lists each route in turn, keeping models from completed routes if the shared budget expires.
@@ -266,9 +281,16 @@ where
     let mut status = DiscoveryStatus::Complete;
     let mut retry_routes = Vec::new();
     let mut completed_routes = Vec::new();
+    let mut denied_routes = Vec::new();
     for (index, route) in routes.iter().enumerate() {
         if cancelled() {
-            return (discovered, Ok(status), retry_routes, completed_routes);
+            return (
+                discovered,
+                Ok(status),
+                retry_routes,
+                completed_routes,
+                denied_routes,
+            );
         }
         match complete_before_timeout(list_route(route.clone()), budget()).await {
             Ok(Ok(RouteModelDiscovery::Complete { model_ids })) => {
@@ -294,6 +316,8 @@ where
             Ok(Ok(RouteModelDiscovery::Failed { retryable, .. })) => {
                 if retryable {
                     retry_routes.push(route.clone());
+                } else {
+                    denied_routes.push(route.clone());
                 }
                 status = DiscoveryStatus::Failed;
             }
@@ -303,11 +327,23 @@ where
             }
             Err(()) => {
                 retry_routes.extend(routes.iter().skip(index).cloned());
-                return (discovered, Err(()), retry_routes, completed_routes);
+                return (
+                    discovered,
+                    Err(()),
+                    retry_routes,
+                    completed_routes,
+                    denied_routes,
+                );
             }
         }
     }
-    (discovered, Ok(status), retry_routes, completed_routes)
+    (
+        discovered,
+        Ok(status),
+        retry_routes,
+        completed_routes,
+        denied_routes,
+    )
 }
 
 async fn discover_models(request: &ReloadRequest, cx: &mut AsyncApp) -> DiscoveryResult {
@@ -335,7 +371,7 @@ async fn discover_models(request: &ReloadRequest, cx: &mut AsyncApp) -> Discover
 fn update_discovered_models(
     this: &mut ModelPicker,
     request: &ReloadRequest,
-    (models, result, retry_routes, completed_routes): DiscoveryResult,
+    (models, result, retry_routes, completed_routes, denied_routes): DiscoveryResult,
     error_window: Option<&mut Window>,
     cx: &mut Context<ModelPicker>,
 ) {
@@ -360,6 +396,11 @@ fn update_discovered_models(
         this.discovered_models = models;
     }
     this.discovery_retry_routes = retry_routes;
+    for route in denied_routes {
+        if !this.discovery_denied_routes.contains(&route) {
+            this.discovery_denied_routes.push(route);
+        }
+    }
     this.status = if unsupported {
         Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED.to_owned())
     } else {
