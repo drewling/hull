@@ -1125,6 +1125,85 @@ async fn project_mission_and_slice_rows_open_with_keyboard(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn compact_chat_notice_shelf_keeps_transcript_and_composer_stable(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.set_destination(AppDestination::Seats, cx);
+            shell.selected_index = Some(0);
+            shell.sync_seat_view(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let shelf = window.debug_bounds("compact-chat-notice-shelf").unwrap();
+    assert_eq!(shelf.size.height, px(72.));
+    let transcript = window.debug_bounds("transcript-view").unwrap();
+    let composer = window.debug_bounds("composer-surface").unwrap();
+    assert!(transcript.top() >= shelf.bottom());
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::default()
+                .message("Couldn’t load models.")
+                .with_dismiss("compact-shelf-dismiss")
+                .persistent(),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        window.debug_bounds("compact-chat-notice-shelf"),
+        Some(shelf)
+    );
+    assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
+    assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
+    let toast = window.debug_bounds("hull-toast-pill").unwrap();
+    assert!(toast.top() >= shelf.top() + px(12.));
+    assert!(toast.bottom() + px(12.) <= transcript.top());
+    let dismiss = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Dismiss") && item.visible())
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        window.debug_bounds("compact-chat-notice-shelf"),
+        Some(shelf)
+    );
+    assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
+    assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
+    window.simulate_resize(size(px(1280.), px(800.)));
+    assert!(window.debug_bounds("compact-chat-notice-shelf").is_none());
+    window.simulate_resize(size(px(760.), px(480.)));
+    assert_eq!(
+        window
+            .debug_bounds("compact-chat-notice-shelf")
+            .unwrap()
+            .size
+            .height,
+        px(72.)
+    );
+}
+
+#[gpui::test]
 async fn failed_seat_mount_does_not_relabel_the_previous_view(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
