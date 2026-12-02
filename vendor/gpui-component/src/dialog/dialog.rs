@@ -698,6 +698,15 @@ impl RenderOnce for Dialog {
             paddings.bottom = pb.to_pixels(base_size, rem_size);
         }
 
+        let body_clearance = if self.children.is_empty() {
+            px(0.)
+        } else {
+            crate::styled::FOCUS_RING_WIDTH + px(1.)
+        };
+        let footer_gap = self.style.gap.height.map_or(paddings.top.max(px(8.)), |gap| {
+            gap.to_pixels(view_size.height.into(), rem_size)
+        });
+
         let easing = motion.easing_enter.clone();
         // The delta also drives opacity, so keep overshooting curves in range.
         let animation = Animation::new(motion.duration_normal)
@@ -775,6 +784,12 @@ impl RenderOnce for Dialog {
                                         })
                                         .gap(paddings.top.max(px(8.)))
                                         .refine_style(&self.style)
+                                        .when(self.footer.is_some(), |surface| {
+                                            surface.gap_y((footer_gap - body_clearance).max(px(0.)))
+                                        })
+                                        .when(self.footer.is_none(), |surface| {
+                                            surface.pb((paddings.bottom - body_clearance).max(px(0.)))
+                                        })
                                         .px_0()
                                         .occlude()
                                         .w(width)
@@ -787,7 +802,7 @@ impl RenderOnce for Dialog {
                                             v_flex()
                                                 .flex_1()
                                                 .overflow_hidden()
-                                                .gap_y_2()
+                                                .gap_y(px(12.))
                                                 .when_some(self.header, |this, header| {
                                                     this.child(
                                                         div()
@@ -820,8 +835,10 @@ impl RenderOnce for Dialog {
                                                             // Body
                                                             v_flex()
                                                                 .size_full()
+                                                                .debug_selector(|| "dialog-scroll-body".into())
                                                                 .overflow_y_scrollbar()
                                                                 .reveal_focused_vertically()
+                                                                .pb(body_clearance)
                                                                 .pl(paddings.left)
                                                                 .pr(paddings.right)
                                                                 .children(self.children),
@@ -1008,6 +1025,24 @@ pub(crate) mod tests {
         assert_eq!(bounds.size.width, px(448.));
         assert_eq!(bounds.origin.x, px(276.));
         assert_eq!(bounds.origin.y, px(80.));
+    }
+
+    #[gpui::test]
+    fn dialog_body_leaves_room_for_a_last_controls_focus_ring(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(600.), px(350.)));
+        open(cx, |dialog, _, _| {
+            dialog
+                .title("Rename")
+                .child(div().h(px(28.)).debug_selector(|| "last-control".into()))
+                .footer(div().h(px(76.)).debug_selector(|| "footer-probe".into()))
+                .gap(px(20.))
+        });
+        let control = cx.debug_bounds("last-control").unwrap();
+        let scroll = cx.debug_bounds("dialog-scroll-body").unwrap();
+        let footer = cx.debug_bounds("footer-probe").unwrap();
+        assert!(scroll.bottom() - control.bottom() >= crate::styled::FOCUS_RING_WIDTH + px(1.));
+        assert_eq!(footer.origin.y - control.bottom(), px(20.));
+        assert_eq!(footer.size.height, px(76.));
     }
 
     /// A dialog wider and taller than the window must shrink to the viewport
