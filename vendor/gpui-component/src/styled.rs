@@ -349,6 +349,31 @@ pub(crate) fn focus_ring<T: Styled + ParentElement>(
     ))
 }
 
+/// The contrast outlines shared by focused Primary actions.
+pub fn primary_focus_outlines(rounding: Pixels, cx: &App) -> [gpui::Div; 3] {
+    let theme = cx.theme();
+    [
+        focus_ring_outline(
+            Edges::all(-px(3.)),
+            Corners::all(rounding + px(3.)),
+            px(3.),
+            theme.foreground,
+        ),
+        focus_ring_outline(
+            Edges::all(-px(2.)),
+            Corners::all(rounding + px(2.)),
+            px(2.),
+            theme.primary_foreground,
+        ),
+        focus_ring_outline(
+            Edges::all(px(2.)),
+            Corners::all((rounding - px(2.)).max(Pixels::ZERO)),
+            px(2.),
+            theme.foreground,
+        ),
+    ]
+}
+
 /// Shared outline painter for compound controls that supply their own ring geometry.
 pub fn focus_ring_outline(
     insets: Edges<Pixels>,
