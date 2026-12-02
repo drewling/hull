@@ -3,6 +3,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
 };
 use gpui_component::{Disableable as _, Selectable as _, dialog::DialogFooter, input::Input};
+use gpui_kit::base::CheckboxState;
 use hull_runtime::{
     HostMcpImportAction, HostMcpImportClassification, HostMcpImportEntry, HostMcpTransport,
 };
@@ -317,18 +318,52 @@ fn render_entry(
         HostMcpTransport::Http => "Streamable HTTP",
         HostMcpTransport::Unknown => "Unknown transport",
     };
-    let mut row = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XS))
-        .child(super::safe_server_name(Some(&entry.name)))
-        .child(
+    let name = super::safe_server_name(Some(&entry.name));
+    let mut row = div().w_full().flex().flex_col().gap(px(spacing::XS));
+    if entry.classification == HostMcpImportClassification::New {
+        let (weak, context) = owner.clone();
+        let current_token = token.clone();
+        row = row.child(
             div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(format!("{transport} · {status}")),
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS))
+                .child(
+                    crate::components::checkbox(
+                        format!("mcp-import-new-{index}"),
+                        if matches!(choice.action, HostMcpImportAction::Import) {
+                            CheckboxState::Checked
+                        } else {
+                            CheckboxState::Unchecked
+                        },
+                        busy,
+                        app,
+                    )
+                    .accessibility_label(format!("Import {name}"))
+                    .on_change(move |state, _, _, app| {
+                        if !context.is_cancelled() {
+                            drop(weak.update(app, |view, cx| {
+                                let action = if state == CheckboxState::Checked {
+                                    HostMcpImportAction::Import
+                                } else {
+                                    HostMcpImportAction::Skip
+                                };
+                                view.set_import_action(index, &current_token, action, cx);
+                            }));
+                        }
+                    }),
+                )
+                .child(name),
         );
+    } else {
+        row = row.child(name);
+    }
+    row = row.child(
+        div()
+            .text_size(px(META_SIZE))
+            .text_color(theme.text_muted)
+            .child(format!("{transport} · {status}")),
+    );
     if entry.cwd_display.is_some() {
         row = row.child(
             div()
@@ -384,11 +419,26 @@ fn render_entry(
             }),
         );
     }
-    if entry.classification != HostMcpImportClassification::Conflict || choice.resolve_expanded {
-        for (label, action) in import_options(entry.classification) {
+    if entry.classification == HostMcpImportClassification::Conflict && choice.resolve_expanded {
+        let mut options = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .p(px(spacing::XXS))
+            .rounded(px(crate::theme::CONTROL_RADIUS))
+            .border_1()
+            .border_color(theme.border);
+        for (label, action) in [
+            ("Skip", HostMcpImportAction::Skip),
+            (
+                "Import under new name",
+                HostMcpImportAction::Rename(String::new()),
+            ),
+            ("Replace existing", HostMcpImportAction::Replace),
+        ] {
             let selected =
                 std::mem::discriminant(&choice.action) == std::mem::discriminant(&action);
-            row = row.child(render_choice(
+            options = options.child(render_choice(
                 index,
                 label,
                 action,
@@ -396,6 +446,7 @@ fn render_entry(
                 owner.clone(),
             ));
         }
+        row = row.child(options);
     }
     if matches!(choice.action, HostMcpImportAction::Rename(_)) {
         row = row.child(
@@ -407,26 +458,6 @@ fn render_entry(
     row.into_any_element()
 }
 
-fn import_options(
-    classification: HostMcpImportClassification,
-) -> Vec<(&'static str, HostMcpImportAction)> {
-    match classification {
-        HostMcpImportClassification::New => vec![
-            ("Skip", HostMcpImportAction::Skip),
-            ("Import", HostMcpImportAction::Import),
-        ],
-        HostMcpImportClassification::Conflict => vec![
-            ("Skip", HostMcpImportAction::Skip),
-            (
-                "Import under new name",
-                HostMcpImportAction::Rename(String::new()),
-            ),
-            ("Replace existing", HostMcpImportAction::Replace),
-        ],
-        _ => Vec::new(),
-    }
-}
-
 fn render_choice(
     index: usize,
     label: &'static str,
@@ -436,9 +467,11 @@ fn render_choice(
 ) -> AnyElement {
     action_button(
         format!("mcp-import-{index}-{label}"),
-        ActionVariant::Outline,
-        ActionSize::Small,
+        ActionVariant::Ghost,
+        ActionSize::Default,
     )
+    .w_full()
+    .justify_start()
     .label(label)
     .selected(selected)
     .disabled(busy)
@@ -447,24 +480,7 @@ fn render_choice(
             return;
         }
         drop(weak.update(app, |view, cx| {
-            if view.busy {
-                return;
-            }
-            if let Some(draft) = &mut view.import_draft
-                && draft
-                    .preview
-                    .as_ref()
-                    .is_some_and(|preview| preview.token == token)
-                && let Some(choice) = draft.choices.get_mut(index)
-            {
-                choice.action = action.clone();
-                draft.confirm_replace = false;
-                if !draft.preview_expired {
-                    draft.retry = None;
-                    view.error = None;
-                }
-                cx.notify();
-            }
+            view.set_import_action(index, &token, action.clone(), cx);
         }));
     })
     .into_any_element()

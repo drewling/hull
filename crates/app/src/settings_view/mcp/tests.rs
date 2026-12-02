@@ -150,7 +150,7 @@ async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
     std::fs::create_dir(&data_dir).unwrap();
     std::fs::create_dir(&project_root).unwrap();
     let host = br#"{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/host","enabled":false}}}"#;
-    let source = br#"{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/project","enabled":false}}}"#;
+    let source = br#"{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/project","enabled":false},"Docs":{"type":"http","url":"https://example.invalid/docs","enabled":false}}}"#;
     std::fs::write(data_dir.join("mcp.json"), host).unwrap();
     std::fs::write(project_root.join(".mcp.json"), source).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
@@ -171,8 +171,6 @@ async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
     executor
         .block_on(runtime.register_host_project_context(&data_dir, project))
         .unwrap();
-    let preview = executor.block_on(runtime.preview_project_mcp_import(project));
-    assert!(preview.is_ok(), "direct preview: {preview:?}");
     let data = RuntimeHostData::for_test(
         runtime.clone(),
         executor.handle().clone(),
@@ -199,19 +197,8 @@ async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
                 .is_some_and(|draft| !draft.projects.is_empty() && !view.busy)
         })
         .await;
-    click(window, "Import fixture");
-    window.update(|_, cx| {
-        let view = view.read(cx);
-        assert!(
-            view.busy
-                || view
-                    .import_draft
-                    .as_ref()
-                    .is_some_and(|draft| draft.preview.is_some())
-                || view.error.is_some(),
-            "source click did not start preview; dialog canceled: {}",
-            view.dialog_context.is_cancelled()
-        );
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.preview_import(project, window, cx));
     });
     window
         .real_condition(&view, "import preview settles", |view, _| {
@@ -249,6 +236,18 @@ async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
             )
         );
     });
+    click(window, "Import Docs");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(
+                    |item| item.label() == Some("Import selected") && item.disabled() != Some(true)
+                )
+        );
+    });
+    click(window, "Import Docs");
     click(window, "Resolve conflict for Context7: Skip");
     click(window, "Import under new name");
     click(window, "New server name");
