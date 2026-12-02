@@ -1035,34 +1035,27 @@ async fn model_discovery_distinguishes_local_credentials_from_provider_rejection
 
 #[tokio::test]
 async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
-    use std::io::{Read as _, Write as _};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     std::fs::create_dir(&home).unwrap();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    listener.set_nonblocking(true).unwrap();
     let count = Arc::new(AtomicUsize::new(0));
-    let stop = Arc::new(AtomicBool::new(false));
     let server_count = count.clone();
-    let server_stop = stop.clone();
-    let server = std::thread::spawn(move || {
-        while !server_stop.load(Ordering::Acquire) {
-            match listener.accept() {
-                Ok((mut socket, _)) => {
-                    server_count.fetch_add(1, Ordering::AcqRel);
-                    let mut buffer = [0; 4096];
-                    let _ = socket.read(&mut buffer);
-                    let _ = socket.write_all(
-                        b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-                    );
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(std::time::Duration::from_millis(5))
-                }
-                Err(error) => panic!("synthetic listener failed: {error}"),
-            }
+    let server = tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            server_count.fetch_add(1, Ordering::AcqRel);
+            let mut buffer = [0; 4096];
+            assert!(socket.read(&mut buffer).await.unwrap() > 0);
+            socket
+                .write_all(
+                    b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
         }
     });
     let config = |endpoint: &str| {
@@ -1194,8 +1187,8 @@ async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
     assert_eq!(count.load(Ordering::Acquire), 3);
     injected.shutdown(ShutdownMode::Drain).await.unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    stop.store(true, Ordering::Release);
-    server.join().unwrap();
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
 }
 
 #[tokio::test]
