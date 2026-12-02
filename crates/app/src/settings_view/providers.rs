@@ -772,6 +772,17 @@ impl ProviderProfiles {
                 if !profiles.active_actions.remove(route_id.as_str()) {
                     return false;
                 }
+                if success.is_some()
+                    && matches!(
+                        action,
+                        ProfileAction::SignIn | ProfileAction::ImportClaudeCode
+                    )
+                    && let Some(page) = profiles.model_drafts.get_mut(&route_id)
+                    && !page.discovery_retryable
+                {
+                    page.load_error = None;
+                    page.discovery_dismissed = false;
+                }
                 let Some(index) = profiles
                     .rows
                     .iter()

@@ -1010,6 +1010,72 @@ async fn unsupported_model_discovery_keeps_saved_models_without_retry(
 }
 
 #[gpui::test]
+async fn denied_model_discovery_has_no_retry_after_dismiss_or_reopen(test_cx: &mut TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut buffer = [0; 4096];
+        let _ = socket.read(&mut buffer).unwrap();
+        socket
+            .write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            .unwrap();
+    });
+    let config = serde_json::json!({"default_route":"a","routes":[
+        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
+    ]});
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project_data.project(),
+        "Test project",
+        root.path().to_path_buf(),
+    );
+    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(3),
+        |items| {
+            items.iter().any(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("The provider denied access."))
+            })
+        },
+    )
+    .await;
+    assert!(
+        !rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Retry")
+    );
+    click_label(&mut window, "Dismiss");
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    assert!(
+        !rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Retry model discovery")
+    );
+    server.join().unwrap();
+}
+
+#[gpui::test]
 async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
