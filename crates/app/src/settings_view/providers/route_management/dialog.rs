@@ -1,4 +1,4 @@
-use crate::components::{apply_action_variant, focus_reveal_region};
+use crate::components::{apply_action_variant, focus_reveal_region, reveal_focused};
 use gpui::{
     AnyElement, App, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
     Styled, div, prelude::FluentBuilder as _, px,
@@ -509,11 +509,11 @@ fn render_server_fields(
                     .child("Server URL"),
             )
             .child(
-                focus_reveal_region(
+                div().w_full().on_prepaint(reveal_focused(
                     display.scroll.clone(),
-                    &server.read(cx).focus_handle(cx),
-                    &display.server_was_focused,
-                )
+                    server.read(cx).focus_handle(cx),
+                    display.server_was_focused.clone(),
+                ))
                 .child(crate::components::text_input_state(
                     Input::new(server)
                         .w_full()
@@ -561,11 +561,11 @@ fn render_api_key_fields(
                     }),
             )
             .child(
-                focus_reveal_region(
+                div().w_full().on_prepaint(reveal_focused(
                     display.scroll.clone(),
-                    &key.read(cx).focus_handle(cx),
-                    &display.key_was_focused,
-                )
+                    key.read(cx).focus_handle(cx),
+                    display.key_was_focused.clone(),
+                ))
                 .debug_selector(|| "provider-key-input".into())
                 .child(crate::components::text_input_state(
                     Input::new(key)

@@ -1930,7 +1930,19 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
             .is_some_and(|flow| !flow.previewing && flow.preview.is_some())
     })
     .await;
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        let flow = settings
+            .read(cx)
+            .provider_profiles
+            .route_management
+            .flow
+            .as_ref()
+            .unwrap();
+        let focus = flow.server_url.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
     let key_top = window.debug_bounds("provider-key-input").unwrap().top();
     window.update(|window, cx| {
         let management = &settings.read(cx).provider_profiles.route_management;
@@ -1960,7 +1972,22 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
             .route_management
             .dialog_scroll
             .bounds();
-        assert!(key_bounds.top() >= viewport.top() + px(crate::theme::spacing::XXS));
+        assert!(
+            key_bounds.top() >= viewport.top() + px(crate::theme::spacing::XXS),
+            "key {key_bounds:?}, viewport {viewport:?}"
+        );
+    });
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let flow = settings
+            .read(cx)
+            .provider_profiles
+            .route_management
+            .flow
+            .as_ref()
+            .unwrap();
+        assert!(flow.server_url.read(cx).focus_handle(cx).is_focused(window));
     });
     let mut saw_first = false;
     for _ in 0..20 {
