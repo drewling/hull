@@ -113,7 +113,17 @@ pub(crate) fn reveal_focused(
         let focused = focus.contains_focused(window, cx);
         let viewport = match &scroll {
             RevealScroll::Container(scroll) | RevealScroll::BelowToast(scroll) => scroll.bounds(),
-            RevealScroll::List(list) => list.viewport_bounds(),
+            RevealScroll::List(_) => {
+                if !was_focused.replace(focused) && focused {
+                    // The list holds its layout borrow while its children prepaint.
+                    window.defer(cx, move |window, cx| {
+                        if focus.contains_focused(window, cx) {
+                            reveal_bounds(scroll, bounds, window, cx);
+                        }
+                    });
+                }
+                return;
+            }
         };
         let shrank = window.with_global_id(gpui::ElementId::from(&focus), |id, window| {
             window.with_element_state(id, |previous: Option<gpui::Size<gpui::Pixels>>, _| {
@@ -127,16 +137,7 @@ pub(crate) fn reveal_focused(
         if !focused || (was_focused && (!shrank || !fully_clipped)) {
             return;
         }
-        if matches!(&scroll, RevealScroll::List(_)) {
-            // The list holds its layout borrow while its children prepaint.
-            window.defer(cx, move |window, cx| {
-                if focus.contains_focused(window, cx) {
-                    reveal_bounds(scroll, bounds, window, cx);
-                }
-            });
-        } else {
-            reveal_bounds(scroll, bounds, window, cx);
-        }
+        reveal_bounds(scroll, bounds, window, cx);
     }
 }
 
@@ -914,6 +915,7 @@ mod tests {
             ) -> impl gpui::IntoElement {
                 div()
                     .id("resize-reveal-viewport")
+                    .debug_selector(|| "resize-reveal-viewport".into())
                     .w(px(120.))
                     .h(px(self.height))
                     .overflow_y_scroll()
@@ -922,6 +924,7 @@ mod tests {
                         div().h(px(240.)).child(
                             div()
                                 .id("resize-reveal-target")
+                                .debug_selector(|| "resize-reveal-target".into())
                                 .mt(px(130.))
                                 .size(px(20.))
                                 .track_focus(&self.focus)
