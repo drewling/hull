@@ -173,6 +173,27 @@ shot|recording)
     run_capture_seed "${SEED_ARGS[@]}"
     if [[ ${HULL_CAPTURE_MCP_ROWS:-} == 1 ]]; then
       printf '%s\n' '{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/mcp","enabled":false}}}' > "$DATA/mcp.json"
+    elif [[ ${HULL_CAPTURE_MCP_ROWS:-} == on ]]; then
+      if [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} ]]; then
+        echo 'enabled MCP capture cannot share a provider fixture' >&2
+        exit 2
+      fi
+      python3 - "$DATA/mcp-port" <<'PYTHON' &
+import signal, socket, sys
+from pathlib import Path
+with socket.socket() as reserved:
+    reserved.bind(("127.0.0.1", 0))
+    Path(sys.argv[1]).write_text(str(reserved.getsockname()[1]))
+    signal.pause()
+PYTHON
+      CAPTURE_PROVIDER_PID=$!
+      for attempt in {1..40}; do
+        [[ ! -s "$DATA/mcp-port" ]] || break
+        sleep .05
+      done
+      port=$(< "$DATA/mcp-port")
+      [[ $port =~ ^[0-9]+$ ]] || { echo 'capture: missing reserved MCP port' >&2; exit 1; }
+      printf '{"mcpServers":{"Context7":{"type":"http","url":"http://127.0.0.1:%s/mcp","enabled":true}}}\n' "$port" > "$DATA/mcp.json"
     fi
     unset HULL_CAPTURE_MCP_ROWS
     if [[ ${HULL_CAPTURE_BACKUP_NOTICE:-} == 1 ]]; then
