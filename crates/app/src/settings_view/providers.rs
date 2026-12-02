@@ -642,9 +642,7 @@ impl ProviderProfiles {
         }
         settings_section(
             "Providers",
-            div()
-                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                .child("Connect providers and manage the models you use."),
+            "Connect providers and manage the models you use.",
             Some(add_provider),
             content,
             cx,

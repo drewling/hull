@@ -445,6 +445,7 @@ pub(crate) fn settings_section(
                 .child(
                     div()
                         .text_size(px(crate::theme::BODY_SIZE))
+                        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                         .text_color(theme.text_muted)
                         .child(subtitle),
                 ),
