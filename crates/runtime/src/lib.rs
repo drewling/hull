@@ -164,8 +164,9 @@ pub use runtime_error::{
 };
 pub use runtime_lifecycle::ShutdownMode;
 pub use seat_model::{
-    CatalogModelRequest, MODEL_DISCOVERY_UNSUPPORTED, RouteModelDiscovery, SeatModelRouteStatus,
-    SeatModelSelectionView, SeatModelUnavailableReason, catalog_models,
+    CatalogModelRequest, CatalogRequestIdentity, IdentifiedRouteModelDiscovery,
+    MODEL_DISCOVERY_UNSUPPORTED, RouteModelDiscovery, SeatModelRouteStatus, SeatModelSelectionView,
+    SeatModelUnavailableReason, catalog_models,
 };
 pub use seat_view::{
     DeliverSeatMessageInput, EnsureNativeSeatForStart, RunHandle, SeatMessageExecution,
