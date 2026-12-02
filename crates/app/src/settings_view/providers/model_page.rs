@@ -16,7 +16,7 @@ use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 use gpui_kit::{TestSupportExt, base::CheckboxState};
 
 const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
-const PROVIDER_MODEL_LIST_HEIGHT: f32 = 144.0;
+const PROVIDER_MODEL_LIST_MAX_HEIGHT: f32 = 3.0 * PROVIDER_MODEL_ROW_HEIGHT + 2.0;
 const PROVIDER_MODEL_SAVE_WIDTH: f32 = 144.0;
 const PROVIDER_MODEL_FIND_WIDTH: f32 = 126.0;
 
@@ -139,6 +139,7 @@ pub(super) struct ModelPage {
     saving: bool,
     pub(super) default_model: Option<String>,
     search: Entity<InputState>,
+    model_scroll: gpui::ScrollHandle,
     save_focus: gpui::FocusHandle,
     save_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) loading: bool,
@@ -237,6 +238,7 @@ impl ProviderProfiles {
                     .find(|item| Some(&item.id) == settings.default_route.as_ref())
                     .map(|item| item.model.clone()),
                 search,
+                model_scroll: gpui::ScrollHandle::new(),
                 save_focus: cx.focus_handle(),
                 save_was_focused: std::rc::Rc::default(),
                 loading: false,
@@ -558,8 +560,10 @@ impl ModelPage {
                 crate::components::outlined_surface(div(), theme)
                     .id("provider-model-list")
                     .w_full()
-                    .h(px(PROVIDER_MODEL_LIST_HEIGHT))
+                    .max_h(px(PROVIDER_MODEL_LIST_MAX_HEIGHT))
                     .overflow_y_scroll()
+                    .track_scroll(&self.model_scroll)
+                    .reveal_focused_descendant_vertically()
                     .children(rows),
             )
             .child(
