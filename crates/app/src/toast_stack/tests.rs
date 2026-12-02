@@ -281,6 +281,44 @@ fn owned_toast_action_receives_pointer_over_its_popover(cx: &mut gpui::TestAppCo
     assert!(window.debug_bounds("overlap-content").is_some());
 }
 
+struct DeferredClipProbe(std::rc::Rc<std::cell::Cell<usize>>);
+
+impl Render for DeferredClipProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let calls = self.0.clone();
+        div().size_full().child(
+            div().relative().size(px(100.)).overflow_hidden().child(
+                gpui::deferred(
+                    div()
+                        .id("clipped-action")
+                        .absolute()
+                        .top(px(80.))
+                        .w(px(100.))
+                        .h(px(40.))
+                        .on_click(move |_, _, _| calls.set(calls.get() + 1)),
+                )
+                .with_priority(gpui_kit::base::POPUP_PRIORITY)
+                .preserve_content_mask(),
+            ),
+        )
+    }
+}
+
+#[gpui::test]
+fn deferred_owned_action_does_not_receive_clicks_outside_its_clip(cx: &mut gpui::TestAppContext) {
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let (_, window) = cx.add_window_view({
+        let calls = calls.clone();
+        move |_, _| DeferredClipProbe(calls)
+    });
+    window.simulate_resize(size(px(200.), px(200.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(gpui::point(px(50.), px(110.)), Default::default());
+    assert_eq!(calls.get(), 0, "clipped area must not accept input");
+    window.simulate_click(gpui::point(px(50.), px(90.)), Default::default());
+    assert_eq!(calls.get(), 1, "visible area must remain interactive");
+}
+
 #[gpui::test]
 fn notice_stays_inside_window_on_entry_and_after_settling(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
