@@ -1008,10 +1008,26 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
     window.update(|window, cx| window.draw(cx).clear(cx));
     std::fs::remove_file(&folder).unwrap();
     std::fs::rename(&moved, &folder).unwrap();
-    let retry = window
-        .debug_bounds(RETRY)
-        .expect("failed Retry remains available");
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    assert!(window.debug_bounds(RETRY).is_some());
+    let mut retry_focused = false;
+    for _ in 0..30 {
+        retry_focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            if gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+            {
+                return true;
+            }
+            window.focus_next(cx);
+            false
+        });
+        if retry_focused {
+            break;
+        }
+    }
+    assert!(retry_focused, "folder Retry is keyboard reachable");
+    window.simulate_keystrokes("enter");
     window
         .condition(&shell, |shell, _| {
             shell.project_home.as_ref().is_some_and(|home| {
@@ -1022,7 +1038,10 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
             })
         })
         .await;
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(shell.read(cx).project_home_title_focus.is_focused(window));
+    });
     assert!(window.debug_bounds(RETRY).is_none());
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
