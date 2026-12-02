@@ -126,6 +126,7 @@ impl DecisionsView {
 
     pub(super) fn render_detail(
         &self,
+        narrow: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -190,6 +191,13 @@ impl DecisionsView {
         if self.answer_entry_visible() {
             content = content.child(self.render_answer_footer(cx));
         }
+        use crate::toast_stack::ToastWindowExt as _;
+        let show_triage = self.answer_entry_visible() && self.state.can_answer();
+        let bottom_padding = if narrow {
+            window.toast_scroll_bottom_padding(self.detail_scroll.bounds(), px(spacing::SM), cx)
+        } else {
+            px(spacing::SM)
+        };
         let body = div()
             .id("decision-detail-scroll")
             .track_scroll(&self.detail_scroll)
@@ -198,11 +206,15 @@ impl DecisionsView {
             .flex_1()
             .overflow_y_scroll()
             .px(px(spacing::MD))
-            .py(px(spacing::SM))
+            .pt(px(spacing::SM))
+            .pb(bottom_padding)
             .flex()
             .flex_col()
             .items_center()
-            .child(content);
+            .child(content)
+            .when(narrow && show_triage, |body| {
+                body.children(self.render_triage_retry(window, cx))
+            });
         div()
             .id("decision-detail")
             .track_focus(&self.detail_focus_handle)
@@ -214,10 +226,9 @@ impl DecisionsView {
             .flex_col()
             .overflow_hidden()
             .child(body)
-            .when(
-                self.answer_entry_visible() && self.state.can_answer(),
-                |detail| detail.children(self.render_triage_retry(window, cx)),
-            )
+            .when(!narrow && show_triage, |detail| {
+                detail.children(self.render_triage_retry(window, cx))
+            })
     }
 
     fn answer_entry_visible(&self) -> bool {
