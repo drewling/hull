@@ -86,6 +86,7 @@ struct ActionCompletion {
     feedback: Option<ProfileFeedback>,
     return_to_context: bool,
     observe_status: bool,
+    credentials_changed: bool,
 }
 
 struct ProviderActionContext {
@@ -760,6 +761,7 @@ impl ProviderProfiles {
                 complete_profile_action(&data, &route_id, action, retry_metadata, retry_default)
                     .await;
             let return_to_context = outcome.return_to_context;
+            let credentials_changed = outcome.credentials_changed;
             let success = outcome
                 .feedback
                 .as_ref()
@@ -811,6 +813,14 @@ impl ProviderProfiles {
                 cx.notify();
                 true
             });
+            if credentials_changed {
+                this.update(cx, |_, cx| {
+                    cx.emit(super::SettingsEvent::ProviderCredentialsChanged(
+                        route_id.clone(),
+                    ));
+                })
+                .ok();
+            }
             // Even an error or a removed row may follow a completed credential change.
             this.update(cx, |_, cx| cx.emit(super::SettingsEvent::ProviderChanged))
                 .ok();
@@ -899,6 +909,7 @@ async fn complete_profile_action(
             }),
             return_to_context: false,
             observe_status: true,
+            credentials_changed: false,
         },
         (ProfileAction::RetryRoutes, Some(retry)) => {
             match data
@@ -917,6 +928,7 @@ async fn complete_profile_action(
                     }),
                     return_to_context: false,
                     observe_status: true,
+                    credentials_changed: false,
                 },
             }
         }
@@ -936,6 +948,7 @@ async fn complete_profile_action(
                     }),
                     return_to_context: true,
                     observe_status: true,
+                    credentials_changed: false,
                 },
                 Err(_) => ActionCompletion {
                     feedback: Some(ProfileFeedback {
@@ -948,6 +961,7 @@ async fn complete_profile_action(
                     }),
                     return_to_context: false,
                     observe_status: true,
+                    credentials_changed: false,
                 },
             }
         }

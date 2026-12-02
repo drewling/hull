@@ -24,6 +24,7 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             feedback: None,
             return_to_context: false,
             observe_status: false,
+            credentials_changed: false,
         }
     } else {
         let message = match error {
@@ -91,6 +92,7 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             }),
             return_to_context: false,
             observe_status: true,
+            credentials_changed: false,
         }
     }
 }
@@ -117,6 +119,7 @@ pub(super) fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> Action
         }),
         return_to_context: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
         observe_status: true,
+        credentials_changed: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
     }
 }
 
@@ -278,6 +281,27 @@ pub(super) fn retry_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_completed_reconnect_releases_picker_credential_denials() {
+        let route_id = hull_runtime::RouteId::from("synthetic");
+        let success = ProviderReconnectOutcome::SignInCompleted {
+            route_id: route_id.clone(),
+        };
+        let partial = ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
+            route_id,
+            initial_default: None,
+            reason: "synthetic",
+        };
+        assert!(reconnect_completion(&success).credentials_changed);
+        assert!(!reconnect_completion(&partial).credentials_changed);
+        assert!(
+            !sign_in_error_completion(&ProviderConnectionError::Authentication(
+                AuthError::Provider
+            ))
+            .credentials_changed
+        );
+    }
 
     #[test]
     fn missing_default_keychain_explains_the_local_problem_and_offers_retry() {
