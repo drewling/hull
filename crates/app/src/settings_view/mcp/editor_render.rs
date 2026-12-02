@@ -112,7 +112,7 @@ fn render_footer(
     let original = editor.original.clone();
     let new_entry = original.is_none();
     let intent = editor.intent.clone();
-    let valid = rendered.is_some() && !busy && !restart_required;
+    let valid = rendered.is_some() && !editor.unchanged(app) && !busy && !restart_required;
     DialogFooter::new()
         .child(crate::components::dialog_close_action("Cancel", busy))
         .child(
@@ -144,6 +144,7 @@ fn render_footer(
                             && view.editor.as_ref().is_some_and(|editor| {
                                 std::rc::Rc::ptr_eq(&editor.intent, &intent)
                                     && editor.original == original
+                                    && !editor.unchanged(cx)
                                     && editor.payload(cx).ok() == rendered
                             });
                         if same && !view.restart_required {
