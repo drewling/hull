@@ -77,13 +77,17 @@ impl ToastLayer {
                         .flex()
                         .flex_col()
                         .gap(px(spacing::XS))
-                        .children(
-                            layer
-                                .top
-                                .notices
-                                .iter()
-                                .map(|(_, notice, _)| div().flex_shrink_0().child(notice.clone())),
-                        ),
+                        .children(layer.top.notices.iter().map(|(_, notice, _)| {
+                            let item = div().flex_shrink_0().child(notice.clone());
+                            if notice.read(cx).scope.is_some() {
+                                gpui::deferred(item)
+                                    .with_priority(gpui_kit::base::POPUP_PRIORITY)
+                                    .preserve_content_mask()
+                                    .into_any_element()
+                            } else {
+                                item.into_any_element()
+                            }
+                        })),
                 ),
         )
     }
