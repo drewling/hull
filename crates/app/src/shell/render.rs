@@ -41,7 +41,7 @@ fn startup_details_disclosure(
         .anchor(gpui::Anchor::BottomCenter)
         .offset(px(spacing::SM))
         .constrain_height(true)
-        .minimum_chrome_height(px(crate::theme::CONTROL_HEIGHT + 2. * spacing::SM))
+        .minimum_chrome_height(px(crate::theme::CONTROL_HEIGHT + 2. * spacing::MD))
         .when_some(bounds, gpui_kit::base::Popover::positioning_bounds)
         .trigger(trigger)
         .open_guard(open_guard)
@@ -56,7 +56,7 @@ fn startup_details_disclosure(
                 .max_h_full()
                 .rounded(px(crate::theme::MENU_RADIUS))
                 .bg(theme.bg)
-                .p(px(spacing::SM))
+                .p(px(spacing::MD))
                 .flex()
                 .flex_col()
                 .gap(px(spacing::XS))
@@ -68,16 +68,20 @@ fn startup_details_disclosure(
                         .flex_shrink_0()
                         .child(
                             div()
+                                .text_size(px(BODY_SIZE))
+                                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child("Startup details"),
                         )
                         .child(
                             crate::components::action_button(
                                 "startup-details-close",
-                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionVariant::IconSquare,
                                 crate::components::ActionSize::Default,
                             )
-                            .label("Close")
+                            .icon(gpui_kit::assets::IconName::X)
+                            .accessibility_label("Close")
+                            .tooltip("Close")
                             .on_click(move |_, window, cx| {
                                 popover
                                     .update(cx, |state, cx| state.dismiss(window, cx))
@@ -89,7 +93,6 @@ fn startup_details_disclosure(
                     div()
                         .id("runtime-bootstrap-error-detail")
                         .min_h_0()
-                        .max_h(px(36.))
                         .overflow_y_scroll()
                         .text_size(px(BODY_SIZE))
                         .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
