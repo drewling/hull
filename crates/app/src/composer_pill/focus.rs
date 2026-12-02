@@ -184,6 +184,12 @@ impl Composer {
         );
         let folder_focus = self.focus.open_folder.clone();
         let recovery_focus = self.focus.recovery_actions.first().cloned();
+        let recovery_identity = self
+            .status
+            .recovery_notice
+            .as_ref()
+            .filter(|notice| !notice.busy && notice.actions.len() == 1)
+            .map(|notice| notice.identity.clone());
         let weak = cx.weak_entity();
         let model_menu = self.status.model_menu.clone();
         let forward_menu = model_menu.clone();
@@ -216,12 +222,8 @@ impl Composer {
                         weak.update(cx, |this, cx| {
                             if folder && this.status.show_open_folder {
                                 cx.emit(ComposerEvent::OpenFolder);
-                            } else if recovery
-                                && let Some(notice) = this.status.recovery_notice.as_ref()
-                                && !notice.busy
-                                && notice.actions.len() == 1
-                            {
-                                cx.emit(ComposerEvent::RecoveryAction(0, notice.identity.clone()));
+                            } else if recovery && let Some(identity) = &recovery_identity {
+                                cx.emit(ComposerEvent::RecoveryAction(0, identity.clone()));
                             }
                         })
                         .ok();
