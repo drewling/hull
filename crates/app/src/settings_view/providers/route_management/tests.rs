@@ -1012,10 +1012,11 @@ async fn subscription_model_discovery_offers_builtin_models_and_keeps_saved_sele
             .get(&hull_runtime::RouteId::from("main"))
             .is_some_and(|page| {
                 !page.loading
-                    && page
-                        .models
-                        .iter()
-                        .any(|model| model == hull_providers::DEFAULT_OPENAI_MODEL)
+                    && page.models.iter().any(|model| {
+                        hull_runtime::catalog_models("openai")
+                            .iter()
+                            .any(|known| known.id == model)
+                    })
             })
     })
     .await;
