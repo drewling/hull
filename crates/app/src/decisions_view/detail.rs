@@ -233,6 +233,7 @@ impl DecisionsView {
 
     fn answer_entry_visible(&self) -> bool {
         self.state.can_answer()
+            || (self.retained_load_failure().is_some() && self.state.answerable_selected())
             || (self.state.selected_has_pending_answer()
                 && self.state.selected().is_some_and(|snapshot| {
                     snapshot.request.state == hull_core::DecisionState::Open
@@ -349,6 +350,16 @@ impl DecisionsView {
                         blocking
                     }),
             );
+        if self.retained_load_failure().is_some() && self.state.answerable_selected() {
+            content = content.child(
+                div()
+                    .id("inbox-refresh-to-answer")
+                    .role(gpui::Role::Status)
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Refresh to answer."),
+            );
+        }
         if !request.blocked.summary.trim().is_empty() {
             content = content.child(
                 div()
@@ -649,7 +660,7 @@ impl DecisionsView {
                             .w_full()
                             .text_size(px(crate::theme::BODY_SIZE))
                             .aria_label("Your answer")
-                            .readonly(self.state.selected_has_pending_answer())
+                            .readonly(!self.state.can_answer())
                             .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
                     ),
             )
@@ -697,7 +708,9 @@ impl DecisionsView {
                     .role(gpui::Role::RadioGroup)
                     .aria_label("Choose an answer")
                     .track_focus(&self.choice_focus_handle)
-                    .when(!pending, |group| group.focusable().tab_stop(true))
+                    .when(!pending && self.state.can_answer(), |group| {
+                        group.focusable().tab_stop(true)
+                    })
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XS))
@@ -774,7 +787,7 @@ impl DecisionsView {
                 this.select_answer_choice(decision_id, index, window, cx);
             }));
         }
-        if busy {
+        if busy || (self.retained_load_failure().is_some() && !can_answer) {
             row = row.opacity(INBOX_PENDING_CHOICE_OPACITY);
         }
         if can_answer && index < 2 {
