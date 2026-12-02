@@ -1010,7 +1010,7 @@ async fn unsupported_model_discovery_keeps_saved_models_without_retry(
 }
 
 #[gpui::test]
-async fn failed_model_discovery_keeps_retry_after_toast_expiry(test_cx: &mut TestAppContext) {
+async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (root, runtime, executor, project_data) =
@@ -1040,6 +1040,7 @@ async fn failed_model_discovery_keeps_retry_after_toast_expiry(test_cx: &mut Tes
         view.provider_profiles.route_management.is_loaded()
     })
     .await;
+    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     crate::notification_test_support::wait_for_rendered_view(
         &mut window,
@@ -1056,18 +1057,27 @@ async fn failed_model_discovery_keeps_retry_after_toast_expiry(test_cx: &mut Tes
     window.run_until_parked();
     clock.advance_clock(Duration::from_millis(300));
     window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        let mut retries = items.iter().filter(|item| item.label() == Some("Retry"));
-        let retry = retries.next().expect("catalog Retry after expiry");
-        assert_eq!(
-            retry.path().last(),
-            Some(&gpui::ElementId::from("provider-model-content-retry"))
-        );
-        assert!(retries.next().is_none());
-    });
-    click_label(&mut window, "Retry");
+    let shown = rendered_labels(&mut window);
+    assert!(shown.iter().any(|label| label == "Retry"));
+    assert!(shown.iter().any(|label| label == "Dismiss"));
+    assert!(!shown.iter().any(|label| label == "Retry model discovery"));
+    click_label(&mut window, "Dismiss");
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    let shown = rendered_labels(&mut window);
+    assert!(
+        !shown
+            .iter()
+            .any(|label| label == "Couldn’t load this provider’s models.")
+    );
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Retry model discovery")
+    );
+    click_label(&mut window, "Retry model discovery");
     wait_for_route_management_state(
         &mut window,
         &settings,
