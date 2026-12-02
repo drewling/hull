@@ -1,0 +1,14 @@
+# 760x480, HULL_CAPTURE_CONFIGURED_MODEL=mixed. Loopback catalog only; no model turn.
+sleep:1500
+click:23,133
+sleep:2000
+click-button Model: No model selected
+sleep:1000
+shot before-retry
+# Retry targets the transient 500 route, never the refused 403 route.
+enter
+sleep:1600
+shot after-retry
+click-button Model: No model selected
+sleep:500
+shot reopened
