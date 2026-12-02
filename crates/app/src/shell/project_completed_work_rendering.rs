@@ -25,19 +25,13 @@ impl gpui::Render for CompletedResults {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
-        project_home_completed_work(self, window, cx)
-    }
-}
-
-fn project_home_completed_work(
-    model: &CompletedResults,
-    window: &gpui::Window,
-    cx: &mut gpui::Context<CompletedResults>,
-) -> gpui::AnyElement {
-    match &model.items {
-        CompletedResultsPage::Loading => render_loading(model, window, cx),
-        CompletedResultsPage::Failed(failure) => render_failed(model, failure.clone(), window, cx),
-        CompletedResultsPage::Ready(page) => render_ready(model, page, window, cx),
+        match &self.items {
+            CompletedResultsPage::Loading => render_loading(self, window, cx),
+            CompletedResultsPage::Failed(failure) => {
+                render_failed(self, failure.clone(), window, cx)
+            }
+            CompletedResultsPage::Ready(page) => render_ready(self, page, window, cx),
+        }
     }
 }
 
