@@ -664,7 +664,15 @@ impl Render for TranscriptView {
                     .when(navigator.is_some(), |content| {
                         content.px(px(super::navigator::RAIL_GUTTER))
                     })
-                    .child(self.render_content(cx, &weak))
+                    .child(
+                        self.render_content(cx, &weak)
+                            .id("transcript-reading-region")
+                            .track_focus(&self.reading_focus)
+                            .tab_stop(false)
+                            .role(gpui::Role::Group)
+                            .aria_label("Transcript")
+                            .test_support(),
+                    )
                     .children(navigator)
                     .children(follow_latest),
             )

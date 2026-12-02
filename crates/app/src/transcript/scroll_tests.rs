@@ -438,7 +438,10 @@ async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
     let button = follow_latest_bounds(window).expect("paused transcript exposes Follow latest");
     assert_wheel_over_follow_latest_scrolls(window, &view, button.center());
     window.simulate_click(button.center(), gpui::Modifiers::default());
-    window.update(|_, cx| assert!(view.read(cx).list.is_following_tail()));
+    window.update(|window, cx| {
+        assert!(view.read(cx).list.is_following_tail());
+        assert!(!view.read(cx).reading_focus.is_focused(window));
+    });
     assert!(
         follow_latest_bounds(window).is_none(),
         "following hides the only control"
@@ -454,8 +457,15 @@ async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
         "ordinary wheel scrolling pauses following"
     );
     activate_follow_latest_by_keyboard(window);
-    window.update(|_, cx| assert!(view.read(cx).list.is_following_tail()));
     assert!(follow_latest_bounds(window).is_none());
+    window.update(|window, cx| {
+        assert!(view.read(cx).list.is_following_tail());
+        assert!(view.read(cx).reading_focus.is_focused(window));
+        window.focus_next(cx);
+        assert!(window.focused(cx).is_some());
+        assert!(!view.read(cx).reading_focus.is_focused(window));
+        assert!(view.read(cx).list.is_following_tail());
+    });
 }
 
 #[gpui::test]
