@@ -1885,6 +1885,21 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
                 .update(cx, |input, cx| input.set_value("Do the work", window, cx));
             view.time_input
                 .update(cx, |input, cx| input.set_value("09:00", window, cx));
+        });
+        window.draw(cx).clear(cx);
+    });
+    let enabled = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Enable routine when created"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(enabled, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(!view.create_enabled, "switch turns creation off");
             view.begin_save(window, cx);
             view.outcome_input
                 .update(cx, |input, cx| input.set_value("Retry check", window, cx));
@@ -1975,13 +1990,19 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
         );
         assert!(!view.editor_open);
     });
-    assert_eq!(
-        executor
-            .block_on(runtime.list_routines(project, 0, 20))
-            .unwrap()
-            .routines
-            .len(),
-        2
+    let routines = executor
+        .block_on(runtime.list_routines(project, 0, 20))
+        .unwrap()
+        .routines;
+    assert_eq!(routines.len(), 2);
+    let created = routines
+        .iter()
+        .find(|routine| routine.work.outcome == "Retry check")
+        .unwrap();
+    assert!(!created.enabled, "Retry retains the paused draft");
+    assert!(
+        created.next_due.is_none(),
+        "a newly paused routine is not scheduled"
     );
     window.executor().advance_clock(Duration::from_secs(1));
     window.run_until_parked();
