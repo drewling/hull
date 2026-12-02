@@ -698,9 +698,9 @@ impl RenderOnce for Dialog {
         if self.style.padding.right.is_none() {
             paddings.right = px(24.);
         }
-        if let Some(pt) = self.style.padding.top {
-            paddings.top = pt.to_pixels(base_size, rem_size);
-        }
+        paddings.top = self.style.padding.top.map_or(px(24.), |pt| {
+            pt.to_pixels(base_size, rem_size)
+        });
         if let Some(pb) = self.style.padding.bottom {
             paddings.bottom = pb.to_pixels(base_size, rem_size);
         }
@@ -710,7 +710,7 @@ impl RenderOnce for Dialog {
         } else {
             crate::styled::FOCUS_RING_WIDTH + px(1.)
         };
-        let footer_gap = self.style.gap.height.map_or(paddings.top.max(px(8.)), |gap| {
+        let footer_gap = self.style.gap.height.map_or(px(16.), |gap| {
             gap.to_pixels(view_size.height.into(), rem_size)
         });
 
