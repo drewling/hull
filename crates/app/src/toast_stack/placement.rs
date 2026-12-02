@@ -82,6 +82,7 @@ impl ToastLayer {
                             if notice.read(cx).scope.is_some() {
                                 gpui::deferred(item)
                                     .with_priority(gpui_kit::base::POPUP_PRIORITY)
+                                    .preserve_content_mask()
                                     .into_any_element()
                             } else {
                                 item.into_any_element()
