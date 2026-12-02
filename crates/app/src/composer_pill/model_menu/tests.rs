@@ -1145,6 +1145,30 @@ fn reordered_model_refresh_reveals_preserved_keyboard_target(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn adjacent_model_rows_remain_contiguous_and_keyboard_navigable(cx: &mut TestAppContext) {
+    let (view, window) = long_model_menu(cx);
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let first = items
+            .iter()
+            .find(|item| item.label() == Some("Fixture model 00"))
+            .unwrap();
+        let second = items
+            .iter()
+            .find(|item| item.label() == Some("Fixture model 01"))
+            .unwrap();
+        assert_eq!(first.bounds().size.height, gpui::px(28.));
+        assert_eq!(second.bounds().top(), first.bounds().bottom());
+    });
+    window.simulate_keystrokes("down");
+    window.update(|_, cx| {
+        assert!(view.read(cx).selected.is_none());
+        assert_eq!(view.read(cx).sends, 0);
+    });
+}
+
+#[gpui::test]
 fn keyboard_highlight_in_long_model_list_stays_visible(cx: &mut TestAppContext) {
     let (view, window) = long_model_menu(cx);
     for _ in 0..16 {
@@ -1646,6 +1670,8 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
 #[gpui::test]
 fn model_wheel_position_survives_refresh_and_click_selects_without_send(cx: &mut TestAppContext) {
     let (view, window) = long_model_menu(cx);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
     for _ in 0..16 {
         window.simulate_keystrokes("down");
     }
