@@ -62,7 +62,7 @@ impl SeatTodoView {
             Notice::error()
                 .id1::<Self>(("work-plan", cx.entity_id()))
                 .message(if cursor.is_some() {
-                    "Couldn’t load more work plan steps."
+                    "Couldn’t load more plan steps."
                 } else {
                     "Couldn’t load the work plan."
                 })
