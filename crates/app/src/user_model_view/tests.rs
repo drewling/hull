@@ -765,11 +765,8 @@ async fn learned_evidence_outer_border_preserves_row_pitch_and_wrapped_growth(
     let first = original.evidence[0].id;
     let second = original.evidence[1].id;
     window.update(|window, cx| {
-        view.read(cx)
-            .evidence_focus
-            .get(&first)
-            .unwrap()
-            .focus(window, cx);
+        let focus = view.read(cx).evidence_focus.get(&first).unwrap().clone();
+        focus.focus(window, cx);
     });
     window.simulate_keystrokes("tab");
     window.update(|window, cx| {
