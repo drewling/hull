@@ -83,7 +83,6 @@ fn render_tool_call_card(
     } else {
         display_tool_name
     };
-    let denied = is_denied_result(result);
     let collapsed_success = !expanded
         && matches!(
             result.map(ToolResult::outcome),
@@ -175,7 +174,7 @@ fn render_tool_call_card(
             let result_card = div()
                 .w_full()
                 .min_w_0()
-                .when(denied, |body| body.mt(px(crate::theme::spacing::XS)))
+                .mt(px(crate::theme::spacing::XS))
                 .pb(px(crate::theme::spacing::XS))
                 .child(result_block);
             card = card.child(result_card);
