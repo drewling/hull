@@ -448,6 +448,21 @@ impl DiscoverSkillsView {
         {
             return;
         }
+        #[cfg(feature = "offscreen-capture")]
+        if capture::source(&data, cx).is_some()
+            && candidate.repository.owner.as_str() == "capture"
+            && candidate.repository.repo.as_str() == "skills"
+            && candidate.skill_path == "available"
+            && let Some(path) = destination.path.as_ref()
+        {
+            self.install = Some(CandidateInstall {
+                state: CandidateInstallState::Conflict(path.join("available")),
+                candidate,
+                destination,
+            });
+            cx.notify();
+            return;
+        }
         let request_candidate = candidate.clone();
         let request_destination = GitHubSkillDestination {
             scope,
