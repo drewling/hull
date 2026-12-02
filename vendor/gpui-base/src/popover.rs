@@ -30,6 +30,7 @@ pub(crate) fn init(cx: &mut App) {
 }
 
 type OpenChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+type OpenGuard = Rc<dyn Fn(&Window, &App) -> bool>;
 
 /// State and focus lifecycle for an unstyled popover.
 ///
@@ -190,6 +191,7 @@ pub struct Popover {
     anchor: Anchor,
     offset: gpui::Pixels,
     horizontal_offset: gpui::Pixels,
+    positioning_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     match_trigger_width: bool,
     constrain_height: bool,
     minimum_chrome_height: gpui::Pixels,
@@ -204,6 +206,7 @@ pub struct Popover {
     mouse_button: MouseButton,
     overlay_closable: bool,
     outside_interaction: Option<Box<dyn Fn(&gpui::MouseDownEvent, &Window, &App) -> bool>>,
+    open_guard: Option<OpenGuard>,
     on_open_change: Option<OpenChangeHandler>,
 }
 
@@ -215,6 +218,7 @@ impl Popover {
             anchor: Anchor::TopLeft,
             offset: gpui::px(0.),
             horizontal_offset: gpui::px(0.),
+            positioning_bounds: None,
             match_trigger_width: false,
             constrain_height: false,
             minimum_chrome_height: gpui::px(0.),
@@ -229,6 +233,7 @@ impl Popover {
             mouse_button: MouseButton::Left,
             overlay_closable: true,
             outside_interaction: None,
+            open_guard: None,
             on_open_change: None,
         }
     }
@@ -247,6 +252,12 @@ impl Popover {
     /// Moves the horizontal anchor before the popup is clamped to the window.
     pub fn horizontal_offset(mut self, offset: gpui::Pixels) -> Self {
         self.horizontal_offset = offset;
+        self
+    }
+
+    /// Positions the disclosure against another surface without changing its trigger.
+    pub fn positioning_bounds(mut self, bounds: gpui::Bounds<gpui::Pixels>) -> Self {
+        self.positioning_bounds = Some(bounds);
         self
     }
 
@@ -302,6 +313,12 @@ impl Popover {
         trigger: impl FnOnce(bool, &Window, &App) -> AnyElement + 'static,
     ) -> Self {
         self.trigger = Some(Box::new(trigger));
+        self
+    }
+
+    /// Recheck the owning surface before a trigger opens and takes focus.
+    pub fn open_guard(mut self, guard: impl Fn(&Window, &App) -> bool + 'static) -> Self {
+        self.open_guard = Some(Rc::new(guard));
         self
     }
 
@@ -393,6 +410,7 @@ impl RenderOnce for Popover {
             .anchor(self.anchor)
             .offset(self.offset)
             .horizontal_offset(self.horizontal_offset)
+            .when_some(self.positioning_bounds, Popup::positioning_bounds)
             .match_trigger_width(self.match_trigger_width)
             .constrain_height(self.constrain_height)
             .when(open, |popup| {
@@ -414,21 +432,25 @@ impl RenderOnce for Popover {
             .key_context(CONTEXT)
             .on_action({
                 let state = state.clone();
+                let guard = self.open_guard.clone();
                 move |_: &Confirm, window, cx| {
-                    state.update(cx, |state, cx| state.toggle_open(window, cx));
-                    cx.notify(parent_view_id);
+                    if state.read(cx).is_open() || guard.as_ref().is_none_or(|guard| guard(window, cx)) {
+                        state.update(cx, |state, cx| state.toggle_open(window, cx));
+                        cx.notify(parent_view_id);
+                    }
                 }
             })
             .on_mouse_down(self.mouse_button, {
                 let state = state.clone();
+                let guard = self.open_guard;
                 move |_, window, cx| {
                     cx.stop_propagation();
-                    state.update(cx, |state, cx| {
-                        if state.is_open() == open {
-                            state.toggle_open(window, cx);
-                        }
-                    });
-                    cx.notify(parent_view_id);
+                    if state.read(cx).is_open() == open
+                        && (open || guard.as_ref().is_none_or(|guard| guard(window, cx)))
+                    {
+                        state.update(cx, |state, cx| state.toggle_open(window, cx));
+                        cx.notify(parent_view_id);
+                    }
                 }
             });
         if !open {

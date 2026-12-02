@@ -148,6 +148,7 @@ pub struct Popup {
     anchor: Anchor,
     offset: Pixels,
     horizontal_offset: Pixels,
+    positioning_bounds: Option<Bounds<Pixels>>,
     match_trigger_width: bool,
     constrain_height: bool,
     minimum_chrome_height: Pixels,
@@ -168,6 +169,7 @@ impl Popup {
             anchor: Anchor::TopLeft,
             offset: px(0.),
             horizontal_offset: px(0.),
+            positioning_bounds: None,
             match_trigger_width: false,
             constrain_height: false,
             minimum_chrome_height: px(0.),
@@ -192,6 +194,11 @@ impl Popup {
 
     pub(crate) fn horizontal_offset(mut self, offset: Pixels) -> Self {
         self.horizontal_offset = offset;
+        self
+    }
+
+    pub(crate) fn positioning_bounds(mut self, bounds: Bounds<Pixels>) -> Self {
+        self.positioning_bounds = Some(bounds);
         self
     }
 
@@ -308,7 +315,7 @@ impl RenderOnce for Popup {
             window.window_decorations(),
             window.client_inset().unwrap_or(px(0.)),
         );
-        let trigger = state.read(cx).bounds;
+        let trigger = self.positioning_bounds.unwrap_or_else(|| state.read(cx).bounds);
         let viewport_height = available.height;
         let above =
             (trigger.top() - frame.top - WINDOW_MARGIN - offset).clamp(px(0.), viewport_height);
@@ -390,12 +397,14 @@ impl RenderOnce for Popup {
             .when(self.constrain_height, |this| this.max_h(available_height))
             .child(content);
         let (placement, align) = anchor_placement(anchor);
-        let positioner = Positioner::side(trigger_bounds.get())
+        let positioner = Positioner::side(self.positioning_bounds.unwrap_or_else(|| trigger_bounds.get()))
             .placement(placement)
             .align(align)
             .offset(offset)
             .horizontal_offset(self.horizontal_offset)
-            .tracked_side_bounds(trigger_bounds.clone())
+            .when(self.positioning_bounds.is_none(), |positioner| {
+                positioner.tracked_side_bounds(trigger_bounds.clone())
+            })
             .settled_side(state.read(cx).side.clone())
             .refresh_on_side(constrain_height);
         let positioner = if let Some(callback) = self.on_position {

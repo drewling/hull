@@ -2188,6 +2188,17 @@ async fn retained_startup_details_does_not_expand_a_new_failure_or_pending_retry
                 .expect("mounted startup Details")
                 .bounds()
                 .center();
+            view.update(cx, |shell, cx| {
+                if retry {
+                    shell.retry_runtime_host(cx);
+                    assert!(shell.runtime_bootstrap_task.is_some());
+                } else {
+                    let text = shell.runtime_startup_error.as_ref().unwrap().to_string();
+                    shell.runtime_startup_error = Some(text.into());
+                    cx.notify();
+                }
+            });
+            let previous_focus = window.focused(cx);
             window.dispatch_event(
                 MouseDownEvent {
                     position,
@@ -2199,16 +2210,6 @@ async fn retained_startup_details_does_not_expand_a_new_failure_or_pending_retry
                 .to_platform_input(),
                 cx,
             );
-            view.update(cx, |shell, cx| {
-                if retry {
-                    shell.retry_runtime_host(cx);
-                    assert!(shell.runtime_bootstrap_task.is_some());
-                } else {
-                    let text = shell.runtime_startup_error.as_ref().unwrap().to_string();
-                    shell.runtime_startup_error = Some(text.into());
-                    cx.notify();
-                }
-            });
             window.dispatch_event(
                 MouseUpEvent {
                     position,
@@ -2219,8 +2220,16 @@ async fn retained_startup_details_does_not_expand_a_new_failure_or_pending_retry
                 .to_platform_input(),
                 cx,
             );
+            assert_eq!(
+                window.focused(cx),
+                previous_focus,
+                "stale Details must not take focus before redraw"
+            );
+            window.draw(cx).clear(cx);
             assert!(
-                !view.read(cx).runtime_startup_details_expanded,
+                !gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() == Some("Close")),
                 "retained Details must not expand a replacement or pending Retry"
             );
         });

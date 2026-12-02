@@ -43,6 +43,7 @@ const TOAST_HEIGHT: f32 = 48.;
 const TOAST_RADIUS: f32 = 24.;
 
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
+type SecondaryActionBuilder = Rc<dyn Fn(Option<gpui::Bounds<gpui::Pixels>>, &App) -> AnyElement>;
 
 #[derive(Clone)]
 pub(crate) struct ToastScope {
@@ -83,7 +84,8 @@ pub(crate) struct Notice {
     message: Option<SharedString>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
-    secondary_action: Option<Builder<Button>>,
+    secondary_action: Option<SecondaryActionBuilder>,
+    pill_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     dismiss_id: Option<&'static str>,
     on_dismiss: Option<Builder<()>>,
     persistent: bool,
@@ -138,7 +140,7 @@ impl Notice {
 
     pub(crate) fn secondary_action(
         mut self,
-        build: impl Fn(&mut Window, &mut Context<Self>) -> Button + 'static,
+        build: impl Fn(Option<gpui::Bounds<gpui::Pixels>>, &App) -> AnyElement + 'static,
     ) -> Self {
         self.secondary_action = Some(Rc::new(build));
         self
@@ -219,7 +221,11 @@ impl Render for Notice {
         let secondary_action = self
             .secondary_action
             .as_ref()
-            .map(|build| build(window, cx).text_size(px(META_SIZE)).flex_shrink_0());
+            .map(|build| build(self.pill_bounds.get(), cx));
+        let pill_bounds = self
+            .secondary_action
+            .as_ref()
+            .map(|_| self.pill_bounds.clone());
         let dismiss = self.dismiss_id.map(|id| {
             crate::components::action_button(
                 id,
@@ -362,6 +368,22 @@ impl Render for Notice {
                             .children(content),
                     )
                     .children(actions)
+                    .when_some(pill_bounds, |card, measured| {
+                        card.child(
+                            gpui::canvas(
+                                move |bounds, _, cx| {
+                                    if measured.replace(Some(bounds)) != Some(bounds) {
+                                        cx.notify(entity_id);
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        )
+                    })
                     .when_some(self.scope.clone(), |card, scope| {
                         card.child(
                             gpui::canvas(
