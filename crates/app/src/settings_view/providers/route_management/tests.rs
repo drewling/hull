@@ -1295,8 +1295,10 @@ async fn reopened_model_page_keeps_replacement_catalog_after_late_response(
             drop(second);
             late.recv_timeout(Duration::from_secs(10)).unwrap();
             // Cancelling the first request can close its socket before the response.
-            let _ =
-                write_model_response(&mut first, r#"{"data":[{"id":"obsolete-catalog-model"}]}"#);
+            drop(write_model_response(
+                &mut first,
+                r#"{"data":[{"id":"obsolete-catalog-model"}]}"#,
+            ));
         }
     });
     let config = serde_json::json!({"default_route":"a","routes":[
