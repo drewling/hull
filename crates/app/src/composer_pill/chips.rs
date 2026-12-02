@@ -264,7 +264,6 @@ impl Composer {
         let id = format!("{}.send", config.id_prefix);
         #[cfg(target_os = "macos")]
         let glass = self.status.glow == ComposerGlow::Hull
-            && !presentation.send_disabled
             && !status.stop_active
             && !status.sending
             && super::control_glass::enabled(window);
@@ -277,7 +276,9 @@ impl Composer {
         } else {
             (theme.accent, theme.on_accent)
         };
-        let send_fill = if glass {
+        let send_fill = if glass && presentation.send_disabled {
+            send_fill.opacity(0.2)
+        } else if glass {
             send_fill.opacity(0.)
         } else {
             send_fill
@@ -325,7 +326,7 @@ impl Composer {
                 })
                 .into_any_element()
         })
-        .when(!presentation.send_disabled, |button| {
+        .when(!presentation.send_disabled || glass, |button| {
             button.bg(send_fill).text_color(send_text)
         })
         .disabled(presentation.send_disabled)
