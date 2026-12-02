@@ -119,12 +119,12 @@ impl RoutinesView {
             .interaction_feedback(false)
             .w_full()
             .min_w_0()
-            .min_h(px(ROUTINE_CARD_MIN_HEIGHT))
             .items_start()
             .px(px(spacing::MD))
             .py(px(spacing::SM));
         let mut item = crate::components::outlined_surface(div(), theme)
             .w_full()
+            .min_h(px(ROUTINE_CARD_MIN_HEIGHT))
             .flex()
             .flex_col()
             .child(row.child(content));
