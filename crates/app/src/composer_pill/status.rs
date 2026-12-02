@@ -302,7 +302,7 @@ impl Composer {
                     Rc::as_ptr(&notice.identity)
                 ))
                 .track_focus(focus)
-                .accessibility_label(if welcome_card {
+                .accessibility_label(if notice.welcome {
                     "Connect a provider".to_owned()
                 } else {
                     notice.actions[0].clone()
