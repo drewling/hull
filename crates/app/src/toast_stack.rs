@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
 const WIDE_TOAST_WIDTH: f32 = 400.0;
 const TOAST_BOTTOM_MARGIN: f32 = 36.0;
@@ -215,11 +215,11 @@ impl Render for Notice {
         let action = self
             .action
             .as_ref()
-            .map(|build| build(window, cx).flex_shrink_0());
+            .map(|build| build(window, cx).text_size(px(META_SIZE)).flex_shrink_0());
         let secondary_action = self
             .secondary_action
             .as_ref()
-            .map(|build| build(window, cx).flex_shrink_0());
+            .map(|build| build(window, cx).text_size(px(META_SIZE)).flex_shrink_0());
         let dismiss = self.dismiss_id.map(|id| {
             crate::components::action_button(
                 id,
@@ -227,6 +227,7 @@ impl Render for Notice {
                 crate::components::ActionSize::Default,
             )
             .label("Dismiss")
+            .text_size(px(META_SIZE))
             .flex_shrink_0()
             .on_click(cx.listener(|notice, _, window, cx| {
                 let was_ending = notice.status == Some(ToastTransitionStatus::Ending);
@@ -343,6 +344,7 @@ impl Render for Notice {
                         theme.accent.opacity(0.22)
                     })
                     .bg(theme.bg)
+                    .font_family("Inter")
                     .text_color(theme.text)
                     .text_size(px(BODY_SIZE))
                     .line_height(px(18.))
