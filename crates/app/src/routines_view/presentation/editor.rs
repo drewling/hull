@@ -26,15 +26,11 @@ impl RoutinesView {
         &self,
         intent: &Rc<()>,
         owner: &FocusHandle,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        use crate::toast_stack::ToastWindowExt as _;
         let theme = cx.hull_theme();
         let intent = intent.clone();
         let owner = owner.clone();
-        let retry_intent = intent.clone();
-        let retry_owner = owner.clone();
         let target_name = self
             .selected_target
             .and_then(|id| self.seat_names.get(&id))
@@ -76,34 +72,6 @@ impl RoutinesView {
                         .child(error),
                 )
             })
-            .when_some(
-                self.save_failure.clone().filter(|_| {
-                    !self.mutation_busy
-                        && self.editor_retry_matches(cx)
-                        && !window.has_toast::<Self>(cx)
-                }),
-                |panel, failure| {
-                    let selection = self.selection;
-                    let command = self.pending_command.clone();
-                    let author = self.pending_author.as_ref().map(|author| author.request);
-                    panel.child(crate::components::error_state(
-                        "routine-editor-content-retry",
-                        "Couldn’t save routine.",
-                        false,
-                        cx.listener(move |view, _, _, cx| {
-                            if view.editor_dialog.as_ref().is_some_and(
-                                |(current_owner, current)| {
-                                    current_owner.as_ref() == Some(&retry_owner)
-                                        && Rc::ptr_eq(current, &retry_intent)
-                                },
-                            ) {
-                                view.retry_save(selection, (&failure, &command, author), cx);
-                            }
-                        }),
-                        cx,
-                    ))
-                },
-            )
             .into_any_element()
     }
 

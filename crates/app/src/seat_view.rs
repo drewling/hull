@@ -132,6 +132,7 @@ pub(crate) struct SeatView {
     attachment_retry: Option<std::rc::Rc<()>>,
     effort_task: Option<Task<()>>,
     effort_retry: Option<std::rc::Rc<effort::EffortSaveFailure>>,
+    effort_save_owner: std::rc::Rc<()>,
     command_task: Option<Task<()>>,
     command_registry: Option<
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
@@ -498,6 +499,7 @@ impl SeatView {
             attachment_retry: None,
             effort_task: None,
             effort_retry: None,
+            effort_save_owner: std::rc::Rc::new(()),
             command_task: None,
             command_registry: None,
             command_dismissed: None,
@@ -643,11 +645,11 @@ impl SeatView {
             self.pending_sent_drafts.clear();
             self.failed_sent_drafts.clear();
             self.dismiss_provider_recovery_toast(cx);
+            self.clear_effort_retry(window, cx);
             self.target = target;
             self.context_usage = hull_runtime::ContextUsageState::Unknown;
             self.message_task = None;
             self.attachment_task = None;
-            self.effort_retry = None;
             self.command_task = None;
             self.command_registry = None;
             self.command_dismissed = None;
@@ -673,6 +675,9 @@ impl SeatView {
             self.composer_error = error.map(Into::into);
         }
         if target_changed {
+            if let Some(todo) = &self.todo_view {
+                todo.update(cx, |todo, cx| todo.set_popup_open(false, window, cx));
+            }
             self.todo_open = false;
             self.todo_popup_focus = None;
             self.todo_view = (target.project.is_none() || project_seat.is_some()).then(|| {
@@ -843,8 +848,21 @@ impl SeatView {
         }
         if active {
             self.unread = false;
+            self.restore_effort_retry_toast(cx);
             self.update_command_suggestions(cx);
         } else {
+            self.todo_open = false;
+            self.todo_popup_focus = None;
+            if let Some(todo) = self.todo_view.clone() {
+                let window = self.window_handle;
+                cx.defer(move |cx| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            todo.update(cx, |todo, cx| todo.set_popup_open(false, window, cx));
+                        })
+                        .ok();
+                });
+            }
             self.command_task = None;
             self.command_registry = None;
             self.provider_recovery_id = std::rc::Rc::new(());
@@ -988,6 +1006,7 @@ impl SeatView {
                 self.focus_composer(window, cx);
             }
             self.todo_open = false;
+            todo.update(cx, |todo, cx| todo.set_popup_open(false, window, cx));
         }
         cx.notify();
     }

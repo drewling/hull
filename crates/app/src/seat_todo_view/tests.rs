@@ -833,3 +833,122 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
         })
         .await;
 }
+
+#[gpui::test]
+fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::toast_stack::ToastWindowExt as _;
+    use std::{cell::RefCell, rc::Rc};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::new(),
+    };
+    let saved = Rc::new(RefCell::new(None));
+    let saved_view = saved.clone();
+    let (_, window) = test_cx.add_window_view(|window, cx| {
+        let view = cx
+            .new(|cx| SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx));
+        *saved_view.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = saved.borrow().as_ref().unwrap().clone();
+    window.simulate_resize(gpui::size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task.take();
+            view.state = TodoPlanLoadState::Failed(Rc::new(()));
+            view.set_popup_open(true, window, cx);
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        let focus = view.read(cx).toast_scope.focus().clone();
+        focus.focus(window, cx);
+        assert_eq!(window.toasts(cx).len(), 1);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry loading the work plan"))
+        );
+    });
+    let (dismiss, stale_retry) = window.update(|window, _| {
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let position = |label| {
+            items
+                .iter()
+                .find(|item| item.label() == Some(label))
+                .unwrap()
+                .bounds()
+                .center()
+        };
+        (position("Dismiss"), position("Retry"))
+    });
+    window.simulate_click(dismiss, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            matches!(view.read(cx).state, TodoPlanLoadState::Failed(_)),
+            "dismissed toast Retry must not reload"
+        );
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry loading the work plan")
+                    && item.focused() == Some(true))
+        );
+        assert!(!view.read(cx).feedback_visible);
+    });
+    window.simulate_click(stale_retry, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        assert!(
+            matches!(view.read(cx).state, TodoPlanLoadState::Failed(_)),
+            "dismissed toast Retry must not reload"
+        );
+        view.update(cx, |view, cx| {
+            view.set_popup_open(false, window, cx);
+            view.set_popup_open(true, window, cx);
+        });
+        assert!(
+            !view.read(cx).feedback_visible,
+            "reopening does not reannounce a dismissed failure"
+        );
+    });
+    window.simulate_click(stale_retry, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        assert!(
+            matches!(view.read(cx).state, TodoPlanLoadState::Failed(_)),
+            "old toast Retry must not reload after reopen"
+        );
+        view.update(cx, |view, cx| {
+            view.state = TodoPlanLoadState::Failed(Rc::new(()));
+            view.sync_feedback(window, cx);
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        let focus = view.read(cx).toast_scope.focus().clone();
+        focus.focus(window, cx);
+    });
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(retry, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        assert!(matches!(view.read(cx).state, TodoPlanLoadState::Loading));
+        assert!(
+            view.read(cx).close_focus.contains_focused(window, cx),
+            "Retry keeps focus in the work plan while it loads"
+        );
+    });
+}

@@ -7,6 +7,7 @@ use super::{ProfileChange, UserModelView};
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, LARGE_BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
 };
+use crate::toast_stack::ToastWindowExt as _;
 
 mod empty;
 mod evidence_text;
@@ -51,6 +52,28 @@ impl Render for UserModelView {
                 label,
                 cx,
             ));
+        }
+        if self.active
+            && self.dismissed
+            && !self.loading
+            && !window.has_toast1::<Self>(("profile", cx.entity_id()), cx)
+            && let Some(error) = self.reload_error.clone()
+        {
+            let failure = self.failure.clone();
+            content = content.child(
+                crate::components::action_button(
+                    "profile-dismissed-retry",
+                    crate::components::ActionVariant::Outline,
+                    crate::components::ActionSize::Small,
+                )
+                .label("Retry loading profile")
+                .disabled(self.busy || self.confirmation.is_some())
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if view.dismissed {
+                        view.retry_reload(&failure, &error, window, cx);
+                    }
+                })),
+            );
         }
         if let Some(profile) = &self.profile {
             content = content.child(self.render_profile(profile, window, cx));
@@ -348,6 +371,11 @@ impl UserModelView {
             .w_full()
             .relative()
             .top(px(-spacing::XS))
+            .when(!reset_disabled, |row| {
+                row.on_prepaint(|bounds, window, cx| {
+                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+                })
+            })
             .on_prepaint(crate::components::reveal_focused(
                 self.scroll.clone(),
                 self.reset_focus.clone(),

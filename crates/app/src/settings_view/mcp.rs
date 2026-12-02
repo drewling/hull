@@ -144,15 +144,11 @@ impl McpSettingsView {
             }
             drop(this.update(cx, |view, cx| {
                 view.task = None;
+                view.pending_action = None;
+                view.error = None;
                 match result {
-                    Ok(servers) => {
-                        view.servers = Some(servers);
-                        view.pending_action = None;
-                        view.error = None;
-                    }
+                    Ok(servers) => view.servers = Some(servers),
                     Err(_) => {
-                        view.pending_action = None;
-                        view.error = None;
                         view.read_error = Some(Rc::new(()));
                         view.read_dismissed = false;
                         view.sync_read_toast(cx);

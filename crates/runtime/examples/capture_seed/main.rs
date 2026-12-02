@@ -361,14 +361,14 @@ async fn seed(
         store.create_task(project, lead_task, "Review release notes", lead)?;
         seed_transcript(&store, project, lead, lead_task, fixture)?;
     }
-    let questions = if todo_fixture
+    let mut questions = if todo_fixture
         || matches!(
             fixture,
             CaptureFixture::AwayEmpty | CaptureFixture::CodeBlock
         ) {
         Vec::new()
     } else {
-        seed_questions(&store, project, &seat_ids)?
+        seed_questions(&store, project, &seat_ids, None)?
     };
     if fixture == CaptureFixture::InboxHandling {
         seed_question(
@@ -380,8 +380,8 @@ async fn seed(
         )?;
     }
     if fixture == CaptureFixture::AwayLong {
-        for _ in 0..3 {
-            seed_questions(&store, project, &seat_ids)?;
+        for batch in 2..=10 {
+            questions.extend(seed_questions(&store, project, &seat_ids, Some(batch))?);
         }
     }
     if fixture == CaptureFixture::AwayEmpty {
@@ -1017,6 +1017,7 @@ fn seed_questions(
     store: &Store,
     project: ProjectId,
     seat_ids: &[(&str, SeatId)],
+    batch: Option<usize>,
 ) -> Result<Vec<(DecisionRequest, SeatId)>, Box<dyn std::error::Error>> {
     let mut requests = Vec::new();
     for (asker, question, options) in QUESTIONS {
@@ -1024,7 +1025,11 @@ fn seed_questions(
             .iter()
             .find_map(|(name, id)| (name == asker).then_some(*id))
             .ok_or("question asker is not a seeded seat")?;
-        let request = seed_question(store, project, seat, question, options)?;
+        let question = batch.map_or_else(
+            || (*question).to_owned(),
+            |batch| format!("{question} (batch {batch})"),
+        );
+        let request = seed_question(store, project, seat, &question, options)?;
         store.advance_decision_route(AdvanceDecisionRouteInput {
             decision: request.id,
             expected_revision: DecisionRevision::FIRST,

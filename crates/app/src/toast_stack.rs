@@ -11,11 +11,18 @@ use gpui_kit::base::{
     ElementExt as _, Root, RootPlugin, Toast, ToastManager, ToastMotion, ToastOptions, ToastStack,
     ToastStackState, ToastTransitionStatus,
 };
-use std::{any::TypeId, cell::Cell, rc::Rc, time::Duration};
+use std::{
+    any::TypeId,
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 
 const WIDE_TOAST_WIDTH: f32 = 400.0;
+const TOAST_BOTTOM_MARGIN: f32 = 36.0;
+const TOAST_OBSTRUCTION_GAP: f32 = 12.0;
 
 fn toast_motion(cx: &App) -> ToastMotion {
     let motion = cx.theme().motion_tokens();
@@ -37,6 +44,38 @@ const TOAST_RADIUS: f32 = 24.;
 
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
 
+#[derive(Clone)]
+pub(crate) struct ToastScope {
+    focus: FocusHandle,
+    hitbox: Rc<RefCell<Option<gpui::Hitbox>>>,
+    popover: Rc<RefCell<Option<gpui::WeakEntity<gpui_kit::base::PopoverState>>>>,
+}
+
+impl ToastScope {
+    pub(crate) fn new(cx: &mut App) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            hitbox: Rc::default(),
+            popover: Rc::default(),
+        }
+    }
+
+    pub(crate) fn focus(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    pub(crate) fn attach(&self, popover: gpui::WeakEntity<gpui_kit::base::PopoverState>) {
+        *self.popover.borrow_mut() = Some(popover);
+    }
+
+    pub(crate) fn contains(&self, event: &gpui::MouseDownEvent, window: &Window) -> bool {
+        self.hitbox
+            .borrow()
+            .as_ref()
+            .is_some_and(|hitbox| hitbox.is_hovered_at(event.position, window))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Notice {
     key: Option<Key>,
@@ -44,16 +83,24 @@ pub(crate) struct Notice {
     message: Option<SharedString>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
+    secondary_action: Option<Builder<Button>>,
     dismiss_id: Option<&'static str>,
     on_dismiss: Option<Builder<()>>,
     persistent: bool,
+    standalone: bool,
     action_focus: Option<FocusHandle>,
     action_was_focused: Rc<Cell<bool>>,
     status: Option<ToastTransitionStatus>,
     front: bool,
+    scope: Option<ToastScope>,
 }
 
 impl Notice {
+    pub(crate) fn scoped(mut self, scope: ToastScope) -> Self {
+        self.scope = Some(scope);
+        self
+    }
+
     pub(crate) fn error() -> Self {
         Self {
             error: true,
@@ -89,12 +136,26 @@ impl Notice {
         self
     }
 
+    pub(crate) fn secondary_action(
+        mut self,
+        build: impl Fn(&mut Window, &mut Context<Self>) -> Button + 'static,
+    ) -> Self {
+        self.secondary_action = Some(Rc::new(build));
+        self
+    }
+
     pub(crate) fn with_dismiss(mut self, id: &'static str) -> Self {
         self.dismiss_id = Some(id);
         self
     }
 
     pub(crate) fn persistent(mut self) -> Self {
+        self.persistent = true;
+        self
+    }
+
+    pub(crate) fn standalone(mut self) -> Self {
+        self.standalone = true;
         self.persistent = true;
         self
     }
@@ -108,6 +169,11 @@ impl Notice {
     }
 
     pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.standalone {
+            self.status = Some(ToastTransitionStatus::Ending);
+            cx.notify();
+            return;
+        }
         let id = cx.entity_id();
         let key = self.key.clone().unwrap_or(Key::Unique(id));
         if let Some(layer) = ToastLayer::get(window, cx) {
@@ -124,7 +190,8 @@ impl Notice {
                 dismissed
             });
             if dismissed {
-                if ToastLayer::flow_host(window, cx)
+                if self.scope.is_none()
+                    && ToastLayer::flow_host(window, cx)
                     && self
                         .action_focus
                         .as_ref()
@@ -149,6 +216,10 @@ impl Render for Notice {
             .action
             .as_ref()
             .map(|build| build(window, cx).flex_shrink_0());
+        let secondary_action = self
+            .secondary_action
+            .as_ref()
+            .map(|build| build(window, cx).flex_shrink_0());
         let dismiss = self.dismiss_id.map(|id| {
             crate::components::action_button(
                 id,
@@ -168,7 +239,7 @@ impl Render for Notice {
                 }
             }))
         });
-        let has_actions = action.is_some() || dismiss.is_some();
+        let has_actions = action.is_some() || secondary_action.is_some() || dismiss.is_some();
         let content = self.content.as_ref().map(|build| build(window, cx));
         let mut card = Toast::new("hull-toast");
         if let Some(message) = &self.message {
@@ -195,8 +266,9 @@ impl Render for Notice {
                 .flex_shrink_0()
                 .gap(px(spacing::XS))
                 .children(action)
+                .children(secondary_action)
                 .children(dismiss);
-            let Some(layer) = layer.filter(|_| in_flow) else {
+            let Some(layer) = layer.filter(|_| in_flow && !self.standalone) else {
                 return buttons.into_any_element();
             };
             let scroll = layer.read(cx).top.flow_scroll.clone();
@@ -246,6 +318,18 @@ impl Render for Notice {
                     .max_w_full()
                     .h(px(TOAST_HEIGHT))
                     .relative()
+                    .when_some(self.scope.clone(), |card, scope| {
+                        let popover = scope.popover.clone();
+                        card.track_focus(&scope.focus)
+                            .key_context("PopoverContent")
+                            .on_action(move |_: &gpui_kit::base::actions::Cancel, window, cx| {
+                                if let Some(popover) =
+                                    popover.borrow().as_ref().and_then(|weak| weak.upgrade())
+                                {
+                                    popover.update(cx, |state, cx| state.dismiss(window, cx));
+                                }
+                            })
+                    })
                     .when(in_flow, |card| card.block_mouse_except_scroll())
                     .when(!in_flow, |card| card.occlude())
                     .pl(px(20.))
@@ -273,6 +357,20 @@ impl Render for Notice {
                             .children(content),
                     )
                     .children(actions)
+                    .when_some(self.scope.clone(), |card, scope| {
+                        card.child(
+                            gpui::canvas(
+                                move |bounds, window, _| {
+                                    *scope.hitbox.borrow_mut() = Some(
+                                        window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+                                    );
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                    })
                     .with_animation(
                         ElementId::NamedInteger("toast-fade".into(), u64::from(closing)),
                         fade,
@@ -416,55 +514,6 @@ impl ToastLayer {
         })
     }
 
-    pub(crate) fn overlay_top(window: &Window, cx: &App) -> Option<impl gpui::IntoElement + use<>> {
-        let layer = Self::get(window, cx)?;
-        let layer = layer.read(cx);
-        if layer.top.notices.is_empty() {
-            return None;
-        }
-        let viewport = window.viewport_size();
-        let width = (viewport.width - px(2. * spacing::LG))
-            .max(px(0.))
-            .min(px(WIDE_TOAST_WIDTH));
-        let max_height = ((viewport.height - px(crate::shell::TITLEBAR_HEIGHT)).max(px(0.)) / 2.
-            - px(2. * spacing::XS))
-        .max(px(0.));
-        Some(
-            div()
-                .id("hull-toasts-flow")
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .w_full()
-                .py(px(spacing::XS))
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .id("hull-toasts-flow-scroll")
-                        .debug_selector(|| "hull-toasts-flow-scroll".to_owned())
-                        .w(width)
-                        .max_w_full()
-                        .min_h(px(TOAST_HEIGHT).min(max_height))
-                        .max_h(max_height)
-                        .overflow_y_scroll()
-                        .track_focus(&layer.top.flow_focus)
-                        .track_scroll(&layer.top.flow_scroll)
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XS))
-                        .children(
-                            layer
-                                .top
-                                .notices
-                                .iter()
-                                .map(|(_, notice, _)| div().flex_shrink_0().child(notice.clone())),
-                        ),
-                ),
-        )
-    }
-
     fn start_timer(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.advancing {
             return;
@@ -554,6 +603,9 @@ impl ToastWindowExt for Window {
         layer.update(cx, |layer, cx| {
             let now = cx.background_executor().now();
             let lane = &mut layer.top;
+            if !lane.flow_focus.contains_focused(self, cx) {
+                lane.flow_scroll.scroll_to_bottom();
+            }
             lane.notices.push(key, notice, ToastOptions::default(), now);
             lane.sync(cx);
             layer.start_timer(self, cx);
@@ -584,6 +636,8 @@ impl ToastWindowExt for Window {
             .collect()
     }
 }
+
+mod placement;
 
 #[cfg(test)]
 mod tests;

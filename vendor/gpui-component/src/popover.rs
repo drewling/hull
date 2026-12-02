@@ -113,6 +113,7 @@ pub struct Popover {
     default_open: bool,
     open: Option<bool>,
     tracked_focus_handle: Option<FocusHandle>,
+    associated_focus_handle: Option<FocusHandle>,
     trigger: Option<Box<dyn FnOnce(bool, &Window, &App) -> AnyElement + 'static>>,
     content: Option<
         Rc<
@@ -127,6 +128,7 @@ pub struct Popover {
     mouse_button: MouseButton,
     appearance: bool,
     overlay_closable: bool,
+    outside_interaction: Option<Box<dyn Fn(&gpui::MouseDownEvent, &Window, &App) -> bool>>,
     on_open_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
 }
 
@@ -148,10 +150,12 @@ impl Popover {
             trigger_style: None,
             content: None,
             tracked_focus_handle: None,
+            associated_focus_handle: None,
             children: vec![],
             mouse_button: MouseButton::Left,
             appearance: true,
             overlay_closable: true,
+            outside_interaction: None,
             default_open: false,
             open: None,
             on_open_change: None,
@@ -276,6 +280,21 @@ impl Popover {
         self
     }
 
+    /// Includes an associated surface when restoring focus on dismissal.
+    pub fn associated_focus(mut self, handle: &FocusHandle) -> Self {
+        self.associated_focus_handle = Some(handle.clone());
+        self
+    }
+
+    /// Keeps this popover open for an interaction in an associated surface.
+    pub fn outside_interaction(
+        mut self,
+        contains: impl Fn(&gpui::MouseDownEvent, &Window, &App) -> bool + 'static,
+    ) -> Self {
+        self.outside_interaction = Some(Box::new(contains));
+        self
+    }
+
     /// Set the content builder for content of the Popover.
     ///
     /// This callback will called every time on render the popover.
@@ -386,6 +405,12 @@ impl RenderOnce for Popover {
             .mouse_button(self.mouse_button)
             .default_open(self.default_open)
             .overlay_closable(self.overlay_closable)
+            .when_some(self.associated_focus_handle, |this, focus| {
+                this.associated_focus(&focus)
+            })
+            .when_some(self.outside_interaction, |this, contains| {
+                this.outside_interaction(contains)
+            })
             .content(move |state, window, cx| {
                 v_flex()
                     .id("content")

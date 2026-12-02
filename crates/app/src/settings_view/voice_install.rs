@@ -1,7 +1,8 @@
 //! The Voice page's model card. One explicit click starts the install; nothing downloads on its own.
 
 use gpui::{
-    Context, FocusHandle, InteractiveElement as _, Render, Task, Window, div, prelude::*, px,
+    AnyWindowHandle, Context, FocusHandle, InteractiveElement as _, Render, Task, Window, div,
+    prelude::*, px,
 };
 use gpui_component::{Icon, h_flex};
 use gpui_kit::TestSupportExt as _;
@@ -11,6 +12,7 @@ use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::theme::{ActiveHullTheme as _, LARGE_BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
+use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 /// The action button's id. Its focus handle is the button's own, found again under this id.
 const ACTION_ID: &str = "voice-model-action";
@@ -33,7 +35,7 @@ pub(super) enum InstallState {
     Installing(InstallPhase),
     /// A stop was requested; the install only counts as stopped once it has actually returned.
     Cancelling,
-    Failed(Arc<()>),
+    Failed(Arc<()>, &'static str),
     FolderKept(PathBuf),
     Incomplete,
     /// The model location is a link, a plain file or a folder whose ownership Hull cannot confirm: left untouched.
@@ -45,6 +47,9 @@ pub(super) struct VoiceInstall {
     artifact_root: PathBuf,
     executor: Handle,
     state: InstallState,
+    window: AnyWindowHandle,
+    active: Option<Arc<()>>,
+    failure_dismissed: bool,
     cancellation: Option<CancellationToken>,
     task: Option<Task<()>>,
     /// The card itself, not a tab stop. The button keeps its focus handle to itself, so focus is put
@@ -69,12 +74,20 @@ fn state_on_disk(artifact_root: &std::path::Path) -> InstallState {
 }
 
 impl VoiceInstall {
-    pub(super) fn new(artifact_root: PathBuf, executor: Handle, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(
+        artifact_root: PathBuf,
+        executor: Handle,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let state = state_on_disk(&artifact_root);
         Self {
             artifact_root,
             executor,
             state,
+            window,
+            active: None,
+            failure_dismissed: false,
             cancellation: None,
             task: None,
             focus_anchor: cx.focus_handle(),
@@ -85,10 +98,11 @@ impl VoiceInstall {
     fn start(&mut self, cx: &mut Context<Self>) {
         if !matches!(
             self.state,
-            InstallState::NotInstalled | InstallState::Incomplete | InstallState::Failed(_)
+            InstallState::NotInstalled | InstallState::Incomplete | InstallState::Failed(..)
         ) {
             return;
         }
+        let retrying = matches!(self.state, InstallState::Failed(..));
         let cancellation = CancellationToken::new();
         let (progress, mut phases) = watch::channel(InstallPhase::Downloading { bytes: 0 });
         let root = self.artifact_root.clone();
@@ -98,6 +112,9 @@ impl VoiceInstall {
         });
         self.cancellation = Some(cancellation);
         self.state = InstallState::Installing(InstallPhase::Downloading { bytes: 0 });
+        if retrying {
+            self.sync_failure_toast(cx);
+        }
         self.task = Some(cx.spawn(async move |this, cx| {
             let outcome = loop {
                 // Reduced to an owned value first so the pending `changed()` borrow ends here.
@@ -128,7 +145,7 @@ impl VoiceInstall {
 
     fn activate(
         &mut self,
-        rendered_state: &InstallState,
+        (rendered_state, rendered_visit): (&InstallState, Option<&Arc<()>>),
         cancellation: Option<&CancellationToken>,
         keyboard: bool,
         window: &mut Window,
@@ -141,10 +158,16 @@ impl VoiceInstall {
                 self.cancel(token, keyboard, window, cx);
             }
         } else if match (rendered_state, &self.state) {
-            (InstallState::Failed(rendered), InstallState::Failed(current)) => {
-                Arc::ptr_eq(rendered, current)
+            (InstallState::Failed(rendered, _), InstallState::Failed(current, _)) => {
+                self.failure_dismissed
+                    && self
+                        .active
+                        .as_ref()
+                        .zip(rendered_visit)
+                        .is_some_and(|(active, visit)| Arc::ptr_eq(active, visit))
+                    && Arc::ptr_eq(rendered, current)
             }
-            (InstallState::Failed(_), _) | (_, InstallState::Failed(_)) => false,
+            (InstallState::Failed(..), _) | (_, InstallState::Failed(..)) => false,
             (rendered, current) => rendered == current,
         } {
             self.start(cx);
@@ -192,17 +215,106 @@ impl VoiceInstall {
             // Error values can carry local paths or request URLs, so do not log them.
             Ok(Err(_)) => {
                 tracing::warn!("voice model install failed");
-                InstallState::Failed(Arc::new(()))
+                self.failed_state()
             }
             Err(error) => {
                 tracing::warn!(
                     panicked = error.is_panic(),
                     "voice model installer task ended abnormally"
                 );
-                InstallState::Failed(Arc::new(()))
+                self.failed_state()
             }
         };
+        self.failure_dismissed = false;
+        if matches!(self.state, InstallState::Failed(..)) {
+            self.sync_failure_toast(cx);
+        }
         cx.notify();
+    }
+
+    fn failed_state(&self) -> InstallState {
+        use hull_voice::ModelState;
+        let status = if hull_voice::model_installed(&self.artifact_root) {
+            "Model files present"
+        } else {
+            match hull_voice::model_state(&self.artifact_root) {
+                None => "Not installed",
+                Some(ModelState::IncompleteManaged) => "Installation incomplete",
+                Some(ModelState::Foreign) => "Model folder unavailable",
+                Some(ModelState::Complete) => "Model files present",
+            }
+        };
+        InstallState::Failed(Arc::new(()), status)
+    }
+
+    pub(super) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if active != self.active.is_some() {
+            self.active = active.then(|| Arc::new(()));
+            if matches!(self.state, InstallState::Failed(..)) {
+                self.sync_failure_toast(cx);
+            }
+        }
+    }
+
+    fn sync_failure_toast(&self, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let handle = self.window;
+        cx.defer(move |cx| {
+            drop(handle.update(cx, |_, window, cx| {
+                drop(view.update(cx, |view, cx| view.show_failure_toast(window, cx)));
+            }));
+        });
+    }
+
+    fn is_displayed_failure(&self, page: &Arc<()>, failure: &Arc<()>) -> bool {
+        !self.failure_dismissed
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, page))
+            && matches!(&self.state, InstallState::Failed(current, _) if Arc::ptr_eq(current, failure))
+    }
+
+    fn show_failure_toast(&self, window: &Window, cx: &mut Context<Self>) {
+        let key = ("voice-install-failure", cx.entity_id());
+        let (Some(page), InstallState::Failed(failure, _), false) =
+            (&self.active, &self.state, self.failure_dismissed)
+        else {
+            window.remove_toast1::<Self>(key, cx);
+            return;
+        };
+        let view = cx.weak_entity();
+        let dismiss_view = view.clone();
+        let (page, failure) = (page.clone(), failure.clone());
+        let (dismiss_page, dismiss_failure) = (page.clone(), failure.clone());
+        window.push_toast(
+            Notice::error()
+                .id1::<Self>(key)
+                .message("Couldn’t install voice model.")
+                .persistent()
+                .with_dismiss("dismiss-voice-install-failure")
+                .on_dismiss(move |_, cx| {
+                    drop(dismiss_view.update(cx, |view, cx| {
+                        if view.is_displayed_failure(&dismiss_page, &dismiss_failure) {
+                            view.failure_dismissed = true;
+                            cx.notify();
+                        }
+                    }));
+                })
+                .action(move |_, _| {
+                    let (view, page, failure) = (view.clone(), page.clone(), failure.clone());
+                    crate::theme::toast_retry("retry-voice-install-failure").on_click(
+                        move |_, _, cx| {
+                            drop(view.update(cx, |view, cx| {
+                                if view.is_displayed_failure(&page, &failure) {
+                                    view.start(cx);
+                                }
+                            }));
+                        },
+                    )
+                }),
+            cx,
+        );
     }
 
     /// Status line, detail line and the action button's label, from the approved card states.
@@ -228,10 +340,10 @@ impl VoiceInstall {
                 Some("Cancel"),
             ),
             InstallState::Cancelling => ("Cancelling…", "Stopping safely…".into(), None),
-            InstallState::Failed(_) => (
-                "Couldn’t install voice model.",
+            InstallState::Failed(_, status) => (
+                status,
                 String::new(),
-                Some("Retry"),
+                self.failure_dismissed.then_some("Retry voice install"),
             ),
             InstallState::FolderKept(ref path) => (
                 "Model folder kept",
@@ -265,6 +377,7 @@ impl Render for VoiceInstall {
         let theme = cx.hull_theme();
         let (status, detail, action) = self.copy();
         let rendered_state = self.state.clone();
+        let rendered_visit = self.active.clone();
         let cancellation = self.cancellation.clone();
         if action.is_none()
             && !self.focus_anchor.is_focused(window)
@@ -328,7 +441,7 @@ impl Render for VoiceInstall {
                             .on_click(cx.listener(
                                 move |this, event, window, cx| {
                                     this.activate(
-                                        &rendered_state,
+                                        (&rendered_state, rendered_visit.as_ref()),
                                         cancellation.as_ref(),
                                         matches!(event, gpui::ClickEvent::Keyboard(_)),
                                         window,

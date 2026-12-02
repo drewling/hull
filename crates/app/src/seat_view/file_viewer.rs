@@ -674,6 +674,7 @@ fn file_viewer_error(retry: Button, theme: crate::theme::Theme) -> gpui::AnyElem
                 .debug_selector(|| "file-viewer-error-message".into())
                 .mb(px(FILE_VIEWER_RETRY_GAP))
                 .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                .line_height(px(17.))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_center()
                 .text_color(theme.text)

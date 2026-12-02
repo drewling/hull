@@ -164,7 +164,8 @@ pub struct AppShell {
     runtime_startup_error: Option<Rc<str>>,
     startup_composer: Option<gpui::Entity<crate::composer_pill::Composer>>,
     startup_welcome_scroll: gpui::ScrollHandle,
-    runtime_startup_toast_visible: bool,
+    runtime_startup_toast_failure: Option<Rc<str>>,
+    runtime_startup_toast_dismissed: Option<Rc<str>>,
     runtime_startup_details_expanded: bool,
     runtime_data: Option<RuntimeProjectData>,
     project_picker_task: Option<Task<()>>,
@@ -175,6 +176,7 @@ pub struct AppShell {
     archive_retry_visible: bool,
     rename_project: Option<ProjectId>,
     rename_dialog: Option<(gpui::FocusHandle, Rc<()>)>,
+    rename_failure: Option<(Rc<()>, Entity<crate::toast_stack::Notice>)>,
     rename_input: Entity<InputState>,
     _rename_subscription: Subscription,
     project_notice: Option<String>,
@@ -274,6 +276,7 @@ impl AppShell {
             self.destination_restore_overridden = false;
         }
         self.runtime_startup_error = None;
+        self.runtime_startup_toast_dismissed = None;
         self.runtime_startup_details_expanded = false;
         self.runtime_data = host.selected_project_data();
         let provider_data = host.data();
@@ -356,6 +359,9 @@ impl AppShell {
         });
         Self::install_decision_notification_response(window, cx);
         let increase_contrast = current_increase_contrast(cx);
+        let appearance_override = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .and_then(|preferences| preferences.appearance);
         let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
@@ -372,6 +378,7 @@ impl AppShell {
         let rename_subscription = cx.subscribe(&rename_input, |shell, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 shell.project_notice = None;
+                shell.rename_failure = None;
                 cx.notify();
             }
         });
@@ -427,7 +434,8 @@ impl AppShell {
             runtime_startup_error: None,
             startup_composer: None,
             startup_welcome_scroll: gpui::ScrollHandle::new(),
-            runtime_startup_toast_visible: false,
+            runtime_startup_toast_failure: None,
+            runtime_startup_toast_dismissed: None,
             runtime_startup_details_expanded: false,
             runtime_data: None,
             sidebar,
@@ -443,6 +451,7 @@ impl AppShell {
             rename_project: None,
             rename_dialog: None,
             rename_input,
+            rename_failure: None,
             _rename_subscription: rename_subscription,
             project_notice: None,
             project_picker_failure: None,
@@ -471,6 +480,7 @@ impl AppShell {
             _contrast_task: contrast_task,
             ui: ShellUiState {
                 increase_contrast,
+                appearance_override,
                 ..Default::default()
             },
             focus_handle,
@@ -542,6 +552,7 @@ impl AppShell {
             }
         })
         .detach();
+        shell.apply_theme(cx);
         shell.sync_sidebar(cx);
         shell
     }

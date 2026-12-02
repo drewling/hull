@@ -138,7 +138,7 @@ impl ModelPicker {
         cx.notify();
     }
 
-    pub(crate) fn expired_save_choice(
+    pub(crate) fn dismissed_save_choice(
         &self,
         window: &Window,
         cx: &gpui::App,
@@ -314,9 +314,29 @@ impl ModelPicker {
                 let retry_choice = Rc::new(retry_choice);
                 self.retry_choice = Some(retry_choice.clone());
                 let weak = cx.weak_entity();
+                let dismiss_picker = weak.clone();
+                let dismiss_choice = retry_choice.clone();
+                let toast_active = Rc::new(std::cell::Cell::new(true));
+                let dismiss_active = toast_active.clone();
                 window.push_toast(
                     crate::toast_stack::Notice::error()
                         .id::<Self>()
+                        .persistent()
+                        .with_dismiss("model-picker-save-dismiss")
+                        .on_dismiss(move |_, cx| {
+                            dismiss_active.set(false);
+                            dismiss_picker
+                                .update(cx, |picker, cx| {
+                                    if picker
+                                        .retry_choice
+                                        .as_ref()
+                                        .is_some_and(|current| Rc::ptr_eq(current, &dismiss_choice))
+                                    {
+                                        cx.notify();
+                                    }
+                                })
+                                .ok();
+                        })
                         .content(|| {
                             div()
                                 .id("model-picker-save-error")
@@ -330,8 +350,12 @@ impl ModelPicker {
                         .action(move |_, _| {
                             let weak = weak.clone();
                             let choice = retry_choice.clone();
+                            let active = toast_active.clone();
                             crate::theme::toast_retry("model-picker-save-retry").on_click(
                                 move |_, window, cx| {
+                                    if !active.get() {
+                                        return;
+                                    }
                                     weak.update(cx, |picker, cx| {
                                         picker.retry_saved_choice(choice.clone(), window, cx)
                                     })

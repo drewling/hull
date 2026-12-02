@@ -341,6 +341,7 @@ impl SeatView {
                 }
             }
             ComposerEvent::ModelChanged(target) => {
+                self.clear_effort_retry(window, cx);
                 if let Some(picker) = &self.model_picker {
                     picker.update(cx, |picker, cx| picker.select(target.clone(), window, cx));
                 }

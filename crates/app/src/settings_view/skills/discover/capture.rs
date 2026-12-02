@@ -18,6 +18,7 @@ pub(super) fn refresh(
     cx: &mut Context<DiscoverSkillsView>,
 ) {
     let executor = cx.background_executor().clone();
+    let project = view.project;
     view.destinations.clear();
     view.task = Some(cx.spawn(async move |this, cx| {
         executor.timer(DELAY).await;
@@ -26,14 +27,19 @@ pub(super) fn refresh(
                 runtime
                     .add_github_skill_repository(REPOSITORY.to_owned())
                     .await?;
-                runtime.github_skill_repositories().await
+                let repositories = runtime.github_skill_repositories().await?;
+                let destinations = runtime.skill_management_snapshot(project).await?;
+                Ok((repositories, destinations))
             })
             .await;
         this.update(cx, |view, cx| {
             view.loading = false;
             view.task = None;
             match repositories {
-                Ok(repositories) => view.repositories = Some(repositories),
+                Ok((repositories, destinations)) => {
+                    view.repositories = Some(repositories);
+                    view.set_destinations(destinations);
+                }
                 Err(error) => view.error = Some(error.to_string()),
             }
             cx.notify();
@@ -56,7 +62,7 @@ pub(super) fn scan(root: &Path, id: GitHubSkillRepositoryId) -> GitHubSkillScan 
         }
         candidates.push(GitHubSkillCandidate {
             repository: id.clone(),
-            // Capture candidates cannot enter install preview; these are not remote identities.
+            // Empty identities prevent this synthetic candidate from reaching a real install.
             commit_sha: String::new(),
             tree_sha: String::new(),
             directory_tree_sha: String::new(),
