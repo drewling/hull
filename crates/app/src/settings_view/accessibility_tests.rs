@@ -55,7 +55,15 @@ fn learned_compact_shelf_does_not_resize_when_notice_changes(cx: &mut gpui::Test
         window.push_toast(
             Notice::error()
                 .message("Couldn’t load profile.")
+                .persistent()
                 .with_dismiss("dismiss-profile"),
+            cx,
+        );
+        window.push_toast(
+            Notice::error()
+                .message("Couldn’t refresh profile.")
+                .persistent()
+                .with_dismiss("dismiss-refresh"),
             cx,
         );
         for _ in 0..4 {
@@ -66,6 +74,18 @@ fn learned_compact_shelf_does_not_resize_when_notice_changes(cx: &mut gpui::Test
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     assert_eq!(visible, before);
     assert!(shelf.top() >= visible.bottom() + px(12.));
+    assert_eq!(shelf.size.height, px(48.));
+    assert_eq!(shelf.bottom(), px(468.));
+    let content_before = window.debug_bounds("hull-toast-content").unwrap();
+    window.simulate_mouse_move(shelf.center(), None, gpui::Modifiers::default());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: shelf.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let content_after = window.debug_bounds("hull-toast-content").unwrap();
+    assert!(content_after.top() < content_before.top());
     let dismiss = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
@@ -94,6 +114,20 @@ fn learned_compact_shelf_does_not_resize_when_notice_changes(cx: &mut gpui::Test
             .size
             .height,
         px(481.)
+    );
+    window.simulate_resize(gpui::size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    assert_eq!(
+        window
+            .debug_bounds("settings-page-scroll")
+            .unwrap()
+            .size
+            .height,
+        px(800.)
     );
 }
 
