@@ -415,8 +415,11 @@ impl InboxState {
             .is_some_and(|input| self.selected == Some(input.answer.decision))
     }
     pub fn can_answer(&self) -> bool {
-        self.status == InboxStatus::Ready
-            && self.pending_answer.is_none()
+        self.status == InboxStatus::Ready && self.answerable_selected()
+    }
+
+    pub(crate) fn answerable_selected(&self) -> bool {
+        self.pending_answer.is_none()
             && self.selected().is_some_and(|r| {
                 let host = r.request.scope.project().is_none();
                 r.request.state == DecisionState::Open
