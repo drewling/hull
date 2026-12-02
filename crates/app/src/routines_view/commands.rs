@@ -50,6 +50,7 @@ fn show_command_error(
 impl RoutinesView {
     pub(super) fn matches_author_draft(&self, author: &PendingAuthor, cx: &Context<Self>) -> bool {
         self.outcome_input.read(cx).value().trim() == author.title
+            && (author.editing.is_some() || self.create_enabled == author.enabled)
             && self.instruction_input.read(cx).value() == author.instruction
             && self.selected_target == Some(author.target)
             && parse_clock(&self.time_input.read(cx).value()).is_some_and(|(hour, minute)| {
@@ -241,6 +242,7 @@ impl RoutinesView {
             title: title.trim().to_owned(),
             recurrence,
             editing: self.editing.clone(),
+            enabled: self.create_enabled,
         };
         self.pending_author = Some(author.clone());
         self.author_new_routine(author, cx);
@@ -334,7 +336,7 @@ impl RoutinesView {
                                     payload: pins,
                                 },
                                 recurrence: author.recurrence,
-                                enabled: true,
+                                enabled: author.enabled,
                                 missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                                 paused_ranges: Vec::new(),
                                 next_due: None,
