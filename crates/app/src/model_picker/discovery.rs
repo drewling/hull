@@ -69,6 +69,19 @@ impl ModelPicker {
         };
         self.loading = true;
         self.menu_notice = None;
+        self.discovered_model_identities
+            .retain(|(route, previous)| {
+                let changed = self
+                    .data
+                    .catalog_request_identity(route)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|current| current != *previous);
+                if changed {
+                    self.discovered_models.retain(|(id, _)| id != route);
+                }
+                !changed
+            });
         let settings = self.data.current_route_settings();
         self.settings = settings.as_ref().ok().cloned();
         let discovery_routes: Vec<RouteId> = settings
@@ -425,7 +438,7 @@ async fn discover_models(
 fn update_discovered_models(
     this: &mut ModelPicker,
     request: &ReloadRequest,
-    (mut models, mut result, mut retry_routes, mut completed_routes, _denied_routes): DiscoveryResult,
+    (mut models, mut result, mut retry_routes, mut completed_routes, denied_routes): DiscoveryResult,
     mut refusals: Vec<(RouteId, hull_runtime::CatalogRequestIdentity, bool)>,
     error_window: Option<&mut Window>,
     cx: &mut Context<ModelPicker>,
@@ -446,6 +459,22 @@ fn update_discovered_models(
             result = Ok(DiscoveryStatus::Failed);
         }
     }
+    let refused_routes: Vec<RouteId> = refusals
+        .iter()
+        .filter(|(_, _, refused)| *refused)
+        .map(|(route, _, _)| route.clone())
+        .collect();
+    this.discovery_reopen_routes = denied_routes
+        .into_iter()
+        .filter(|route| !refused_routes.contains(route))
+        .filter(|route| {
+            this.data
+                .catalog_request_identity(route)
+                .ok()
+                .flatten()
+                .is_some()
+        })
+        .collect();
     for (route, identity, refused) in refusals {
         let current = this.data.catalog_request_identity(&route).ok().flatten();
         if current.as_ref() != Some(&identity) {
@@ -457,6 +486,12 @@ fn update_discovered_models(
             }
             result = Ok(DiscoveryStatus::Failed);
         } else {
+            if models.iter().any(|(id, _)| id == &route) || completed_routes.contains(&route) {
+                this.discovered_model_identities
+                    .retain(|(id, _)| id != &route);
+                this.discovered_model_identities
+                    .push((route.clone(), identity.clone()));
+            }
             this.discovery_denied_routes
                 .retain(|(id, previous)| id != &route || previous == &identity);
             if refused
