@@ -123,6 +123,8 @@ impl RoutinesView {
             .px(px(spacing::MD))
             .py(px(spacing::SM));
         let mut item = crate::components::outlined_surface(div(), theme)
+            .id(format!("routine-card-{}", routine.id))
+            .debug_selector(|| "routine-card".to_owned())
             .w_full()
             .min_h(px(ROUTINE_CARD_MIN_HEIGHT))
             .flex()
