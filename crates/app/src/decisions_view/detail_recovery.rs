@@ -75,7 +75,7 @@ impl DecisionsView {
         window.push_toast(
             crate::toast_stack::Notice::error()
                 .id1::<Self>(key)
-                .message(error.to_string())
+                .message("Couldn’t load Inbox details.")
                 .persistent()
                 .with_dismiss("inbox-detail-dismiss")
                 .on_dismiss(move |_, cx| {
