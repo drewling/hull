@@ -159,7 +159,12 @@ impl SeatView {
             .map(|(_, _, message)| message.clone())
     }
 
-    pub(super) fn sync_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_composer(
+        &mut self,
+        welcome: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let attachment = self
             .data
             .composer_attachments()
@@ -206,11 +211,13 @@ impl SeatView {
                 .cloned()
                 .map(ComposerErrorAction::SaveDraft)
         };
+        let show_open_folder = self.showing_open_folder(cx);
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
             initial_history_pending: self.transcript.read(cx).is_initial_hull_history_pending(),
             routine_selected: self.schedule_selected,
-            show_open_folder: self.showing_open_folder(cx),
+            show_open_folder,
+            ordinary_welcome: welcome && !show_open_folder,
             glow: self.transcript.read(cx).composer_glow(),
             attachment_name: attachment
                 .as_ref()
@@ -226,7 +233,7 @@ impl SeatView {
             attachment_busy: self.attachment_task.is_some(),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_provider: picker.and_then(crate::model_picker::ModelPicker::configured_provider),
-            model_chip_state: if provider_recovery_primary && self.showing_open_folder(cx) {
+            model_chip_state: if provider_recovery_primary && show_open_folder {
                 ModelChipState::Hidden
             } else {
                 picker.map_or(ModelChipState::Quiet, |picker| picker.chip_state())
