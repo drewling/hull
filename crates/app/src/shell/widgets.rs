@@ -23,7 +23,7 @@ pub(crate) fn open_folder_bindings() -> [gpui::KeyBinding; 2] {
     ]
 }
 
-pub(super) const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
+pub(super) const PROJECT_HOME_MAX_WIDTH: f32 = 848.0 + 2.0 * spacing::LG;
 pub(super) const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
 const EMPTY_STATE_TITLE_SIZE: f32 = 18.0;
 
