@@ -1,13 +1,9 @@
 name: Rust CI
 
 # No pull_request trigger: fork code must never reach the self-hosted runner.
-# Docs-only branches skip compiled checks only after matching a fully green main tree.
 on:
   push:
-    # Main only: a branch gets CI on demand (`gh workflow run ci.yml --ref <branch>`), once,
-    # right before merge. Seats run clippy and targeted tests locally first.
     branches: [main]
-    # Docs and image-only changes need no compiled checks or self-hosted runner time.
     paths-ignore:
       - "**/*.md"
       - "docs/**"
@@ -22,30 +18,27 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # A newer push replaces an older run on any branch, main included: the newest main
-  # commit contains every merge before it, so testing it covers them.
+  # The newest main commit contains every merge before it.
   cancel-in-progress: true
 
 env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  rust:
-    name: fmt, clippy, test
-    # Keep fork pushes off the upstream self-hosted runners.
+  classify:
+    name: Classify CI scope
     if: github.repository == 'tayoonabule/hull'
-    # Self-hosted macOS runner on the owner's Mac (label hull-local): GitHub-hosted
-    # minutes for this private repo are capped. See DECISIONS.md.
     runs-on: [self-hosted, macOS, ARM64, hull-local]
     timeout-minutes: 60
+    outputs:
+      skip_compiled: ${{ steps.docs-fast-path.outcome == 'success' && steps.docs-fast-path.outputs.skip_compiled == 'true' }}
     steps:
-      - name: Check out source
+      - &checkout
+        name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
-
-      # Classification errors leave the output unset, selecting the full check path.
       - name: Classify docs-only push
         id: docs-fast-path
         continue-on-error: true
@@ -53,10 +46,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci_docs_fast_path.py
 
-      # The setup-rust-toolchain action runs `brew install bash`, which fails on a
-      # self-hosted Mac. Use the runner's own rustup. Two runners share the label,
-      # so each gets its own target dir.
-      - name: Install Rust (rust-toolchain.toml)
+  lint:
+    name: Rust lint and quality ratchet
+    needs: classify
+    runs-on: [self-hosted, macOS, ARM64, hull-local]
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      # Use each runner's own rustup and target, without installing brew packages.
+      - &rust
+        name: Install Rust (rust-toolchain.toml)
         run: |
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
@@ -64,20 +63,15 @@ jobs:
           export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
           rustup show active-toolchain || rustup toolchain install
           rustc --version && cargo --version
-
       - name: Check formatting
         run: cargo fmt --all -- --check
-
       - name: Run Clippy
-        if: steps.docs-fast-path.outcome != 'success' || steps.docs-fast-path.outputs.skip_compiled != 'true'
+        if: needs.classify.outputs.skip_compiled != 'true'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-
-      # Counted metrics may only go down (scripts/check.baseline).
       - name: Quality ratchet
-        # Report only: a ratchet miss never fails CI (it kept turning main red when merges raced the baseline).
         continue-on-error: true
         env:
-          DOCS_ONLY_FAST_PATH: ${{ steps.docs-fast-path.outcome == 'success' && steps.docs-fast-path.outputs.skip_compiled == 'true' }}
+          DOCS_ONLY_FAST_PATH: ${{ needs.classify.outputs.skip_compiled == 'true' }}
         run: |
           if [ "$DOCS_ONLY_FAST_PATH" = "true" ]; then
             scripts/check --fast
@@ -85,6 +79,43 @@ jobs:
             scripts/check
           fi
 
+  tests:
+    name: Rust tests (${{ matrix.shard }}/2)
+    needs: classify
+    if: needs.classify.outputs.skip_compiled != 'true'
+    runs-on: [self-hosted, macOS, ARM64, hull-local]
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - *checkout
+      - *rust
       - name: Run tests
-        if: steps.docs-fast-path.outcome != 'success' || steps.docs-fast-path.outputs.skip_compiled != 'true'
-        run: cargo nextest run --locked --workspace --profile ci
+        run: cargo nextest run --locked --workspace --profile ci --partition count:${{ matrix.shard }}/2
+
+  rust:
+    name: fmt, clippy, test
+    needs: [classify, lint, tests]
+    if: always() && github.repository == 'tayoonabule/hull'
+    runs-on: [self-hosted, macOS, ARM64, hull-local]
+    timeout-minutes: 60
+    steps:
+      - name: Require successful Rust jobs
+        env:
+          CLASSIFY: ${{ needs.classify.result }}
+          LINT: ${{ needs.lint.result }}
+          TESTS: ${{ needs.tests.result }}
+          SKIP_COMPILED: ${{ needs.classify.outputs.skip_compiled }}
+        run: |
+          echo "classify=$CLASSIFY lint=$LINT tests=$TESTS skip_compiled=$SKIP_COMPILED"
+          test "$CLASSIFY" = success && test "$LINT" = success || exit 1
+          if [ "$SKIP_COMPILED" = true ]; then
+            test "$TESTS" = skipped
+          else
+            test "$TESTS" = success
+          fi
+      - name: Full compiled checks passed
+        if: needs.classify.outputs.skip_compiled != 'true'
+        run: echo 'Both test partitions and lint passed.'
