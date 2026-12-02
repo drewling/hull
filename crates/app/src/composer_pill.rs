@@ -130,11 +130,13 @@ pub(crate) struct ComposerPillFocusHandles {
 /// Recovery actions are labels only: the composer emits the clicked index.
 #[derive(Clone)]
 pub(crate) struct ComposerRecoveryNotice {
+    pub identity: Rc<()>,
     pub message: String,
     pub action_label: String,
     pub actions: Vec<String>,
     pub busy: bool,
     pub inline: bool,
+    pub welcome: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -168,7 +170,7 @@ pub(crate) enum ComposerEvent {
     ModelMenuOpen(bool),
     ModelChanged(ModelChoiceTarget),
     EffortChanged(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>),
-    RecoveryAction(usize),
+    RecoveryAction(usize, Rc<()>),
 }
 
 /// Fixed for the life of one composer.
@@ -512,6 +514,8 @@ mod tests {
     #[test]
     fn actionless_recovery_notice_does_not_render_a_blank_control() {
         let notice = ComposerRecoveryNotice {
+            identity: Rc::new(()),
+            welcome: false,
             message: "The run state is unknown.".to_owned(),
             action_label: String::new(),
             actions: Vec::new(),
