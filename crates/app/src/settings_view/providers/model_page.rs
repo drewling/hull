@@ -451,12 +451,11 @@ impl ModelPage {
                     .w_full()
                     .gap(px(spacing::SM))
                     .child(
-                        Styled::h(
-                            crate::components::search_input(Input::new(&self.search), cx)
-                                .aria_label("Search models")
-                                .small(),
-                            px(crate::theme::CONTROL_HEIGHT),
+                        crate::components::settings_search_input(
+                            Input::new(&self.search).small(),
+                            cx,
                         )
+                        .aria_label("Search models")
                         .px(px(spacing::XS + spacing::XXXS))
                         .gap(px(spacing::XS + spacing::XXXS))
                         .text_size(px(BODY_SIZE))
