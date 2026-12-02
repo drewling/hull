@@ -90,6 +90,7 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
                 is_error: true,
                 retry_sign_in: false,
                 retry_route_refresh: true,
+                retry_saved_reconnect: false,
                 retry_default: None,
                 retry_metadata: Some((
                     provider,

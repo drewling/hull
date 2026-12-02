@@ -73,6 +73,7 @@ struct ProfileFeedback {
     is_error: bool,
     retry_sign_in: bool,
     retry_route_refresh: bool,
+    retry_saved_reconnect: bool,
     retry_default: Option<hull_runtime::RouteId>,
     retry_metadata: Option<(
         AuthProvider,
@@ -742,14 +743,7 @@ impl ProviderProfiles {
             return;
         }
         row.busy = true;
-        let retry_metadata = row
-            .feedback
-            .as_ref()
-            .and_then(|feedback| feedback.retry_metadata.clone());
-        let retry_default = row
-            .feedback
-            .as_ref()
-            .and_then(|feedback| feedback.retry_default.clone());
+        let retry = row.feedback.clone();
         row.feedback = None;
         row.feedback_id = Rc::new(());
         row.feedback_dismissed = false;
@@ -757,9 +751,7 @@ impl ProviderProfiles {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let outcome =
-                complete_profile_action(&data, &route_id, action, retry_metadata, retry_default)
-                    .await;
+            let outcome = complete_profile_action(&data, &route_id, action, retry).await;
             let return_to_context = outcome.return_to_context;
             let credentials_changed = outcome.credentials_changed;
             let success = outcome
@@ -870,13 +862,17 @@ async fn complete_profile_action(
     data: &RuntimeHostData,
     route_id: &hull_runtime::RouteId,
     action: ProfileAction,
-    retry_metadata: Option<(
-        AuthProvider,
-        hull_runtime::CredentialRef,
-        Option<hull_runtime::RouteId>,
-    )>,
-    retry_default: Option<hull_runtime::RouteId>,
+    retry: Option<ProfileFeedback>,
 ) -> ActionCompletion {
+    let retry_metadata = retry
+        .as_ref()
+        .and_then(|feedback| feedback.retry_metadata.clone());
+    let retry_default = retry
+        .as_ref()
+        .and_then(|feedback| feedback.retry_default.clone());
+    let retry_saved_reconnect = retry
+        .as_ref()
+        .is_some_and(|feedback| feedback.retry_saved_reconnect);
     match (action, retry_metadata) {
         (action @ (ProfileAction::SignIn | ProfileAction::ImportClaudeCode), _) => match data
             .reconnect_provider(
@@ -895,6 +891,7 @@ async fn complete_profile_action(
                     is_error: false,
                     retry_sign_in: false,
                     retry_route_refresh: false,
+                    retry_saved_reconnect: false,
                     retry_default: None,
                     retry_metadata: None,
                 },
@@ -903,6 +900,7 @@ async fn complete_profile_action(
                     is_error: true,
                     retry_sign_in: false,
                     retry_route_refresh: false,
+                    retry_saved_reconnect: false,
                     retry_default: None,
                     retry_metadata: None,
                 },
@@ -923,6 +921,7 @@ async fn complete_profile_action(
                         is_error: true,
                         retry_sign_in: false,
                         retry_route_refresh: true,
+                        retry_saved_reconnect: false,
                         retry_default: None,
                         retry_metadata: Some(retry),
                     }),
@@ -932,7 +931,7 @@ async fn complete_profile_action(
                 },
             }
         }
-        (ProfileAction::RetryRoutes, None) => {
+        (ProfileAction::RetryRoutes, None) if retry_saved_reconnect => {
             match data
                 .retry_provider_routes(route_id.clone(), retry_default.clone())
                 .await
@@ -943,12 +942,13 @@ async fn complete_profile_action(
                         is_error: false,
                         retry_sign_in: false,
                         retry_route_refresh: false,
+                        retry_saved_reconnect: false,
                         retry_default: None,
                         retry_metadata: None,
                     }),
                     return_to_context: true,
                     observe_status: true,
-                    credentials_changed: false,
+                    credentials_changed: true,
                 },
                 Err(_) => ActionCompletion {
                     feedback: Some(ProfileFeedback {
@@ -956,6 +956,7 @@ async fn complete_profile_action(
                         is_error: true,
                         retry_sign_in: false,
                         retry_route_refresh: true,
+                        retry_saved_reconnect: true,
                         retry_default,
                         retry_metadata: None,
                     }),
@@ -965,6 +966,12 @@ async fn complete_profile_action(
                 },
             }
         }
+        (ProfileAction::RetryRoutes, None) => ActionCompletion {
+            feedback: None,
+            return_to_context: false,
+            observe_status: false,
+            credentials_changed: false,
+        },
     }
 }
 
