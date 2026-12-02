@@ -913,7 +913,7 @@ mod tests {
                 .bounds();
             assert!(menu.read(cx).scroll.bounds().contains(&load.center()));
             let mut data = menu.read(cx).data.clone();
-            data.status = ProjectStatus::Failed("Couldn't load more projects");
+            data.status = ProjectStatus::Failed("Couldn't load projects.");
             data.next_offset = None;
             data.failed_offset = Some(30);
             menu.update(cx, |menu, cx| menu.update_data(data, window, cx));
@@ -930,9 +930,11 @@ mod tests {
                 menu.read(cx).scroll.bounds().contains(&retry.center()),
                 "Retry stays visible where Load more was"
             );
-            assert!(snapshots.iter().any(|item| {
-                item.label() == Some("Couldn't load more projects") && item.visible()
-            }));
+            assert!(
+                snapshots.iter().any(|item| {
+                    item.label() == Some("Couldn't load projects.") && item.visible()
+                })
+            );
             assert_eq!(retry.top(), load.top());
         });
     }

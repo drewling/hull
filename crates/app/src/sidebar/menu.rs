@@ -54,7 +54,7 @@ impl Sidebar {
                 ProjectStatus::Loading
             } else if self.error {
                 ProjectStatus::Failed(if self.failed_offset.is_some_and(|offset| offset > 0) {
-                    "Couldn't load more projects"
+                    "Couldn't load projects."
                 } else if !self.projects.is_empty() {
                     "Couldn't refresh projects"
                 } else {
