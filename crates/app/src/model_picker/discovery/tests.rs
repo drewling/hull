@@ -598,6 +598,102 @@ async fn reopening_during_and_after_retry_keeps_the_denial(test_cx: &mut TestApp
 }
 
 #[gpui::test]
+async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let write_route = |endpoint: &str| {
+        let document = serde_json::json!({"default_route":"base","routes":[{
+            "id":"base", "provider_id":"base-provider", "provider":"openai",
+            "endpoint":endpoint, "model":"fixture"
+        }]});
+        std::fs::write(
+            root.path().join("provider-routes.json"),
+            serde_json::to_vec(&document).unwrap(),
+        )
+        .unwrap();
+    };
+    write_route("https://example.invalid/v1");
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let project = hull_core::ProjectId::new();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Test",
+        root.path().to_owned(),
+    );
+    let identity = runtime
+        .catalog_request_identity(&route("base"))
+        .unwrap()
+        .unwrap();
+    let picker = test_cx.update(|cx| {
+        let data = RuntimeModelData::new(data.host_data(), Some(project));
+        cx.new(|_| ModelPicker::new(data))
+    });
+    let (_, window) = test_cx.add_window_view(|window, cx| {
+        let view = cx.new(|_| gpui::EmptyView);
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    window.update(|window, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.seat = Some(hull_core::SeatId::new());
+            picker
+                .discovery_denied_routes
+                .push((route("base"), identity));
+            picker.discovery_error = Some((
+                super::super::MODEL_DISCOVERY_FAILED,
+                tokio_util::sync::CancellationToken::new(),
+            ));
+            picker.set_open(true, window, cx);
+            assert!(
+                picker.reload_task.is_none(),
+                "unchanged refusal must not dispatch"
+            );
+            picker.set_open(false, window, cx);
+        })
+    });
+    std::fs::write(
+        root.path().join("provider-routes.json"),
+        br#"{"routes":[]}"#,
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    window.update(|window, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.set_open(true, window, cx);
+            assert!(
+                picker.reload_task.is_none(),
+                "missing identity must not dispatch"
+            );
+            picker.set_open(false, window, cx);
+        })
+    });
+    write_route("https://other.invalid/v1");
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    window.update(|window, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.set_open(true, window, cx);
+            assert!(picker.discovery_error.is_none());
+            assert!(
+                picker
+                    .discovery_route_cancellations
+                    .iter()
+                    .any(|(id, _)| *id == route("base"))
+            );
+            picker.cancel_reload();
+        })
+    });
+    drop(picker);
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn reconnect_discards_only_stale_route_results(test_cx: &mut TestAppContext) {
     let (_root, runtime, executor, data) =
         crate::runtime_data::test_support::local_project_fixture();
