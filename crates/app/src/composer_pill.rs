@@ -266,10 +266,7 @@ fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> Compose
         .sum::<usize>()
         .max(1)
         .clamp(
-            if status.show_open_folder
-                || status.attachment_name.is_some()
-                || status.glow == ComposerGlow::Plain
-            {
+            if status.attachment_name.is_some() || status.glow == ComposerGlow::Plain {
                 2
             } else {
                 MIN_LINES
@@ -448,8 +445,6 @@ impl Render for Composer {
                 20.0
             } else if status.glow == ComposerGlow::Plain && presentation.lines == 2 {
                 16.0
-            } else if status.show_open_folder {
-                12.0
             } else {
                 0.0
             });
@@ -592,6 +587,20 @@ mod tests {
         let state = presentation("Ship the feature", &status, false);
         assert!(state.send_disabled);
         assert_eq!(state.send_accessibility_label, "Sending message");
+    }
+
+    #[test]
+    fn welcome_composer_keeps_the_hull_three_line_minimum_and_grows() {
+        let status = ComposerStatus {
+            glow: ComposerGlow::Hull,
+            show_open_folder: true,
+            ..Default::default()
+        };
+        assert_eq!(presentation("", &status, false).lines, 3);
+        assert_eq!(
+            presentation("one\ntwo\nthree\nfour", &status, false).lines,
+            4
+        );
     }
 
     #[test]
