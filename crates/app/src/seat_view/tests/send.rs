@@ -1789,7 +1789,16 @@ async fn attachment_picker_failure_keeps_retry_inside_composer(test_cx: &mut gpu
                 .is_some()
         );
     });
-    window.simulate_keystrokes("tab tab");
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let composer = view.read(cx).composer.read(cx);
+        assert!(
+            composer.focus.attach_file.is_focused(window),
+            "first Tab reaches Attach"
+        );
+    });
+    window.simulate_keystrokes("tab");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let composer = view.read(cx).composer.read(cx);
