@@ -305,6 +305,8 @@ impl RoutinesView {
                         .track_focus(&self.create_enabled_focus)
                         .accessibility_label("Enable routine when created")
                         .on_change(move |checked, _, window, cx| {
+                            #[cfg(test)]
+                            eprintln!("routine switch handler entered");
                             drop(weak.update(cx, |view, cx| {
                                 #[cfg(test)]
                                 eprintln!(
