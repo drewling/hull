@@ -49,7 +49,7 @@ impl PartialEq for CatalogKey {
 
 pub(crate) struct CatalogGate {
     admission: tokio::sync::Semaphore,
-    refused: std::sync::atomic::AtomicU8,
+    refused: std::sync::atomic::AtomicBool,
 }
 
 fn catalog_key(registry: &crate::RouteRegistry, route_id: &RouteId) -> Option<CatalogKey> {
@@ -158,7 +158,7 @@ impl Runtime {
             } else {
                 let gate = std::sync::Arc::new(CatalogGate {
                     admission: tokio::sync::Semaphore::new(1),
-                    refused: std::sync::atomic::AtomicU8::new(0),
+                    refused: std::sync::atomic::AtomicBool::new(false),
                 });
                 gates.push((key.clone(), gate.clone()));
                 gate
@@ -178,14 +178,9 @@ impl Runtime {
                 retryable: true,
             });
         }
-        let refusal = gate.refused.load(std::sync::atomic::Ordering::Acquire);
-        if refusal != 0 {
+        if gate.refused.load(std::sync::atomic::Ordering::Acquire) {
             return Ok(RouteModelDiscovery::Failed {
-                reason: if refusal == 1 {
-                    "The provider denied access. Check the credentials and permissions, then try again."
-                } else {
-                    "Couldn’t verify this provider sign-in."
-                }.to_owned(),
+                reason: "The provider denied access. Check the credentials and permissions, then try again.".to_owned(),
                 retryable: false,
             });
         }
@@ -193,21 +188,15 @@ impl Runtime {
             .adapter
             .list_models(route, cancellation.clone())
             .await;
-        let refusal = match &result {
+        if matches!(
+            &result,
             Err(ProviderError::HttpResponse {
-                status: 401 | 403, ..
-            }) => 1,
-            Err(error)
-                if !error.is_local_credential_failure()
-                    && error.failure_kind() == FailureKind::Authentication =>
-            {
-                2
-            }
-            _ => 0,
-        };
-        if refusal != 0 {
+                status: 401 | 403,
+                ..
+            })
+        ) {
             gate.refused
-                .store(refusal, std::sync::atomic::Ordering::Release);
+                .store(true, std::sync::atomic::Ordering::Release);
         }
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
@@ -275,7 +264,8 @@ impl Runtime {
                 .acquire()
                 .await
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            gate.refused.store(0, std::sync::atomic::Ordering::Release);
+            gate.refused
+                .store(false, std::sync::atomic::Ordering::Release);
         }
         Ok(())
     }
