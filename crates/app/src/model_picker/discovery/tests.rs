@@ -706,6 +706,9 @@ async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestA
         let document = serde_json::json!({"default_route":"base","routes":[{
             "id":"base", "provider_id":"base-provider", "provider":"openai",
             "endpoint":endpoint, "model":"fixture"
+        }, {
+            "id":"other", "provider_id":"other-provider", "provider":"openai",
+            "endpoint":"https://other.invalid/v1", "model":"fixture"
         }]});
         std::fs::write(
             root.path().join("provider-routes.json"),
@@ -740,7 +743,63 @@ async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestA
     });
     window.update(|window, cx| {
         picker.update(cx, |picker, cx| {
-            picker.seat = Some(hull_core::SeatId::new());
+            let seat = hull_core::SeatId::new();
+            picker.seat = Some(seat);
+            let cancellation = tokio_util::sync::CancellationToken::new();
+            let request = super::ReloadRequest {
+                data: picker.data.clone(),
+                seat,
+                discover_models: true,
+                discovery_routes: vec![route("base")],
+                route_cancellations: vec![(route("base"), cancellation.child_token())],
+                request_cancellation: cancellation.child_token(),
+                discovery_cancellation: cancellation,
+                window: Some(window.window_handle()),
+            };
+            super::update_discovered_models(
+                picker,
+                &request,
+                (
+                    vec![],
+                    Ok(DiscoveryStatus::Failed),
+                    vec![],
+                    vec![],
+                    vec![route("base")],
+                ),
+                vec![(route("base"), identity.clone(), false)],
+                Some(window),
+                cx,
+            );
+            assert!(picker.discovery_error.is_some());
+            assert!(
+                picker.discovery_retry_routes.is_empty(),
+                "generic auth has no immediate Retry"
+            );
+            picker.open = false;
+            picker.set_open(true, window, cx);
+            assert!(
+                picker
+                    .discovery_route_cancellations
+                    .iter()
+                    .any(|(id, _)| *id == route("base")),
+                "generic auth permits a later reopen"
+            );
+            assert!(
+                !picker
+                    .discovery_route_cancellations
+                    .iter()
+                    .any(|(id, _)| *id == route("other")),
+                "reopen must not resend a successful route"
+            );
+            picker.cancel_reload();
+            picker.set_open(false, window, cx);
+            picker.discovered_models = vec![
+                (route("base"), "old".into()),
+                (route("other"), "keep".into()),
+            ];
+            picker
+                .discovered_model_identities
+                .push((route("base"), identity.clone()));
             picker
                 .discovery_denied_routes
                 .push((route("base"), identity));
@@ -778,11 +837,46 @@ async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestA
         picker.update(cx, |picker, cx| {
             picker.set_open(true, window, cx);
             assert!(picker.discovery_error.is_none());
+            assert_eq!(
+                picker.discovered_models,
+                vec![(route("other"), "keep".into())],
+                "old identity rows disappear before refresh completes"
+            );
             assert!(
                 picker
                     .discovery_route_cancellations
                     .iter()
                     .any(|(id, _)| *id == route("base"))
+            );
+            let cancellation = tokio_util::sync::CancellationToken::new();
+            let request = super::ReloadRequest {
+                data: picker.data.clone(),
+                seat: picker.seat.unwrap(),
+                discover_models: true,
+                discovery_routes: vec![route("base")],
+                route_cancellations: vec![(route("base"), cancellation.child_token())],
+                request_cancellation: cancellation.child_token(),
+                discovery_cancellation: cancellation,
+                window: None,
+            };
+            super::update_discovered_models(
+                picker,
+                &request,
+                (
+                    vec![],
+                    Ok(DiscoveryStatus::Failed),
+                    vec![],
+                    vec![],
+                    vec![route("base")],
+                ),
+                vec![],
+                None,
+                cx,
+            );
+            assert_eq!(
+                picker.discovered_models,
+                vec![(route("other"), "keep".into())],
+                "unrelated cached rows survive failed refresh"
             );
             picker.cancel_reload();
         })

@@ -47,6 +47,8 @@ pub(crate) struct ModelPicker {
     selection: Option<SeatModelSelectionView>,
     settings: Option<HostProviderRouteSettings>,
     discovered_models: Vec<(hull_runtime::RouteId, String)>,
+    discovered_model_identities: Vec<(hull_runtime::RouteId, hull_runtime::CatalogRequestIdentity)>,
+    discovery_reopen_routes: Vec<hull_runtime::RouteId>,
     discovery_cancellation: Option<CancellationToken>,
     discovery_route_cancellations: Vec<(hull_runtime::RouteId, CancellationToken)>,
     discovery_error: Option<(&'static str, CancellationToken)>,
@@ -75,6 +77,8 @@ impl ModelPicker {
             selection: None,
             settings: None,
             discovered_models: Vec::new(),
+            discovered_model_identities: Vec::new(),
+            discovery_reopen_routes: Vec::new(),
             discovery_cancellation: None,
             discovery_route_cancellations: Vec::new(),
             discovery_error: None,
@@ -124,6 +128,8 @@ impl ModelPicker {
         self.selection = None;
         self.settings = None;
         self.discovered_models.clear();
+        self.discovered_model_identities.clear();
+        self.discovery_reopen_routes.clear();
         self.discovery_retry_routes.clear();
         self.open = false;
         self.saving = false;
@@ -155,12 +161,14 @@ impl ModelPicker {
             self.cancel_discovery();
             *self.menu.borrow_mut() = None;
         }
-        if open
-            && !self.saving
-            && self.discovery_cancellation.is_none()
-            && self.discovery_error.is_none()
-        {
-            self.reload_selection(true, None, Some(window.window_handle()), cx);
+        if open && !self.saving && self.discovery_cancellation.is_none() {
+            if self.discovery_error.is_none() {
+                self.reload_selection(true, None, Some(window.window_handle()), cx);
+            } else if !self.discovery_reopen_routes.is_empty() {
+                let routes = std::mem::take(&mut self.discovery_reopen_routes);
+                self.discovery_error = None;
+                self.reload_selection(true, Some(routes), Some(window.window_handle()), cx);
+            }
         }
         cx.notify();
     }
