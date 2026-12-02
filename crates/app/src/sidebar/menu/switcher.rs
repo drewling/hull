@@ -129,15 +129,9 @@ impl SwitcherMenu {
         if self.data == data {
             return;
         }
-        if self.pending_page.is_some()
-            && (!self
-                .data
-                .host
-                .as_ref()
-                .zip(data.host.as_ref())
-                .is_some_and(|(old, new)| old.same_host(new))
-                || (self.pending_page.is_some_and(|(_, keyboard, _)| keyboard)
-                    && !self.focus.contains_focused(window, cx)))
+        if let Some((_, keyboard, _)) = self.pending_page
+            && (!self.host_matches(data.host.as_ref(), cx)
+                || (keyboard && !self.focus.contains_focused(window, cx)))
         {
             self.pending_page = None;
         }
