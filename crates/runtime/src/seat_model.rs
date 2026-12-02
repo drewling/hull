@@ -19,10 +19,6 @@ pub enum SeatModelRouteStatus {
     },
 }
 
-/// Safe explanation when a provider sign-in cannot list its models.
-pub const MODEL_DISCOVERY_UNSUPPORTED: &str =
-    "This provider sign-in cannot list models. Use a supported connection to browse its catalog.";
-
 #[derive(Clone)]
 pub(crate) enum CatalogKey {
     Host(crate::host_config::CatalogIdentity),
@@ -125,7 +121,6 @@ pub struct IdentifiedRouteModelDiscovery {
 pub enum RouteModelDiscovery {
     Complete { model_ids: Vec<String> },
     Incomplete { model_ids: Vec<String> },
-    Unsupported,
     Failed { reason: String, retryable: bool },
 }
 
@@ -329,7 +324,10 @@ impl Runtime {
                 })
             }
             Err(error) if error.failure_kind() == FailureKind::UnsupportedCapability => {
-                Ok(RouteModelDiscovery::Unsupported)
+                Ok(RouteModelDiscovery::Failed {
+                    reason: "Couldn’t load models.".to_owned(),
+                    retryable: false,
+                })
             }
             Err(error) => Ok(RouteModelDiscovery::Failed {
                 retryable: error.failure_kind() != FailureKind::Authentication,

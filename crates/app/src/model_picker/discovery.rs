@@ -281,7 +281,6 @@ fn install_selection(
 pub(super) enum DiscoveryStatus {
     Complete,
     Incomplete,
-    Unsupported,
     Failed,
 }
 
@@ -337,11 +336,6 @@ where
                 discovered.extend(model_ids.into_iter().map(|model| (route.clone(), model)));
                 if status == DiscoveryStatus::Complete {
                     status = DiscoveryStatus::Incomplete;
-                }
-            }
-            Ok(Ok(RouteModelDiscovery::Unsupported)) => {
-                if status != DiscoveryStatus::Failed {
-                    status = DiscoveryStatus::Unsupported;
                 }
             }
             Ok(Ok(RouteModelDiscovery::Failed { retryable, .. })) => {
@@ -516,11 +510,8 @@ fn update_discovered_models(
         }
     }
     let incomplete = matches!(result, Ok(DiscoveryStatus::Incomplete)) && !models.is_empty();
-    let unsupported = matches!(result, Ok(DiscoveryStatus::Unsupported));
     let message = if matches!(result, Ok(DiscoveryStatus::Incomplete)) && !incomplete {
         Some(super::MODEL_DISCOVERY_FAILED)
-    } else if unsupported {
-        None
     } else {
         discovery_status(result)
     };
@@ -536,11 +527,8 @@ fn update_discovered_models(
     });
     this.discovered_models.extend(models);
     this.discovery_retry_routes = retry_routes;
-    this.status = if unsupported {
-        Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED.to_owned())
-    } else {
-        incomplete.then(|| "This endpoint did not confirm the model list is complete.".to_owned())
-    };
+    this.status =
+        incomplete.then(|| "This endpoint did not confirm the model list is complete.".to_owned());
     if message.is_none() {
         this.discovery_error = None;
         if let Some(window) = error_window.as_deref_mut() {
@@ -607,7 +595,6 @@ fn update_discovered_models(
 pub(super) fn discovery_status(result: Result<DiscoveryStatus, ()>) -> Option<&'static str> {
     match result {
         Ok(DiscoveryStatus::Complete | DiscoveryStatus::Incomplete) => None,
-        Ok(DiscoveryStatus::Unsupported) => Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED),
         Ok(DiscoveryStatus::Failed) | Err(()) => Some(super::MODEL_DISCOVERY_FAILED),
     }
 }
