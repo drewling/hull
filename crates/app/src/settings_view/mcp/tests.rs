@@ -248,6 +248,19 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
         let command = &view.read(cx).editor.as_ref().unwrap().command;
         assert!(command.mode == super::editor::FieldMode::Preserve);
     });
+    click(window, "Transport");
+    click(window, "Streamable HTTP");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Save server") && item.disabled() == Some(true))
+        );
+    });
+    click(window, "Transport");
+    click(window, "Stdio");
+    click(window, "Command");
     window.simulate_input("/bin/echo");
     click(window, "Transport");
     click(window, "Streamable HTTP");
