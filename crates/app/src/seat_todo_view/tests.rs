@@ -900,6 +900,7 @@ fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
     });
     window.simulate_keystrokes("enter");
     window.update(|window, cx| {
+        window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
