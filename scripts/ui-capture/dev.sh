@@ -354,9 +354,11 @@ PYTHON
         sleep .05
       done
       [[ -s "$DATA/provider-routes.json" ]] || { echo 'capture: agent Stop provider did not start' >&2; exit 1; }
-    elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == ready || ${HULL_CAPTURE_CONFIGURED_MODEL:-} == duplicate ]]; then
+    elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == ready || ${HULL_CAPTURE_CONFIGURED_MODEL:-} == duplicate || ${HULL_CAPTURE_CONFIGURED_MODEL:-} == mixed ]]; then
       capture_mode=catalog
-      [[ $HULL_CAPTURE_CONFIGURED_MODEL != duplicate ]] || capture_mode=duplicate
+      if [[ $HULL_CAPTURE_CONFIGURED_MODEL == duplicate || $HULL_CAPTURE_CONFIGURED_MODEL == mixed ]]; then
+        capture_mode=$HULL_CAPTURE_CONFIGURED_MODEL
+      fi
       python3 "$HERE/agent-stop-provider.py" "$DATA" "$capture_mode" "${HULL_CAPTURE_MODEL_RESPONSE:-success}" &
       CAPTURE_PROVIDER_PID=$!
       for attempt in {1..40}; do
@@ -488,6 +490,15 @@ PYTHON
   if [[ $MODE == shot && ${SCEN##*/} == ?(host-)agent-stop.scn && ! -f "$DATA/agent-stop-request-received" ]]; then
     echo 'capture: no synthetic turn reached the loopback provider' >&2
     exit 1
+  fi
+  if [[ $MODE == shot && ${SCEN##*/} == model-picker-mixed-refusal.scn ]]; then
+    python3 - "$DATA/catalog-requests.log" <<'PYTHON'
+import collections, sys
+from pathlib import Path
+counts = collections.Counter(Path(sys.argv[1]).read_text().splitlines())
+if counts != {"healthy": 1, "denied": 1, "temporary": 2}:
+    raise SystemExit(f"unexpected catalog requests: {dict(counts)}")
+PYTHON
   fi
   ls "$OUT"/*.png
   ;;
