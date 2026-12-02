@@ -331,7 +331,6 @@ impl AppShell {
             .track_focus(&self.main_content_focus)
             .tab_group()
             .tab_stop(false);
-        use crate::toast_stack::ToastWindowExt as _;
         for (id, failure) in [
             ("last-screen-read-error", &self.destination_read_error),
             ("last-screen-restore-error", &self.destination_restore_error),
@@ -412,65 +411,28 @@ impl AppShell {
                     .test_support(),
             );
         }
-        let picker_retry = self
-            .project_picker_failure
-            .as_ref()
-            .filter(|_| !window.has_toast::<super::project_management::ProjectPickerToast>(cx))
-            .map(|failure| {
-                (
-                    "Couldn’t open folder.".to_owned(),
-                    true,
-                    None,
-                    Some(failure.clone()),
-                )
-            });
-        for (message, can_choose_folder, notice, picker) in self
-            .portable_import_notice
-            .iter()
-            .map(|notice| {
-                (
-                    notice.message.clone(),
-                    notice.choose_folder,
-                    Some(notice.clone()),
-                    None,
-                )
-            })
-            .chain(picker_retry)
-        {
+        if let Some(notice) = &self.portable_import_notice {
+            let message = notice.message.clone();
             let dismiss = cx.entity().downgrade();
-            let choose_folder = cx.entity().downgrade();
-            let picker_key = picker.as_ref().map(|failure| Rc::as_ptr(failure) as usize);
-            let choose_picker = picker.clone();
+            let choose_folder = dismiss.clone();
             let choose_notice = notice.clone();
+            let dismiss_notice = notice.clone();
             let mut actions = div().flex().flex_wrap().items_center().gap(px(spacing::SM));
-            if can_choose_folder {
+            if notice.choose_folder {
                 actions = actions.child(
                     crate::components::action_button(
-                        picker_key.map_or_else(
-                            || gpui::ElementId::from("portable-import-choose-folder"),
-                            |key| gpui::ElementId::from(("retry-folder-picker-content", key)),
-                        ),
+                        "portable-import-choose-folder",
                         crate::components::ActionVariant::Primary,
                         crate::components::ActionSize::Default,
                     )
-                    .label(if picker.is_some() {
-                        "Retry"
-                    } else {
-                        "Choose another folder"
-                    })
+                    .label("Choose another folder")
                     .on_click(move |_, _, cx| {
-                        // The view or window may already be closed.
                         choose_folder
                             .update(cx, |shell, cx| {
-                                if let Some(failure) = &choose_picker {
-                                    shell.retry_project_picker(failure, cx);
-                                } else if shell
+                                if shell
                                     .portable_import_notice
                                     .as_ref()
-                                    .zip(choose_notice.as_ref())
-                                    .is_some_and(|(current, displayed)| {
-                                        std::rc::Rc::ptr_eq(current, displayed)
-                                    })
+                                    .is_some_and(|current| Rc::ptr_eq(current, &choose_notice))
                                 {
                                     shell.portable_import_notice = None;
                                     shell.create_project_from_picker(cx);
@@ -483,36 +445,22 @@ impl AppShell {
             actions = actions.child(
                 div().flex_1().flex().justify_end().child(
                     crate::components::action_button(
-                        picker_key.map_or_else(
-                            || gpui::ElementId::from("portable-import-dismiss"),
-                            |key| gpui::ElementId::from(("folder-picker-error-dismiss", key)),
-                        ),
+                        "portable-import-dismiss",
                         crate::components::ActionVariant::Outline,
                         crate::components::ActionSize::Default,
                     )
                     .label("Dismiss")
                     .on_click(move |_, _, cx| {
-                        // The view or window may already be closed.
                         dismiss
                             .update(cx, |shell, cx| {
-                                if let Some(failure) = &picker {
-                                    if !shell.owns_project_picker_failure(failure) {
-                                        return;
-                                    }
-                                    shell.project_picker_failure = None;
-                                } else if shell
+                                if shell
                                     .portable_import_notice
                                     .as_ref()
-                                    .zip(notice.as_ref())
-                                    .is_some_and(|(current, displayed)| {
-                                        std::rc::Rc::ptr_eq(current, displayed)
-                                    })
+                                    .is_some_and(|current| Rc::ptr_eq(current, &dismiss_notice))
                                 {
                                     shell.portable_import_notice = None;
-                                } else {
-                                    return;
+                                    cx.notify();
                                 }
-                                cx.notify();
                             })
                             .ok();
                     }),
