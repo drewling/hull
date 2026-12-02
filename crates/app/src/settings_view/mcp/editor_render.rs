@@ -18,7 +18,9 @@ use super::{
 };
 use crate::{
     components::{ActionSize, ActionVariant, action_button},
-    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, RELAXED_LINE_HEIGHT, spacing},
+    theme::{
+        ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, RELAXED_LINE_HEIGHT, spacing,
+    },
 };
 
 #[derive(Clone, Copy)]
@@ -184,7 +186,7 @@ fn render(
             ),
         )
         .child(
-            div().text_size(px(BODY_SIZE)).line_height(px(RELAXED_LINE_HEIGHT)).child("Name"),
+            div().text_size(px(BODY_SIZE)).line_height(px(RELAXED_LINE_HEIGHT)).font_weight(gpui::FontWeight::MEDIUM).child("Name"),
         )
         .child(
             Input::new(&editor.name)
@@ -548,6 +550,26 @@ fn render_stale(
     body.into_any_element()
 }
 
+fn field_status(label: &'static str, status: &'static str) -> gpui::Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_baseline()
+        .min_w_0()
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .line_height(px(RELAXED_LINE_HEIGHT))
+                .child(format!("{label} · ")),
+        )
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .line_height(px(BODY_LINE_HEIGHT))
+                .child(status),
+        )
+}
+
 fn render_incompatible_field(
     (field, label, value): (Field, &'static str, &SecretField),
     busy: bool,
@@ -571,14 +593,7 @@ fn render_incompatible_field(
         .flex()
         .items_center()
         .justify_between()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(BODY_SIZE))
-                .line_height(px(RELAXED_LINE_HEIGHT))
-                .child(format!("{label} · {status}")),
-        )
+        .child(field_status(label, status).flex_1())
         .child(
             action_button(
                 format!("mcp-{label}-{action}"),
@@ -630,23 +645,21 @@ fn render_field(
     ),
     app: &App,
 ) -> AnyElement {
-    let mut row = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
-        div()
-            .text_size(px(BODY_SIZE))
-            .line_height(px(RELAXED_LINE_HEIGHT))
-            .child(format!(
-                "{label} · {}",
-                if value.mode == FieldMode::Clear {
-                    "Marked for removal"
-                } else if value.mode == FieldMode::Replace {
-                    "Edited"
-                } else if value.configured {
-                    "Configured"
-                } else {
-                    "Not configured"
-                }
-            )),
-    );
+    let status = if value.mode == FieldMode::Clear {
+        "Marked for removal"
+    } else if value.mode == FieldMode::Replace {
+        "Edited"
+    } else if value.configured {
+        "Configured"
+    } else {
+        "Not configured"
+    };
+    let mut row = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .child(field_status(label, status));
     let mut controls = div().flex().gap(px(spacing::XS));
     for (text, mode) in [
         ("Keep", FieldMode::Preserve),
