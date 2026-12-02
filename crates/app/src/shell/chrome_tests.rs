@@ -3,6 +3,62 @@ use crate::{sidebar::PROJECT_PAGE_SIZE, test_wait::RealCondition as _};
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, size};
 
 #[gpui::test]
+fn short_notices_fit_with_actions_at_supported_width(cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use gpui::{Context, Render, Window, div, prelude::*};
+
+    struct Host;
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full()
+        }
+    }
+
+    cx.update(crate::theme::init_test_app);
+    for (actions, message, minimum_width) in [
+        (0, "Command not added. Draft kept.", 202.),
+        (1, "Previous screen saved as backup.", 209.),
+        (2, "Couldn’t save shortcut settings.", 195.),
+    ] {
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host);
+            gpui_kit::base::Root::new(host, window, cx)
+        });
+        window.simulate_resize(size(px(640.), px(480.)));
+        assert!(message.chars().count() <= 32);
+        window.update(|window, cx| {
+            let mut notice = Notice::default().message(message);
+            if actions > 0 {
+                notice = notice.with_dismiss("fit-dismiss");
+            }
+            if actions > 1 {
+                notice = notice.action(|_, _| crate::theme::toast_retry("fit-retry"));
+            }
+            window.push_toast(notice, cx);
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let text_box = window.debug_bounds("hull-toast-message").unwrap();
+        // The GPUI test text backend does not use Inter's real glyph advances.
+        // Minimums round up AppKit's Inter 13 measurements for these exact strings.
+        assert!(
+            text_box.size.width >= px(minimum_width),
+            "{actions} actions: {text_box:?}"
+        );
+        let targets = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|item| matches!(item.label(), Some("Retry" | "Dismiss")))
+                .map(|item| item.bounds())
+                .collect::<Vec<_>>()
+        });
+        assert!(text_box.size.height <= px(18.));
+        assert_eq!(targets.len(), actions);
+        assert!(targets.iter().all(|target| target.size.height == px(28.)));
+    }
+}
+
+#[gpui::test]
 async fn project_home_tab_reveals_missions_and_inbox_in_short_window(
     cx: &mut gpui::TestAppContext,
 ) {
