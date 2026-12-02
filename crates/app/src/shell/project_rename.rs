@@ -141,7 +141,6 @@ fn rename_content(
 ) -> gpui::Div {
     let theme = app.hull_theme();
     div()
-        .pt(px(6.0))
         .child(crate::components::text_input_state(
             gpui::Styled::h(Input::new(input).w_full(), px(crate::theme::CONTROL_HEIGHT)),
             saving,
