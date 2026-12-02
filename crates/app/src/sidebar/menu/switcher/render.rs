@@ -64,7 +64,12 @@ impl SwitcherMenu {
             .focusable(false)
             .tab_stop(false)
             .w_full()
-            .h(px(ROW_HEIGHT))
+            .when(matches!(choice, Choice::Retry(_)), |row| {
+                row.min_h(px(ROW_HEIGHT))
+            })
+            .when(!matches!(choice, Choice::Retry(_)), |row| {
+                row.h(px(ROW_HEIGHT))
+            })
             .menu_row_style(cx)
             .items_center()
             .text_size(px(BODY_SIZE))
@@ -130,7 +135,7 @@ impl SwitcherMenu {
                         .aria_label(message)
                         .min_w_0()
                         .flex_1()
-                        .truncate()
+                        .whitespace_normal()
                         .text_color(theme.text_muted)
                         .child(message)
                         .test_support(),

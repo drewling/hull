@@ -79,7 +79,7 @@ pub(in crate::sidebar) struct SwitcherMenu {
     focus: FocusHandle,
     return_focus: FocusHandle,
     highlighted: Option<Choice>,
-    pending_page: Option<usize>,
+    pending_page: Option<(usize, bool, usize)>,
     scroll: gpui::ScrollHandle,
     pub(super) fallback_scroll: (gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
     fallback_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
@@ -129,11 +129,14 @@ impl SwitcherMenu {
         if self.data == data {
             return;
         }
-        if self.pending_page.is_some() && !self.focus.contains_focused(window, cx) {
+        if let Some((_, keyboard, _)) = self.pending_page
+            && (!self.host_matches(data.host.as_ref(), cx)
+                || (keyboard && !self.focus.contains_focused(window, cx)))
+        {
             self.pending_page = None;
         }
         self.data = data;
-        if let Some(previous_count) = self.pending_page {
+        if let Some((previous_count, keyboard, requested_offset)) = self.pending_page {
             match self.data.status {
                 ProjectStatus::LoadingMore => {
                     cx.notify();
@@ -141,28 +144,32 @@ impl SwitcherMenu {
                 }
                 ProjectStatus::Ready => {
                     self.pending_page = None;
-                    let index = if previous_count < self.data.projects.len() {
-                        Some(previous_count)
-                    } else if self.data.next_offset.is_some() {
-                        None
-                    } else {
-                        self.data.projects.len().checked_sub(1)
-                    };
-                    self.highlighted = index
-                        .and_then(|index| self.data.projects.get(index))
-                        .map(|(id, _)| Choice::Project(*id))
-                        .or_else(|| self.data.next_offset.map(Choice::LoadMore));
-                    if let Some(index) = index {
-                        self.scroll.scroll_to_item(index + LIST_PREFIX_CHILDREN);
+                    if keyboard {
+                        let index = if previous_count < self.data.projects.len() {
+                            Some(previous_count)
+                        } else if self.data.next_offset.is_some() {
+                            None
+                        } else {
+                            self.data.projects.len().checked_sub(1)
+                        };
+                        self.highlighted = index
+                            .and_then(|index| self.data.projects.get(index))
+                            .map(|(id, _)| Choice::Project(*id))
+                            .or_else(|| self.data.next_offset.map(Choice::LoadMore));
+                        if let Some(index) = index {
+                            self.scroll.scroll_to_item(index + LIST_PREFIX_CHILDREN);
+                        }
+                        self.fallback_reveal_pending.set(true);
                     }
-                    self.fallback_reveal_pending.set(true);
                 }
                 ProjectStatus::Failed(_) => {
                     self.pending_page = None;
-                    self.highlighted = self.data.failed_offset.map(Choice::Retry);
-                    self.scroll
-                        .scroll_to_item(self.data.projects.len() + LIST_PREFIX_CHILDREN);
-                    self.fallback_reveal_pending.set(true);
+                    if self.data.failed_offset == Some(requested_offset) {
+                        self.highlighted = self.data.failed_offset.map(Choice::Retry);
+                        self.scroll
+                            .scroll_to_item(self.data.projects.len() + LIST_PREFIX_CHILDREN);
+                        self.fallback_reveal_pending.set(true);
+                    }
                 }
                 ProjectStatus::Loading => self.pending_page = None,
             }
@@ -298,7 +305,7 @@ impl SwitcherMenu {
             return;
         }
         match choice {
-            Choice::LoadMore(_) | Choice::Retry(_) => {
+            Choice::LoadMore(offset) | Choice::Retry(offset) => {
                 if !self.host_matches(self.data.host.as_ref(), cx) {
                     return;
                 }
@@ -324,8 +331,8 @@ impl SwitcherMenu {
                         !was_loading && sidebar.loading_offset.is_some_and(|offset| offset > 0)
                     })
                     .unwrap_or(false);
-                if keyboard_owned && started {
-                    self.pending_page = Some(count);
+                if started {
+                    self.pending_page = Some((count, keyboard_owned, offset));
                 } else if !keyboard_owned {
                     self.pending_page = None;
                 }
@@ -828,7 +835,7 @@ mod tests {
             focus.dispatch_action(&Activate, window, cx);
             assert_eq!(
                 menu.read(cx).pending_page,
-                Some(30),
+                Some((30, true, 30)),
                 "keyboard paging started"
             );
             let offset = menu.read(cx).scroll.offset();
@@ -848,7 +855,7 @@ mod tests {
             );
             assert_eq!(
                 menu.read(cx).pending_page,
-                Some(30),
+                Some((30, true, 30)),
                 "footer wheel must not cancel keyboard page reveal"
             );
             let scroll = &menu.read(cx).scroll;
@@ -877,64 +884,114 @@ mod tests {
 
     #[gpui::test]
     fn continuation_failure_replaces_load_more_without_hiding_retry(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
         cx.update(crate::theme::init_test_app);
-        let (menu, window) = cx.add_window_view(|_, cx| {
-            let sidebar = cx.new(|_| Sidebar::new(Vec::new()));
-            SwitcherMenu::new(
-                SwitcherData {
-                    projects: (0..30)
-                        .map(|index| (ProjectId::new(), format!("Project {index}")))
-                        .collect(),
-                    selected: None,
-                    status: ProjectStatus::Ready,
-                    next_offset: Some(30),
-                    failed_offset: None,
-                    host: None,
-                    add: AddState::Ready,
-                },
-                sidebar.downgrade(),
-                cx.focus_handle(),
-                (gpui::ScrollHandle::new(), std::rc::Rc::default()),
-                cx,
-            )
-        });
-        window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(240.)));
-        window.update(|window, cx| {
-            menu.read(cx)
-                .scroll
-                .scroll_to_item(30 + LIST_PREFIX_CHILDREN);
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-            let load = gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .find(|item| item.label() == Some("Load more projects"))
-                .expect("Load more")
-                .bounds();
-            assert!(menu.read(cx).scroll.bounds().contains(&load.center()));
-            let mut data = menu.read(cx).data.clone();
-            data.status = ProjectStatus::Failed("Couldn't load more projects");
-            data.next_offset = None;
-            data.failed_offset = Some(30);
-            menu.update(cx, |menu, cx| menu.update_data(data, window, cx));
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-            let snapshots = gpui_kit::base::test_support::snapshots(window);
-            let retry = snapshots
-                .iter()
-                .find(|item| item.label() == Some("Retry loading projects"))
-                .expect("Retry")
-                .bounds();
-            assert!(
-                menu.read(cx).scroll.bounds().contains(&retry.center()),
-                "Retry stays visible where Load more was"
-            );
-            assert!(snapshots.iter().any(|item| {
-                item.label() == Some("Couldn't load more projects") && item.visible()
-            }));
-            assert_eq!(retry.top(), load.top());
-        });
+        for (width, user_scrolls) in [(120., false), (200., false), (120., true)] {
+            let (_root, _runtime, _executor, data) =
+                crate::runtime_data::test_support::local_project_fixture();
+            let host = data.host_data();
+            let holder = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let capture = holder.clone();
+            let (menu, window) = cx.add_window_view(move |_, cx| {
+                let sidebar = cx.new(|_| {
+                    let mut sidebar = Sidebar::new(Vec::new());
+                    sidebar.data = Some(host.clone());
+                    sidebar.next_offset = Some(30);
+                    sidebar
+                });
+                *capture.borrow_mut() = Some(sidebar.clone());
+                SwitcherMenu::new(
+                    SwitcherData {
+                        projects: (0..30)
+                            .map(|index| (ProjectId::new(), format!("Project {index}")))
+                            .collect(),
+                        selected: None,
+                        status: ProjectStatus::Ready,
+                        next_offset: Some(30),
+                        failed_offset: None,
+                        host: Some(host),
+                        add: AddState::Ready,
+                    },
+                    sidebar.downgrade(),
+                    cx.focus_handle(),
+                    (gpui::ScrollHandle::new(), std::rc::Rc::default()),
+                    cx,
+                )
+            });
+            let _sidebar = holder.borrow().clone().unwrap();
+            window.simulate_resize(gpui::size(gpui::px(width), gpui::px(240.)));
+            window.update(|window, cx| {
+                menu.read(cx)
+                    .scroll
+                    .scroll_to_item(30 + LIST_PREFIX_CHILDREN);
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+                let load = gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|item| item.label() == Some("Load more projects"))
+                    .expect("Load more")
+                    .bounds();
+                assert!(menu.read(cx).scroll.bounds().contains(&load.center()));
+                menu.focus_handle(cx).focus(window, cx);
+                let focus_before = window.focused(cx);
+                menu.update(cx, |menu, cx| {
+                    menu.activate(Choice::LoadMore(30), false, window, cx);
+                });
+                assert_eq!(menu.read(cx).pending_page, Some((30, false, 30)));
+                if user_scrolls {
+                    let scroll = &menu.read(cx).scroll;
+                    let before = scroll.offset();
+                    let position = scroll.bounds().center();
+                    window.dispatch_event(
+                        gpui::ScrollWheelEvent {
+                            position,
+                            delta: gpui::ScrollDelta::Lines(gpui::point(0., 1.)),
+                            ..Default::default()
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                    assert_ne!(menu.read(cx).scroll.offset(), before);
+                    assert_eq!(menu.read(cx).pending_page, None);
+                }
+                let scroll_before_failure = menu.read(cx).scroll.offset();
+                let mut data = menu.read(cx).data.clone();
+                data.status = ProjectStatus::Failed("Couldn't load projects.");
+                data.next_offset = None;
+                data.failed_offset = Some(30);
+                menu.update(cx, |menu, cx| menu.update_data(data, window, cx));
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+                let snapshots = gpui_kit::base::test_support::snapshots(window);
+                let retry = snapshots
+                    .iter()
+                    .find(|item| item.label() == Some("Retry loading projects"))
+                    .expect("Retry")
+                    .bounds();
+                if user_scrolls {
+                    assert_eq!(menu.read(cx).scroll.offset(), scroll_before_failure);
+                } else {
+                    assert!(
+                        menu.read(cx).scroll.bounds().contains(&retry.center()),
+                        "Retry stays visible after the explicit request"
+                    );
+                    assert!(snapshots.iter().any(|item| {
+                        item.label() == Some("Couldn't load projects.") && item.visible()
+                    }));
+                    assert!(
+                        retry.bottom() <= menu.read(cx).scroll.bounds().bottom(),
+                        "Retry must be fully visible after the explicit request"
+                    );
+                }
+                assert_eq!(
+                    window.focused(cx),
+                    focus_before,
+                    "pointer paging must not move focus"
+                );
+            });
+        }
     }
 
     #[gpui::test]
