@@ -85,7 +85,7 @@ impl ModelPicker {
                     .collect()
             })
             .unwrap_or_default();
-        let discovery_routes = discovery_routes
+        let discovery_routes: Vec<RouteId> = discovery_routes
             .into_iter()
             .filter(|route| !self.discovery_denied_routes.contains(route))
             .filter(|route| {
@@ -388,19 +388,23 @@ fn update_discovered_models(
     } else {
         discovery_status(result)
     };
-    if request.retry_only {
-        this.discovered_models
-            .retain(|(route, _)| !completed_routes.contains(route));
-        this.discovered_models.extend(models);
-    } else {
-        this.discovered_models = models;
-    }
-    this.discovery_retry_routes = retry_routes;
     for route in denied_routes {
         if !this.discovery_denied_routes.contains(&route) {
             this.discovery_denied_routes.push(route);
         }
     }
+    if request.retry_only {
+        this.discovered_models
+            .retain(|(route, _)| !completed_routes.contains(route));
+        this.discovered_models.extend(models);
+    } else if this.discovery_denied_routes.is_empty() {
+        this.discovered_models = models;
+    } else {
+        this.discovered_models
+            .retain(|(route, _)| this.discovery_denied_routes.contains(route));
+        this.discovered_models.extend(models);
+    }
+    this.discovery_retry_routes = retry_routes;
     this.status = if unsupported {
         Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED.to_owned())
     } else {
