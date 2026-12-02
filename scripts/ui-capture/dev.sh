@@ -156,6 +156,7 @@ shot|recording)
     [[ ${HULL_CAPTURE_PROJECT_HOME_FIXTURE:-} == 1 ]] && FIXTURES+=(--project-home-fixture)
     [[ ${HULL_CAPTURE_COMPLETED_RESULTS:-} == 1 ]] && FIXTURES+=(--completed-results-fixture)
     [[ ${HULL_CAPTURE_SKILL_FOLDERS:-} == 1 ]] && FIXTURES+=(--skill-folders-fixture)
+    unset HULL_CAPTURE_SKILL_FOLDERS
     [[ ${HULL_CAPTURE_ROUTINE_INSTRUCTION_ERROR:-} == 1 ]] && FIXTURES+=(--routine-instruction-error-fixture)
     [[ ${HULL_CAPTURE_ROUTINE_PAGE_FAILURE:-} == 1 ]] && FIXTURES+=(--routine-page-failure-fixture)
     unset HULL_CAPTURE_ROUTINE_PAGE_FAILURE
