@@ -529,7 +529,6 @@ impl SeatView {
                                     crate::components::ActionSize::Default,
                                 )
                                 .label("Open in default app")
-                                .px(px(spacing::XS))
                                 .text_size(px(BODY_SIZE))
                                 .on_click(move |_, window, cx| {
                                     if let Some(path) = open_path(cx) {
@@ -546,7 +545,6 @@ impl SeatView {
                                     crate::components::ActionSize::Default,
                                 )
                                 .label("Reveal in Finder")
-                                .px(px(spacing::XS))
                                 .text_size(px(BODY_SIZE))
                                 .on_click(move |_, _, cx| {
                                     if let Some(path) = current_path(cx) {
