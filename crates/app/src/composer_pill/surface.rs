@@ -42,7 +42,6 @@ impl Composer {
             theme,
             self.focus.open_folder.is_focused(window) && window.last_input_was_keyboard(),
         )
-        .max_w(px(crate::theme::WELCOME_CARD_WIDTH))
         .child(
             div()
                 .flex()
@@ -96,7 +95,8 @@ impl Composer {
                 .child(
                     div()
                         .w_full()
-                        .flex()
+                        .grid()
+                        .grid_cols(2)
                         .gap(px(spacing::SM))
                         .children(connect)
                         .child(folder),
