@@ -10,6 +10,7 @@ use gpui_component::{
     Disableable, h_flex,
     menu::{DropdownMenu, PopupMenuItem},
     scroll::ScrollableElement as _,
+    v_flex,
 };
 use hull_runtime::SkillSourceView;
 use std::{cell::RefCell, path::Path};
@@ -127,38 +128,45 @@ fn folder_dialog_content(
     cx: &mut App,
 ) -> gpui_component::dialog::DialogContent {
     let theme = cx.hull_theme();
-    let mut body = div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::MD))
+    let header = h_flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(spacing::SM))
         .child(
             div()
+                .text_size(px(crate::theme::BODY_SIZE))
                 .text_color(theme.text_muted)
                 .child("Hull discovers skills in these folders."),
         )
-        .children(render_folder_status(&state, cx));
-    if let Some(sources) = &state.sources {
-        let add = add_folder_button(&state);
-        let rows = sources
-            .iter()
-            .map(|source| render_folder_row(source, &state, cx));
-        body = body
-            .child(
+        .when(state.sources.is_some(), |header| {
+            header.child(
                 crate::components::focus_reveal_region(
                     state.scroll.clone(),
                     &state.add_focus.0,
                     &state.add_focus.1,
                 )
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_end()
+                .flex_shrink_0()
                 .pr(px(spacing::XXS))
-                .child(add),
+                .child(add_folder_button(&state)),
             )
-            .children(rows)
+        });
+    let mut body = v_flex()
+        .min_w_0()
+        .gap(px(spacing::MD))
+        .child(header)
+        .children(render_folder_status(&state, cx));
+    if let Some(sources) = &state.sources {
+        let rows = sources.iter().enumerate().map(|(index, source)| {
+            render_folder_row(source, index + 1 < sources.len(), &state, cx)
+        });
+        body = body
+            .child(
+                crate::components::outlined_surface(div(), theme)
+                    .rounded(px(crate::theme::CONTROL_RADIUS))
+                    .overflow_hidden()
+                    .children(rows),
+            )
             .child(
                 div()
                     .text_size(px(META_SIZE))
@@ -314,7 +322,12 @@ fn add_folder_button(state: &FolderDialogState) -> impl IntoElement {
     })
 }
 
-fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &App) -> AnyElement {
+fn render_folder_row(
+    source: &SkillSourceView,
+    has_next: bool,
+    state: &FolderDialogState,
+    cx: &App,
+) -> AnyElement {
     let source_id = source.id.clone();
     let remove_source = (*source).clone();
     let remove_weak = state.weak.clone();
@@ -334,22 +347,20 @@ fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &A
         .w_full()
         .min_w_0()
         .items_center()
+        .min_h(px(51.))
         .gap(px(spacing::SM))
         .px(px(spacing::MD))
         .py(px(spacing::SM))
-        .border_b_1()
-        .border_color(theme.border)
+        .when(has_next, |row| row.border_b_1().border_color(theme.border))
         .child(div().min_w_0().flex_1().child(format!("{scope} · {path}")))
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(if source.can_unregister {
-                    "Custom"
-                } else {
-                    "Default"
-                }),
-        )
+        .when(!source.can_unregister, |row| {
+            row.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Default"),
+            )
+        })
         .when(source.can_unregister, |row| {
             row.child(
                 action_button(
