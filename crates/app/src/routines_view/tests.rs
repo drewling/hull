@@ -1996,8 +1996,8 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
     });
     let view = slot.borrow().clone().unwrap();
     wait_for_routine_rows(window, &view, 1, Duration::from_secs(5)).await;
-    for width in [760., 1280.] {
-        window.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+    for (width, height) in [(760., 800.), (1280., 800.), (1280., 500.)] {
+        window.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
         window.update(|window, cx| window.draw(cx).clear(cx));
         let card = window
             .debug_bounds("routine-card")
@@ -2024,13 +2024,17 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
         });
         window.draw(cx).clear(cx);
     });
-    let enabled = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
+    let enabled = window.update(|window, cx| {
+        let focus = view.read(cx).create_enabled_focus.clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        let item = gpui_kit::base::test_support::snapshots(window)
             .into_iter()
             .find(|item| item.label() == Some("Enable routine when created"))
-            .unwrap()
-            .bounds()
-            .center()
+            .unwrap();
+        assert!(item.visible(), "focused switch must be revealed");
+        item.bounds().center()
     });
     window.simulate_click(enabled, gpui::Modifiers::default());
     window.update(|window, cx| {
