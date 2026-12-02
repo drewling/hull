@@ -1764,6 +1764,89 @@ async fn wait_for_routine_rows(
 }
 
 #[gpui::test]
+async fn enabled_routine_retry_preserves_original_schedule_time(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    use hull_core::{
+        CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, RoutineDefinition, RoutineId,
+        RoutineRevision, Scope, SeatId, ValidatedZone,
+    };
+    use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let (root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let project = data.project();
+    let seat = SeatId::new();
+    executor
+        .block_on(runtime.create_seat(project, seat, "Worker".into(), "worker".into()))
+        .unwrap();
+    let payload = executor
+        .block_on(runtime.author_routine_input(project, "Do the work".into()))
+        .unwrap();
+    let scheduled_at = Timestamp::from_utc("2099-05-01T08:59:00Z".parse().unwrap()).unwrap();
+    let expected_due = Timestamp::from_utc("2099-05-01T09:00:00Z".parse().unwrap()).unwrap();
+    let routine = RoutineId::new();
+    let command = super::PendingCommand::Create(CreateRoutineInput {
+        scheduled_at,
+        definition: RoutineDefinition {
+            id: routine,
+            revision: RoutineRevision::FIRST,
+            scope: Scope::of_project(project),
+            target: seat,
+            work: PinnedRoutineWork {
+                outcome: "Enabled retry".into(),
+                done_condition: "Done".into(),
+                payload,
+            },
+            recurrence: Recurrence::Daily {
+                at_local: jiff::civil::time(9, 0, 0, 0),
+                zone: ValidatedZone::parse("Etc/UTC").unwrap(),
+            },
+            enabled: true,
+            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+            paused_ranges: Vec::new(),
+            next_due: None,
+        },
+    });
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection.execute_batch("CREATE TRIGGER enabled_retry_fail BEFORE INSERT ON routines BEGIN SELECT RAISE(ABORT, 'scratch save failure'); END").unwrap();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".into(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.update(|_, cx| view.update(cx, |view, cx| view.submit_command(command, cx)));
+    window
+        .real_condition(&view, "failed enabled create", |view, _| {
+            !view.mutation_busy && view.pending_command.is_some() && view.mutation_error.is_some()
+        })
+        .await;
+    connection
+        .execute_batch("DROP TRIGGER enabled_retry_fail")
+        .unwrap();
+    window.update(|_, cx| view.update(cx, |view, cx| view.retry_command(cx)));
+    wait_for_routine_rows(window, &view, 1, Duration::from_secs(5)).await;
+    let saved = executor
+        .block_on(runtime.routine(project, routine))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved.definition.next_due.unwrap().resolved_at,
+        Some(expected_due)
+    );
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Exercises the mounted save failure and explicit retry through the routine list."
