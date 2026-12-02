@@ -1,6 +1,71 @@
 use super::*;
 use crate::runtime_data::RuntimeProjectData;
 
+#[gpui::test]
+async fn tabbing_through_long_slash_menu_reveals_each_focused_command(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let commands = root.path().join(".agents/commands");
+    std::fs::create_dir_all(&commands).unwrap();
+    for index in 0..15 {
+        std::fs::write(
+            commands.join(format!("command-{index:02}.md")),
+            "Test command",
+        )
+        .unwrap();
+    }
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) =
+        super::catalog::scripted_model_fixture(root.path(), &executor, provider);
+    let (view, window) = super::catalog::mount_catalog_view(cx, data, target, seat);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("/");
+    window
+        .condition(&view, |view, _| view.command_registry.is_some())
+        .await;
+    let mut seen_later = false;
+    for _ in 0..40 {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            for item in gpui_kit::base::test_support::snapshots(window) {
+                if item.focused() == Some(true)
+                    && item
+                        .label()
+                        .is_some_and(|label| label.starts_with("/command-"))
+                {
+                    assert!(
+                        item.visible(),
+                        "focused command must be visible: {:?}",
+                        item.label()
+                    );
+                    seen_later |= item
+                        .label()
+                        .is_some_and(|label| label.starts_with("/command-14"));
+                }
+            }
+        });
+        if seen_later {
+            break;
+        }
+    }
+    assert!(
+        seen_later,
+        "keyboard traversal reaches commands below the initial viewport"
+    );
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "/"));
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
 struct ReleaseProvider(Arc<Notify>);
 
 impl Drop for ReleaseProvider {
