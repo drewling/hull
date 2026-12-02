@@ -93,6 +93,7 @@ impl SecretField {
 pub(super) struct McpEditor {
     pub name: Entity<InputState>,
     pub original: Option<(String, String)>,
+    pub original_settings: Option<(HostMcpTransport, bool)>,
     pub direct_new: bool,
     pub intent: Rc<()>,
     pub stale: bool,
@@ -138,6 +139,7 @@ impl McpEditor {
         Self {
             name,
             original: summary.map(|item| (item.name.clone(), item.revision.clone())),
+            original_settings: summary.map(|item| (item.transport, item.enabled)),
             direct_new: new_entry,
             intent: Rc::new(()),
             stale: false,
@@ -157,6 +159,7 @@ impl McpEditor {
     pub fn use_current(&mut self, current: &HostMcpSummary) {
         self.intent = Rc::new(());
         self.original = Some((current.name.clone(), current.revision.clone()));
+        self.original_settings = Some((current.transport, current.enabled));
         self.command.configured = current.fields.command;
         self.args.configured = current.fields.args;
         self.cwd.configured = current.fields.cwd;
@@ -171,6 +174,7 @@ impl McpEditor {
     pub fn start_as_new(&mut self) {
         self.intent = Rc::new(());
         self.original = None;
+        self.original_settings = None;
         self.command.configured = false;
         self.args.configured = false;
         self.cwd.configured = false;
@@ -181,6 +185,23 @@ impl McpEditor {
         self.stale = false;
         self.latest = None;
         self.reviewed = false;
+    }
+
+    pub fn unchanged(&self, cx: &gpui::App) -> bool {
+        self.original.as_ref().is_some_and(|(name, _)| {
+            self.name.read(cx).value().trim() == name
+                && self.original_settings == Some((self.transport, self.enabled))
+                && [
+                    &self.command,
+                    &self.args,
+                    &self.cwd,
+                    &self.endpoint,
+                    &self.env,
+                    &self.headers,
+                ]
+                .iter()
+                .all(|field| field.mode == FieldMode::Preserve)
+        })
     }
 
     pub fn payload(&self, cx: &gpui::App) -> Result<(String, HostMcpEdit), ()> {
