@@ -21,13 +21,15 @@ pub(crate) fn copy_button(
     )
     .small()
     .size(gpui::px(20.0))
+    .px(gpui::px(0.0))
     .debug_selector(move || selector.clone())
-    .icon(
+    .child(
         Icon::new(if copied {
             IconName::Check
         } else {
             IconName::Copy
         })
+        .with_size(gpui::px(14.0))
         .text_color(theme.text_muted),
     )
     .accessibility_label(accessible_label)
