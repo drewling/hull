@@ -176,7 +176,6 @@ pub(super) struct ModelPage {
     discovery_refusal: Option<hull_runtime::CatalogRequestIdentity>,
     model_visit: Rc<()>,
     pub(super) discovery_dismissed: bool,
-    discovery_unsupported: bool,
     discovery_incomplete: bool,
     cancellation: CancellationToken,
     task: Option<Task<()>>,
@@ -254,8 +253,7 @@ impl ProviderProfiles {
             }
             let refresh = !page.has_save_failure()
                 && (page.load_error.is_none()
-                    || (page.discovery_refusal.is_none() && !page.discovery_retryable))
-                && !page.discovery_unsupported;
+                    || (page.discovery_refusal.is_none() && !page.discovery_retryable));
             self.model_page = Some(base);
             if !refresh {
                 self.refresh_model_toast(window, cx);
@@ -314,7 +312,6 @@ impl ProviderProfiles {
                 discovery_refusal: None,
                 model_visit: Rc::new(()),
                 discovery_dismissed: false,
-                discovery_unsupported: false,
                 discovery_incomplete: false,
                 cancellation: CancellationToken::new(),
                 task: None,
@@ -348,7 +345,6 @@ impl ProviderProfiles {
         page.load_error = None;
         page.discovery_retryable = true;
         page.discovery_dismissed = false;
-        page.discovery_unsupported = false;
         page.discovery_incomplete = false;
         let route = page.route.clone();
         let cancellation = page.cancellation.clone();
@@ -390,9 +386,6 @@ impl ProviderProfiles {
                                     page.models.push(model);
                                 }
                             }
-                        }
-                        Ok(RouteModelDiscovery::Unsupported) => {
-                            page.discovery_unsupported = true;
                         }
                         Ok(RouteModelDiscovery::Failed { reason, retryable }) => {
                             page.load_error = Some(reason.into());
@@ -573,7 +566,6 @@ impl ModelPage {
                     })
                     .when(
                         !self.loading
-                            && !self.discovery_unsupported
                             && (self.load_error.is_none()
                                 || (has_save_error && self.discovery_retryable)),
                         |row| {
@@ -597,7 +589,6 @@ impl ModelPage {
                                             && profiles.model_drafts.get(&route).is_some_and(
                                                 |page| {
                                                     !page.loading
-                                                        && !page.discovery_unsupported
                                                         && (page.load_error.is_none()
                                                             || (has_save_error
                                                                 && page.discovery_retryable))
@@ -632,18 +623,6 @@ impl ModelPage {
                         .child("Model list may be incomplete. Availability is unverified.")
                         .test_support(),
                 )
-            })
-            .when(self.discovery_unsupported, |page| {
-                page.child(
-                    div()
-                        .id("provider-models-unsupported")
-                        .role(gpui::Role::Status)
-                        .aria_label(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED)
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED)
-                        .test_support(),
-                )
             });
         if self.loading && count == 0 && !has_save_error {
             return page
@@ -657,8 +636,7 @@ impl ModelPage {
                 )
                 .into_any_element();
         }
-        if count == 0 && (self.load_error.is_some() || self.discovery_unsupported || has_save_error)
-        {
+        if count == 0 && (self.load_error.is_some() || has_save_error) {
             return page.into_any_element();
         }
         if count == 0 {

@@ -189,29 +189,6 @@ fn denied_only_route_has_no_retry_target() {
 }
 
 #[test]
-fn unsupported_sign_in_reports_capability_without_losing_other_models() {
-    let routes = [route("a"), route("b")];
-    let (found, status) = run(
-        &routes,
-        |id| {
-            if id.as_str() == "a" {
-                models(&["m1"])
-            } else {
-                Box::pin(async { Ok(RouteModelDiscovery::Unsupported) })
-            }
-        },
-        budget_never,
-        false,
-    );
-    assert_eq!(found, vec![(route("a"), "m1".to_owned())]);
-    assert_eq!(status, Ok(DiscoveryStatus::Unsupported));
-    assert_eq!(
-        discovery_status(status),
-        Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED)
-    );
-}
-
-#[test]
 fn incomplete_route_keeps_returned_models_without_an_error() {
     let routes = [route("a")];
     let (found, status) = run(&routes, |_| incomplete_models(&["m1"]), budget_never, false);
@@ -369,7 +346,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 &request,
                 (
                     vec![(route("a"), "partial".to_owned())],
-                    Ok(DiscoveryStatus::Unsupported),
+                    Ok(DiscoveryStatus::Incomplete),
                     vec![],
                     vec![route("a")],
                     vec![],
@@ -381,7 +358,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
             assert_eq!(
                 picker.menu_status(),
                 Some(crate::composer_pill::ModelMenuNotice::Text(
-                    hull_runtime::MODEL_DISCOVERY_UNSUPPORTED.to_owned()
+                    "This endpoint did not confirm the model list is complete.".to_owned()
                 ))
             );
             assert!(picker.discovery_error.is_none());
