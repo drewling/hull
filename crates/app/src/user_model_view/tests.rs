@@ -45,7 +45,7 @@ async fn resuming_learning_reports_failed_profile_update_when_rebuild_has_no_rou
     window.update(|_, cx| {
         assert_eq!(
             view.read(cx).notice.as_deref(),
-            Some("Learning resumed. Couldn’t update the profile. Check provider settings.")
+            Some("Learning resumed; profile not updated.")
         );
     });
     assert!(
@@ -57,7 +57,7 @@ async fn resuming_learning_reports_failed_profile_update_when_rebuild_has_no_rou
 }
 
 #[gpui::test]
-async fn forgetting_without_a_provider_confirms_the_effect_and_next_step(
+async fn forgetting_without_a_provider_reports_the_partial_success(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -94,7 +94,10 @@ async fn forgetting_without_a_provider_confirms_the_effect_and_next_step(
         .condition(&view, |view, _| !view.busy && view.notice.is_some())
         .await;
     window.update(|_, cx| {
-        assert_eq!(view.read(cx).notice.as_deref(), Some("Evidence forgotten. Connect a provider or check provider settings, then update the profile."));
+        assert_eq!(
+            view.read(cx).notice.as_deref(),
+            Some("Evidence forgotten; profile not updated.")
+        );
     });
     assert_eq!(
         executor
@@ -178,7 +181,7 @@ async fn retrying_a_stale_learned_profile_reads_newer_changes_without_replay(
     let stale_retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.label() == Some("Retry"))
+            .find(|item| item.label() == Some("Retry refresh"))
             .unwrap()
             .bounds()
             .center()
@@ -326,7 +329,10 @@ async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry
             .iter()
             .filter_map(|item| item.label().map(str::to_owned))
             .collect();
-        assert!(labels.iter().any(|label| label == "Retry"), "{labels:?}");
+        assert!(
+            labels.iter().any(|label| label == "Retry refresh"),
+            "{labels:?}"
+        );
     });
     let after = executor.block_on(async {
         let reopened = hull_runtime::Runtime::open_local(root.path())
@@ -382,10 +388,7 @@ async fn update_now_without_a_default_keeps_evidence_without_claiming_a_save(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let view = view.read(cx);
-        assert_eq!(
-            view.notice.as_deref(),
-            Some("Couldn’t update the profile. Check provider settings.")
-        );
+        assert_eq!(view.notice.as_deref(), Some("Couldn’t update the profile."));
         let after = view.profile.as_ref().unwrap();
         assert_eq!(after.text, before.text);
         assert_eq!(after.evidence.len(), before.evidence.len());
