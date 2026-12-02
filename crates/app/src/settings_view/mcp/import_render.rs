@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     components::{ActionSize, ActionVariant, action_button},
-    theme::{ActiveHullTheme as _, META_SIZE, spacing},
+    theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, META_SIZE, spacing},
 };
 
 type Owner = (WeakEntity<McpSettingsView>, CancellationToken);
@@ -46,7 +46,11 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
         let footer = render_footer(draft, (busy, view.restart_required), owner, app);
         let close = weak.clone();
         dialog
-            .title("Import MCP servers")
+            .title(if draft.preview.is_some() {
+                "Review MCP import"
+            } else {
+                "Import MCP servers"
+            })
             .overlay_closable(!busy)
             .keyboard(!busy)
             .close_button(!busy)
@@ -251,23 +255,12 @@ fn render_preview(draft: &ImportDraft, busy: bool, owner: Owner, app: &App) -> A
         .as_deref()
         .map(|name| super::safe_server_name(Some(name)))
         .unwrap_or_else(|| "Selected project".into());
-    let selected = draft
-        .choices
-        .iter()
-        .filter(|choice| !matches!(choice.action, HostMcpImportAction::Skip))
-        .count();
     let mut body = div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(spacing::SM))
-        .child(format!(
-            "Review servers from {source}. The source file will not be changed."
-        ))
-        .child(
-            "Importing enabled servers may start them and make their tools available to all seats.",
-        )
-        .child(format!("{selected} of {} selected", preview.entries.len()));
+        .child(format!("From {source} · .mcp.json"));
     for (index, (entry, choice)) in preview.entries.iter().zip(&draft.choices).enumerate() {
         body = body.child(render_entry(
             index,
@@ -277,6 +270,13 @@ fn render_preview(draft: &ImportDraft, busy: bool, owner: Owner, app: &App) -> A
             app,
         ));
     }
+    body = body.child(
+        div()
+            .text_size(px(META_SIZE))
+            .line_height(px(BODY_LINE_HEIGHT))
+            .text_color(app.hull_theme().text_muted)
+            .child("Conflicts are skipped unless you choose otherwise. Servers do not start during preview. The project file stays unchanged; importing enabled servers may start them for all seats."),
+    );
     if draft.confirm_replace {
         let names = preview
             .entries
@@ -309,9 +309,13 @@ fn render_entry(
     let theme = app.hull_theme();
     let status = match entry.classification {
         HostMcpImportClassification::New => "New",
-        HostMcpImportClassification::Identical => "Already configured · skipped",
-        HostMcpImportClassification::Conflict => "Name conflict",
-        HostMcpImportClassification::Invalid => "Invalid · skipped",
+        HostMcpImportClassification::Identical => "Identical · Skipped",
+        HostMcpImportClassification::Conflict => match choice.action {
+            HostMcpImportAction::Rename(_) => "Already exists · Rename",
+            HostMcpImportAction::Replace => "Already exists · Replace",
+            _ => "Already exists · Skipped",
+        },
+        HostMcpImportClassification::Invalid => "Invalid · Skipped",
     };
     let transport = match entry.transport {
         HostMcpTransport::Stdio => "stdio",
@@ -320,49 +324,42 @@ fn render_entry(
     };
     let name = super::safe_server_name(Some(&entry.name));
     let mut row = div().w_full().flex().flex_col().gap(px(spacing::XS));
+    let mut header = div().w_full().flex().items_center().gap(px(spacing::XS));
     if entry.classification == HostMcpImportClassification::New {
         let (weak, context) = owner.clone();
         let current_token = token.clone();
-        row = row.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(spacing::XS))
-                .child(
-                    crate::components::checkbox(
-                        format!("mcp-import-new-{index}"),
-                        if matches!(choice.action, HostMcpImportAction::Import) {
-                            CheckboxState::Checked
+        header = header.child(
+            crate::components::checkbox(
+                format!("mcp-import-new-{index}"),
+                if matches!(choice.action, HostMcpImportAction::Import) {
+                    CheckboxState::Checked
+                } else {
+                    CheckboxState::Unchecked
+                },
+                busy,
+                app,
+            )
+            .accessibility_label(format!("Import {name}"))
+            .on_change(move |state, _, _, app| {
+                if !context.is_cancelled() {
+                    drop(weak.update(app, |view, cx| {
+                        let action = if state == CheckboxState::Checked {
+                            HostMcpImportAction::Import
                         } else {
-                            CheckboxState::Unchecked
-                        },
-                        busy,
-                        app,
-                    )
-                    .accessibility_label(format!("Import {name}"))
-                    .on_change(move |state, _, _, app| {
-                        if !context.is_cancelled() {
-                            drop(weak.update(app, |view, cx| {
-                                let action = if state == CheckboxState::Checked {
-                                    HostMcpImportAction::Import
-                                } else {
-                                    HostMcpImportAction::Skip
-                                };
-                                view.set_import_action(index, &current_token, action, cx);
-                            }));
-                        }
-                    }),
-                )
-                .child(name),
+                            HostMcpImportAction::Skip
+                        };
+                        view.set_import_action(index, &current_token, action, cx);
+                    }));
+                }
+            }),
         );
-    } else {
-        row = row.child(name);
     }
+    header = header.child(div().flex_1().min_w_0().child(format!("{name} · {status}")));
     row = row.child(
         div()
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
-            .child(format!("{transport} · {status}")),
+            .child(transport),
     );
     if entry.cwd_display.is_some() {
         row = row.child(
@@ -382,13 +379,13 @@ fn render_entry(
         let name = super::safe_server_name(Some(&entry.name));
         let (weak, context) = owner.clone();
         let current_token = token.clone();
-        row = row.child(
+        header = header.child(
             action_button(
                 format!("mcp-import-resolve-{index}"),
                 ActionVariant::Ghost,
                 ActionSize::Small,
             )
-            .label(format!("Resolve · {selected}"))
+            .label("Resolve")
             .icon(if expanded {
                 gpui_component::IconName::ChevronDown
             } else {
@@ -419,6 +416,13 @@ fn render_entry(
             }),
         );
     }
+    row = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .child(header)
+        .child(row);
     if entry.classification == HostMcpImportClassification::Conflict && choice.resolve_expanded {
         let mut options = div()
             .w_full()
