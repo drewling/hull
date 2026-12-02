@@ -445,6 +445,25 @@ fn repeated_keyed_errors_replace_the_notice_in_the_single_top_host(cx: &mut gpui
 }
 
 #[gpui::test]
+fn text_only_notice_keeps_twenty_point_content_insets(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let content = cx.new(|_| Empty);
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.simulate_resize(size(px(600.), px(400.)));
+    window.update(|window, cx| {
+        window.push_toast(Notice::error().message("Couldn’t read the file."), cx);
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let pill = window.debug_bounds("hull-toast-pill").unwrap();
+    let message = window.debug_bounds("hull-toast-message").unwrap();
+    assert_eq!(message.left() - pill.left(), px(20.));
+    assert_eq!(pill.right() - message.right(), px(20.));
+}
+
+#[gpui::test]
 fn notices_keep_one_line_and_fixed_action_insets(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (_, window) = cx.add_window_view(|window, cx| {
@@ -469,6 +488,7 @@ fn notices_keep_one_line_and_fixed_action_insets(cx: &mut gpui::TestAppContext) 
         });
         let pill = window.debug_bounds("hull-toast-pill").unwrap();
         let message_bounds = window.debug_bounds("hull-toast-message").unwrap();
+        assert_eq!(message_bounds.left() - pill.left(), px(20.));
         assert!(message_bounds.size.height <= px(18.));
         let button = window.update(|window, _| {
             gpui_kit::base::test_support::snapshots(window)
