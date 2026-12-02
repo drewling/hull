@@ -270,7 +270,7 @@ impl Composer {
         } else if status.stop_active || status.sending {
             (theme.text, theme.on_accent)
         } else {
-            (theme.send_fallback, theme.send_foreground)
+            (theme.accent, theme.on_accent)
         };
         let send_fill = if glass {
             send_fill.opacity(0.)
