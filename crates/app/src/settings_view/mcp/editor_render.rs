@@ -264,6 +264,7 @@ fn render_transport(
         .label(label)
         .accessibility_label("Transport")
         .w_full()
+        .disabled(busy)
         .dropdown_menu(move |menu, _, _| {
             [
                 ("Stdio", HostMcpTransport::Stdio),
