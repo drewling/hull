@@ -269,18 +269,18 @@ pub(super) fn load(data: &RuntimeHostData) -> Option<Feedback> {
     let status = data.provider_recovery_status();
     let options = data.provider_connection_options();
     match options {
-        Ok(options) => from_status(&status, &options, None),
-        Err(error) => from_status(&status, &[], Some(&error.to_string())),
+        Ok(options) => from_status(&status, &options, false),
+        Err(_) => from_status(&status, &[], true),
     }
 }
 
 pub(super) fn from_status(
     status: &ProviderRecoveryStatus,
     options: &[ProviderConnectionOption],
-    options_error: Option<&str>,
+    options_failed: bool,
 ) -> Option<Feedback> {
     if matches!(status, ProviderRecoveryStatus::Unavailable { reason } if *reason == PROVIDER_CHECK_FAILED_MESSAGE)
-        || (matches!(status, ProviderRecoveryStatus::NoRoute) && options_error.is_some())
+        || (matches!(status, ProviderRecoveryStatus::NoRoute) && options_failed)
     {
         return Some(Feedback {
             message: "Couldn’t check providers.".to_owned(),
@@ -304,7 +304,7 @@ pub(super) fn from_status(
             route_id,
             provider_name,
             options,
-            options_error,
+            options_failed,
         )),
         // Only a known Hull-managed OAuth route can be classified as missing credentials. A
         // configured non-OAuth route may use credentials outside Hull's metadata, so do not block
@@ -317,28 +317,19 @@ pub(super) fn from_status(
                 }
                 reason => reason,
             };
-            let (message, action_label, actions) = if options_error.is_some() {
-                (
-                    "Couldn’t read provider settings.".to_owned(),
-                    "Refresh settings".to_owned(),
-                    vec![Action::Refresh],
-                )
-            } else if options.is_empty() {
-                (
-                    reason.to_owned(),
-                    "Refresh settings".to_owned(),
-                    vec![Action::Refresh],
-                )
+            let message = if options_failed {
+                "Couldn’t read provider settings."
             } else {
-                (
-                    reason.to_owned(),
-                    "Connect".to_owned(),
-                    vec![Action::OpenProviders],
-                )
+                reason
+            };
+            let (action_label, actions) = if options_failed || options.is_empty() {
+                ("Refresh settings", vec![Action::Refresh])
+            } else {
+                ("Connect", vec![Action::OpenProviders])
             };
             Some(Feedback {
-                message,
-                action_label,
+                message: message.to_owned(),
+                action_label: action_label.to_owned(),
                 actions,
                 blocks_send: true,
             })
@@ -350,7 +341,7 @@ fn credentials_missing_feedback(
     route_id: &RouteId,
     provider_name: &'static str,
     options: &[ProviderConnectionOption],
-    options_error: Option<&str>,
+    options_failed: bool,
 ) -> Feedback {
     let profile_is_available = options.iter().any(|option| &option.route_id == route_id);
     if profile_is_available {
@@ -362,7 +353,7 @@ fn credentials_missing_feedback(
         };
     }
 
-    let message = if options_error.is_some() {
+    let message = if options_failed {
         "Couldn’t read provider settings.".to_owned()
     } else {
         format!("{provider_name} profile is unavailable.")
