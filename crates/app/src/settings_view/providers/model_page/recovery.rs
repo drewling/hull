@@ -3,7 +3,7 @@ use hull_runtime::{HostProviderConfigError, ProviderConnectionError};
 
 fn discovery_notice(
     route: RouteId,
-    error: Rc<str>,
+    (error, retryable): (Rc<str>, bool),
     visit: Rc<()>,
     message: String,
     cx: &mut Context<SettingsView>,
@@ -11,7 +11,7 @@ fn discovery_notice(
     let view = cx.weak_entity();
     let (dismiss_view, dismiss_route, dismiss_error, dismiss_visit) =
         (view.clone(), route.clone(), error.clone(), visit.clone());
-    crate::toast_stack::Notice::error()
+    let notice = crate::toast_stack::Notice::error()
         .id::<ProviderProfiles>()
         .message(message)
         .persistent()
@@ -33,25 +33,33 @@ fn discovery_notice(
                     cx.notify();
                 }
             }));
-        })
-        .action(move |_, _| {
-            let (view, route, error, visit) =
-                (view.clone(), route.clone(), error.clone(), visit.clone());
-            crate::theme::toast_retry("retry-provider-model-discovery").on_click(
-                move |_, window, cx| {
-                    drop(view.update(cx, |view, cx| {
-                        if view.visible
-                            && view.page == crate::settings_view::SettingsPage::Providers
-                            && view
-                                .provider_profiles
-                                .is_current_discovery_failure(&route, &error, &visit, false)
-                        {
-                            view.provider_profiles.find_models(window, cx);
-                        }
-                    }));
-                },
-            )
-        })
+        });
+    if !retryable {
+        return notice;
+    }
+    notice.action(move |_, _| {
+        let (view, route, error, visit) =
+            (view.clone(), route.clone(), error.clone(), visit.clone());
+        crate::theme::toast_retry("retry-provider-model-discovery").on_click(
+            move |_, window, cx| {
+                drop(view.update(cx, |view, cx| {
+                    if view.visible
+                        && view.page == crate::settings_view::SettingsPage::Providers
+                        && view
+                            .provider_profiles
+                            .is_current_discovery_failure(&route, &error, &visit, false)
+                        && view
+                            .provider_profiles
+                            .model_drafts
+                            .get(&route)
+                            .is_some_and(|page| page.discovery_retryable)
+                    {
+                        view.provider_profiles.find_models(window, cx);
+                    }
+                }));
+            },
+        )
+    })
 }
 
 #[derive(Clone)]
@@ -147,7 +155,9 @@ impl ProviderProfiles {
         let (route, message, failure) = self.failed_model_operation()?;
         if let FailedModelOperation::Discover(error) = failure {
             let visit = self.model_drafts.get(&route)?.model_visit.clone();
-            if !self.is_current_discovery_failure(&route, &error, &visit, true) {
+            if !self.model_drafts.get(&route)?.discovery_retryable
+                || !self.is_current_discovery_failure(&route, &error, &visit, true)
+            {
                 return None;
             }
             return Some(
@@ -163,6 +173,11 @@ impl ProviderProfiles {
                         && view
                             .provider_profiles
                             .is_current_discovery_failure(&route, &error, &visit, true)
+                        && view
+                            .provider_profiles
+                            .model_drafts
+                            .get(&route)
+                            .is_some_and(|page| page.discovery_retryable)
                     {
                         view.provider_profiles.find_models(window, cx);
                     }
@@ -241,7 +256,13 @@ impl ProviderProfiles {
                 .filter(|page| !page.discovery_dismissed)
             {
                 window.push_toast(
-                    discovery_notice(route, error, page.model_visit.clone(), message, cx),
+                    discovery_notice(
+                        route,
+                        (error, page.discovery_retryable),
+                        page.model_visit.clone(),
+                        message,
+                        cx,
+                    ),
                     cx,
                 );
             } else {

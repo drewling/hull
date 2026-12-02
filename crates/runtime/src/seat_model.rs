@@ -29,7 +29,7 @@ pub enum RouteModelDiscovery {
     Complete { model_ids: Vec<String> },
     Incomplete { model_ids: Vec<String> },
     Unsupported,
-    Failed { reason: String },
+    Failed { reason: String, retryable: bool },
 }
 
 /// Why a saved selection cannot be resolved from the Runtime's current host route snapshot.
@@ -97,11 +97,13 @@ impl Runtime {
         let Some(route) = registry.routes.get(&route_id) else {
             return Ok(RouteModelDiscovery::Failed {
                 reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
+                retryable: true,
             });
         };
         let Some(adapter) = registry.providers.get(&route.provider) else {
             return Ok(RouteModelDiscovery::Failed {
                 reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
+                retryable: true,
             });
         };
         let result = adapter
@@ -123,22 +125,26 @@ impl Runtime {
             Err(ProviderError::Cancelled) => Err(RuntimeError::Provider(ProviderError::Cancelled)),
             Err(ProviderError::ModelCatalogLimit) => Ok(RouteModelDiscovery::Failed {
                 reason: ProviderError::ModelCatalogLimit.to_string(),
+                retryable: true,
             }),
             Err(ref error) if error.is_local_credential_failure() =>
             {
                 Ok(RouteModelDiscovery::Failed {
                     reason: "Hull couldn’t access the provider credential. Check the connection in Settings, then try again.".to_owned(),
+                    retryable: true,
                 })
             }
             Err(ProviderError::HttpResponse { status: 401 | 403, .. }) => {
                 Ok(RouteModelDiscovery::Failed {
                     reason: "The provider denied access. Check the credentials and permissions, then try again.".to_owned(),
+                    retryable: false,
                 })
             }
             Err(error) if error.failure_kind() == FailureKind::UnsupportedCapability => {
                 Ok(RouteModelDiscovery::Unsupported)
             }
             Err(error) => Ok(RouteModelDiscovery::Failed {
+                retryable: error.failure_kind() != FailureKind::Authentication,
                 reason: match error.failure_kind() {
                     FailureKind::Authentication => "Couldn’t verify this provider sign-in.",
                     _ => "Couldn’t load models.",

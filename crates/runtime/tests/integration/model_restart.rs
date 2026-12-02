@@ -976,7 +976,8 @@ async fn runtime_maps_model_list_failure_without_partial_ids() {
     assert_eq!(
         discovered,
         hull_runtime::RouteModelDiscovery::Failed {
-            reason: "Couldn’t verify this provider sign-in.".to_owned()
+            reason: "Couldn’t verify this provider sign-in.".to_owned(),
+            retryable: false,
         }
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -986,10 +987,11 @@ async fn runtime_maps_model_list_failure_without_partial_ids() {
 async fn model_discovery_distinguishes_local_credentials_from_provider_rejection() {
     use hull_providers::{FailureKind, ProviderError, adapters::AuthError};
 
-    for (error, expected) in [
+    for (error, expected, retryable) in [
         (
             ProviderError::with_source(FailureKind::Authentication, AuthError::unavailable()),
             "Hull couldn’t access the provider credential. Check the connection in Settings, then try again.",
+            true,
         ),
         (
             ProviderError::HttpResponse {
@@ -998,6 +1000,7 @@ async fn model_discovery_distinguishes_local_credentials_from_provider_rejection
                 source: Box::new(ProviderError::Authentication),
             },
             "The provider denied access. Check the credentials and permissions, then try again.",
+            false,
         ),
         (
             ProviderError::HttpResponse {
@@ -1006,6 +1009,7 @@ async fn model_discovery_distinguishes_local_credentials_from_provider_rejection
                 source: Box::new(ProviderError::Authentication),
             },
             "The provider denied access. Check the credentials and permissions, then try again.",
+            false,
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -1021,7 +1025,8 @@ async fn model_discovery_distinguishes_local_credentials_from_provider_rejection
         assert_eq!(
             discovered,
             hull_runtime::RouteModelDiscovery::Failed {
-                reason: expected.to_owned()
+                reason: expected.to_owned(),
+                retryable,
             }
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -1070,6 +1075,7 @@ async fn model_discovery_reports_catalog_limit_without_returning_partial_ids() {
         discovered,
         hull_runtime::RouteModelDiscovery::Failed {
             reason: hull_providers::ProviderError::ModelCatalogLimit.to_string(),
+            retryable: true,
         }
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
