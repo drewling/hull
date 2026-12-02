@@ -438,6 +438,11 @@ impl UserModelView {
                 h_flex()
                     .items_baseline()
                     .gap(px(spacing::XS))
+                    .on_prepaint(|bounds, window, cx| {
+                        gpui_kit::base::Root::observe_content_obstruction(
+                            bounds, false, window, cx,
+                        );
+                    })
                     .child(heading("Evidence"))
                     .child(
                         div()
