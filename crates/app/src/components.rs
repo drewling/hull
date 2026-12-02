@@ -126,8 +126,12 @@ pub(crate) fn reveal_focused(
             }
         };
         let fully_clipped = bounds.bottom() <= viewport.top() || bounds.top() >= viewport.bottom();
-        let newly_clipped_by_resize =
-            window.with_global_id(gpui::ElementId::from(&focus), |id, window| {
+        let newly_clipped_by_resize = window.with_global_id(
+            gpui::ElementId::named_usize(
+                "focus-reveal-viewport",
+                std::rc::Rc::as_ptr(&was_focused) as usize,
+            ),
+            |id, window| {
                 window.with_element_state(
                     id,
                     |previous: Option<(gpui::Size<gpui::Pixels>, bool)>, _| {
@@ -140,7 +144,8 @@ pub(crate) fn reveal_focused(
                         (newly_clipped, (viewport.size, fully_clipped))
                     },
                 )
-            });
+            },
+        );
         let was_focused = was_focused.replace(focused);
         if !focused || (was_focused && !newly_clipped_by_resize) {
             return;
