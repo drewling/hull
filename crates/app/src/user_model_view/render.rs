@@ -367,6 +367,7 @@ impl UserModelView {
         };
         h_flex()
             .w_full()
+            .mt(px(spacing::LG))
             .relative()
             .top(px(-spacing::XS))
             .when(!reset_disabled, |row| {
