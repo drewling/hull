@@ -2547,12 +2547,22 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
     ] {
         if expire {
             window.run_until_parked();
+            let details = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .find(|item| item.label() == Some("Details"))
+                    .expect("startup Details")
+                    .bounds()
+                    .center()
+            });
+            window.simulate_click(details, Modifiers::default());
             let dismiss = window.update(|window, cx| {
                 window.draw(cx).clear(cx);
                 gpui_kit::base::test_support::snapshots(window)
                     .iter()
-                    .find(|item| item.label() == Some("Dismiss"))
-                    .expect("startup Dismiss")
+                    .find(|item| item.label() == Some("Dismiss notice"))
+                    .expect("startup Dismiss notice")
                     .bounds()
                     .center()
             });
@@ -2619,6 +2629,71 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
 }
 
 #[gpui::test]
+async fn stale_startup_details_cannot_dismiss_a_replacement_failure(cx: &mut gpui::TestAppContext) {
+    use gpui::{InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent};
+
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell = controlled_shell(root.path(), "exit 7");
+    let launch = failed_login_launch(cx, root.path(), &shell);
+    let (view, window) = mount_shell_with_toasts(cx, launch);
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    let items = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Details")),
+    )
+    .await;
+    let details = items
+        .iter()
+        .find(|item| item.label() == Some("Details"))
+        .unwrap();
+    window.simulate_click(details.bounds().center(), Modifiers::default());
+    let position = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Dismiss notice"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        view.update(cx, |shell, cx| {
+            let text = shell.runtime_startup_error.as_ref().unwrap().to_string();
+            shell.runtime_startup_error = Some(text.into());
+            cx.notify();
+        });
+        window.dispatch_event(
+            MouseUpEvent {
+                position,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(view.read(cx).runtime_startup_toast_dismissed.is_none());
+    });
+}
+
+#[gpui::test]
 async fn startup_toast_clears_the_welcome_hero_and_composer(test_cx: &mut gpui::TestAppContext) {
     use gpui::{px, size};
 
@@ -2665,7 +2740,8 @@ async fn startup_toast_clears_the_welcome_hero_and_composer(test_cx: &mut gpui::
         );
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
-        assert!(snapshots.iter().any(|item| item.label() == Some("Dismiss")));
+        assert!(snapshots.iter().any(|item| item.label() == Some("Details")));
+        assert!(!snapshots.iter().any(|item| item.label() == Some("Dismiss")));
     });
     window.update(|window, cx| {
         view.update(cx, |shell, cx| shell.open_settings(window, cx));
@@ -2707,9 +2783,10 @@ async fn failed_startup_keeps_inbox_recovery_in_the_shared_toast(
         },
     )
     .await;
-    for label in ["Retry", "Details", "Dismiss"] {
+    for label in ["Retry", "Details"] {
         assert!(items.iter().any(|item| item.label() == Some(label)));
     }
+    assert!(!items.iter().any(|item| item.label() == Some("Dismiss")));
     let settings = items
         .iter()
         .find(|item| item.label() == Some("Open Settings"))
@@ -2815,6 +2892,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
             item.label()
                 .is_some_and(|label| label.contains("private-shell-output"))
         }));
+        assert!(snapshots.iter().any(|item| item.label() == Some("Dismiss notice")));
     });
     let panel = window
         .debug_bounds("startup-details-disclosure")
@@ -2887,12 +2965,21 @@ async fn failed_login_retry_survives_dismissal_and_collapses_details(
     window.run_until_parked();
     clock.advance_clock(std::time::Duration::from_millis(300));
     window.run_until_parked();
+    let details = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Details"))
+            .expect("startup Details")
+            .bounds()
+    });
+    window.simulate_click(details.center(), Modifiers::default());
     let dismiss_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.label() == Some("Dismiss"))
-            .expect("startup Dismiss")
+            .find(|item| item.label() == Some("Dismiss notice"))
+            .expect("startup Dismiss notice")
             .bounds()
     });
     window.simulate_click(dismiss_bounds.center(), Modifiers::default());
