@@ -45,6 +45,8 @@ For a read-only Work Plan with more steps than fit in the compact panel, set `HU
 
 For completed-result evidence, set `HULL_CAPTURE_COMPLETED_RESULTS=1` and use `completed-results-evidence.scn` at 1280x1000. It restores scratch Project Home, opens the completed result, expands its conversation evidence and selects an unsupported ZIP.
 
+For the transcript Markdown quote, set `HULL_CAPTURE_MARKDOWN_QUOTE=1` and use `workbench.scn` at 1280×1000. The seeded Builder message is local scratch data and contains the reference quote; no provider request is made. Do not combine this selector with another seed fixture.
+
 For the unsupported Sign in with ChatGPT model catalog, set `HULL_CAPTURE_CONFIGURED_MODEL=siwc-catalog` and use `model-picker-siwc-catalog.scn` at 1280×800. Scratch metadata names a nonexistent session in the isolated capture Keychain namespace; no token is written. The SIWC adapter rejects model listing before credential lookup or network access. Do not send a model request or attempt sign-in with this fixture. The Retry gate confirms a rendered error action, not its activation or a real account state.
 
 For Skills discovery, set `HULL_CAPTURE_SKILLS_DISCOVERY=1` and use `skills-discover.scn` at 1280×800. It captures the delayed repository list, then waits for Manage repositories. Open Manage to inspect `capture/skills`, choose its Scan action, and close Manage to inspect the retained `available` skill and Retry notice. Retrying reads the same local fixture again; the `broken/SKILL.md` file is deliberately absent. This uses only a marked scratch folder, never the GitHub scan client. The synthetic `available` candidate can open a destination preview; checking it returns a simulated conflict without accessing a network or installing anything.
