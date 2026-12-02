@@ -52,8 +52,8 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
-    let menu_id =
-        window.update(|_, cx| picker.read(cx).menu.borrow().as_ref().unwrap().entity_id());
+    let old_menu = window.update(|_, cx| picker.read(cx).menu.borrow().as_ref().unwrap().clone());
+    let menu_id = old_menu.entity_id();
     let search = window
         .debug_bounds("model-search-row")
         .expect("search is visible");
@@ -66,6 +66,23 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         search.bottom() <= composer.top(),
         "menu search overlaps composer: {search:?}, {composer:?}"
     );
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: search.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-500.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let footer = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Manage providers…"))
+            .expect("provider footer remains reachable");
+        assert!(footer.visible());
+        assert!(footer.bounds().top() >= shelf.bottom());
+        assert!(footer.bounds().bottom() <= composer.top());
+    });
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -100,6 +117,21 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
             picker.open && picker.menu.borrow().is_some()
         })
         .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let current_id = picker.read(cx).menu.borrow().as_ref().unwrap().entity_id();
+        assert_ne!(current_id, menu_id, "reopen creates a new menu owner");
+        old_menu.update(cx, |_, cx| cx.emit(gpui::DismissEvent));
+        window.draw(cx).clear(cx);
+        assert!(
+            picker.read(cx).open,
+            "stale dismissal must not close the reopened menu"
+        );
+        assert_eq!(
+            picker.read(cx).menu.borrow().as_ref().unwrap().entity_id(),
+            current_id
+        );
+    });
     window.simulate_click(point(px(5.), px(5.)), Modifiers::default());
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
