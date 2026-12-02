@@ -350,24 +350,44 @@ fn render_result(
         .unwrap_or("No result preview is available.");
     let loaded = detail.filter(|detail| detail.content == OutcomeContentState::Loaded);
     let result_text = loaded.map_or_else(|| preview.to_owned(), |detail| detail.text.clone());
-    let accessible = if detail.is_some_and(|detail| detail.next.is_some())
-        || (detail.is_none() && item.result_preview_has_more)
-    {
+    let incomplete = detail.is_some_and(|detail| detail.next.is_some())
+        || (loaded.is_none() && item.result_preview_has_more);
+    let accessible = if incomplete {
         format!("Result preview: {result_text}")
     } else {
         result_text.clone()
     };
     let theme = cx.hull_theme();
+    let markdown = gpui_kit::base::text::TextView::markdown(
+        format!("completed-result-markdown-{}", item.task),
+        result_text,
+    )
+    .image_source(crate::transcript::links::suppress_image)
+    .on_link_click(move |url, _, window, cx| {
+        if !incomplete
+            && let Some(destination) = crate::transcript::links::review_web_destination(url)
+        {
+            crate::transcript::links::confirm_browser_open(destination, window, cx);
+        }
+    })
+    .selectable(true)
+    .text_size(px(if loaded.is_some() {
+        BODY_SIZE
+    } else {
+        META_SIZE
+    }))
+    .text_color(if loaded.is_some() {
+        theme.text
+    } else {
+        theme.text_muted
+    });
     let summary = div()
         .id(format!("completed-result-summary-{}", item.task))
         .role(gpui::Role::Label)
         .aria_label(accessible)
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .when(loaded.is_some(), |summary| {
-            summary.text_size(px(BODY_SIZE)).text_color(theme.text)
-        })
-        .child(result_text)
+        .child(markdown)
         .test_support();
     let mut content = div()
         .w_full()
