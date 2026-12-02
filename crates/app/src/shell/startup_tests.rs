@@ -727,6 +727,19 @@ fn toast_shelf_avoids_current_owner_and_clears_stale_geometry(test_cx: &mut gpui
     let owner = window.debug_bounds("toast-probe-owner").unwrap();
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     assert!(shelf.bottom() <= owner.top() - px(12.));
+    window.simulate_resize(size(px(640.), px(480.)));
+    window.update(|window, cx| {
+        probe.update(cx, |probe, cx| {
+            probe.obstruction = Some((390., false));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let owner = window.debug_bounds("toast-probe-owner").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(shelf.bottom() + px(12.) <= owner.top());
+
     window.simulate_resize(size(px(1000.), px(160.)));
     window.update(|window, cx| {
         probe.update(cx, |probe, cx| {
@@ -2368,10 +2381,15 @@ async fn startup_toast_clears_the_welcome_hero_and_composer(test_cx: &mut gpui::
     let toast = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     window.update(|window, cx| {
         let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
-        let (obstruction, _) = root.read(cx).content_obstruction().unwrap();
+        let root = root.read(cx);
+        let (obstruction, _) = root.content_obstruction().unwrap();
+        assert_eq!(
+            toast.bottom(),
+            root.content_bounds().unwrap().bottom() - px(36.)
+        );
         assert!(
-            toast.bottom() + px(12.) <= obstruction.top(),
-            "toast {toast:?} must clear the hero and composer {obstruction:?}"
+            obstruction.bottom() + px(12.) <= toast.top(),
+            "bottom shelf {toast:?} must clear the hero and composer {obstruction:?}"
         );
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));

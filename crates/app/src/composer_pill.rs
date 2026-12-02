@@ -478,9 +478,11 @@ impl Render for Composer {
             .then(|| self.open_folder_element(window, cx))
             .flatten();
         let composer = self.container(open_folder, pill).children(turn_failure);
+        // First-run controls sit in the Welcome column, not at the window bottom.
+        let anchor_above = !status.show_open_folder;
         self.attach_focus_handlers(composer, focus_order, cx)
-            .on_prepaint(|bounds, window, cx| {
-                gpui_kit::base::Root::observe_content_obstruction(bounds, true, window, cx);
+            .on_prepaint(move |bounds, window, cx| {
+                gpui_kit::base::Root::observe_content_obstruction(bounds, anchor_above, window, cx);
             })
     }
 }
