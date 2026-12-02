@@ -1,4 +1,4 @@
-use gpui::{Context, Entity, Focusable, Window};
+use gpui::{Context, Entity, Focusable, Window, px};
 
 use crate::composer_pill::{
     Composer, ComposerErrorAction, ComposerEvent, ComposerRecoveryNotice, ComposerStatus,
