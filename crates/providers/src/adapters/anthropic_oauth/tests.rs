@@ -423,7 +423,7 @@ async fn subscription_catalog_uses_bearer_and_returns_all_account_pages() {
 }
 
 #[tokio::test]
-async fn subscription_catalog_surfaces_http_denials_for_the_no_retry_gate() {
+async fn subscription_catalog_preserves_http_failure_statuses() {
     for status in [401, 403, 404] {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
