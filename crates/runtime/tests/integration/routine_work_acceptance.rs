@@ -385,9 +385,9 @@ async fn initially_paused_routine_does_not_catch_up_on_resume()
     let seat = SeatId::new();
     let runtime = Runtime::open_local(directory.path()).await?;
     create_project_and_seat(&runtime, &directory, project, seat).await?;
-    let created = Timestamp::from_utc("2024-05-01T10:00:00Z".parse()?)?;
-    let due = Timestamp::from_utc("2024-05-01T11:00:00Z".parse()?)?;
-    let resumed = Timestamp::from_utc("2024-05-01T12:00:00Z".parse()?)?;
+    let created = Timestamp::from_utc("2024-05-01T10:00:00Z".parse()?).unwrap();
+    let due = Timestamp::from_utc("2024-05-01T11:00:00Z".parse()?).unwrap();
+    let resumed = Timestamp::from_utc("2024-05-01T12:00:00Z".parse()?).unwrap();
     let payload = runtime
         .author_routine_input(project, "Inspect the release plan".into())
         .await?;
