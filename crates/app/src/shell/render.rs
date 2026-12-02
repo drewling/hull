@@ -27,6 +27,7 @@ fn startup_details_disclosure(
     trigger: Button,
     failure: &Rc<str>,
     bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    open_guard: impl Fn(&Window, &App) -> bool + 'static,
 ) -> gpui::AnyElement {
     let key = Rc::as_ptr(failure).cast::<()>() as usize;
     // Startup errors are issue-based recovery copy; keep backup names out of the disclosure.
@@ -42,6 +43,7 @@ fn startup_details_disclosure(
         .minimum_chrome_height(px(crate::theme::CONTROL_HEIGHT + 2. * spacing::SM))
         .when_some(bounds, gpui_kit::base::Popover::positioning_bounds)
         .trigger(trigger)
+        .open_guard(open_guard)
         .content(move |_, _, cx| {
             let theme = cx.hull_theme();
             let popover = cx.weak_entity();
@@ -1008,31 +1010,35 @@ impl AppShell {
                         )
                     })
                     .secondary_action(move |bounds, cx| {
-                        let current = details_view.upgrade().is_some_and(|shell| {
-                            let shell = shell.read(cx);
-                            shell.destination != AppDestination::Settings
-                                && shell.runtime_bootstrap_task.is_none()
-                                && same_startup_failure(
-                                    shell.runtime_startup_error.as_ref(),
-                                    Some(&details_failure),
-                                )
-                                && same_startup_failure(
-                                    shell.runtime_startup_toast_failure.as_ref(),
-                                    Some(&details_failure),
-                                )
-                        });
+                        let rendered_destination = details_view
+                            .upgrade()
+                            .map(|shell| shell.read(cx).destination);
+                        let view = details_view.clone();
+                        let failure = details_failure.clone();
+                        let current = move |_: &Window, cx: &App| {
+                            view.upgrade().is_some_and(|shell| {
+                                let shell = shell.read(cx);
+                                Some(shell.destination) == rendered_destination
+                                    && shell.destination != AppDestination::Settings
+                                    && shell.runtime_bootstrap_task.is_none()
+                                    && same_startup_failure(
+                                        shell.runtime_startup_error.as_ref(),
+                                        Some(&failure),
+                                    )
+                                    && same_startup_failure(
+                                        shell.runtime_startup_toast_failure.as_ref(),
+                                        Some(&failure),
+                                    )
+                            })
+                        };
                         let trigger = crate::components::action_button(
                             "runtime-bootstrap-details",
                             crate::components::ActionVariant::Outline,
                             crate::components::ActionSize::Default,
                         )
                         .label("Details")
-                        .text_size(px(crate::theme::META_SIZE))
-                        .disabled(!current);
-                        if !current {
-                            return trigger.into_any_element();
-                        }
-                        startup_details_disclosure(trigger, &details_failure, bounds)
+                        .text_size(px(crate::theme::META_SIZE));
+                        startup_details_disclosure(trigger, &details_failure, bounds, current)
                     }),
                 cx,
             );
@@ -1109,6 +1115,27 @@ impl AppShell {
                             .label("Details"),
                             &error,
                             None,
+                            {
+                                let view = cx.weak_entity();
+                                let failure = error.clone();
+                                let destination = self.destination;
+                                move |window, cx| {
+                                    view.upgrade().is_some_and(|shell| {
+                                        let shell = shell.read(cx);
+                                        shell.destination == destination
+                                            && shell.runtime_bootstrap_task.is_none()
+                                            && same_startup_failure(
+                                                shell.runtime_startup_error.as_ref(),
+                                                Some(&failure),
+                                            )
+                                            && same_startup_failure(
+                                                shell.runtime_startup_toast_dismissed.as_ref(),
+                                                Some(&failure),
+                                            )
+                                            && !window.has_toast::<RuntimeStartupToast>(cx)
+                                    })
+                                }
+                            },
                         ))
                 },
             )
