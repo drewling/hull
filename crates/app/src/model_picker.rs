@@ -49,6 +49,7 @@ pub(crate) struct ModelPicker {
     discovered_models: Vec<(hull_runtime::RouteId, String)>,
     discovery_cancellation: Option<CancellationToken>,
     discovery_error: Option<(&'static str, CancellationToken)>,
+    discovery_retry_routes: Vec<hull_runtime::RouteId>,
     discovery_active: bool,
     discovery_focus: Option<FocusHandle>,
     reload_task: Option<Task<()>>,
@@ -74,6 +75,7 @@ impl ModelPicker {
             discovered_models: Vec::new(),
             discovery_cancellation: None,
             discovery_error: None,
+            discovery_retry_routes: Vec::new(),
             discovery_active: true,
             discovery_focus: None,
             reload_task: None,
@@ -115,6 +117,7 @@ impl ModelPicker {
         self.selection = None;
         self.settings = None;
         self.discovered_models.clear();
+        self.discovery_retry_routes.clear();
         self.open = false;
         self.saving = false;
         self.saved_notice_pending = false;
@@ -133,7 +136,7 @@ impl ModelPicker {
             *self.menu.borrow_mut() = None;
         }
         if open && !self.saving && self.discovery_error.is_none() {
-            self.reload_selection(true, Some(window.window_handle()), cx);
+            self.reload_selection(true, None, Some(window.window_handle()), cx);
         }
         cx.notify();
     }
@@ -196,6 +199,7 @@ impl ModelPicker {
 
     fn can_retry_discovery(&self, failure: &CancellationToken) -> bool {
         self.discovery_active
+            && !self.discovery_retry_routes.is_empty()
             && !self.saving
             && !self.loading
             && self.discovery_cancellation.is_none()
@@ -215,9 +219,10 @@ impl ModelPicker {
             return;
         }
         self.discovery_error = None;
+        let routes = std::mem::take(&mut self.discovery_retry_routes);
         window.remove_toast1::<discovery::DiscoveryToast>(("discovery", cx.entity_id()), cx);
         self.set_open(false, window, cx);
-        self.reload_selection(true, Some(window.window_handle()), cx);
+        self.reload_selection(true, Some(routes), Some(window.window_handle()), cx);
     }
 
     pub fn set_include_catalog(&mut self, include: bool) {
@@ -231,7 +236,7 @@ impl ModelPicker {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.reload_selection(false, None, cx);
+        self.reload_selection(false, None, None, cx);
     }
 
     pub fn select(
@@ -243,7 +248,7 @@ impl ModelPicker {
         let target = match target {
             ModelChoiceTarget::RefreshSelection => {
                 if !self.loading && !self.saving {
-                    self.reload_selection(false, None, cx);
+                    self.reload_selection(false, None, None, cx);
                 }
                 return;
             }
