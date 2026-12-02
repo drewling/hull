@@ -336,15 +336,65 @@ fn render_entry(
                 .child("Uses the source project folder."),
         );
     }
-    for (label, action) in import_options(entry.classification) {
-        let selected = std::mem::discriminant(&choice.action) == std::mem::discriminant(&action);
-        row = row.child(render_choice(
-            index,
-            label,
-            action,
-            (busy, selected, token.clone()),
-            owner.clone(),
-        ));
+    if entry.classification == HostMcpImportClassification::Conflict {
+        let expanded = choice.resolve_expanded;
+        let selected = match choice.action {
+            HostMcpImportAction::Rename(_) => "Import under new name",
+            HostMcpImportAction::Replace => "Replace existing",
+            _ => "Skip",
+        };
+        let name = super::safe_server_name(Some(&entry.name));
+        let (weak, context) = owner.clone();
+        let current_token = token.clone();
+        row = row.child(
+            action_button(
+                format!("mcp-import-resolve-{index}"),
+                ActionVariant::Ghost,
+                ActionSize::Small,
+            )
+            .label(format!("Resolve · {selected}"))
+            .icon(if expanded {
+                gpui_component::IconName::ChevronDown
+            } else {
+                gpui_component::IconName::ChevronRight
+            })
+            .accessibility_label(format!(
+                "{} conflict for {name}: {selected}",
+                if expanded { "Collapse" } else { "Resolve" }
+            ))
+            .disabled(busy)
+            .on_click(move |_, _, app| {
+                if !context.is_cancelled() {
+                    drop(weak.update(app, |view, cx| {
+                        if !view.busy
+                            && let Some(draft) = &mut view.import_draft
+                            && draft
+                                .preview
+                                .as_ref()
+                                .is_some_and(|preview| preview.token == current_token)
+                            && let Some(choice) = draft.choices.get_mut(index)
+                            && choice.resolve_expanded == expanded
+                        {
+                            choice.resolve_expanded = !expanded;
+                            cx.notify();
+                        }
+                    }));
+                }
+            }),
+        );
+    }
+    if entry.classification != HostMcpImportClassification::Conflict || choice.resolve_expanded {
+        for (label, action) in import_options(entry.classification) {
+            let selected =
+                std::mem::discriminant(&choice.action) == std::mem::discriminant(&action);
+            row = row.child(render_choice(
+                index,
+                label,
+                action,
+                (busy, selected, token.clone()),
+                owner.clone(),
+            ));
+        }
     }
     if matches!(choice.action, HostMcpImportAction::Rename(_)) {
         row = row.child(
@@ -366,8 +416,11 @@ fn import_options(
         ],
         HostMcpImportClassification::Conflict => vec![
             ("Skip", HostMcpImportAction::Skip),
-            ("Rename", HostMcpImportAction::Rename(String::new())),
-            ("Replace", HostMcpImportAction::Replace),
+            (
+                "Import under new name",
+                HostMcpImportAction::Rename(String::new()),
+            ),
+            ("Replace existing", HostMcpImportAction::Replace),
         ],
         _ => Vec::new(),
     }
