@@ -77,6 +77,7 @@ pub(crate) fn raised_surface(theme: crate::theme::Theme) -> gpui::Div {
 
 pub(crate) enum RevealScroll {
     Container(gpui::ScrollHandle),
+    BelowToast(gpui::ScrollHandle),
     List(gpui::ListState),
 }
 
@@ -176,10 +177,12 @@ fn reveal_bounds(
     cx: &mut gpui::App,
 ) {
     use crate::toast_stack::ToastWindowExt as _;
+    let below_toast = matches!(&scroll, RevealScroll::BelowToast(_));
     let viewport = match &scroll {
-        RevealScroll::Container(scroll) => {
+        RevealScroll::Container(scroll) | RevealScroll::BelowToast(scroll) => {
             let viewport = scroll.bounds();
-            if let Some(shelf) = window.toast_shelf_bounds(cx)
+            if below_toast
+                && let Some(shelf) = window.toast_shelf_bounds(cx)
                 && shelf.left() < bounds.right()
                 && shelf.right() > bounds.left()
                 && shelf.top() > viewport.top()
