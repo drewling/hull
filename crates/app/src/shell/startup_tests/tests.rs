@@ -300,3 +300,121 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
         assert_eq!(window.toasts(cx).len(), 1);
     });
 }
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The real settings, focused row, toast and max-scroll form one journey"
+)]
+async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use gpui::{ScrollDelta, ScrollWheelEvent, point};
+    use gpui_kit::base::test_support::snapshots;
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let routes: Vec<_> = (1..=4)
+        .map(|index| serde_json::json!({"id": format!("local-{index}"), "provider_id": format!("local-{index}"), "provider": "chat_completions", "preset": "lmstudio", "endpoint": "http://127.0.0.1:9/v1", "model": "fixture"}))
+        .collect();
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&serde_json::json!({"default_route":"local-1", "routes":routes}))
+            .unwrap(),
+    )
+    .unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(gpui::size(gpui_kit::px(760.), gpui_kit::px(480.)));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(window, cx)));
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Manage OpenAI-compatible 4 models"))
+        },
+    )
+    .await;
+    let before = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let bounds = snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Manage OpenAI-compatible 4 models"))
+            .unwrap()
+            .bounds();
+        window.push_toast(Notice::error().message("Catalog failed").persistent(), cx);
+        bounds
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let after = window.update(|window, _| {
+        snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Manage OpenAI-compatible 4 models"))
+            .unwrap()
+            .bounds()
+    });
+    assert_eq!(before, after, "toast appearance must not scroll the page");
+    let mut found = false;
+    for _ in 0..40 {
+        window.simulate_keystrokes("tab");
+        found = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            snapshots(window).iter().any(|item| {
+                item.label() == Some("Manage OpenAI-compatible 4 models")
+                    && item.focused() == Some(true)
+            })
+        });
+        if found {
+            break;
+        }
+    }
+    assert!(found, "last route receives keyboard focus");
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let row = window.update(|window, _| {
+        snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label().is_some_and(|label| {
+                    label.starts_with("OpenAI-compatible 4;") && label.contains("Keyless route")
+                })
+            })
+            .unwrap()
+            .bounds()
+    });
+    eprintln!("focused row={row:?} shelf={shelf:?}");
+    window.simulate_event(ScrollWheelEvent {
+        position: point(gpui_kit::px(600.), gpui_kit::px(350.)),
+        delta: ScrollDelta::Pixels(point(gpui_kit::px(0.), gpui_kit::px(-10000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let max_row = window.update(|window, _| {
+        snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label().is_some_and(|label| {
+                    label.starts_with("OpenAI-compatible 4;") && label.contains("Keyless route")
+                })
+            })
+            .unwrap()
+            .bounds()
+    });
+    eprintln!("max-scroll row={max_row:?} shelf={shelf:?}");
+    assert!(
+        row.bottom() + gpui_kit::px(12.) <= shelf.top(),
+        "focused row clears shelf"
+    );
+    assert!(
+        max_row.bottom() + gpui_kit::px(12.) <= shelf.top(),
+        "last row can clear shelf at max scroll"
+    );
+}

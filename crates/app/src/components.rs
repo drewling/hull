@@ -77,6 +77,7 @@ pub(crate) fn raised_surface(theme: crate::theme::Theme) -> gpui::Div {
 
 pub(crate) enum RevealScroll {
     Container(gpui::ScrollHandle),
+    BelowToast(gpui::ScrollHandle),
     List(gpui::ListState),
 }
 
@@ -117,11 +118,11 @@ pub(crate) fn reveal_focused(
             // The list holds its layout borrow while its children prepaint.
             window.defer(cx, move |window, cx| {
                 if focus.contains_focused(window, cx) {
-                    reveal_bounds(scroll, bounds, cx);
+                    reveal_bounds(scroll, bounds, window, cx);
                 }
             });
         } else {
-            reveal_bounds(scroll, bounds, cx);
+            reveal_bounds(scroll, bounds, window, cx);
         }
     }
 }
@@ -164,14 +165,34 @@ pub(crate) fn reveal_keyboard_highlight(
     move |bounds, window, cx| {
         if active.get() && highlighted && window.last_input_was_keyboard() && pending.replace(false)
         {
-            reveal_bounds(scroll.into(), bounds, cx);
+            reveal_bounds(scroll.into(), bounds, window, cx);
         }
     }
 }
 
-fn reveal_bounds(scroll: RevealScroll, bounds: gpui::Bounds<gpui::Pixels>, cx: &mut gpui::App) {
+fn reveal_bounds(
+    scroll: RevealScroll,
+    mut bounds: gpui::Bounds<gpui::Pixels>,
+    window: &gpui::Window,
+    cx: &mut gpui::App,
+) {
+    use crate::toast_stack::ToastWindowExt as _;
+    let below_toast = matches!(&scroll, RevealScroll::BelowToast(_));
     let viewport = match &scroll {
-        RevealScroll::Container(scroll) => {
+        RevealScroll::Container(scroll) | RevealScroll::BelowToast(scroll) => {
+            let viewport = scroll.bounds();
+            if below_toast
+                && let Some(shelf) = window.toast_shelf_bounds(cx)
+                && shelf.left() < bounds.right()
+                && shelf.right() > bounds.left()
+                && shelf.top() > viewport.top()
+                && shelf.bottom() < viewport.bottom()
+            {
+                bounds.size.height += (viewport.bottom() - shelf.top()
+                    + px(crate::theme::spacing::SM))
+                .max(px(FOCUS_REVEAL_INSET))
+                    - px(FOCUS_REVEAL_INSET);
+            }
             if gpui_kit::base::reveal_scroll_bounds(scroll, bounds, px(FOCUS_REVEAL_INSET), false) {
                 cx.refresh_windows();
             }
