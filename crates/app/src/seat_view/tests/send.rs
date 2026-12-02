@@ -2011,9 +2011,9 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         window,
         std::time::Duration::from_secs(3),
         |snapshots| {
-            snapshots.iter().any(|snapshot| {
-                snapshot.label() == Some("File exceeds 5 MiB. Choose a smaller file.")
-            })
+            snapshots
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("File exceeds 5 MiB."))
         },
     )
     .await;
@@ -2032,7 +2032,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         |snapshots| {
             snapshots
                 .iter()
-                .any(|snapshot| snapshot.label() == Some("Couldn’t read file. Try again."))
+                .any(|snapshot| snapshot.label() == Some("Couldn’t read the file."))
         },
     )
     .await;
@@ -2378,7 +2378,7 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         |snapshots| {
             snapshots
                 .iter()
-                .any(|item| item.label() == Some("Couldn’t read file. Try again."))
+                .any(|item| item.label() == Some("Couldn’t read the file."))
         },
     )
     .await;
@@ -2400,9 +2400,7 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         assert_eq!(
             snapshots
                 .iter()
-                .filter(
-                    |item| item.visible() && item.label() == Some("Couldn’t read file. Try again.")
-                )
+                .filter(|item| item.visible() && item.label() == Some("Couldn’t read the file."))
                 .count(),
             1
         );
