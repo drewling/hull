@@ -490,6 +490,7 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
                 .map(|text| {
                     div()
                         .text_size(px(META_SIZE))
+                        .line_height(px(crate::theme::SETTINGS_ROW_META_LINE_HEIGHT))
                         .text_color(theme.status_error)
                         .child(text.to_owned())
                 }),
@@ -498,6 +499,7 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
             this.child(
                 div()
                     .text_size(px(META_SIZE))
+                    .line_height(px(crate::theme::SETTINGS_ROW_META_LINE_HEIGHT))
                     .text_color(theme.text_muted)
                     .child(recording),
             )
