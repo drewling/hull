@@ -446,24 +446,28 @@ impl Render for VoiceInstall {
             .child(self.render_text(status, cx).children(inline_detail))
             .when_some(action, |row, label| {
                 use crate::components::{ActionSize, ActionVariant};
-                use crate::theme::{CONTROL_HEIGHT_SM, WIDE_RETRY_WIDTH};
-                let (variant, size) = if failed {
-                    (ActionVariant::Primary, ActionSize::Default)
-                } else if downloading {
-                    (ActionVariant::Outline, ActionSize::Default)
+                use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, WIDE_RETRY_WIDTH};
+                let cancel = matches!(rendered_state, InstallState::Installing(_));
+                let (variant, size) = match (failed, cancel) {
+                    (true, _) => (ActionVariant::Primary, ActionSize::Default),
+                    (false, true) => (ActionVariant::Outline, ActionSize::Default),
+                    (false, false) => (ActionVariant::Outline, ActionSize::Small),
+                };
+                let control_height = if cancel {
+                    CONTROL_HEIGHT
                 } else {
-                    (ActionVariant::Outline, ActionSize::Small)
+                    CONTROL_HEIGHT_SM
                 };
                 row.child(
                     crate::components::action_button(ACTION_ID, variant, size)
                         .when(failed, |button| button.w(px(WIDE_RETRY_WIDTH)).max_w_full())
                         .when(!failed && !downloading, |button| {
-                            button.mt(px((ICON_TILE - CONTROL_HEIGHT_SM) / 2.0))
+                            button.mt(px((ICON_TILE - control_height) / 2.0))
                         })
                         .when(label == "Download voice model", |button| {
                             button.w(px(162.0)).max_w_full()
                         })
-                        .when(label == "Cancel", |button| button.w(px(100.0)).max_w_full())
+                        .when(cancel, |button| button.w(px(100.0)).max_w_full())
                         .label(label)
                         .on_click(cx.listener(move |this, event, window, cx| {
                             this.activate(
