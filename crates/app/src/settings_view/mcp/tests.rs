@@ -85,6 +85,18 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
                 })
         );
     });
+    click(window, "Collapse Advanced, check fields");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.visible() && item.label() == Some("Expand Advanced, check fields")
+                })
+        );
+    });
+    click(window, "Expand Advanced, check fields");
     click(window, "Environment (optional)");
     window.simulate_keystrokes("cmd-a");
     window.simulate_input("{\"private\":\"value\"}");
