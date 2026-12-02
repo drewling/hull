@@ -126,6 +126,7 @@ pub(crate) fn reveal_focused(
             }
         };
         let fully_clipped = bounds.bottom() <= viewport.top() || bounds.top() >= viewport.bottom();
+        // Nested scroll regions can track the same focus with distinct reveal state.
         let newly_clipped_by_resize = window.with_global_id(
             gpui::ElementId::named_usize(
                 "focus-reveal-viewport",
