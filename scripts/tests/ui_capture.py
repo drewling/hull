@@ -267,6 +267,12 @@ elif sys.argv[1] in ("kill", "remove"):
     server = json.loads((Path(seeded[-1]) / "mcp.json").read_text())["mcpServers"]["Context7"]
     assert server["enabled"] is True and server["type"] == "http"
     assert server["url"].startswith("http://127.0.0.1:") and server["url"].endswith("/mcp")
+    for name in ("agent-stop.scn", "host-agent-stop.scn"):
+        stop_scenario = root / name
+        stop_scenario.write_text(scenario.read_text())
+        result = run("dev.sh", ["shot", root / f"mcp-on-{name}", stop_scenario],
+                     {"TMPDIR": str(scratch), "HULL_CAPTURE_MCP_ROWS": "on"})
+        assert result.returncode == 2 and "cannot share a provider fixture" in result.stderr
     result = run("dev.sh", ["shot", root / "failed-image-out", scenario],
                  {"TMPDIR": str(scratch), "HULL_CAPTURE_FAILED_IMAGE": "1"})
     assert result.returncode == 0, result.stdout + result.stderr

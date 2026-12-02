@@ -174,7 +174,7 @@ shot|recording)
     if [[ ${HULL_CAPTURE_MCP_ROWS:-} == 1 ]]; then
       printf '%s\n' '{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/mcp","enabled":false}}}' > "$DATA/mcp.json"
     elif [[ ${HULL_CAPTURE_MCP_ROWS:-} == on ]]; then
-      if [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} ]]; then
+      if [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} || ${SCEN##*/} == ?(host-)agent-stop.scn ]]; then
         echo 'enabled MCP capture cannot share a provider fixture' >&2
         exit 2
       fi
