@@ -371,7 +371,8 @@ fn render_fields(
         {
             continue;
         }
-        if editor.direct_new {
+        if editor.direct_new || (applicable && !value.configured && value.mode != FieldMode::Clear)
+        {
             body = body.child(
                 div()
                     .w_full()
