@@ -101,6 +101,19 @@ impl SeatView {
         if !self.active || self.attachment_task.is_some() || self.composer_sending {
             return;
         }
+        #[cfg(feature = "offscreen-capture")]
+        let picker_error = cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .is_some_and(|scenario| scenario.attachment_picker_error);
+        #[cfg(feature = "offscreen-capture")]
+        if picker_error
+            && !self
+                .data
+                .data_dir()
+                .is_some_and(crate::offscreen_capture::is_marked_scratch)
+        {
+            return;
+        }
         self.attachment_retry = None;
         window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
         let window_handle = window.window_handle();
@@ -117,9 +130,10 @@ impl SeatView {
             .filter(|root| crate::offscreen_capture::is_marked_scratch(root))
             .map(|root| root.join(format!("hull-missing-{}", uuid::Uuid::now_v7())));
         #[cfg(feature = "offscreen-capture")]
-        let response = if cx
-            .try_global::<crate::offscreen_capture::CaptureScenario>()
-            .is_some_and(|scenario| scenario.attachment_read_error)
+        let response = if picker_error
+            || cx
+                .try_global::<crate::offscreen_capture::CaptureScenario>()
+                .is_some_and(|scenario| scenario.attachment_read_error)
         {
             None
         } else {
@@ -133,6 +147,9 @@ impl SeatView {
             #[cfg(feature = "offscreen-capture")]
             let response = match response {
                 Some(response) => response.await,
+                None if picker_error => {
+                    Ok(Err(std::io::Error::other("scratch picker failure").into()))
+                }
                 None => {
                     let path = capture_path.filter(|path| {
                         std::fs::symlink_metadata(path)
