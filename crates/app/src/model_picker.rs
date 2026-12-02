@@ -138,6 +138,19 @@ impl ModelPicker {
             return;
         }
         self.open = open;
+        if open {
+            let before = self.discovery_denied_routes.len();
+            self.discovery_denied_routes.retain(|(route, identity)| {
+                self.data
+                    .catalog_request_identity(route)
+                    .ok()
+                    .flatten()
+                    .is_none_or(|current| current == *identity)
+            });
+            if self.discovery_denied_routes.len() != before {
+                self.discovery_error = None;
+            }
+        }
         if !open {
             self.cancel_discovery();
             *self.menu.borrow_mut() = None;
