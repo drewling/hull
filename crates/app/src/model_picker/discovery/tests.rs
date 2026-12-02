@@ -792,6 +792,25 @@ async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestA
                     .any(|(id, _)| *id == route("other")),
                 "reopen must not resend a successful route"
             );
+            picker.set_open(false, window, cx);
+            picker.set_open(true, window, cx);
+            assert!(
+                picker.discovery_error.is_some(),
+                "failure survives cancelled reopen"
+            );
+            assert!(
+                picker
+                    .discovery_route_cancellations
+                    .iter()
+                    .any(|(id, _)| *id == route("base"))
+            );
+            assert!(
+                !picker
+                    .discovery_route_cancellations
+                    .iter()
+                    .any(|(id, _)| *id == route("other")),
+                "cancelled reopen must not dispatch the untouched retry route"
+            );
             let cancellation = picker.discovery_cancellation.clone().unwrap();
             let reopen = super::ReloadRequest {
                 data: picker.data.clone(),
@@ -872,7 +891,10 @@ async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestA
     window.update(|window, cx| {
         picker.update(cx, |picker, cx| {
             picker.set_open(true, window, cx);
-            assert!(picker.discovery_error.is_none());
+            assert!(
+                picker.discovery_error.is_some(),
+                "pending failure survives until completion"
+            );
             assert_eq!(
                 picker.discovered_models,
                 vec![(route("other"), "keep".into())],
