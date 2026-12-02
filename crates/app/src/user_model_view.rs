@@ -251,11 +251,29 @@ impl UserModelView {
 
     fn reload(&mut self, focus_after: Option<FocusAfterChange>, cx: &mut Context<Self>) {
         let retrying = self.reload_error.is_some();
+        #[cfg(feature = "offscreen-capture")]
+        let (capture_first_read, capture_failed_refresh) = {
+            let capture = !retrying
+                && cx
+                    .try_global::<crate::offscreen_capture::CaptureScenario>()
+                    .is_some()
+                && std::env::var("HULL_CAPTURE_LEARNED_REFRESH_FAILURE").as_deref() == Ok("1");
+            (
+                capture && self.profile.is_none(),
+                capture && self.profile.is_some(),
+            )
+        };
         self.loading = true;
         let data = self.data.clone();
         let window_handle = self.window_handle;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_user_profile().await;
+            #[cfg(feature = "offscreen-capture")]
+            let result = if capture_failed_refresh {
+                result.and(Err(crate::runtime_data::ProjectLoadError::Busy))
+            } else {
+                result
+            };
             // The view or window may have closed while the Store read was running.
             cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |this, cx| {
@@ -307,6 +325,10 @@ impl UserModelView {
                                 this.notice = None;
                             }
                             this.profile = Some(profile);
+                            #[cfg(feature = "offscreen-capture")]
+                            if capture_first_read {
+                                cx.on_next_frame(window, |this, _, cx| this.reload(None, cx));
+                            }
                         }
                         Err(_) => {
                             this.reload_error = Some(if this.profile.is_some() {

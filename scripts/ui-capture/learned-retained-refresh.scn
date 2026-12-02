@@ -1,0 +1,13 @@
+# 1280x800; HULL_CAPTURE_LEARNED_REFRESH_FAILURE=1.
+cmd+,
+wait-for-button Add provider
+click:65,198
+wait-for-button Retry
+wait-for-button Dismiss
+shot retained-refresh-failure
+click-button Dismiss
+wait-for-button Retry loading profile
+shot dismissed
+click-button Retry loading profile
+sleep:500
+shot retried
