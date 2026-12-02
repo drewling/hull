@@ -8,6 +8,7 @@ pub fn deferred(child: impl IntoElement) -> Deferred {
     Deferred {
         child: Some(child.into_any_element()),
         priority: 0,
+        preserve_content_mask: false,
     }
 }
 
@@ -16,6 +17,7 @@ pub fn deferred(child: impl IntoElement) -> Deferred {
 pub struct Deferred {
     child: Option<AnyElement>,
     priority: usize,
+    preserve_content_mask: bool,
 }
 
 impl Deferred {
@@ -24,6 +26,12 @@ impl Deferred {
     /// with higher values being drawn on top.
     pub fn with_priority(mut self, priority: usize) -> Self {
         self.priority = priority;
+        self
+    }
+
+    /// Retains the current clipping region for the deferred child.
+    pub fn preserve_content_mask(mut self) -> Self {
+        self.preserve_content_mask = true;
         self
     }
 }
@@ -62,7 +70,8 @@ impl Element for Deferred {
     ) {
         let child = self.child.take().unwrap();
         let element_offset = window.element_offset();
-        window.defer_draw(child, element_offset, self.priority, None)
+        let content_mask = self.preserve_content_mask.then(|| window.content_mask());
+        window.defer_draw(child, element_offset, self.priority, content_mask)
     }
 
     fn paint(
