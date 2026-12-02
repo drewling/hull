@@ -55,7 +55,7 @@ pub(crate) fn empty_state(
     title: &'static str,
     body: &'static str,
     cx: &gpui::App,
-) -> impl IntoElement + use<> {
+) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
         .flex()
