@@ -411,7 +411,14 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::toast_stack::ToastWindowExt as _;
         let theme = cx.hull_theme();
+        let viewport = self.scroll.bounds();
+        let bottom_padding = window
+            .toast_shelf_bounds(cx)
+            .map_or(px(spacing::XL), |shelf| {
+                (viewport.bottom() - shelf.top() + px(spacing::SM)).max(px(spacing::XL))
+            });
         let is_mcp_page = matches!(self.page, SettingsPage::Mcp);
         let page_body = self.render_page_body(window, cx);
         div()
@@ -448,9 +455,9 @@ impl Render for SettingsView {
                     .w_full()
                     .px(px(spacing::LG))
                     .pt(px(SETTINGS_PAGE_TOP))
-                    .pb(px(spacing::XL))
+                    .pb(bottom_padding)
                     .when(self.page == SettingsPage::Learned, |page| {
-                        page.pb(px(FOOTER_BOTTOM_INSET))
+                        page.pb(bottom_padding.max(px(FOOTER_BOTTOM_INSET)))
                     })
                     .flex()
                     .flex_col()

@@ -569,6 +569,7 @@ impl Render for ToastLayer {
 }
 
 pub(crate) trait ToastWindowExt {
+    fn toast_shelf_bounds(&self, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>>;
     fn has_toast<T: 'static>(&self, cx: &App) -> bool;
     fn has_toast1<T: 'static>(&self, key: impl Into<ElementId>, cx: &App) -> bool;
     fn push_toast(&self, notice: Notice, cx: &mut App);
@@ -579,6 +580,16 @@ pub(crate) trait ToastWindowExt {
 }
 
 impl ToastWindowExt for Window {
+    fn toast_shelf_bounds(&self, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
+        if !ToastLayer::flow_host(self, cx) {
+            return None;
+        }
+        let layer = ToastLayer::get(self, cx)?;
+        let layer = layer.read(cx);
+        let bounds = layer.top.flow_scroll.bounds();
+        (!layer.top.notices.is_empty() && bounds.size.height > px(0.)).then_some(bounds)
+    }
+
     fn has_toast<T: 'static>(&self, cx: &App) -> bool {
         ToastLayer::get(self, cx).is_some_and(|layer| {
             let layer = layer.read(cx);
