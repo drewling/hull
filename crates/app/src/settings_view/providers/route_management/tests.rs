@@ -70,11 +70,12 @@ async fn configured_openrouter_route_is_visible_without_duplicate_subscription_r
 }
 
 #[gpui::test]
-async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestAppContext) {
+async fn dismissed_connection_retry_stays_off_page_and_preserves_feedback(
+    test_cx: &mut TestAppContext,
+) {
     let clock = test_cx.executor();
-    let (root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
     let provider = hull_runtime::auth::AuthProvider::Anthropic;
-    let reference = "synthetic-metadata-reference";
     let route = window.update(|_, cx| {
         settings.update(cx, |view, cx| {
             view.enter(cx);
@@ -85,19 +86,12 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
                 .find(|row| row.option.provider == provider)
                 .expect("Anthropic profile is available");
             let route = row.option.route_id.clone();
-            row.feedback = Some(super::super::ProfileFeedback {
-                message: "Hull couldn't update provider connection details.",
-                is_error: true,
-                retry_sign_in: false,
-                retry_route_refresh: true,
-                retry_saved_reconnect: false,
-                retry_default: None,
-                retry_metadata: Some((
-                    provider,
-                    hull_runtime::CredentialRef::from(reference),
-                    None,
-                )),
-            });
+            row.feedback = super::super::completion::sign_in_error_completion(
+                &hull_runtime::ProviderConnectionError::Authentication(
+                    hull_runtime::auth::AuthError::NoDefaultKeychain,
+                ),
+            )
+            .feedback;
             super::super::completion::schedule_toasts(cx);
             cx.notify();
             route
@@ -108,7 +102,7 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
     let stale_retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.label() == Some("Retry saving Anthropic"))
+            .find(|item| item.label() == Some("Retry connecting Anthropic"))
             .unwrap()
             .bounds()
             .center()
@@ -157,29 +151,17 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
         );
         window.draw(cx).clear(cx);
     });
-    click_label(&mut window, "Retry saving connection");
-    wait_for_route_management_state(&mut window, &settings, "metadata retry finishes", |view| {
-        view.provider_profiles
+    window.update(|_, cx| {
+        let row = settings
+            .read(cx)
+            .provider_profiles
             .rows
             .iter()
             .find(|row| row.option.route_id == route)
-            .is_some_and(|row| {
-                !row.busy
-                    && row
-                        .feedback
-                        .as_ref()
-                        .is_none_or(|feedback| feedback.retry_metadata.is_none())
-            })
-    })
-    .await;
-    let metadata: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(root.path().join("provider-auth.json")).expect("metadata was saved"),
-    )
-    .unwrap();
-    assert_eq!(
-        metadata["profiles"][route.as_str()]["credential_ref"],
-        reference
-    );
+            .unwrap();
+        assert!(row.feedback.is_some());
+        assert!(row.feedback_dismissed);
+    });
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 

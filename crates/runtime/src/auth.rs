@@ -26,7 +26,78 @@ pub const NO_CLAUDE_CODE_LOGIN_MESSAGE: &str =
     "No Claude Code login found on this Mac. Sign in with the claude command first.";
 const AUTH_FILE: &str = "provider-auth.json";
 const AUTH_FILE_VERSION: u32 = 1;
-static METADATA_WRITE_LOCK: Mutex<()> = Mutex::new(());
+struct MetadataState {
+    operations: Vec<(PathBuf, String, Arc<()>)>,
+}
+static METADATA_WRITE_LOCK: Mutex<MetadataState> = Mutex::new(MetadataState {
+    operations: Vec::new(),
+});
+
+#[derive(Clone)]
+pub(crate) struct AuthReceipt {
+    data_dir: PathBuf,
+    profile: String,
+    operation: Arc<()>,
+}
+
+impl std::fmt::Debug for AuthReceipt {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("AuthReceipt([REDACTED])")
+    }
+}
+impl PartialEq for AuthReceipt {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.operation, &other.operation)
+    }
+}
+impl Eq for AuthReceipt {}
+
+pub(crate) fn begin_auth_receipt(data_dir: &Path, profile: &str) -> Result<AuthReceipt, AuthError> {
+    let profile = profile_key(profile)?.to_owned();
+    let mut state = METADATA_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let operation = Arc::new(());
+    state
+        .operations
+        .retain(|(dir, key, _)| dir != data_dir || key != &profile);
+    state
+        .operations
+        .push((data_dir.to_path_buf(), profile.clone(), operation.clone()));
+    Ok(AuthReceipt {
+        data_dir: data_dir.to_owned(),
+        profile,
+        operation,
+    })
+}
+
+impl MetadataState {
+    fn is_current(&self, receipt: &AuthReceipt) -> bool {
+        self.operations.iter().any(|(dir, key, operation)| {
+            dir == &receipt.data_dir
+                && key == &receipt.profile
+                && Arc::ptr_eq(operation, &receipt.operation)
+        })
+    }
+}
+
+pub(crate) fn with_saved_receipt<T>(
+    receipt: &AuthReceipt,
+    provider: AuthProvider,
+    credential: &CredentialRef,
+    operation: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    let state = METADATA_WRITE_LOCK.lock().ok()?;
+    if !state.is_current(receipt)
+        || route_credential_reference(&receipt.data_dir, provider, &receipt.profile)
+            .ok()?
+            .as_ref()
+            != Some(credential)
+    {
+        return None;
+    }
+    operation()
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -254,11 +325,21 @@ fn set_credential(
     provider: AuthProvider,
     route_profile: &str,
     credential_ref: &CredentialRef,
+    receipt: Option<&AuthReceipt>,
 ) -> Result<(), AuthError> {
     let key = profile_key(route_profile)?.to_owned();
-    let _guard = METADATA_WRITE_LOCK
+    let mut state = METADATA_WRITE_LOCK
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    if let Some(receipt) = receipt {
+        if receipt.data_dir != data_dir || receipt.profile != key || !state.is_current(receipt) {
+            return Err(AuthError::MetadataIo);
+        }
+    } else {
+        state
+            .operations
+            .retain(|(dir, profile, _)| dir != data_dir || profile != &key);
+    }
     let mut metadata = read_metadata(data_dir)?;
     metadata.profiles.insert(
         key,
@@ -270,11 +351,18 @@ fn set_credential(
     write_metadata(data_dir, &metadata)
 }
 
-fn remove_credential(data_dir: &Path, route_profile: &str) -> Result<(), AuthError> {
+fn remove_credential(
+    data_dir: &Path,
+    route_profile: &str,
+    receipt: &AuthReceipt,
+) -> Result<(), AuthError> {
     let key = profile_key(route_profile)?;
-    let _guard = METADATA_WRITE_LOCK
+    let state = METADATA_WRITE_LOCK
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    if receipt.data_dir != data_dir || receipt.profile != key || !state.is_current(receipt) {
+        return Err(AuthError::MetadataIo);
+    }
     let mut metadata = read_metadata(data_dir)?;
     metadata.profiles.remove(key);
     write_metadata(data_dir, &metadata)
@@ -291,13 +379,21 @@ pub(crate) async fn set_credential_async(
     provider: AuthProvider,
     route_profile: &str,
     credential_ref: &CredentialRef,
+    receipt: &AuthReceipt,
 ) -> Result<(), AuthError> {
     let data_dir = data_dir.to_owned();
     let route_profile = route_profile.to_owned();
     let credential_ref = credential_ref.as_str().to_owned();
+    let receipt = receipt.clone();
     metadata_worker(move || {
         let credential_ref = CredentialRef::from(credential_ref.as_str());
-        set_credential(&data_dir, provider, &route_profile, &credential_ref)
+        set_credential(
+            &data_dir,
+            provider,
+            &route_profile,
+            &credential_ref,
+            Some(&receipt),
+        )
     })
     .await
 }
@@ -334,6 +430,25 @@ pub async fn login(
     route_profile: &str,
     import_claude_code: bool,
 ) -> Result<(), AuthError> {
+    let receipt = begin_auth_receipt(data_dir, route_profile)?;
+    login_with_receipt(
+        data_dir,
+        provider,
+        route_profile,
+        import_claude_code,
+        &receipt,
+    )
+    .await
+    .map(|_| ())
+}
+
+pub(crate) async fn login_with_receipt(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+    import_claude_code: bool,
+    receipt: &AuthReceipt,
+) -> Result<CredentialRef, AuthError> {
     let existing = credential_for_async(data_dir, provider, route_profile)
         .await
         .inspect_err(|_| log_auth_failure("metadata", "read_failed"))?;
@@ -364,16 +479,17 @@ pub async fn login(
             reference
         }
     };
-    set_credential_async(data_dir, provider, route_profile, &credential)
+    set_credential_async(data_dir, provider, route_profile, &credential, receipt)
         .await
         .map_err(|source| {
             log_auth_failure("metadata", "write_failed");
             AuthError::MetadataSave {
                 provider,
-                credential,
+                credential: credential.clone(),
                 source: Box::new(source),
             }
-        })
+        })?;
+    Ok(credential)
 }
 
 async fn login_anthropic(
@@ -565,13 +681,17 @@ where
     F: FnOnce(CredentialRef) -> Fut + Send + 'static,
     Fut: Future<Output = Result<(), AuthError>> + Send + 'static,
 {
-    tokio::spawn(async move { logout_operation(data_dir, provider, route_profile, sign_out).await })
+    let receipt = begin_auth_receipt(&data_dir, &route_profile);
+    tokio::spawn(async move {
+        logout_operation(data_dir, provider, route_profile, receipt?, sign_out).await
+    })
 }
 
 async fn logout_operation<F, Fut>(
     data_dir: PathBuf,
     provider: AuthProvider,
     route_profile: String,
+    receipt: AuthReceipt,
     sign_out: F,
 ) -> Result<(), AuthError>
 where
@@ -583,7 +703,7 @@ where
     };
     let outcome = sign_out(reference).await;
     if matches!(outcome, Err(AuthError::RevocationUnconfirmed) | Ok(())) {
-        metadata_worker(move || remove_credential(&data_dir, &route_profile)).await?;
+        metadata_worker(move || remove_credential(&data_dir, &route_profile, &receipt)).await?;
     }
     outcome.map_err(|error| match error {
         AuthError::RevocationUnconfirmed => error,

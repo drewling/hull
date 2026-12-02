@@ -30,7 +30,7 @@ use crate::{
 };
 use hull_runtime::{
     ProviderConnectionOption,
-    auth::{AuthProvider, OAuthCredentialObservationState, OAuthProfileCredentialObservation},
+    auth::{OAuthCredentialObservationState, OAuthProfileCredentialObservation},
 };
 
 const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
@@ -73,13 +73,8 @@ struct ProfileFeedback {
     is_error: bool,
     retry_sign_in: bool,
     retry_route_refresh: bool,
-    retry_saved_reconnect: bool,
-    retry_default: Option<hull_runtime::RouteId>,
-    retry_metadata: Option<(
-        AuthProvider,
-        hull_runtime::CredentialRef,
-        Option<hull_runtime::RouteId>,
-    )>,
+    retry_saved_reconnect: Option<hull_runtime::ProviderReconnectReceipt>,
+    retry_metadata: Option<hull_runtime::ProviderReconnectReceipt>,
 }
 
 #[derive(Clone)]
@@ -867,14 +862,11 @@ async fn complete_profile_action(
     let retry_metadata = retry
         .as_ref()
         .and_then(|feedback| feedback.retry_metadata.clone());
-    let retry_default = retry
-        .as_ref()
-        .and_then(|feedback| feedback.retry_default.clone());
     let retry_saved_reconnect = retry
         .as_ref()
-        .is_some_and(|feedback| feedback.retry_saved_reconnect);
-    match (action, retry_metadata) {
-        (action @ (ProfileAction::SignIn | ProfileAction::ImportClaudeCode), _) => match data
+        .and_then(|feedback| feedback.retry_saved_reconnect.clone());
+    match (action, retry_metadata, retry_saved_reconnect) {
+        (action @ (ProfileAction::SignIn | ProfileAction::ImportClaudeCode), _, _) => match data
             .reconnect_provider(
                 route_id.clone(),
                 matches!(action, ProfileAction::ImportClaudeCode),
@@ -884,15 +876,14 @@ async fn complete_profile_action(
             Ok(outcome) => reconnect_completion(&outcome),
             Err(error) => sign_in_error_completion(&error),
         },
-        (ProfileAction::SignOut, _) => ActionCompletion {
+        (ProfileAction::SignOut, _, _) => ActionCompletion {
             feedback: Some(match data.logout_provider(route_id.clone()).await {
                 Ok(()) => ProfileFeedback {
                     message: "Disconnected from this profile. Your model choice was left unchanged.",
                     is_error: false,
                     retry_sign_in: false,
                     retry_route_refresh: false,
-                    retry_saved_reconnect: false,
-                    retry_default: None,
+                    retry_saved_reconnect: None,
                     retry_metadata: None,
                 },
                 Err(_) => ProfileFeedback {
@@ -900,8 +891,7 @@ async fn complete_profile_action(
                     is_error: true,
                     retry_sign_in: false,
                     retry_route_refresh: false,
-                    retry_saved_reconnect: false,
-                    retry_default: None,
+                    retry_saved_reconnect: None,
                     retry_metadata: None,
                 },
             }),
@@ -909,7 +899,7 @@ async fn complete_profile_action(
             observe_status: true,
             credentials_changed: false,
         },
-        (ProfileAction::RetryRoutes, Some(retry)) => {
+        (ProfileAction::RetryRoutes, Some(retry), _) => {
             match data
                 .retry_provider_metadata(route_id.clone(), retry.clone())
                 .await
@@ -921,8 +911,7 @@ async fn complete_profile_action(
                         is_error: true,
                         retry_sign_in: false,
                         retry_route_refresh: true,
-                        retry_saved_reconnect: false,
-                        retry_default: None,
+                        retry_saved_reconnect: None,
                         retry_metadata: Some(retry),
                     }),
                     return_to_context: false,
@@ -931,24 +920,20 @@ async fn complete_profile_action(
                 },
             }
         }
-        (ProfileAction::RetryRoutes, None) if retry_saved_reconnect => {
-            match data
-                .retry_provider_routes(route_id.clone(), retry_default.clone())
-                .await
-            {
-                Ok(_) => ActionCompletion {
+        (ProfileAction::RetryRoutes, None, Some(receipt)) => {
+            match data.retry_provider_routes(receipt.clone()).await {
+                Ok(reset_picker) => ActionCompletion {
                     feedback: Some(ProfileFeedback {
                         message: "Provider models refreshed.",
                         is_error: false,
                         retry_sign_in: false,
                         retry_route_refresh: false,
-                        retry_saved_reconnect: false,
-                        retry_default: None,
+                        retry_saved_reconnect: None,
                         retry_metadata: None,
                     }),
                     return_to_context: true,
                     observe_status: true,
-                    credentials_changed: true,
+                    credentials_changed: reset_picker,
                 },
                 Err(_) => ActionCompletion {
                     feedback: Some(ProfileFeedback {
@@ -956,8 +941,7 @@ async fn complete_profile_action(
                         is_error: true,
                         retry_sign_in: false,
                         retry_route_refresh: true,
-                        retry_saved_reconnect: true,
-                        retry_default,
+                        retry_saved_reconnect: Some(receipt),
                         retry_metadata: None,
                     }),
                     return_to_context: false,
@@ -966,7 +950,7 @@ async fn complete_profile_action(
                 },
             }
         }
-        (ProfileAction::RetryRoutes, None) => ActionCompletion {
+        (ProfileAction::RetryRoutes, None, None) => ActionCompletion {
             feedback: None,
             return_to_context: false,
             observe_status: false,

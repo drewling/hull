@@ -76,11 +76,7 @@ impl RuntimeHostData {
     pub(crate) async fn retry_provider_metadata(
         &self,
         route_id: RouteId,
-        retry: (
-            hull_runtime::auth::AuthProvider,
-            hull_runtime::CredentialRef,
-            Option<RouteId>,
-        ),
+        retry: hull_runtime::ProviderReconnectReceipt,
     ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
         let data_dir = self.provider_data_dir()?;
         let guard = self
@@ -142,9 +138,8 @@ impl RuntimeHostData {
     /// Retries setup for a route whose credentials were saved before refresh failed.
     pub(crate) async fn retry_provider_routes(
         &self,
-        route_id: RouteId,
-        initial_default: Option<RouteId>,
-    ) -> Result<hull_runtime::HostProviderRouteSettings, ProviderConnectionError> {
+        receipt: hull_runtime::ProviderReconnectReceipt,
+    ) -> Result<bool, ProviderConnectionError> {
         let data_dir = self.provider_data_dir()?;
         let guard = self
             .tracker
@@ -154,9 +149,7 @@ impl RuntimeHostData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                runtime
-                    .retry_provider_routes(&data_dir, &route_id, initial_default)
-                    .await
+                runtime.retry_saved_reconnect(&data_dir, &receipt).await
             })
             .await
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
