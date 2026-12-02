@@ -308,7 +308,7 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
 )]
 async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
-    use gpui::{ScrollDelta, ScrollWheelEvent, point};
+    use gpui::{ScrollDelta, ScrollWheelEvent, div, point, prelude::*};
     use gpui_kit::base::test_support::snapshots;
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
@@ -416,5 +416,70 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
     assert!(
         max_row.bottom() + gpui_kit::px(12.) <= shelf.top(),
         "last row can clear shelf at max scroll"
+    );
+
+    use gpui_component::{ElementExt as _, WindowExt as _};
+    let scroll = gpui::ScrollHandle::new();
+    let focus = window.update(|_, cx| cx.focus_handle().tab_stop(true));
+    let seen = std::rc::Rc::<std::cell::Cell<bool>>::default();
+    window.update(|window, cx| {
+        window.open_owned_dialog(cx, {
+            let scroll = scroll.clone();
+            let focus = focus.clone();
+            let seen = seen.clone();
+            move |dialog, _, _| {
+                dialog.child(
+                    div()
+                        .id("modal-scroll")
+                        .debug_selector(|| "modal-scroll".into())
+                        .w(gpui_kit::px(400.))
+                        .h(gpui_kit::px(420.))
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .child(
+                            div().h(gpui_kit::px(800.)).child(
+                                div()
+                                    .id("modal-target")
+                                    .debug_selector(|| "modal-target".into())
+                                    .ml(gpui_kit::px(150.))
+                                    .mt(gpui_kit::px(365.))
+                                    .size(gpui_kit::px(24.))
+                                    .track_focus(&focus)
+                                    .on_prepaint(crate::components::reveal_focused(
+                                        scroll.clone(),
+                                        focus.clone(),
+                                        seen.clone(),
+                                    )),
+                            ),
+                        ),
+                )
+            }
+        });
+        window.draw(cx).clear(cx);
+    });
+    for _ in 0..8 {
+        window.simulate_keystrokes("tab");
+        if window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            focus.is_focused(window)
+        }) {
+            break;
+        }
+    }
+    window.update(|window, _| assert!(focus.is_focused(window), "Tab reaches modal target"));
+    let modal = window.debug_bounds("modal-scroll").unwrap();
+    let target = window.debug_bounds("modal-target").unwrap();
+    eprintln!(
+        "modal={modal:?} target={target:?} shelf={shelf:?} offset={:?}",
+        scroll.offset()
+    );
+    assert!(target.bottom() <= modal.bottom() - gpui_kit::px(4.));
+    assert!(target.left() < shelf.right() && target.right() > shelf.left());
+    assert!(shelf.top() > modal.top() && shelf.bottom() < modal.bottom());
+    assert!(target.bottom() > shelf.top() - gpui_kit::px(12.));
+    assert_eq!(
+        scroll.offset().y,
+        gpui_kit::px(0.),
+        "shelf behind dialog must not scroll an already visible target"
     );
 }
