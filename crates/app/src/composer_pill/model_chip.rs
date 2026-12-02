@@ -482,7 +482,12 @@ impl Composer {
                 }
                 open_handler(open, window, cx);
             })
-            .content(move |_, _, _| div().children(content_menu.borrow().clone()));
+            .content(move |_, _, _| {
+                content_menu.borrow().as_ref().map_or_else(
+                    || div().into_any_element(),
+                    |menu| menu.clone().into_any_element(),
+                )
+            });
         let trigger = popover.into_any_element();
         #[cfg(target_os = "macos")]
         let trigger = if glass {

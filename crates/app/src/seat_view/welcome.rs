@@ -609,12 +609,14 @@ impl SeatView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let compact_menu = crate::toast_stack::compact_shelf_viewport_height(window, cx)
-            .and_then(|_| self.model_picker.as_ref())
-            .and_then(|picker| {
-                let picker = picker.read(cx);
-                picker.open.then(|| picker.menu.borrow().clone()).flatten()
-            });
+        let compact_menu = (window.viewport_size().height
+            <= px(crate::shell::TITLEBAR_HEIGHT + crate::toast_stack::COMPACT_SHELF_MAX_HEIGHT))
+        .then_some(self.model_picker.as_ref())
+        .flatten()
+        .and_then(|picker| {
+            let picker = picker.read(cx);
+            picker.open.then(|| picker.menu.borrow().clone()).flatten()
+        });
         let menu_open = compact_menu.is_some();
         Self::with_command_suggestion_actions(
             div()
