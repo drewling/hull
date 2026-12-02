@@ -459,7 +459,22 @@ impl RoutinesView {
     pub(super) fn retry_command(&mut self, cx: &mut Context<Self>) {
         if let Some(mut command) = self.pending_command.clone() {
             if let PendingCommand::Create(input) = &mut command {
-                input.scheduled_at = Timestamp::now();
+                let now = Timestamp::now();
+                if expired_paused_one_off(
+                    &input.definition.recurrence,
+                    input.definition.enabled,
+                    now,
+                ) {
+                    self.pending_command = None;
+                    self.pending_author = None;
+                    self.mutation_error = Some(Rc::from(
+                        "Choose a future time for a paused one-off routine.",
+                    ));
+                    cx.notify();
+                    return;
+                }
+                input.scheduled_at = now;
+                self.pending_command = Some(command.clone());
             }
             self.submit_command(command, cx);
         } else if let Some(author) = self.pending_author.clone() {
