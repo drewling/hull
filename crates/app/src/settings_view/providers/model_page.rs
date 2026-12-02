@@ -291,6 +291,9 @@ impl ProviderProfiles {
         ) else {
             return;
         };
+        if page.load_error.is_some() && !page.discovery_retryable {
+            return;
+        }
         page.cancellation.cancel();
         page.cancellation = CancellationToken::new();
         page.loading = true;
@@ -484,7 +487,8 @@ impl ModelPage {
                     .when(
                         !self.loading
                             && !self.discovery_unsupported
-                            && (self.load_error.is_none() || has_save_error),
+                            && (self.load_error.is_none()
+                                || (has_save_error && self.discovery_retryable)),
                         |row| {
                             let route = self.route.clone();
                             row.child(
@@ -508,7 +512,8 @@ impl ModelPage {
                                                     !page.loading
                                                         && !page.discovery_unsupported
                                                         && (page.load_error.is_none()
-                                                            || has_save_error)
+                                                            || (has_save_error
+                                                                && page.discovery_retryable))
                                                 },
                                             )
                                         {
