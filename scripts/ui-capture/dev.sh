@@ -434,6 +434,10 @@ PYTHON
       ENV_ARGS+=("$name=${!name}")
     fi
   done
+  if [[ ${HULL_CAPTURE_INBOX_REFRESH_FAILURE:-} == 1 ]]; then
+    [[ $MODE == shot ]] || { echo 'Inbox refresh failure requires an offscreen scratch shot' >&2; exit 2; }
+    ENV_ARGS+=("HULL_CAPTURE_INBOX_REFRESH_FAILURE=1")
+  fi
   if [[ ${HULL_CAPTURE_AWAY_PAGE_ERROR:-} == 1 ]]; then
     [[ $MODE == shot && ${HULL_AWAY_CAPTURE:-} == long ]] || { echo 'Away page error requires the long scratch fixture' >&2; exit 2; }
     ENV_ARGS+=("HULL_CAPTURE_AWAY_PAGE_ERROR=1")

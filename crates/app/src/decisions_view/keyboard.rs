@@ -19,6 +19,12 @@ impl DecisionsView {
             return false;
         }
         let key = event.keystroke.key.to_ascii_lowercase();
+        #[cfg(feature = "offscreen-capture")]
+        if key == "f12" && self.capture_retained_refresh() {
+            self.reload(false, cx);
+            window.prevent_default();
+            return true;
+        }
         if key == "escape"
             && !event.is_held
             && event.keystroke.modifiers == gpui::Modifiers::default()

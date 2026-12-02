@@ -16,6 +16,7 @@ Use `1280x1000` for the checked page scenarios below. Each waits for a button sp
 
 | Target | Scenario | Scratch fixture |
 | --- | --- | --- |
+| Inbox retained refresh error | `inbox-retained-refresh.scn` | `HULL_CAPTURE_INBOX_REFRESH_FAILURE=1` |
 | Project Home | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1` |
 | Project Home, folder not saved | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1 HULL_CAPTURE_PROJECT_HOME_STATE=missing-without-saved-path` |
 | Away briefing | `away-briefing.scn` | `HULL_AWAY_CAPTURE=rows` |
