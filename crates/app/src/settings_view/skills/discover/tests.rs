@@ -79,12 +79,12 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
         window.draw(cx).clear(cx);
         assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
         let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            items.iter().any(|item| {
-                item.label() == Some("Add and scan") && item.disabled() == Some(true)
-            }),
-            "empty repository input must keep Add and scan disabled"
-        );
+        let add = items
+            .iter()
+            .find(|item| item.label() == Some("Add and scan"))
+            .expect("repository action");
+        assert_eq!(add.disabled(), Some(true));
+        assert!(add.bounds().size.width <= gpui::px(134.0));
     });
     window.update(|window, cx| {
         use gpui::Focusable as _;
@@ -280,7 +280,10 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
 )]
 async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
-    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
     let root = tempfile::tempdir().unwrap();
     let long_parent = std::iter::repeat_n("nested", 80)
         .collect::<Vec<_>>()
@@ -370,6 +373,7 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
             })
             .expect("dialog offers an enabled Check destination")
             .bounds();
+        assert!(check.size.width <= gpui::px(160.0));
 
         // Keep measurement and both hit tests on the same entrance frame.
         window.dispatch_event(
@@ -443,6 +447,32 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
         .borrow()
         .clone()
         .expect("Runtime preview target path");
+    window.update(|window, cx| {
+        gpui_component::WindowExt::close_dialog(window, cx);
+        view.update(cx, |view, cx| {
+            view.install = None;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let add = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Add"))
+            .expect("candidate offers Add")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(add, gpui::Modifiers::default());
+    window.simulate_keystrokes("enter");
+    window
+        .real_condition(&view, "keyboard destination preview", |view, _| {
+            !view.busy
+                && view.install.as_ref().is_some_and(|install| {
+                    matches!(install.state, CandidateInstallState::Ready { .. })
+                })
+        })
+        .await;
     let (ready, data) = window.update(|window, cx| {
         gpui_component::WindowExt::close_dialog(window, cx);
         view.update(cx, |view, cx| {

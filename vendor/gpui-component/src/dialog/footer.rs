@@ -128,7 +128,7 @@ impl RenderOnce for DialogAction {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let anchor = DialogDispatchAnchor::new("dialog-action-anchor", window, cx);
         div()
-            .size_full()
+            .flex_none()
             .id("dialog-action")
             .child(anchor.element())
             .on_click(move |_, window, cx| {
