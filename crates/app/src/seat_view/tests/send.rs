@@ -2564,6 +2564,69 @@ async fn project_seat_clear_shows_an_actionless_success_toast(test_cx: &mut gpui
 }
 
 #[gpui::test]
+async fn compact_seat_draft_reaches_send_without_sending(test_cx: &mut gpui::TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let (target, project_data, seat) = fixture.project_seat("Focus project");
+    let host_data = fixture.data.clone();
+    let draft_path = fixture.root.path().join("seat-focus-draft.json");
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            SeatView::new_with_draft_preferences_path(
+                host_data,
+                target,
+                Some((project_data, seat)),
+                draft_path,
+                window,
+                cx,
+            )
+        });
+        let harness = cx.new(|_| SeatViewFocusHarness { view });
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(800.)));
+    let view = window.update(|_, cx| {
+        harness
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<SeatViewFocusHarness>()
+            .unwrap()
+            .read(cx)
+            .view
+            .clone()
+    });
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && view.model_picker.as_ref().is_some_and(|picker| {
+                    picker.read(cx).first_load_blocker().is_none()
+                        && picker.read(cx).submission_blocker().is_none()
+                })
+        })
+        .await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Please review the current work.");
+    for _ in 0..5 {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert!(view.composer.read(cx).focus.send.is_focused(window));
+        assert_eq!(
+            view.editor.read(cx).value(),
+            "Please review the current work."
+        );
+    });
+    assert_eq!(fixture.provider.request_count(), 0);
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn seat_composer_text_file_reaches_the_project_seat_run(test_cx: &mut gpui::TestAppContext) {
     crate::theme::prepare_test_app_context(test_cx);
     let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
