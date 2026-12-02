@@ -20,20 +20,15 @@ const ROUTINE_CARD_MIN_HEIGHT: f32 = 126.0;
 
 impl RoutinesView {
     fn render_rows(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = cx.hull_theme();
-        let mut rows = crate::components::outlined_surface(div(), theme)
-            .flex()
-            .flex_col()
-            .w_full();
-        let row_count = self.state.rows.len();
-        for (index, routine) in self.state.rows.iter().enumerate() {
+        let mut rows = div().flex().flex_col().gap(px(spacing::SM)).w_full();
+        for routine in &self.state.rows {
             let last_run = self.state.last_runs.get(&routine.id).copied().flatten();
             let detail = self.declared_result.as_ref().filter(|detail| {
                 detail.selection == self.selection
                     && detail.routine == routine.id
                     && Some(detail.last_run) == last_run
             });
-            rows = rows.child(self.render_row(routine, detail, index + 1 < row_count, cx));
+            rows = rows.child(self.render_row(routine, detail, cx));
         }
         rows
     }
@@ -42,7 +37,6 @@ impl RoutinesView {
         &self,
         routine: &RoutineDefinition,
         detail: Option<&DeclaredResultDetail>,
-        has_bottom_border: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.hull_theme();
@@ -125,13 +119,10 @@ impl RoutinesView {
             .items_start()
             .px(px(spacing::MD))
             .py(px(spacing::SM));
-        let mut item = div()
+        let mut item = crate::components::outlined_surface(div(), theme)
             .w_full()
             .flex()
             .flex_col()
-            .when(has_bottom_border, |item| {
-                item.border_b_1().border_color(theme.border)
-            })
             .child(row.child(content));
         if let Some(detail) = detail {
             item = item.child(declared_result::render_declared_result_detail(
