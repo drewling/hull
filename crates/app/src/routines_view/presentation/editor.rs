@@ -493,9 +493,11 @@ impl RoutinesView {
     ) -> gpui::Div {
         let theme = cx.hull_theme();
         let recurrence = self.editing.as_ref().map(|item| &item.recurrence);
+        let system_zone = jiff::tz::TimeZone::system();
         let zone_name = (self.frequency != Frequency::Once)
             .then(|| recurrence.and_then(recurrence_zone_name))
-            .flatten();
+            .flatten()
+            .or_else(|| system_zone.iana_name());
         let today = jiff::Zoned::now().date();
         let weekday = today.weekday();
         let day = today.day().cast_unsigned();
