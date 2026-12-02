@@ -207,7 +207,11 @@ impl DecisionsView {
                         div()
                             .id("inbox-retained-refresh-message")
                             .role(gpui::Role::Status)
-                            .child("Couldn’t refresh the Inbox.")
+                            .child(
+                                div()
+                                    .text_color(theme.status_error)
+                                    .child("Couldn’t refresh the Inbox."),
+                            )
                             .child(div().child("Showing your last loaded items.")),
                     )
                     .child(
