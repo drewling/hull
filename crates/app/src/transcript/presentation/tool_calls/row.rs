@@ -61,6 +61,7 @@ pub(super) fn render_collapsed_success_tool_row(
                 .flex_1()
                 .text_left()
                 .text_size(px(crate::theme::BODY_SIZE))
+                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                 .font_weight(gpui::FontWeight::NORMAL)
                 .text_color(theme.text_muted)
                 .text_ellipsis()
@@ -94,18 +95,22 @@ fn render_tool_card_title(
         .items_center()
         .gap(px(crate::theme::spacing::XXS))
         .text_left()
-        .text_size(px(if failed_or_denied {
-            crate::theme::BODY_SIZE
-        } else {
-            crate::theme::META_SIZE
-        }))
+        .text_size(px(crate::theme::BODY_SIZE))
         .font_weight(if failed_or_denied {
             gpui::FontWeight::MEDIUM
         } else {
             gpui::FontWeight::NORMAL
         })
         .text_color(title_color)
-        .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
+        .child(
+            div()
+                .min_w_0()
+                .when(!failed_or_denied, |title| {
+                    title.line_height(px(crate::theme::BODY_LINE_HEIGHT))
+                })
+                .text_ellipsis()
+                .child(name.to_owned()),
+        );
 
     if let Some(preview) = preview {
         title = title.child(
