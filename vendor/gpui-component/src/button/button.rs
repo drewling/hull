@@ -1305,11 +1305,10 @@ impl ButtonVariant {
             }
             Self::Custom(colors) => colors.hover.into(),
             Self::Ghost => {
-                let accent: Background = cx.theme().tokens.accent.into();
                 if cx.theme().mode.is_dark() {
-                    accent.opacity(0.5)
+                    cx.theme().muted.into()
                 } else {
-                    accent
+                    cx.theme().tokens.accent.into()
                 }
             }
             Self::Link => cx.theme().transparent.into(),
