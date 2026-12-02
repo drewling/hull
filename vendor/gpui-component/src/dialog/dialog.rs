@@ -485,7 +485,7 @@ impl Dialog {
         self
     }
 
-    /// Set the top offset of the dialog, defaults to None, will use the 1/10 of the viewport height.
+    /// Set an explicit top offset. By default the dialog is vertically centered.
     pub fn margin_top(mut self, margin_top: impl Into<Pixels>) -> Self {
         self.props.margin_top = Some(margin_top.into());
         self
@@ -630,16 +630,10 @@ impl RenderOnce for Dialog {
                 window_paddings.left + window_paddings.right,
                 window_paddings.top + window_paddings.bottom,
             );
-        // The dialog keeps this much of the viewport clear around its edges,
-        // so a small window shrinks the surface instead of letting it run off
-        // the window. A dialog that fits keeps `margin_top` (a tenth of the
-        // viewport by default); an overflowing one is snapped up to this edge
-        // margin so that the preferred offset does not waste usable height.
         let margin = cx.theme().spacing_tokens().lg;
         let layer_offset = px(layer_ix as f32 * 16.);
-        let y = self.props.margin_top.unwrap_or(view_size.height / 10.) + layer_offset;
         let entrance = self.props.entrance;
-        let motion = cx.theme().motion_tokens();
+        let motion = cx.theme().motion_tokens().clone();
         let animated = entrance != DialogEntrance::None
             && !cx.reduce_motion()
             && !motion.duration_normal.is_zero();
@@ -664,10 +658,29 @@ impl RenderOnce for Dialog {
         let scrim_top = content.map_or(TITLE_BAR_HEIGHT, |bounds| {
             (bounds.origin.y - window_paddings.top).clamp(px(0.), view_size.height)
         });
-        let max_height = (view_size.height - margin * 2. - layer_offset).max(px(0.));
+        let max_height = (view_size.height - scrim_top - margin - layer_offset).max(px(0.));
+        let surface_max_height = if self.props.margin_top.is_some() {
+            max_height
+        } else {
+            (view_size.height - scrim_top * 2. - layer_offset)
+                .max(px(0.))
+                .min(max_height)
+        };
 
         let below_surface = self.below_surface.take();
         let has_below_surface = below_surface.is_some();
+        let below_height = window.use_keyed_state(("dialog-below-height", layer_ix), cx, |_, _| px(0.));
+        let below_offset = if has_below_surface {
+            (*below_height.read(cx) + px(16.)) / 2.
+        } else {
+            px(0.)
+        };
+        let anchor = if self.props.margin_top.is_some() {
+            Anchor::TopLeft
+        } else {
+            Anchor::LeftCenter
+        };
+        let y = self.props.margin_top.unwrap_or(view_size.height / 2. + below_offset) + layer_offset;
         let base_size = window.text_style().font_size;
         let rem_size = window.rem_size();
 
@@ -740,7 +753,7 @@ impl RenderOnce for Dialog {
                             })
                             .popup(
                                 gpui_base::Positioner::corner(
-                                    Anchor::TopLeft,
+                                    anchor,
                                     point(window_paddings.left + x, window_paddings.top + y),
                                 )
                                 .margin(margin)
@@ -766,7 +779,7 @@ impl RenderOnce for Dialog {
                                         .occlude()
                                         .w(width)
                                         .when_some(self.props.max_width, |this, w| this.max_w(w))
-                                        .max_h(max_height)
+                                        .max_h(surface_max_height)
                                         .when(has_below_surface, |surface| {
                                             surface.min_h_0().flex_shrink_1()
                                         })
@@ -879,7 +892,20 @@ impl RenderOnce for Dialog {
                                                     .max_h(max_height)
                                                     .gap(px(16.))
                                                     .child(surface)
-                                                    .child(div().flex_shrink_0().child(content))
+                                                    .child(
+                                                        div()
+                                                            .flex_shrink_0()
+                                                            .on_prepaint(move |bounds, _, cx| {
+                                                                below_height.update(cx, |height, cx| {
+                                                                    if *height != bounds.size.height {
+                                                                        *height = bounds.size.height;
+                                                                        cx.notify();
+                                                                        cx.refresh_windows();
+                                                                    }
+                                                                });
+                                                            })
+                                                            .child(content),
+                                                    )
                                                     .into_any_element()
                                             } else {
                                                 surface

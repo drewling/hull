@@ -651,7 +651,10 @@ mod tests {
         reason = "One wheel and keyboard journey through a bounded dialog."
     )]
     fn long_preview_body_reveals_destination_without_moving_footer(cx: &mut gpui::TestAppContext) {
-        cx.update(crate::theme::init_test_app);
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(true);
+        });
         let slot = Rc::new(RefCell::new(None));
         let capture = slot.clone();
         let (_, window) = cx.add_window_view(move |window, cx| {
