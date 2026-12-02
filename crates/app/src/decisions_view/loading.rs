@@ -15,10 +15,10 @@ impl DecisionsView {
     pub(super) fn capture_retained_refresh(&self) -> bool {
         std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
             && std::env::var("HULL_CAPTURE_INBOX_REFRESH_FAILURE").as_deref() == Ok("1")
-            && self
-                .data
-                .data_dir()
-                .is_some_and(crate::offscreen_capture::is_marked_scratch)
+            && self.data.data_dir().is_some_and(|path| {
+                crate::offscreen_capture::is_marked_scratch(path)
+                    && path.join(".hull-inbox-refresh-fail").is_file()
+            })
             && !self.state.rows.is_empty()
             && self.state.selected.is_some()
             && !self.state.draft.is_empty()
@@ -205,7 +205,11 @@ impl DecisionsView {
         self.state.handling_load.loading = false;
         let cursor = if append { self.state.next } else { None };
         #[cfg(feature = "offscreen-capture")]
-        let capture_failure = !append && self.capture_retained_refresh();
+        let capture_failure = !append
+            && self.capture_retained_refresh()
+            && self.data.data_dir().is_some_and(|path| {
+                std::fs::remove_file(path.join(".hull-inbox-refresh-fail")).is_ok()
+            });
         let request = self.state.begin_load(self.state.filter);
         let filter = self.state.filter;
         let project_scope = self.project_scope;
