@@ -427,6 +427,7 @@ impl SeatView {
                         .text_color(theme.text_muted)
                         .child("Opening file…"),
                 )
+                .test_support()
                 .into_any_element(),
             FileContent::Error(failure) | FileContent::ResolutionError(failure) => {
                 file_viewer_error(
