@@ -244,6 +244,8 @@ impl SeatView {
             },
             model_choices: picker.map_or_else(Default::default, |picker| picker.choices()),
             model_menu_open: picker.is_some_and(|picker| picker.open),
+            compact_model_menu: !welcome
+                && crate::toast_stack::compact_shelf_viewport_height(window, cx).is_some(),
             model_menu: picker.map_or_else(Default::default, |picker| picker.menu.clone()),
             model_menu_status: picker.and_then(|picker| picker.menu_status()),
             recovery_notice,

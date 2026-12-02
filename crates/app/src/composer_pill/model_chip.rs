@@ -418,10 +418,7 @@ impl Composer {
         #[cfg(not(target_os = "macos"))]
         let glass = false;
         let mut trigger = model_trigger(self, id.to_owned(), label, (quiet, glass), cx);
-        let compact = !self.status.ordinary_welcome
-            && !self.status.show_open_folder
-            && crate::toast_stack::compact_shelf_viewport_height(window, cx).is_some();
-        if compact {
+        if self.status.compact_model_menu {
             let toggle = open_handler.clone();
             trigger = trigger.on_click(move |_, window, cx| toggle(&!open, window, cx));
             return self.model_menu_keyboard_wrapper(
@@ -449,6 +446,10 @@ impl Composer {
             .as_ref()
             .map(|menu| menu.read(cx).fallback_scroll.clone())
             .unwrap_or_default();
+        let menu_focus = content_menu
+            .borrow()
+            .as_ref()
+            .map(|menu| menu.focus_handle(cx));
         let popover = Popover::new(format!("{id}.popover"))
             .notice_obstruction()
             .constrain_height(true)
@@ -459,6 +460,7 @@ impl Composer {
             .trigger_style(gpui::StyleRefinement::default().min_w_0().flex_shrink_1())
             .anchor(Anchor::BottomLeft)
             .open(open)
+            .when_some(menu_focus, |popover, focus| popover.track_focus(&focus))
             .on_open_change(move |open, window, cx| {
                 if !open {
                     let restore = open_menu
