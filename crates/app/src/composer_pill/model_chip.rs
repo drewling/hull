@@ -356,6 +356,7 @@ impl Composer {
         let content_fallback = fallback.clone();
         let composer = cx.weak_entity();
         let popover = Popover::new(format!("{id}.popover"))
+            .notice_obstruction()
             .constrain_height(true)
             .minimum_chrome_height(px(CONTROL_HEIGHT * 2. + spacing::SM * 2.))
             .fallback_active(fallback.1)
