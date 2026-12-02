@@ -12,6 +12,17 @@ impl RuntimeHostData {
         seat: SeatId,
         cursor: Option<TodoPlanCursor>,
     ) -> Result<TodoPlanPage, ProjectLoadError> {
+        #[cfg(feature = "offscreen-capture")]
+        if cursor.is_none()
+            && std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+            && std::env::var("HULL_CAPTURE_WORK_PLAN").as_deref() == Ok("loading")
+            && self
+                .project_contexts
+                .data_dir()
+                .is_some_and(crate::offscreen_capture::is_marked_scratch)
+        {
+            std::future::pending::<()>().await;
+        }
         let runtime = self.runtime.clone();
         self.run_tracked_read(async move {
             let context =
