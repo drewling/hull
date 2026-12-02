@@ -21,6 +21,7 @@ use crate::{
 use super::{AddDialogDisplay, RouteManagement};
 
 const PROVIDER_ADD_WIDTH: f32 = 120.0;
+const PROVIDER_CHOICE_MIN_HEIGHT: f32 = 56.0;
 
 pub(in crate::settings_view::providers) fn render_add_dialog(
     route_management: &RouteManagement,
@@ -300,9 +301,21 @@ fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) 
             "Local servers and compatible APIs",
         ),
     ];
-    let rows = choices.into_iter().map(|(provider, title, description)| {
-        render_provider_choice(provider, title, description, weak.clone(), theme)
-    });
+    let rows = choices
+        .into_iter()
+        .enumerate()
+        .map(|(index, (provider, title, description))| {
+            div()
+                .w_full()
+                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                .child(render_provider_choice(
+                    provider,
+                    title,
+                    description,
+                    weak.clone(),
+                    theme,
+                ))
+        });
     div()
         .w_full()
         .flex()
@@ -313,7 +326,7 @@ fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) 
                 .text_color(theme.text_muted)
                 .child("Choose an API-key or keyless route. Subscription sign-in stays separate."),
         )
-        .children(rows)
+        .child(div().w_full().flex().flex_col().children(rows))
         .into_any_element()
 }
 
@@ -328,10 +341,12 @@ fn render_provider_choice(
 
     let keyboard_weak = weak.clone();
     let button = Button::new(format!("provider-choice-{}", provider_key(provider)));
-    let button = apply_action_variant(button, ActionVariant::Outline)
+    let button = apply_action_variant(button, ActionVariant::Ghost)
         .w_full()
         .h_auto()
-        .py(px(spacing::XXS))
+        .min_h(px(PROVIDER_CHOICE_MIN_HEIGHT))
+        .px(px(spacing::SM))
+        .py(px(spacing::XS))
         .accessibility_label(format!("{title}. {description}"))
         .child(
             h_flex()
@@ -350,7 +365,7 @@ fn render_provider_choice(
                         .child(
                             div()
                                 .whitespace_normal()
-                                .text_size(px(BODY_SIZE))
+                                .text_size(px(crate::theme::LARGE_BODY_SIZE))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(title),
                         )
@@ -362,7 +377,11 @@ fn render_provider_choice(
                                 .child(description),
                         ),
                 )
-                .child(div().text_size(px(BODY_SIZE)).child("›")),
+                .child(
+                    gpui_component::Icon::new(gpui_component::IconName::ChevronRight)
+                        .size(px(crate::theme::INLINE_ICON_SIZE))
+                        .text_color(theme.text_muted),
+                ),
         )
         .on_click(move |_, window, app| {
             weak.update(app, |view, cx| {
