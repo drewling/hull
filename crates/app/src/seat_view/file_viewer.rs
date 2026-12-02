@@ -371,8 +371,7 @@ impl SeatView {
                             .min_h_0()
                             .when(!matches!(viewer.content, FileContent::Source(_)), |body| {
                                 body.overflow_y_scroll().p(px(spacing::LG)).when(
-                                    !narrow
-                                        && tree_visible
+                                    tree_visible
                                         && matches!(viewer.content, FileContent::Markdown(_)),
                                     |body| body.px(px(spacing::MD)),
                                 )
