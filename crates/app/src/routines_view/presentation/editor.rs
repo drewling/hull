@@ -531,6 +531,12 @@ impl RoutinesView {
         let schedule = h_flex()
             .w_full()
             .min_w_0()
+            .track_focus(&self.schedule_focus)
+            .on_prepaint(crate::components::reveal_focused(
+                self.editor_scroll.clone(),
+                self.schedule_focus.clone(),
+                self.schedule_was_focused.clone(),
+            ))
             .flex_wrap()
             .items_end()
             .gap(px(spacing::SM))
@@ -622,31 +628,30 @@ impl RoutinesView {
             .flex_col()
             .items_start()
             .gap(px(spacing::SM))
-            .track_focus(&self.schedule_focus)
-            .on_prepaint(crate::components::reveal_focused(
-                self.editor_scroll.clone(),
-                self.schedule_focus.clone(),
-                self.schedule_was_focused.clone(),
-            ))
             .child(schedule)
             .when(self.frequency == Frequency::Once, |fields| {
                 fields.child(
-                    h_flex()
-                        .max_w_full()
-                        .items_center()
-                        .gap(px(spacing::SM))
-                        .child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child("Date"),
-                        )
-                        .child(
-                            DatePicker::new(&self.date_picker)
-                                .placeholder("Choose date")
-                                .w_auto()
-                                .max_w_full(),
-                        ),
+                    crate::components::focus_reveal_region(
+                        self.editor_scroll.clone(),
+                        &self.date_picker.read(cx).focus_handle(cx),
+                        &self.date_was_focused,
+                    )
+                    .max_w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Date"),
+                    )
+                    .child(
+                        DatePicker::new(&self.date_picker)
+                            .placeholder("Choose date")
+                            .w_auto()
+                            .max_w_full(),
+                    ),
                 )
             })
     }
