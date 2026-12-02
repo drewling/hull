@@ -56,7 +56,7 @@ pub(crate) fn welcome_column(first_run: bool, away: bool, cx: &gpui::App) -> gpu
                             "../../../../assets/icon/Hull.icon/Assets/icon.svg"
                         ))
                         .size(px(WELCOME_MARK_SIZE))
-                        .when(first_run, |mark| mark.mb(px(spacing::XS)))
+                        .when(first_run, |mark| mark.mb(px(21.0)))
                         .when(!first_run, |mark| mark.mb(px(WELCOME_HERO_GAP)))
                         .text_color(theme.text),
                 )
@@ -67,14 +67,11 @@ pub(crate) fn welcome_column(first_run: bool, away: bool, cx: &gpui::App) -> gpu
                         .role(gpui::Role::Heading)
                         .aria_label(title)
                         .text_size(px(WELCOME_TITLE_SIZE))
+                        .line_height(px(WELCOME_TITLE_LINE_HEIGHT))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_center()
-                        .when(first_run, |title| title.mb(px(spacing::XXS)))
-                        .when(!first_run, |title| {
-                            title
-                                .line_height(px(WELCOME_TITLE_LINE_HEIGHT))
-                                .mb(px(WELCOME_TITLE_COMPOSER_GAP))
-                        })
+                        .when(first_run, |title| title.mb(px(7.0)))
+                        .when(!first_run, |title| title.mb(px(WELCOME_TITLE_COMPOSER_GAP)))
                         .child(title)
                         .test_support(),
                 )
@@ -85,6 +82,7 @@ pub(crate) fn welcome_column(first_run: bool, away: bool, cx: &gpui::App) -> gpu
                             .role(gpui::Role::Label)
                             .aria_label("Your AI team starts here.")
                             .text_size(px(crate::theme::BODY_SIZE))
+                            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .text_center()
                             .mb(px(spacing::LG))
