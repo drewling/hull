@@ -430,7 +430,7 @@ impl ModelPage {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::XS))
+            .gap(px(spacing::SM))
             .child(
                 div()
                     .flex()
