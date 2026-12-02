@@ -1,0 +1,6 @@
+# 760x800; HULL_CAPTURE_VOICE_PROGRESS=1. Do not activate the installer.
+cmd+,
+wait-for-button Add provider
+click:65,262
+wait-for-button Cancel
+shot voice-progress
