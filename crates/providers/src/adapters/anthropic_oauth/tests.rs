@@ -361,6 +361,80 @@ async fn refresh_uses_oauth_beta_and_retains_unrotated_refresh_token() {
 }
 
 #[tokio::test]
+async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
+    for status in [403, 503] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let token_url = Url::parse(&format!(
+            "http://{}/oauth/token",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let store = Arc::new(MemoryStore::default());
+        let reference = CredentialRef::from("synthetic-catalog-refresh");
+        store
+            .save(
+                &reference,
+                &StoredTokens {
+                    access_token: "expired-synthetic".into(),
+                    refresh_token: "synthetic".into(),
+                    expires_at: 1,
+                    scopes: vec!["user:inference".into()],
+                },
+            )
+            .unwrap();
+        let (sessions, _lock_root) = manager(store, token_url);
+        let endpoint = "http://127.0.0.1:12345";
+        let adapter = super::super::AnthropicAdapter::with_subscription_oauth_base_url(
+            crate::ProviderId::from("anthropic"),
+            endpoint.to_owned(),
+            Arc::new(sessions),
+        );
+        let route = crate::Route::new(
+            crate::RouteId::from("synthetic"),
+            crate::ProviderId::from("anthropic"),
+            endpoint,
+            "synthetic",
+            Some(reference),
+        );
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_request(&mut stream).await;
+            use tokio::io::AsyncWriteExt as _;
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status} Test\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let result = crate::Provider::list_models(
+            &adapter,
+            &route,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
+        server.await.unwrap();
+        if status == 403 {
+            assert!(matches!(
+                result,
+                Err(crate::ProviderError::HttpResponse { status: 403, .. })
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(crate::ProviderError::Caused {
+                    kind: crate::FailureKind::Authentication,
+                    ..
+                })
+            ));
+        }
+    }
+}
+
+#[tokio::test]
 async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_sessions() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
