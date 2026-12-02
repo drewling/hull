@@ -39,7 +39,7 @@ pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
     let (hover_fill, hover_border) = theme.accent_hover();
     outlined_surface(button, theme)
         .h(px(crate::theme::WELCOME_CARD_HEIGHT))
-        .min_w_0()
+        .flex_1()
         .justify_start()
         .px(px(crate::theme::WELCOME_CARD_PADDING))
         .bg(theme.bg)
