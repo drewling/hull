@@ -306,8 +306,8 @@ fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) 
         .enumerate()
         .map(|(index, (provider, title, description))| {
             div()
+                .relative()
                 .w_full()
-                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
                 .child(render_provider_choice(
                     provider,
                     title,
@@ -315,6 +315,17 @@ fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) 
                     weak.clone(),
                     theme,
                 ))
+                .when(index > 0, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(1.))
+                            .bg(theme.border),
+                    )
+                })
         });
     div()
         .w_full()
