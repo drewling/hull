@@ -1199,6 +1199,88 @@ async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
 }
 
 #[tokio::test]
+async fn transient_authentication_failure_does_not_permanently_block_catalog() {
+    struct RefreshFailure(std::sync::atomic::AtomicUsize);
+    impl hull_providers::Provider for RefreshFailure {
+        fn list_models(
+            &self,
+            _: &Route,
+            _: tokio_util::sync::CancellationToken,
+        ) -> hull_providers::ProviderFuture<
+            '_,
+            Result<hull_providers::ProviderModelList, hull_providers::ProviderError>,
+        > {
+            Box::pin(async move {
+                if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    Err(hull_providers::ProviderError::with_source(
+                        hull_providers::FailureKind::Authentication,
+                        std::io::Error::other("synthetic token refresh transport failure"),
+                    ))
+                } else {
+                    Ok(hull_providers::ProviderModelList {
+                        model_ids: vec!["recovered".into()],
+                        completeness: hull_providers::ModelListCompleteness::Complete,
+                    })
+                }
+            })
+        }
+        fn stream(
+            &self,
+            _: hull_providers::ProviderRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> hull_providers::ProviderFuture<
+            '_,
+            Result<hull_providers::ProviderStream, hull_providers::ProviderError>,
+        > {
+            Box::pin(async { Err(hull_providers::ProviderError::UnsupportedCapability) })
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(RefreshFailure(std::sync::atomic::AtomicUsize::new(0)));
+    let runtime = Runtime::open_with_providers(
+        root.path(),
+        vec![Route::new(
+            RouteId::from("test"),
+            ProviderId::from("test"),
+            "https://example.invalid",
+            "test",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("test"),
+            name: "test".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .await
+    .unwrap();
+    let first = runtime
+        .discover_route_models(
+            RouteId::from("test"),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        first,
+        hull_runtime::RouteModelDiscovery::Failed { .. }
+    ));
+    let second = runtime
+        .discover_route_models(
+            RouteId::from("test"),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        second,
+        hull_runtime::RouteModelDiscovery::Complete { .. }
+    ));
+    assert_eq!(provider.0.load(std::sync::atomic::Ordering::SeqCst), 2);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn unsupported_model_discovery_reports_a_safe_capability_failure() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(
