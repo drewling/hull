@@ -74,7 +74,17 @@ fn default_oauth_routes() -> String {
 /// Credential values are never stored in this configuration. The adapters resolve their
 /// provider-specific API key from the corresponding environment-backed source when a request is
 /// made.
+#[derive(Clone, Eq, PartialEq)]
+pub(crate) struct CatalogIdentity {
+    pub provider: ProviderKind,
+    pub auth: RouteAuth,
+    pub endpoint: String,
+    pub api_key_env: Option<String>,
+    pub credential: Option<CredentialRef>,
+}
+
 pub struct HostProviderRoutes {
+    pub(crate) catalog_identities: Vec<(RouteId, CatalogIdentity)>,
     pub routes: Vec<Route>,
     pub providers: Vec<ProviderRegistration>,
     pub default_route: Option<RouteId>,
@@ -85,6 +95,7 @@ pub struct HostProviderRoutes {
 impl HostProviderRoutes {
     fn empty() -> Self {
         Self {
+            catalog_identities: Vec::new(),
             routes: Vec::new(),
             providers: Vec::new(),
             default_route: None,
@@ -309,6 +320,7 @@ fn load_host_provider_routes_with_sources(
         return Ok(HostProviderRoutes::empty());
     };
 
+    let mut catalog_identities = Vec::with_capacity(file.routes.len());
     let mut routes = Vec::with_capacity(file.routes.len());
     let mut providers = Vec::with_capacity(file.routes.len());
     let mut request_defaults = Vec::with_capacity(file.routes.len());
@@ -354,6 +366,27 @@ fn load_host_provider_routes_with_sources(
         let adapter = resolve_route(&entry, openrouter_credentials, session)
             .map_err(|_| HostProviderConfigError::Invalid)?;
         let has_credential_metadata = credential_ref.is_some();
+        catalog_identities.push((
+            route_id.clone(),
+            CatalogIdentity {
+                provider: entry.provider,
+                auth: auth_mode,
+                endpoint: entry.endpoint.trim_end_matches('/').to_owned(),
+                api_key_env: if matches!(entry.provider, ProviderKind::ChatCompletions)
+                    && auth_mode == RouteAuth::ApiKey
+                    && entry.credential_ref.is_none()
+                {
+                    entry.api_key_env.clone()
+                } else {
+                    None
+                },
+                credential: if oauth_provider.is_some() || entry.credential_ref.is_some() {
+                    credential_ref.clone()
+                } else {
+                    None
+                },
+            },
+        ));
         let route = Route::new(
             route_id.clone(),
             provider_id.clone(),
@@ -404,6 +437,7 @@ fn load_host_provider_routes_with_sources(
         routes.push(route);
     }
     Ok(HostProviderRoutes {
+        catalog_identities,
         routes,
         providers,
         default_route: Some(RouteId::from(file.default_route.as_str())),

@@ -385,6 +385,7 @@ pub struct ProviderRegistration {
 
 #[derive(Clone, Default)]
 pub(crate) struct RouteRegistry {
+    pub(crate) catalog_identities: HashMap<RouteId, host_config::CatalogIdentity>,
     pub(crate) routes: HashMap<RouteId, Route>,
     pub(crate) providers: HashMap<ProviderId, ProviderRegistration>,
     pub(crate) host_settings: Option<HostProviderRouteSettings>,
