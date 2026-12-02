@@ -32,6 +32,7 @@ struct ReloadRequest {
     seat: SeatId,
     discover_models: bool,
     discovery_routes: Vec<RouteId>,
+    route_cancellations: Vec<(RouteId, CancellationToken)>,
     retry_only: bool,
     discovery_cancellation: CancellationToken,
     request_cancellation: CancellationToken,
@@ -95,8 +96,13 @@ impl ModelPicker {
             })
             .collect();
         let discovery_cancellation = CancellationToken::new();
+        let route_cancellations = discovery_routes
+            .iter()
+            .map(|route| (route.clone(), discovery_cancellation.child_token()))
+            .collect::<Vec<_>>();
         if !discovery_routes.is_empty() {
             self.discovery_cancellation = Some(discovery_cancellation.clone());
+            self.discovery_route_cancellations = route_cancellations.clone();
         }
         self.sync_open_menu(cx);
         let request = ReloadRequest {
@@ -104,6 +110,7 @@ impl ModelPicker {
             seat,
             discover_models,
             discovery_routes,
+            route_cancellations,
             retry_only,
             request_cancellation: discovery_cancellation.child_token(),
             discovery_cancellation,
@@ -120,6 +127,7 @@ impl ModelPicker {
     }
 
     pub(super) fn cancel_discovery(&mut self) {
+        self.discovery_route_cancellations.clear();
         if let Some(cancellation) = self.discovery_cancellation.take() {
             cancellation.cancel();
         }
@@ -351,9 +359,17 @@ async fn discover_models(request: &ReloadRequest, cx: &mut AsyncApp) -> Discover
     let listed = list_routes_until(
         &request.discovery_routes,
         |route| {
-            request
-                .data
-                .discover_route_models(route, request.request_cancellation.child_token())
+            let cancellation = request
+                .route_cancellations
+                .iter()
+                .find(|(id, _)| id == &route)
+                .map(|(_, cancellation)| cancellation.clone())
+                .unwrap_or_else(|| {
+                    let cancellation = CancellationToken::new();
+                    cancellation.cancel();
+                    cancellation
+                });
+            request.data.discover_route_models(route, cancellation)
         },
         || {
             cx.background_executor()
@@ -364,6 +380,11 @@ async fn discover_models(request: &ReloadRequest, cx: &mut AsyncApp) -> Discover
     .await;
     if listed.1.is_err() {
         request.request_cancellation.cancel();
+        for (route, cancellation) in &request.route_cancellations {
+            if listed.2.contains(route) {
+                cancellation.cancel();
+            }
+        }
     }
     listed
 }
@@ -371,7 +392,7 @@ async fn discover_models(request: &ReloadRequest, cx: &mut AsyncApp) -> Discover
 fn update_discovered_models(
     this: &mut ModelPicker,
     request: &ReloadRequest,
-    (models, result, retry_routes, completed_routes, denied_routes): DiscoveryResult,
+    (mut models, mut result, mut retry_routes, mut completed_routes, mut denied_routes): DiscoveryResult,
     error_window: Option<&mut Window>,
     cx: &mut Context<ModelPicker>,
 ) {
@@ -379,6 +400,18 @@ fn update_discovered_models(
         return;
     }
     this.discovery_cancellation = None;
+    this.discovery_route_cancellations.clear();
+    for (route, cancellation) in &request.route_cancellations {
+        if cancellation.is_cancelled() {
+            models.retain(|(id, _)| id != route);
+            completed_routes.retain(|id| id != route);
+            denied_routes.retain(|id| id != route);
+            if !retry_routes.contains(route) {
+                retry_routes.push(route.clone());
+            }
+            result = Ok(DiscoveryStatus::Failed);
+        }
+    }
     let incomplete = matches!(result, Ok(DiscoveryStatus::Incomplete)) && !models.is_empty();
     let unsupported = matches!(result, Ok(DiscoveryStatus::Unsupported));
     let message = if matches!(result, Ok(DiscoveryStatus::Incomplete)) && !incomplete {

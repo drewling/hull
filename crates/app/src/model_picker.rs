@@ -48,6 +48,7 @@ pub(crate) struct ModelPicker {
     settings: Option<HostProviderRouteSettings>,
     discovered_models: Vec<(hull_runtime::RouteId, String)>,
     discovery_cancellation: Option<CancellationToken>,
+    discovery_route_cancellations: Vec<(hull_runtime::RouteId, CancellationToken)>,
     discovery_error: Option<(&'static str, CancellationToken)>,
     discovery_retry_routes: Vec<hull_runtime::RouteId>,
     discovery_denied_routes: Vec<hull_runtime::RouteId>,
@@ -75,6 +76,7 @@ impl ModelPicker {
             settings: None,
             discovered_models: Vec::new(),
             discovery_cancellation: None,
+            discovery_route_cancellations: Vec::new(),
             discovery_error: None,
             discovery_retry_routes: Vec::new(),
             discovery_denied_routes: Vec::new(),
@@ -184,15 +186,23 @@ impl ModelPicker {
     ) {
         let settings = self.data.current_route_settings().ok();
         let settings = settings.as_ref().or(self.settings.as_ref());
-        let mut cleared = Vec::new();
-        self.discovery_denied_routes.retain(|route| {
-            let matches = route == base_route
+        let matches_route = |route: &hull_runtime::RouteId| {
+            route == base_route
                 || settings.is_some_and(|settings| {
                     settings.route_summaries.iter().any(|summary| {
                         &summary.id == route
                             && summary.credential_route.as_ref() == Some(base_route)
                     })
-                });
+                })
+        };
+        for (route, cancellation) in &self.discovery_route_cancellations {
+            if matches_route(route) {
+                cancellation.cancel();
+            }
+        }
+        let mut cleared = Vec::new();
+        self.discovery_denied_routes.retain(|route| {
+            let matches = matches_route(route);
             if matches {
                 cleared.push(route.clone());
             }

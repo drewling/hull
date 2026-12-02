@@ -327,6 +327,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 seat,
                 discover_models: true,
                 discovery_routes: vec![route("a")],
+                route_cancellations: vec![(route("a"), cancellation.child_token())],
                 retry_only: false,
                 request_cancellation: cancellation.child_token(),
                 discovery_cancellation: cancellation.clone(),
@@ -510,6 +511,7 @@ async fn reopening_during_and_after_retry_keeps_the_denial(test_cx: &mut TestApp
                 seat: picker.seat.expect("seat set"),
                 discover_models: true,
                 discovery_routes: vec![route("temporary")],
+                route_cancellations: vec![(route("temporary"), cancellation.child_token())],
                 retry_only: true,
                 request_cancellation: cancellation.child_token(),
                 discovery_cancellation: cancellation.clone(),
@@ -549,6 +551,64 @@ async fn reopening_during_and_after_retry_keeps_the_denial(test_cx: &mut TestApp
                 "opening during a selection-only read starts discovery"
             );
         });
+    });
+    drop(picker);
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn reconnect_discards_only_stale_route_results(test_cx: &mut TestAppContext) {
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let picker = test_cx.update(|cx| {
+        let model_data = RuntimeModelData::new(data.host_data(), Some(data.project()));
+        cx.new(|_| ModelPicker::new(model_data))
+    });
+    let parent = tokio_util::sync::CancellationToken::new();
+    let denied = parent.child_token();
+    let healthy = parent.child_token();
+    picker.update(test_cx, |picker, cx| {
+        picker.seat = Some(hull_core::SeatId::new());
+        picker.discovery_denied_routes.push(route("denied"));
+        picker.discovery_route_cancellations = vec![
+            (route("denied"), denied.clone()),
+            (route("healthy"), healthy.clone()),
+        ];
+        picker.provider_credentials_changed(&route("denied"), cx);
+        assert!(denied.is_cancelled());
+        assert!(!healthy.is_cancelled());
+        let request = super::ReloadRequest {
+            data: picker.data.clone(),
+            seat: picker.seat.expect("seat set"),
+            discover_models: true,
+            discovery_routes: vec![route("denied"), route("healthy")],
+            route_cancellations: picker.discovery_route_cancellations.clone(),
+            retry_only: false,
+            request_cancellation: parent.child_token(),
+            discovery_cancellation: parent.clone(),
+            window: None,
+        };
+        super::update_discovered_models(
+            picker,
+            &request,
+            (
+                vec![(route("healthy"), "cached".to_owned())],
+                Ok(DiscoveryStatus::Failed),
+                vec![],
+                vec![route("healthy")],
+                vec![route("denied")],
+            ),
+            None,
+            cx,
+        );
+        assert!(picker.discovery_denied_routes.is_empty());
+        assert_eq!(picker.discovery_retry_routes, vec![route("denied")]);
+        assert_eq!(
+            picker.discovered_models,
+            vec![(route("healthy"), "cached".to_owned())]
+        );
     });
     drop(picker);
     executor
