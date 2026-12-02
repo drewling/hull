@@ -36,6 +36,7 @@ pub(super) fn render_declared_result_detail(
         .child(
             div()
                 .text_size(px(META_SIZE))
+                .line_height(px(15.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
                 .child("Result"),
@@ -160,7 +161,8 @@ fn render_declared_result_value(
                     .id(format!("routine-result-text-{routine}"))
                     .role(gpui::Role::Label)
                     .aria_label(text.clone())
-                    .text_size(px(META_SIZE))
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                     .text_color(theme.text)
                     .child(text.clone()),
             );
