@@ -13,7 +13,6 @@ const LINE_HEIGHT: f32 = 20.0;
 const COLUMN_WIDTH: f32 = 248.0;
 const FILES_COLUMN_WIDTH: f32 = 240.0;
 const CONTENT_WIDTH: f32 = 496.0;
-const PAGE_SHIFT_X: f32 = -14.0;
 const CONTENT_SHIFT_Y: f32 = -9.0;
 
 impl SettingsView {
@@ -210,7 +209,7 @@ impl SettingsView {
                 if window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT) {
                     spacing::XS
                 } else {
-                    PAGE_SHIFT_X
+                    0.0
                 },
             ))
             .into_any_element()
