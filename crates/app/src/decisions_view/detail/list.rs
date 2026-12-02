@@ -285,13 +285,20 @@ impl DecisionsView {
             list = list.child(scroll_list);
         }
         use crate::toast_stack::ToastWindowExt as _;
+        let page_error = self.failed_load.is_some_and(|(_, append)| append)
+            && self.state.status == InboxStatus::Ready;
+        let error_message = if page_error {
+            "Couldn’t load more questions."
+        } else {
+            "Couldn’t load the Inbox."
+        };
         if let Some((request, _)) = self.failed_load
             && retained_failure.is_none()
-            && !window.has_toast1::<DecisionsView>("Couldn’t load the Inbox.", cx)
+            && !window.has_toast1::<DecisionsView>(error_message, cx)
         {
             list = list.child(crate::components::error_state(
                 "retry-inbox-load",
-                "Couldn’t load the Inbox.",
+                error_message,
                 self.state.status == InboxStatus::Loading,
                 cx.listener(move |this, _, _, cx| this.retry_list_load(request, cx)),
                 cx,
