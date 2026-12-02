@@ -486,6 +486,15 @@ impl Render for Composer {
             } else {
                 0.0
             });
+        let editor_height = if status.model_menu_open
+            && !status.ordinary_welcome
+            && !status.show_open_folder
+            && crate::toast_stack::compact_shelf_viewport_height(window, cx).is_some()
+        {
+            editor_height.min(px(LINE_HEIGHT * 2.))
+        } else {
+            editor_height
+        };
         let dictate_shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));

@@ -627,6 +627,8 @@ impl SeatView {
                 .py(px(spacing::SM))
                 .gap(px(spacing::XS))
                 .when_some(compact_menu, |area, menu| {
+                    menu.update(cx, |menu, _| menu.enter_inline());
+                    let menu_id = menu.entity_id();
                     area.child(
                         div()
                             .id("compact-model-menu-slot")
@@ -636,10 +638,17 @@ impl SeatView {
                             .min_h_0()
                             .flex()
                             .flex_col()
-                            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                            .on_mouse_down_out(cx.listener(move |this, _, window, cx| {
                                 if let Some(picker) = &this.model_picker {
                                     picker.update(cx, |picker, cx| {
-                                        picker.set_open(false, window, cx)
+                                        let current = picker
+                                            .menu
+                                            .borrow()
+                                            .as_ref()
+                                            .is_some_and(|menu| menu.entity_id() == menu_id);
+                                        if current {
+                                            picker.set_open(false, window, cx);
+                                        }
                                     });
                                 }
                             }))
