@@ -284,6 +284,10 @@ elif sys.argv[1] in ("kill", "remove"):
                  {"TMPDIR": str(scratch), "HULL_CAPTURE_SIWC_SETTINGS": "1", "HULL_CAPTURE_CONFIGURED_MODEL": "siwc-catalog"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads((root / "observed").read_text())["HULL_CAPTURE_SIWC_SETTINGS"] == "1"
+    seeded = json.loads((root / "seed-observed").read_text())
+    routes = json.loads((Path(seeded[-1]) / "provider-routes.json").read_text())
+    assert [route["model"] for route in routes["routes"]] == ["gpt-5-2", "gpt-5-1", "gpt-5-2-mini"]
+    assert all(route["credential_route"] == "capture-siwc" for route in routes["routes"][1:])
     result = run("dev.sh", ["shot", root / "siwc-settings-conflict", scenario],
                  {"TMPDIR": str(scratch), "HULL_CAPTURE_SIWC_SETTINGS": "1"})
     assert result.returncode == 2 and "requires the synthetic SIWC" in result.stderr
