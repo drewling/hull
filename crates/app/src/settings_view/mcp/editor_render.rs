@@ -348,24 +348,22 @@ fn render_fields(
             continue;
         }
         if editor.direct_new {
-            if applicable {
-                body = body.child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XS))
-                        .child(div().text_size(px(META_SIZE)).child(label))
-                        .child(crate::components::text_input_state(
-                            Input::new(&value.input)
-                                .aria_label(label)
-                                .content_type(InputContentType::Password),
-                            busy,
-                            false,
-                            app,
-                        )),
-                );
-            }
+            body = body.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .child(div().text_size(px(META_SIZE)).child(label))
+                    .child(crate::components::text_input_state(
+                        Input::new(&value.input)
+                            .aria_label(label)
+                            .content_type(InputContentType::Password),
+                        busy,
+                        false,
+                        app,
+                    )),
+            );
         } else {
             if applicable {
                 body = body.child(render_field(
