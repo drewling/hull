@@ -530,7 +530,7 @@ impl RouteManagement {
                 window.push_toast(
                     Notice::default()
                         .id::<ProviderAdded>()
-                        .message("Provider added. Availability is checked when a request runs."),
+                        .message("Provider added."),
                     cx,
                 );
                 cx.emit(SettingsEvent::ProviderChanged);
