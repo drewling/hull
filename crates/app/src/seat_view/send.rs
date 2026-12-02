@@ -227,7 +227,7 @@ impl SeatView {
             }
             Ok(crate::runtime_data::SeatMessageResult::Cleared) => {
                 self.complete_pending_sent_draft(run, cx);
-                let message = "Context cleared. Transcript history and work are unchanged.";
+                let message = "Context cleared. Nothing deleted.";
                 window.push_toast(
                     crate::toast_stack::Notice::default()
                         .id1::<Self>("context-cleared")
