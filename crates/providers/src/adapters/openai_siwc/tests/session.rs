@@ -367,6 +367,36 @@ async fn refresh_reloads_profile_rotated_after_its_initial_read() {
 }
 
 #[tokio::test]
+async fn superseded_sign_out_cannot_clear_tokens_or_advance_profile() {
+    let backend: Arc<CredentialStore> = mock::Store::new().unwrap();
+    let store = KeychainOpenAiSiwcStore::with_store(backend);
+    let reference = CredentialRef::from("oaiapp-synthetic-superseded");
+    let profile = stored_profile_for(
+        "oaiapp-synthetic-superseded",
+        &required_scopes(),
+        unix_now() + 3600,
+    );
+    store.save_profile(&reference, &profile).unwrap();
+    let sessions = manager_with_discovery(
+        store.clone(),
+        Url::parse("http://127.0.0.1:1/token").unwrap(),
+        Url::parse("http://127.0.0.1:1/discovery").unwrap(),
+    );
+    let before = *profile_lock(&reference).lock().await;
+    let reject: super::super::super::CredentialCommit = Arc::new(|_| Err(OAuthError::Other));
+    assert!(sessions.sign_out(&reference, Some(reject)).await.is_err());
+    assert_eq!(*profile_lock(&reference).lock().await, before);
+    assert_eq!(
+        store
+            .load_profile(&reference)
+            .unwrap()
+            .unwrap()
+            .refresh_token,
+        profile.refresh_token
+    );
+}
+
+#[tokio::test]
 async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthentication() {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
