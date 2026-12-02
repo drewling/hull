@@ -10,7 +10,7 @@ use crate::{
     theme::{ActiveHullTheme as _, META_SIZE, spacing},
 };
 use gpui::{div, prelude::*, px};
-use gpui_component::Disableable;
+use gpui_component::{Disableable, ElementExt as _};
 use hull_core::{
     Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, DecisionRevision, MessageId,
 };
