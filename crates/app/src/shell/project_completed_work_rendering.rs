@@ -180,24 +180,23 @@ fn render_result_row(
         window,
         cx,
     );
-    let content = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XS))
-        .child(title)
-        .child(result);
     let actions = render_accept_action(model, item, &shell, cx);
     project_home_raised_group(
-        h_flex()
+        div()
             .w_full()
-            .items_start()
-            .gap(px(spacing::SM))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
             .px(px(spacing::MD))
             .py(px(spacing::SM))
-            .child(content)
-            .child(actions),
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap(px(spacing::SM))
+                    .child(div().flex_1().min_w_0().child(title))
+                    .child(div().flex_shrink_0().child(actions)),
+            )
+            .child(result),
         cx,
     )
     .into_any_element()

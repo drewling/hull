@@ -20,7 +20,10 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     let task = TaskId::new();
     let run = RunId::new();
     let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
-    let text = format!("Start {} end", "x".repeat(EVIDENCE_PAGE_CHARS));
+    let text = format!(
+        "Start {} end",
+        "review notes ".repeat(EVIDENCE_PAGE_CHARS / 12)
+    );
     let message = Message::new(
         MessageId::new(),
         Role::Assistant,
@@ -156,6 +159,7 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
         gpui_kit::base::Root::new(results, window, cx)
     });
     let results = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(px(848.), px(1000.)));
     window.update(|window, cx| window.draw(cx).clear(cx));
     let outcome = window
         .debug_bounds("completed-result-outcome-more")
@@ -198,11 +202,21 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
                 .iter()
                 .any(|item| item.label() == Some("Conversation evidence"))
         );
-        assert!(labels.iter().any(|item| {
-            item.label().is_some_and(|label| {
-                label.starts_with("Reviewer: Start ") && !label.contains(" end")
+        let evidence = labels
+            .iter()
+            .find(|item| {
+                item.label().is_some_and(|label| {
+                    label.starts_with("Reviewer: Start ") && !label.contains(" end")
+                })
             })
-        }));
+            .expect("bounded evidence preview");
+        let accept = labels
+            .iter()
+            .find(|item| item.label() == Some("Accept completed result: Review"))
+            .expect("guarded Accept remains available");
+        assert!(evidence.bounds().size.height > px(crate::theme::BODY_LINE_HEIGHT));
+        assert!(evidence.bounds().top() > accept.bounds().bottom());
+        assert!((evidence.bounds().right() - accept.bounds().right()).abs() <= px(1.));
         assert!(labels.iter().all(|item| {
             item.label()
                 .is_none_or(|label| !label.contains(artifact.path.as_str()))
