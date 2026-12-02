@@ -361,6 +361,11 @@ impl SeatView {
             ComposerEvent::ModelMenuOpen(open) => {
                 if let Some(picker) = &self.model_picker {
                     picker.update(cx, |picker, cx| picker.set_open(*open, window, cx));
+                    if *open {
+                        self.composer.update(cx, |composer, cx| {
+                            composer.ensure_model_menu(window, cx);
+                        });
+                    }
                 }
             }
             ComposerEvent::ModelChanged(target) => {

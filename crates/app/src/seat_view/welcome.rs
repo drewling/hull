@@ -609,6 +609,13 @@ impl SeatView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let compact_menu = crate::toast_stack::compact_shelf_viewport_height(window, cx)
+            .and_then(|_| self.model_picker.as_ref())
+            .and_then(|picker| {
+                let picker = picker.read(cx);
+                picker.open.then(|| picker.menu.borrow().clone()).flatten()
+            });
+        let menu_open = compact_menu.is_some();
         Self::with_command_suggestion_actions(
             div()
                 .w_full()
@@ -619,10 +626,31 @@ impl SeatView {
                 .px(px(spacing::MD))
                 .py(px(spacing::SM))
                 .gap(px(spacing::XS))
+                .when_some(compact_menu, |area, menu| {
+                    area.child(
+                        div()
+                            .id("compact-model-menu-slot")
+                            .w_full()
+                            .max_w(px(720.))
+                            .max_h(px(200.))
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                                if let Some(picker) = &this.model_picker {
+                                    picker.update(cx, |picker, cx| {
+                                        picker.set_open(false, window, cx)
+                                    });
+                                }
+                            }))
+                            .child(menu),
+                    )
+                })
                 .child(
                     div()
                         .w_full()
-                        .flex_shrink_0()
+                        .when(menu_open, |composer| composer.min_h_0().flex_shrink_1())
+                        .when(!menu_open, |composer| composer.flex_shrink_0())
                         .child(self.composer_with_suggestions(
                             !initial_history_pending,
                             window,
