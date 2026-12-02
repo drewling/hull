@@ -12,6 +12,8 @@ For the Viewer read error, use `HULL_CAPTURE_VIEWER=read-error` with `file-viewe
 
 Use `hover:x,y` to move the pointer without clicking before a `shot`. Coordinates are logical window points, as for `click:x,y`. Use `down:x,y`, `shot <name>`, and `up:x,y` to capture a held pointer press before release. Follow `hover:x,y` with `scroll <dx> <dy>` on its own line to send a scroll wheel event at that position; for example, `scroll 0 -240` scrolls down by 240 logical pixels. `click-button <accessible name>` activates exactly one visible enabled button and fails if the name is ambiguous. After a `tab`, `wait-for-focused-button <accessible name>` verifies app focus before the next shot; it does not check native macOS focus. `log-focus` writes the current focus handle and up to 32 tracked focus scopes with role, accessible label, visibility and bounds to the run log. An empty tracked list does not mean nothing is focused: some elements do not register their focus binding. `wait-for-input-value <accessible name> = <value>` waits for an exact visible accessibility value before a shot.
 
+Use `HULL_CAPTURE_EMPTY_HULL=1 HULL_CAPTURE_SWITCHER_INITIAL_ERROR=1` with `switcher-initial-error.scn` at 1280×800 to fail the first project-list page after startup. The scenario checks the switcher-specific Retry and error without activating Retry.
+
 Use `1280x1000` for the checked page scenarios below. Each waits for a button specific to the target view before saving its image.
 
 | Target | Scenario | Scratch fixture |
