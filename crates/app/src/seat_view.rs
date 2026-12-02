@@ -346,6 +346,24 @@ impl SeatView {
                 scenario.failed_image = false
             });
         }
+        #[cfg(feature = "offscreen-capture")]
+        if target.project.is_none()
+            && cx
+                .try_global::<crate::offscreen_capture::CaptureScenario>()
+                .is_some_and(|scenario| scenario.attachment_read_error)
+        {
+            data.composer_attachments().set(
+                target.project,
+                target.seat,
+                std::sync::Arc::new(crate::runtime_data::PendingAttachment {
+                    display_name: "notes.md".into(),
+                    contents: crate::runtime_data::AttachmentContent::File(
+                        b"Scratch notes".to_vec(),
+                    ),
+                }),
+                false,
+            );
+        }
         let current_run = project_seat
             .as_ref()
             .map_or(Err(ViewError::Unknown), |(_, seat)| seat.current_run);
