@@ -1670,6 +1670,8 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
 #[gpui::test]
 fn model_wheel_position_survives_refresh_and_click_selects_without_send(cx: &mut TestAppContext) {
     let (view, window) = long_model_menu(cx);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
     for _ in 0..16 {
         window.simulate_keystrokes("down");
     }
