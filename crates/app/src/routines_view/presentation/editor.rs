@@ -315,6 +315,12 @@ impl RoutinesView {
                                 })
                                 .on_mouse_up(gpui::MouseButton::Left, |event, _, _| {
                                     eprintln!("routine switch mouse up bubble: {:?}", event.position);
+                                })
+                                .on_mouse_up_out(gpui::MouseButton::Left, |event, window, _| {
+                                    let switch = gpui_kit::base::test_support::snapshots(window)
+                                        .into_iter()
+                                        .find(|item| item.label() == Some("Enable routine when created"));
+                                    eprintln!("routine switch mouse up outside: {:?}, switch={switch:?}", event.position);
                                 });
                             switch
                         })
