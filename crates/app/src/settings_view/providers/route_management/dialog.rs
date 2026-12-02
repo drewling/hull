@@ -4,7 +4,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, ElementExt as _, Sizable,
+    Disableable, ElementExt as _, Sizable, StyledExt as _,
     button::Button,
     dialog::{Confirm, Dialog, DialogContent, DialogFooter},
     h_flex,
@@ -15,7 +15,7 @@ use hull_runtime::ProviderRouteSetupKind;
 
 use crate::{
     settings_view::SettingsView,
-    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
+    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, RELAXED_LINE_HEIGHT, spacing},
 };
 
 use super::{AddDialogDisplay, RouteManagement};
@@ -465,7 +465,13 @@ fn render_server_fields(
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .child(div().text_size(px(META_SIZE)).child("Server URL"))
+            .child(
+                div()
+                    .debug_selector(|| "provider-server-label".into())
+                    .text_size(px(BODY_SIZE))
+                    .line_height(px(RELAXED_LINE_HEIGHT))
+                    .child("Server URL"),
+            )
             .child(
                 crate::components::text_input_state(
                     Input::new(server)
@@ -502,11 +508,17 @@ fn render_api_key_fields(
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .child(div().text_size(px(META_SIZE)).child(if required {
-                "API key"
-            } else {
-                "API key (optional)"
-            }))
+            .child(
+                div()
+                    .debug_selector(|| "provider-key-label".into())
+                    .text_size(px(BODY_SIZE))
+                    .line_height(px(RELAXED_LINE_HEIGHT))
+                    .child(if required {
+                        "API key"
+                    } else {
+                        "API key (optional)"
+                    }),
+            )
             .child(
                 crate::components::text_input_state(
                     Input::new(key)
@@ -550,7 +562,13 @@ fn render_model_list(
             .flex()
             .flex_col()
             .gap(px(spacing::XXXS))
-            .child(div().text_size(px(BODY_SIZE)).child("Available models"))
+            .child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .line_height(px(RELAXED_LINE_HEIGHT))
+                    .font_semibold()
+                    .child("Available models"),
+            )
             .child(
                 div()
                     .id("provider-preview-models")

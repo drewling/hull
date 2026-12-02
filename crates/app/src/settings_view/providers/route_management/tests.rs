@@ -1744,6 +1744,13 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
             });
         })
     });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    for selector in ["provider-server-label", "provider-key-label"] {
+        assert_eq!(window.debug_bounds(selector).unwrap().size.height, px(18.));
+    }
     for label in ["Server URL", "API key"] {
         click_label(&mut window, label);
         let enter = gpui::Keystroke::parse("enter").unwrap();
