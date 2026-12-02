@@ -256,7 +256,9 @@ async fn back_to_hull_asks_the_shell_to_leave_settings(test_cx: &mut gpui::TestA
     struct Host(gpui::Entity<SettingsView>);
     impl Render for Host {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let sidebar = self.0.update(cx, |view, cx| view.render_sidebar(248., cx));
+            let sidebar = self
+                .0
+                .update(cx, |view, cx| view.render_sidebar(248., false, cx));
             div().size_full().child(sidebar)
         }
     }

@@ -136,7 +136,7 @@ impl SettingsView {
         }
     }
 
-    fn settings_back_button(&self, cx: &mut Context<Self>) -> HullRow {
+    fn settings_back_button(&self, compact: bool, cx: &mut Context<Self>) -> HullRow {
         let theme = cx.hull_theme();
         HullRow::new("settings-back")
             .track_focus(&self.back_focus)
@@ -149,8 +149,9 @@ impl SettingsView {
             .text_size(px(BODY_SIZE))
             .font_weight(gpui::FontWeight::NORMAL)
             .text_color(theme.text_faint)
-            .relative()
-            .top(px(BACK_BUTTON_TOP_SHIFT))
+            .when(!compact, |row| {
+                row.relative().top(px(BACK_BUTTON_TOP_SHIFT))
+            })
             .accessibility_label("Back to Hull")
             .child(
                 Icon::new(IconName::ArrowLeft)
@@ -161,9 +162,19 @@ impl SettingsView {
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ReturnToContext)))
     }
 
-    pub(crate) fn render_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_sidebar(
+        &mut self,
+        width: f32,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.hull_theme();
-        let back = self.settings_back_button(cx);
+        let back = self.settings_back_button(compact, cx);
+        let (top, heading_top, nav_top) = if compact {
+            (spacing::SM + spacing::XS, spacing::XS, spacing::XXS)
+        } else {
+            (spacing::SM, spacing::MD, spacing::XXXS)
+        };
         let items = SettingsPage::ALL
             .into_iter()
             .zip(self.nav_focus.clone())
@@ -176,7 +187,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .pt(px(spacing::SM))
+            .pt(px(top))
             .bg(if theme.dark && crate::sidebar_material_enabled() {
                 theme
                     .surface
@@ -196,7 +207,7 @@ impl SettingsView {
             .child(
                 div()
                     .px(px(SIDEBAR_ROW_PAD_X))
-                    .pt(px(spacing::MD))
+                    .pt(px(heading_top))
                     .pb(px(spacing::XS))
                     .text_size(px(SETTINGS_NAV_TITLE_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -209,7 +220,7 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XXS))
-                    .pt(px(spacing::XXXS + NAV_ROWS_EXTRA_TOP_INSET))
+                    .pt(px(nav_top + NAV_ROWS_EXTRA_TOP_INSET))
                     .children(items),
             )
             .into_any_element()
