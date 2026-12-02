@@ -142,7 +142,7 @@ fn rename_content(
     let theme = app.hull_theme();
     div()
         .child(crate::components::text_input_state(
-            gpui::Styled::h(Input::new(input).w_full(), px(crate::theme::CONTROL_HEIGHT)),
+            Input::new(input).w_full(),
             saving,
             empty,
             app,
