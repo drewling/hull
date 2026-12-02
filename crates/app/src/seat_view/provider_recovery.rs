@@ -215,7 +215,7 @@ pub(super) async fn refresh_provider_settings(data: RuntimeHostData) -> Result<(
         .map(|_| ())
         .map_err(|error| {
             report_operation_failure(request_id, "refresh", &error);
-            error.to_string()
+            "Couldn’t refresh provider settings.".to_owned()
         })
 }
 
@@ -311,9 +311,9 @@ pub(super) fn from_status(
         // work or diagnose sign-in based on this flag alone.
         ProviderRecoveryStatus::Configured { .. } => None,
         ProviderRecoveryStatus::Unavailable { reason } => {
-            let (message, action_label, actions) = if let Some(error) = options_error {
+            let (message, action_label, actions) = if options_error.is_some() {
                 (
-                    format!("{reason} {error}"),
+                    "Couldn’t read provider settings.".to_owned(),
                     "Refresh settings".to_owned(),
                     vec![Action::Refresh],
                 )
@@ -356,10 +356,11 @@ fn credentials_missing_feedback(
         };
     }
 
-    let message = options_error.map_or_else(
-        || format!("The {provider_name} connection profile is no longer available. Refresh provider settings and try again."),
-        |error| format!("Connect {provider_name} to start work. {error}"),
-    );
+    let message = if options_error.is_some() {
+        "Couldn’t read provider settings.".to_owned()
+    } else {
+        format!("{provider_name} profile is unavailable.")
+    };
     Feedback {
         message,
         action_label: "Refresh settings".to_owned(),
