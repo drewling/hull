@@ -153,6 +153,7 @@ pub struct Popup {
     constrain_height: bool,
     minimum_chrome_height: Pixels,
     fallback_active: Option<Rc<Cell<bool>>>,
+    notice_obstruction: bool,
     on_position: Option<Box<dyn Fn(ResolvedPosition, Bounds<Pixels>)>>,
     on_anchor_hidden: Option<AnchorHiddenHandler>,
     trigger: AnyElement,
@@ -174,6 +175,7 @@ impl Popup {
             constrain_height: false,
             minimum_chrome_height: px(0.),
             fallback_active: None,
+            notice_obstruction: false,
             on_position: None,
             on_anchor_hidden: None,
             trigger: trigger.into_any_element(),
@@ -214,6 +216,11 @@ impl Popup {
 
     pub fn minimum_chrome_height(mut self, height: Pixels) -> Self {
         self.minimum_chrome_height = height;
+        self
+    }
+
+    pub(crate) fn notice_obstruction(mut self) -> Self {
+        self.notice_obstruction = true;
         self
     }
 
@@ -419,6 +426,7 @@ impl RenderOnce for Popup {
                     // The host blocks the mouse, so no caller has to remember:
                     // what a popup covers belongs to the popup.
                     .occlude()
+                    .when(self.notice_obstruction, Positioner::occlude_popup)
                     .child(content),
             )
             .with_priority(POPUP_PRIORITY),
@@ -450,6 +458,7 @@ mod tests {
     struct ResizingHarness {
         height: Pixels,
         open: bool,
+        notice_obstruction: bool,
         side: Rc<Cell<Option<Placement>>>,
     }
 
@@ -457,6 +466,7 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let side = self.side.clone();
             let popup = Popup::new("resizing-popup", div().size(px(20.)))
+                .when(self.notice_obstruction, Popup::notice_obstruction)
                 .on_position(move |position, _| side.set(position.placement));
             div()
                 .size_full()
@@ -482,6 +492,7 @@ mod tests {
             move |_, _| ResizingHarness {
                 height: px(20.),
                 open: true,
+                notice_obstruction: true,
                 side,
             }
         });
@@ -492,12 +503,20 @@ mod tests {
             window.draw(cx).clear(cx);
         });
         assert_eq!(side.get(), Some(Placement::Bottom));
+        assert_eq!(
+            window.update(|window, _| window.popup_obstructions().next().unwrap().size),
+            gpui::size(px(80.), px(20.)),
+        );
         view.update(window, |view, cx| {
             view.height = px(110.);
             cx.notify();
         });
         window.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(side.get(), Some(Placement::Bottom));
+        assert_eq!(
+            window.update(|window, _| window.popup_obstructions().next().unwrap().size.height),
+            px(110.),
+        );
         window.simulate_resize(gpui::size(px(400.), px(240.)));
         window.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(side.get(), Some(Placement::Top));
@@ -505,12 +524,19 @@ mod tests {
             view.open = false;
             cx.notify();
         });
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.popup_obstructions().next().is_none());
+        });
         view.update(window, |view, cx| {
             view.open = true;
+            view.notice_obstruction = false;
             cx.notify();
         });
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.popup_obstructions().next().is_none());
+        });
         assert_eq!(side.get(), Some(Placement::Top));
     }
 

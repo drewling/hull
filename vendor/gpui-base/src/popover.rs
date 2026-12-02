@@ -195,6 +195,7 @@ pub struct Popover {
     positioning_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     match_trigger_width: bool,
     constrain_height: bool,
+    notice_obstruction: bool,
     minimum_chrome_height: gpui::Pixels,
     fallback_active: Option<Rc<Cell<bool>>>,
     on_position: Option<Box<dyn Fn(ResolvedPosition, gpui::Bounds<gpui::Pixels>)>>,
@@ -223,6 +224,7 @@ impl Popover {
             positioning_bounds: None,
             match_trigger_width: false,
             constrain_height: false,
+            notice_obstruction: false,
             minimum_chrome_height: gpui::px(0.),
             fallback_active: None,
             on_position: None,
@@ -266,6 +268,12 @@ impl Popover {
 
     pub fn match_trigger_width(mut self, enabled: bool) -> Self {
         self.match_trigger_width = enabled;
+        self
+    }
+
+    /// Let the notice shelf avoid this independently anchored popover.
+    pub fn notice_obstruction(mut self) -> Self {
+        self.notice_obstruction = true;
         self
     }
 
@@ -424,6 +432,7 @@ impl RenderOnce for Popover {
             .when_some(self.positioning_bounds, Popup::positioning_bounds)
             .match_trigger_width(self.match_trigger_width)
             .constrain_height(self.constrain_height)
+            .when(self.notice_obstruction, Popup::notice_obstruction)
             .when(open, |popup| {
                 let state = state.downgrade();
                 popup.on_anchor_hidden(move |window, cx| {
