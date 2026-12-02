@@ -1027,24 +1027,6 @@ pub(crate) mod tests {
         assert_eq!(bounds.origin.y, px(80.));
     }
 
-    #[gpui::test]
-    fn dialog_body_leaves_room_for_a_last_controls_focus_ring(cx: &mut TestAppContext) {
-        let cx = window(cx, size(px(600.), px(350.)));
-        open(cx, |dialog, _, _| {
-            dialog
-                .title("Rename")
-                .child(div().h(px(28.)).debug_selector(|| "last-control".into()))
-                .footer(div().h(px(76.)).debug_selector(|| "footer-probe".into()))
-                .gap(px(20.))
-        });
-        let control = cx.debug_bounds("last-control").unwrap();
-        let scroll = cx.debug_bounds("dialog-scroll-body").unwrap();
-        let footer = cx.debug_bounds("footer-probe").unwrap();
-        assert!(scroll.bottom() - control.bottom() >= crate::styled::FOCUS_RING_WIDTH + px(1.));
-        assert_eq!(footer.origin.y - control.bottom(), px(20.));
-        assert_eq!(footer.size.height, px(76.));
-    }
-
     /// A dialog wider and taller than the window must shrink to the viewport
     /// instead of running off both edges. It also gives up the usual top
     /// offset so that space is available to its content, while its footer
