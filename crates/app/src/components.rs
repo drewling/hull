@@ -58,7 +58,14 @@ pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
                 ])
             }
         })
-        .active(move |style| style.bg(theme.selected).border_color(theme.border))
+        .active(move |style| {
+            let style = style.bg(theme.selected).border_color(theme.border);
+            if keyboard_focused {
+                style
+            } else {
+                style.shadow_none()
+            }
+        })
         .focus_visible(move |style| {
             style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
         })
