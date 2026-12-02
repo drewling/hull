@@ -1765,6 +1765,7 @@ async fn wait_for_routine_rows(
 
 #[gpui::test]
 async fn enabled_routine_retry_preserves_original_schedule_time(cx: &mut gpui::TestAppContext) {
+    use crate::test_wait::RealCondition as _;
     use gpui::AppContext as _;
     use hull_core::{
         CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, RoutineDefinition, RoutineId,
