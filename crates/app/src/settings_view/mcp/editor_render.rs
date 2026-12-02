@@ -172,6 +172,15 @@ fn render(
         .flex()
         .flex_col()
         .gap(px(spacing::MD))
+        .child(
+            div().text_size(px(META_SIZE)).text_color(theme.text_muted).child(
+                if editor.original.is_none() {
+                    "When added, enabled servers may start for all seats."
+                } else {
+                    "Existing values stay unchanged unless replaced or cleared. Enabled servers may start for all seats on Save."
+                },
+            ),
+        )
         .child(div().text_size(px(META_SIZE)).child("Name"))
         .child(
             Input::new(&editor.name)
@@ -183,10 +192,6 @@ fn render(
             busy,
             (weak.clone(), context.clone()),
         ));
-    if !editor.direct_new {
-        body = body.child(div().text_size(px(META_SIZE)).text_color(theme.text_muted)
-            .child("Existing values are never shown. Replace or clear only the fields you intend to change. Changing transport requires clearing incompatible fields."));
-    }
     body = body.child(render_fields(
         editor,
         busy,
@@ -200,23 +205,32 @@ fn render(
     let intent = editor.intent.clone();
     body = body.child(
         div()
-            .text_size(px(META_SIZE))
-            .child("Enable server for all seats"),
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(div().text_size(px(META_SIZE)).child("Enabled"))
+            .child(
+                crate::components::toggle("mcp-editor-enabled", enabled, busy, app)
+                    .accessibility_label("Enable server for all seats")
+                    .on_change(move |_, _, _, app| {
+                        if !context.is_cancelled() {
+                            drop(weak.update(app, |view, cx| {
+                                if !view.busy
+                                    && let Some(editor) = &mut view.editor
+                                    && std::rc::Rc::ptr_eq(&editor.intent, &intent)
+                                    && editor.enabled == enabled
+                                {
+                                    editor.intent = std::rc::Rc::new(());
+                                    editor.enabled = !enabled;
+                                    view.error = None;
+                                    cx.notify();
+                                }
+                            }));
+                        }
+                    }),
+            ),
     );
-    body = body.child(crate::components::toggle("mcp-editor-enabled", enabled, busy, app)
-        .accessibility_label("Enable server for all seats")
-        .on_change(move |_, _, _, app| {
-            if !context.is_cancelled() { drop(weak.update(app, |view, cx| {
-                if !view.busy && let Some(editor) = &mut view.editor && std::rc::Rc::ptr_eq(&editor.intent, &intent) && editor.enabled == enabled {
-                    editor.intent = std::rc::Rc::new(());
-                    editor.enabled = !enabled;
-                    view.error = None;
-                    cx.notify();
-                }
-            })); }
-        }))
-        .child(div().text_size(px(META_SIZE)).text_color(theme.text_muted)
-            .child("Saving an enabled server may start it and make its tools available to all seats."));
     if let Some(error) = error {
         body = body.child(
             div()
