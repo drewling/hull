@@ -150,6 +150,86 @@ fn assert_narrow_scroll(window: &mut gpui::VisualTestContext) {
 }
 
 #[gpui::test]
+async fn unrelated_toast_keeps_triage_warning_and_action_clear(cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastLayer, ToastWindowExt as _};
+    use gpui::{Context, Render, Window, div, prelude::*};
+    use gpui_kit::base::{ElementExt as _, Root};
+
+    struct Host(gpui::Entity<DecisionsView>);
+    impl Render for Host {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .on_prepaint(|bounds, window, cx| {
+                    if let Some(root) = window.root::<Root>().flatten() {
+                        root.update(cx, |root, cx| {
+                            root.set_content_bounds(bounds, cx);
+                            root.begin_content_obstruction();
+                        });
+                    }
+                })
+                .child(self.0.clone())
+                .on_prepaint(|_, window, cx| {
+                    if let Some(root) = window.root::<Root>().flatten() {
+                        root.update(cx, |root, cx| root.finish_content_obstruction(cx));
+                    }
+                })
+                .children(ToastLayer::overlay(window, cx))
+        }
+    }
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let (_root, _executor, data) = unconfirmed_questions(1);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            DecisionsView::new(
+                &data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        let host = cx.new(|_| Host(view));
+        Root::new(host, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(px(1280.), px(800.)));
+    window
+        .condition(&view, |view, _| !view.state.rows.is_empty())
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.state.select(Some(view.state.rows[0].request.id));
+            cx.notify();
+        });
+        window.push_toast(
+            Notice::error()
+                .message("Couldn’t load Inbox details.")
+                .persistent(),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let triage = window.debug_bounds("inbox-triage-obstruction").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(
+        shelf.bottom() + px(12.) <= triage.top() || shelf.top() >= triage.bottom() + px(12.),
+        "toast {shelf:?} covers triage {triage:?}"
+    );
+}
+
+#[gpui::test]
 async fn triage_retry_returns_after_toast_without_hiding_another_question(
     cx: &mut gpui::TestAppContext,
 ) {
