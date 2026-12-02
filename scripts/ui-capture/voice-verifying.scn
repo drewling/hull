@@ -1,0 +1,7 @@
+# 1280x800 dark; HULL_CAPTURE_VOICE_PROGRESS=verifying. No installer or Cancel activation.
+cmd+,
+wait-for-button Add provider
+click:65,262
+wait-for-button Cancel
+log-focus
+shot voice-verifying
