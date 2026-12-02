@@ -1,0 +1,5 @@
+# First-run dark, 1280x800; use empty scratch and chooser error flags.
+click-button Open folder
+wait-for-button Retry
+wait-for-button Dismiss
+shot project-picker-error
