@@ -647,7 +647,6 @@ impl ProviderProfiles {
             content,
             cx,
         )
-        .gap(px(spacing::MD + spacing::XXS))
         .into_any_element()
     }
 
