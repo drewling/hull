@@ -11,7 +11,12 @@ use gpui_kit::base::{
     ElementExt as _, Root, RootPlugin, Toast, ToastManager, ToastMotion, ToastOptions, ToastStack,
     ToastStackState, ToastTransitionStatus,
 };
-use std::{any::TypeId, cell::Cell, rc::Rc, time::Duration};
+use std::{
+    any::TypeId,
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 
@@ -39,6 +44,38 @@ const TOAST_RADIUS: f32 = 24.;
 
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
 
+#[derive(Clone)]
+pub(crate) struct ToastScope {
+    focus: FocusHandle,
+    hitbox: Rc<RefCell<Option<gpui::Hitbox>>>,
+    popover: Rc<RefCell<Option<gpui::WeakEntity<gpui_kit::base::PopoverState>>>>,
+}
+
+impl ToastScope {
+    pub(crate) fn new(cx: &mut App) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            hitbox: Rc::default(),
+            popover: Rc::default(),
+        }
+    }
+
+    pub(crate) fn focus(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    pub(crate) fn attach(&self, popover: gpui::WeakEntity<gpui_kit::base::PopoverState>) {
+        *self.popover.borrow_mut() = Some(popover);
+    }
+
+    pub(crate) fn contains(&self, event: &gpui::MouseDownEvent, window: &Window) -> bool {
+        self.hitbox
+            .borrow()
+            .as_ref()
+            .is_some_and(|hitbox| hitbox.is_hovered_at(event.position, window))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Notice {
     key: Option<Key>,
@@ -55,9 +92,15 @@ pub(crate) struct Notice {
     action_was_focused: Rc<Cell<bool>>,
     status: Option<ToastTransitionStatus>,
     front: bool,
+    scope: Option<ToastScope>,
 }
 
 impl Notice {
+    pub(crate) fn scoped(mut self, scope: ToastScope) -> Self {
+        self.scope = Some(scope);
+        self
+    }
+
     pub(crate) fn error() -> Self {
         Self {
             error: true,
@@ -147,7 +190,8 @@ impl Notice {
                 dismissed
             });
             if dismissed {
-                if ToastLayer::flow_host(window, cx)
+                if self.scope.is_none()
+                    && ToastLayer::flow_host(window, cx)
                     && self
                         .action_focus
                         .as_ref()
@@ -274,6 +318,18 @@ impl Render for Notice {
                     .max_w_full()
                     .h(px(TOAST_HEIGHT))
                     .relative()
+                    .when_some(self.scope.clone(), |card, scope| {
+                        let popover = scope.popover.clone();
+                        card.track_focus(&scope.focus)
+                            .key_context("PopoverContent")
+                            .on_action(move |_: &gpui_kit::base::actions::Cancel, window, cx| {
+                                if let Some(popover) =
+                                    popover.borrow().as_ref().and_then(|weak| weak.upgrade())
+                                {
+                                    popover.update(cx, |state, cx| state.dismiss(window, cx));
+                                }
+                            })
+                    })
                     .when(in_flow, |card| card.block_mouse_except_scroll())
                     .when(!in_flow, |card| card.occlude())
                     .pl(px(20.))
@@ -301,6 +357,20 @@ impl Render for Notice {
                             .children(content),
                     )
                     .children(actions)
+                    .when_some(self.scope.clone(), |card, scope| {
+                        card.child(
+                            gpui::canvas(
+                                move |bounds, window, _| {
+                                    *scope.hitbox.borrow_mut() = Some(
+                                        window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+                                    );
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                    })
                     .with_animation(
                         ElementId::NamedInteger("toast-fade".into(), u64::from(closing)),
                         fade,

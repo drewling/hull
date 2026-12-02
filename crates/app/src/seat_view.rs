@@ -651,6 +651,9 @@ impl SeatView {
             self.composer_error = error.map(Into::into);
         }
         if target_changed {
+            if let Some(todo) = &self.todo_view {
+                todo.update(cx, |todo, cx| todo.set_popup_open(false, window, cx));
+            }
             self.todo_open = false;
             self.todo_popup_focus = None;
             self.todo_view = (target.project.is_none() || project_seat.is_some()).then(|| {
@@ -824,6 +827,18 @@ impl SeatView {
             self.restore_effort_retry_toast(cx);
             self.update_command_suggestions(cx);
         } else {
+            self.todo_open = false;
+            self.todo_popup_focus = None;
+            if let Some(todo) = self.todo_view.clone() {
+                let window = self.window_handle;
+                cx.defer(move |cx| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            todo.update(cx, |todo, cx| todo.set_popup_open(false, window, cx));
+                        })
+                        .ok();
+                });
+            }
             self.command_task = None;
             self.command_registry = None;
             self.provider_recovery_id = std::rc::Rc::new(());
@@ -967,6 +982,7 @@ impl SeatView {
                 self.focus_composer(window, cx);
             }
             self.todo_open = false;
+            todo.update(cx, |todo, cx| todo.set_popup_open(false, window, cx));
         }
         cx.notify();
     }
