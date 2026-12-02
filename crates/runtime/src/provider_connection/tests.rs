@@ -1,6 +1,6 @@
 use super::*;
 use crate::host_provider_routes_path;
-use std::fs;
+use std::{fs, sync::Arc};
 
 #[test]
 fn signed_out_alias_recovers_through_its_base_profile() {
