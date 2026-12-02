@@ -296,9 +296,16 @@ impl Composer {
         let click_handler = handler.clone();
         let send_button = crate::components::action_button(
             id.clone(),
-            crate::components::ActionVariant::Icon,
+            if presentation.send_disabled {
+                crate::components::ActionVariant::Primary
+            } else {
+                crate::components::ActionVariant::Icon
+            },
             crate::components::ActionSize::Default,
         )
+        .size(px(CONTROL_HEIGHT))
+        .p_0()
+        .rounded_full()
         .accessibility_id(id)
         .accessibility_label(presentation.send_accessibility_label.clone())
         .tooltip(tooltip)
@@ -313,8 +320,9 @@ impl Composer {
                 })
                 .into_any_element()
         })
-        .bg(send_fill)
-        .text_color(send_text)
+        .when(!presentation.send_disabled, |button| {
+            button.bg(send_fill).text_color(send_text)
+        })
         .disabled(presentation.send_disabled)
         .tab_stop(false)
         .on_click(move |event, window, cx| click_handler(event, window, cx))
