@@ -1014,13 +1014,14 @@ mod tests {
                             .w_full()
                             .flex()
                             .flex_wrap()
-                            .child(div().size(gpui::size(px(80.), px(50.))))
-                            .child(div().size(gpui::size(px(80.), px(50.))))
+                            .child(div().w(px(80.)).h(px(50.)))
+                            .child(div().w(px(80.)).h(px(50.)))
                             .child(
                                 div()
                                     .id("reflow-target")
                                     .debug_selector(|| "reflow-target".into())
-                                    .size(gpui::size(px(80.), px(50.)))
+                                    .w(px(80.))
+                                    .h(px(50.))
                                     .track_focus(&self.focus)
                                     .on_prepaint(crate::components::reveal_focused(
                                         self.scroll.clone(),
