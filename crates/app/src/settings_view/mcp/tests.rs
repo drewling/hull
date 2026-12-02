@@ -60,11 +60,11 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
     window.simulate_input("https://example.invalid/mcp");
     click(window, "Transport");
     click(window, "Stdio");
-    click(window, "Working directory (absolute path)");
+    click(window, "Working directory");
     window.simulate_input(root.path().to_str().unwrap());
     click(window, "Environment (JSON object)");
     window.simulate_input("{\"private\":3}");
-    click(window, "Working directory (absolute path)");
+    click(window, "Working directory");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(
