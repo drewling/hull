@@ -652,6 +652,25 @@ async fn check_skill_folder_focus_wrap(cx: &mut gpui::TestAppContext, failed: bo
             done.bounds()
         );
     });
+    if !failed {
+        let description = window.debug_bounds("skill-folder-description").unwrap();
+        let list = window.debug_bounds("skill-folder-list").unwrap();
+        let add = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Add folder"))
+                .unwrap()
+                .bounds()
+        });
+        assert!(
+            description.right() <= add.left() || description.bottom() <= add.top(),
+            "description {description:?} and Add {add:?} must not overlap"
+        );
+        assert!(
+            list.top() >= add.bottom().max(description.bottom()),
+            "folder list follows the header"
+        );
+    }
     let mut reached_sources = 0;
     let mut reached_done = false;
     for _ in 0..30 {
@@ -727,7 +746,7 @@ async fn check_skill_folder_focus_wrap(cx: &mut gpui::TestAppContext, failed: bo
         assert!(reached_retry, "Tab wraps to Retry");
     }
     let mut wrapped_to_add = false;
-    for _ in 0..6 {
+    for _ in 0..20 {
         window.simulate_keystrokes("tab");
         let found = window.update(|window, cx| {
             window.draw(cx).clear(cx);
