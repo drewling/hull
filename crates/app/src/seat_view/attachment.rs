@@ -23,7 +23,7 @@ impl AttachmentError {
         match self {
             Self::ImageTooLarge => "Image exceeds 5 MiB. Choose a smaller image.",
             Self::FileTooLarge => "File exceeds 5 MiB. Choose a smaller file.",
-            Self::ReadFailed => "Couldn't read file. Try again.",
+            Self::ReadFailed => "Couldn’t read file. Try again.",
         }
     }
 }

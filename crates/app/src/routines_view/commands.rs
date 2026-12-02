@@ -1,62 +1,6 @@
 use super::*;
 use crate::toast_stack::ToastWindowExt as _;
 
-fn show_save_error(
-    view: gpui::WeakEntity<RoutinesView>,
-    selection: ProjectSelection,
-    (failure, command, author): (Option<Rc<()>>, Option<PendingCommand>, Option<CommandId>),
-    window: &mut Window,
-    cx: &mut gpui::App,
-) {
-    let local = view
-        .update(cx, |view, cx| {
-            failure.as_ref().is_some_and(|failure| {
-                view.selection == selection
-                    && view.editor_open
-                    && view.editor_dialog.is_some()
-                    && !view.mutation_busy
-                    && view
-                        .save_failure
-                        .as_ref()
-                        .is_some_and(|current| Rc::ptr_eq(current, failure))
-                    && view.pending_command == command
-                    && view.pending_author.as_ref().map(|author| author.request) == author
-                    && view.editor_retry_matches(cx)
-            })
-        })
-        .unwrap_or(false);
-    if local {
-        window.remove_toast::<RoutinesView>(cx);
-        return;
-    }
-    let notification = crate::toast_stack::Notice::error()
-        .id::<RoutinesView>()
-        .message("Couldn’t save routine.");
-    let notification = if let Some(failure) = failure {
-        notification.action(move |_, cx| {
-            let view = view.clone();
-            let notification = cx.weak_entity();
-            let command = command.clone();
-            let failure = failure.clone();
-            crate::theme::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
-                let admitted = view
-                    .update(cx, |view, cx| {
-                        view.retry_save(selection, (&failure, &command, author), cx)
-                    })
-                    .unwrap_or(false);
-                if admitted {
-                    notification
-                        .update(cx, |notice, cx| notice.dismiss(window, cx))
-                        .ok();
-                }
-            })
-        })
-    } else {
-        notification
-    };
-    window.push_toast(notification, cx);
-}
-
 fn show_command_error(
     view: gpui::WeakEntity<RoutinesView>,
     selection: ProjectSelection,
@@ -309,6 +253,7 @@ impl RoutinesView {
         self.mutation_busy = true;
         self.editor_error = None;
         self.save_failure = None;
+        self.stale_save_failure = None;
         let window_handle = self.window_handle;
         cx.spawn(async move |this, cx| {
             let artifact = data
@@ -325,24 +270,26 @@ impl RoutinesView {
                     }
                     let Ok(pins) = artifact.result else {
                         view.mutation_busy = false;
-                        let retry = view.editor_open
+                        let current_editor = view.editor_open
                             && view
                                 .editor_dialog
                                 .as_ref()
                                 .zip(author.editor_intent.as_ref())
                                 .is_some_and(|((_, current), submitted)| {
                                     Rc::ptr_eq(current, submitted)
-                                })
-                            && view.matches_author_draft(&author, cx);
+                                });
+                        let retry = current_editor && view.matches_author_draft(&author, cx);
                         if !retry {
                             view.pending_author = None;
                         }
                         view.save_failure = retry.then(|| Rc::new(()));
+                        view.stale_save_failure = (current_editor && !retry).then(|| Rc::new(()));
                         cx.notify();
                         return Some((
                             view.save_failure.clone(),
                             view.pending_command.clone(),
                             view.pending_author.as_ref().map(|author| author.request),
+                            view.stale_save_failure.clone(),
                         ));
                     };
                     let command = if let Some(mut original) = author.editing {
@@ -402,7 +349,7 @@ impl RoutinesView {
                 .flatten();
             if let Some(retry) = show_error {
                 cx.update_window(window_handle, |_, window, cx| {
-                    show_save_error(this, selection, retry, window, cx);
+                    super::editor::show_save_error(this, selection, retry, window, cx);
                 })
                 .ok();
             }
@@ -474,6 +421,7 @@ impl RoutinesView {
         self.mutation_busy = true;
         self.mutation_error = None;
         self.save_failure = None;
+        self.stale_save_failure = None;
         if self.conflict_draft.is_none() {
             self.revision_conflict = None;
         }
@@ -563,11 +511,14 @@ impl RoutinesView {
                                 view.pending_author = None;
                             }
                             view.save_failure = retry.then(|| Rc::new(()));
+                            view.stale_save_failure = (view.editor_open && current_editor && draft_changed)
+                                .then(|| Rc::new(()));
                             cx.notify();
                             return (Some((
                                 view.save_failure.clone(),
                                 view.pending_command.clone(),
                                 view.pending_author.as_ref().map(|author| author.request),
+                                view.stale_save_failure.clone(),
                             )), None, None);
                         }
                         let failure: Rc<str> = Rc::from("Couldn’t change the routine.");
@@ -585,7 +536,7 @@ impl RoutinesView {
                         window.close_owned_dialog(&owner, cx);
                     }
                     if let Some(retry) = retry {
-                        show_save_error(this, selection, retry, window, cx);
+                        super::editor::show_save_error(this, selection, retry, window, cx);
                     } else if let Some(failure) = failure {
                         show_command_error(this, selection, failure, window, cx);
                     }

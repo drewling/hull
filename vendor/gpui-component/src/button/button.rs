@@ -6,7 +6,7 @@ use crate::{
     button::ButtonIcon,
     h_flex,
     select::Caret,
-    styled::{FocusLine, focus_style},
+    styled::{FocusLine, focus_ring_outline, focus_style},
     tooltip::{ManagedTooltipExt as _, Tooltip},
 };
 use gpui::{
@@ -211,7 +211,7 @@ pub struct Button {
     dropdown_caret: bool,
     hover_group: Option<SharedString>,
     hover_group_held: bool,
-    pointer_border: Option<(Hsla, Hsla, Hsla)>,
+    pointer_border: Option<(Hsla, Hsla, Hsla, Hsla)>,
     size: Size,
     content_style: StyleRefinement,
     icon_size: Option<Size>,
@@ -292,9 +292,15 @@ impl Button {
         mut self,
         hover: impl Into<Hsla>,
         pressed: impl Into<Hsla>,
-        surface: impl Into<Hsla>,
+        hover_surface: impl Into<Hsla>,
+        pressed_surface: impl Into<Hsla>,
     ) -> Self {
-        self.pointer_border = Some((hover.into(), pressed.into(), surface.into()));
+        self.pointer_border = Some((
+            hover.into(),
+            pressed.into(),
+            hover_surface.into(),
+            pressed_surface.into(),
+        ));
         self
     }
 
@@ -756,7 +762,7 @@ impl RenderOnce for Button {
                                 .bg(active_style.bg)
                                 .border_color(active_style.border)
                                 .text_color(active_style.fg);
-                            if let Some((_, pressed, surface)) =
+                            if let Some((_, pressed, _, surface)) =
                                 pointer_border.filter(|_| !keyboard_focus)
                             {
                                 this.bg(surface).shadow(vec![
@@ -774,6 +780,18 @@ impl RenderOnce for Button {
                         })
                     })
             })
+            .when(self.open && !self.selected && interactive && !keyboard_focus, |this| {
+                if let Some((_, pressed, _, surface)) = pointer_border {
+                    this.active(move |style| {
+                        style.bg(surface).shadow(vec![
+                            gpui::BoxShadow::new(px(0.), px(0.), pressed.into())
+                                .spread_radius(px(1.)),
+                        ])
+                    })
+                } else {
+                    this
+                }
+            })
             .hover(|this| {
                 // Always register the hover style: GPUI only refreshes the cached
                 // hover state while one is present. If a selected button skipped it,
@@ -790,7 +808,7 @@ impl RenderOnce for Button {
                     .bg(hover_style.bg)
                     .border_color(hover_style.border)
                     .text_color(hover_style.fg);
-                if let Some((hover, _, surface)) = pointer_border.filter(|_| !keyboard_focus) {
+                if let Some((hover, _, surface, _)) = pointer_border.filter(|_| !keyboard_focus) {
                     this.bg(surface).shadow(vec![
                         gpui::BoxShadow::new(px(0.), px(0.), hover.into()).spread_radius(px(1.)),
                     ])
@@ -816,6 +834,11 @@ impl RenderOnce for Button {
             .items_center()
             .justify_center()
             .button_text_size(self.size)
+            .when(
+                (self.outline && matches!(style, ButtonVariant::Default))
+                    || matches!(style, ButtonVariant::Danger),
+                |content| content.text_size(cx.theme().font_size),
+            )
             .map(|this| match self.size {
                 Size::XSmall => this.gap_1(),
                 Size::Small => this.gap_1(),
@@ -951,7 +974,32 @@ impl RenderOnce for Button {
             }
         })
         .when(is_focused && self.focus_ring_enabled, |this| {
-            focus_style(this, focus_line, window, cx)
+            if matches!(style, ButtonVariant::Primary) && !self.outline {
+                if !keyboard_focus || disabled {
+                    return this;
+                }
+                let theme = cx.theme();
+                this.child(focus_ring_outline(
+                    Edges::all(-px(3.)),
+                    Corners::all(rounding + px(3.)),
+                    px(3.),
+                    theme.foreground,
+                ))
+                .child(focus_ring_outline(
+                    Edges::all(-px(2.)),
+                    Corners::all(rounding + px(2.)),
+                    px(2.),
+                    theme.primary_foreground,
+                ))
+                .child(focus_ring_outline(
+                    Edges::all(px(2.)),
+                    Corners::all((rounding - px(2.)).max(Pixels::ZERO)),
+                    px(2.),
+                    theme.foreground,
+                ))
+            } else {
+                focus_style(this, focus_line, window, cx)
+            }
         })
     }
 }
@@ -1064,6 +1112,7 @@ impl ButtonVariant {
 
     fn text_color(&self, outline: bool, cx: &mut App) -> Hsla {
         match self {
+            Self::Default if outline => cx.theme().foreground,
             Self::Default => cx.theme().button_foreground,
             Self::Primary => {
                 if outline {
@@ -1548,6 +1597,7 @@ mod tests {
                         .pointer_border(
                             gpui::rgb(0xff0000),
                             gpui::rgb(0xff0000),
+                            gpui::rgb(0xffffff),
                             gpui::rgb(0xffffff),
                         )
                         .on_click(move |event, _, _| {

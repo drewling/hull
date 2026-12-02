@@ -11,7 +11,18 @@ fn card(
     test_cx.update(crate::theme::init_test_app);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let handle = runtime.handle().clone();
-    let (view, window) = test_cx.add_window_view(|_, cx| VoiceInstall::new(root, handle, cx));
+    let mut card = None;
+    let (_, window) = test_cx.add_window_view(|window, cx| {
+        let handle_window = window.window_handle();
+        let view = cx.new(|cx| {
+            let mut card = VoiceInstall::new(root, handle, handle_window, cx);
+            card.set_active(true, cx);
+            card
+        });
+        card = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = card.unwrap();
     (view, window, runtime)
 }
 
@@ -29,17 +40,62 @@ async fn retained_retry_does_not_start_a_later_failed_install(test_cx: &mut gpui
             let first_failure = view.state.clone();
             view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
             let second_failure = view.state.clone();
-            view.activate(&first_failure, None, false, window, cx);
-            let (InstallState::Failed(current), InstallState::Failed(second)) =
+            view.failure_dismissed = true;
+            let visit = view.active.clone();
+            view.activate((&first_failure, visit.as_ref()), None, false, window, cx);
+            let (InstallState::Failed(current, _), InstallState::Failed(second, _)) =
                 (&view.state, &second_failure)
             else {
                 panic!("stale Retry must leave the second failure visible");
             };
             assert!(Arc::ptr_eq(current, second));
             assert!(view.task.is_none());
-            assert_eq!(view.copy().2, Some("Retry"));
+            assert_eq!(view.copy().2, Some("Retry voice install"));
         });
     });
+}
+
+#[gpui::test]
+async fn dismissed_retry_accepts_only_the_current_voice_visit(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    // The parent file prevents the installer from creating its local staging folder or downloading.
+    let blocked_parent = root.path().join("file");
+    std::fs::write(&blocked_parent, b"fixture").unwrap();
+    let (view, window, _runtime) = card(test_cx, blocked_parent.join("artifacts"));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
+            view.failure_dismissed = true;
+            let failure = view.state.clone();
+            let old_visit = view.active.clone();
+            view.set_active(false, cx);
+            view.set_active(true, cx);
+
+            view.activate((&failure, old_visit.as_ref()), None, false, window, cx);
+            assert!(matches!(view.state, InstallState::Failed(..)));
+            assert!(view.task.is_none());
+
+            let current_visit = view.active.clone();
+            view.activate((&failure, current_visit.as_ref()), None, false, window, cx);
+            assert!(matches!(view.state, InstallState::Installing(_)));
+            assert!(view.task.is_some());
+        });
+    });
+}
+
+#[gpui::test]
+async fn failed_replacement_keeps_incomplete_status(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    model_files(root.path());
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
+        });
+    });
+    let shown = labels(window);
+    assert!(shown.iter().any(|label| label == "Installation incomplete"));
+    assert!(!shown.iter().any(|label| label == "Not installed"));
 }
 
 fn model_files(root: &std::path::Path) -> PathBuf {
@@ -314,18 +370,37 @@ async fn compact_install_failure_keeps_retry_visible_and_keyboard_reachable(
             view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
         });
     });
-    assert!(
-        labels(window)
+    let shown = labels(window);
+    assert!(shown.iter().any(|label| label == "Retry"));
+    assert!(shown.iter().any(|label| label == "Not installed"));
+    let dismiss = window.update(|window, cx| {
+        assert_eq!(window.toasts(cx).len(), 1);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Retry voice install"))
+        );
+        snapshots
             .iter()
-            .any(|label| label == "Couldn’t install voice model.")
-    );
-    window.update(|window, cx| window.focus_next(cx));
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, gpui::Modifiers::default());
+    labels(window);
+    window.update(|window, cx| {
+        let anchor = view.read(cx).focus_anchor.clone();
+        anchor.focus(window, cx);
+        window.focus_next(cx);
+    });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         let retry = snapshots
             .iter()
-            .find(|item| item.label() == Some("Retry"))
+            .find(|item| item.label() == Some("Retry voice install"))
             .unwrap();
         assert_eq!(retry.focused(), Some(true));
         let bounds = retry.bounds();
@@ -441,8 +516,8 @@ async fn install_completion_does_not_take_newer_focus(test_cx: &mut gpui::TestAp
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let handle = runtime.handle().clone();
     let path = root.path().to_path_buf();
-    let (host, window) = test_cx.add_window_view(move |_, cx| VoiceFocusHarness {
-        card: cx.new(|cx| VoiceInstall::new(path, handle, cx)),
+    let (host, window) = test_cx.add_window_view(move |window, cx| VoiceFocusHarness {
+        card: cx.new(|cx| VoiceInstall::new(path, handle, window.window_handle(), cx)),
         other: cx.focus_handle(),
     });
     let (view, other) = window.update(|_, cx| {
@@ -476,8 +551,8 @@ async fn cancel_completion_does_not_take_focus_from_another_control(
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let handle = runtime.handle().clone();
     let path = root.path().to_path_buf();
-    let (host, window) = test_cx.add_window_view(move |_, cx| VoiceFocusHarness {
-        card: cx.new(|cx| VoiceInstall::new(path, handle, cx)),
+    let (host, window) = test_cx.add_window_view(move |window, cx| VoiceFocusHarness {
+        card: cx.new(|cx| VoiceInstall::new(path, handle, window.window_handle(), cx)),
         other: cx.focus_handle(),
     });
     let (view, other) = window.update(|_, cx| {

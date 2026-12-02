@@ -199,7 +199,7 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
     },
 ];
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KeymapState {
     overrides: BTreeMap<String, Option<String>>,
     pub file_path: PathBuf,
@@ -266,8 +266,19 @@ impl KeymapState {
         self.chord(id) != binding(id).map(|item| item.chord)
     }
 
-    pub(crate) fn set(&mut self, id: ActionId, chord: Option<String>) -> Result<(), String> {
-        if let Some(ref chord) = chord {
+    pub(crate) fn matches_disk(&self, contents: Option<&[u8]>) -> bool {
+        if self.file_error_line.is_some() {
+            return false;
+        }
+        match contents {
+            Some(contents) => serde_json::from_slice::<BTreeMap<String, Option<String>>>(contents)
+                .is_ok_and(|disk| disk == self.overrides),
+            None => self.overrides.is_empty(),
+        }
+    }
+
+    pub(crate) fn validate(&self, id: ActionId, chord: Option<&str>) -> Result<(), String> {
+        if let Some(chord) = chord {
             let parsed_chord = Keystroke::parse(chord)
                 .map_err(|_| "That key combination cannot be used".to_owned())?;
             if inbox_local_key_conflict(id, &parsed_chord) {
@@ -283,6 +294,11 @@ impl KeymapState {
                 return Err(conflict.to_owned());
             }
         }
+        Ok(())
+    }
+
+    pub(crate) fn set(&mut self, id: ActionId, chord: Option<String>) -> Result<(), String> {
+        self.validate(id, chord.as_deref())?;
         let previous = self.overrides.clone();
         self.set_override(id, chord);
         if let Err(error) = self.persist() {

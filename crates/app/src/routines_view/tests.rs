@@ -1722,7 +1722,7 @@ async fn wait_for_routine_rows(
     reason = "Exercises the mounted save failure and explicit retry through the routine list."
 )]
 async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::TestAppContext) {
-    use gpui::AppContext as _;
+    use gpui::{AppContext as _, Focusable as _};
     use hull_core::{
         CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition,
         RoutineId, RoutineRevision, Scope, SeatId, ValidatedZone,
@@ -1825,13 +1825,73 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
             view.open_editor(None, window, cx);
             view.frequency = Frequency::Daily;
             view.outcome_input
-                .update(cx, |input, cx| input.set_value("Retry check", window, cx));
+                .update(cx, |input, cx| input.set_value("Earlier draft", window, cx));
             view.instruction_input
                 .update(cx, |input, cx| input.set_value("Do the work", window, cx));
             view.time_input
                 .update(cx, |input, cx| input.set_value("09:00", window, cx));
             view.begin_save(window, cx);
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Retry check", window, cx));
         })
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t save the previous draft."))
+        },
+    )
+    .await;
+    let stale_dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(!items.iter().any(|item| item.label() == Some("Retry")));
+        items
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(stale_dismiss.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.editor_open);
+            assert_eq!(view.outcome_input.read(cx).value(), "Retry check");
+            assert!(view.stale_save_failure.is_none());
+            view.begin_save(window, cx);
+        });
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Retry")),
+    )
+    .await;
+    let dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.editor_open);
+            assert!(view.save_failure.is_none());
+            assert_eq!(view.outcome_input.read(cx).value(), "Retry check");
+            assert!(
+                view.outcome_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+            );
+            view.begin_save(window, cx);
+        });
     });
     crate::notification_test_support::wait_for_rendered_view(
         window,
@@ -2319,8 +2379,11 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
     clippy::too_many_lines,
     reason = "Covers the real Runtime-backed routine list pagination path."
 )]
-async fn refreshing_routines_discards_a_late_page_two(test_cx: &mut gpui::TestAppContext) {
-    use std::collections::HashMap;
+async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
     use hull_core::CreateRoutineInput;
     use hull_core::{
@@ -2391,14 +2454,21 @@ async fn refreshing_routines_discards_a_late_page_two(test_cx: &mut gpui::TestAp
         project,
         "Routine pagination test",
     );
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        super::RoutinesView::new(
-            data,
-            HashMap::from([(seat, ("Worker".to_owned(), None))]),
-            window,
-            cx,
-        )
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".to_owned(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = slot.borrow().clone().expect("mounted routines view");
     window.update(|window, cx| window.draw(cx).clear(cx));
 
     wait_for_routine_rows(
@@ -2460,6 +2530,69 @@ async fn refreshing_routines_discards_a_late_page_two(test_cx: &mut gpui::TestAp
         assert_eq!(state.paging_state, RoutinePagingState::Loading);
     });
     new_page.1.notify_one();
+    wait_for_routine_rows(
+        window,
+        &view,
+        crate::runtime_data::routines::ROUTINE_PAGE_SIZE + 1,
+        std::time::Duration::from_secs(30),
+    )
+    .await;
+
+    window.update(|_, cx| view.update(cx, super::RoutinesView::reload));
+    wait_for_routine_rows(
+        window,
+        &view,
+        crate::runtime_data::routines::ROUTINE_PAGE_SIZE,
+        std::time::Duration::from_secs(30),
+    )
+    .await;
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let (id, definition): (String, String) = database.query_row(
+        "SELECT routine_id, definition_json FROM routines WHERE project_id=?1 ORDER BY deleted_at IS NOT NULL, updated_at DESC, routine_id LIMIT 1 OFFSET ?2",
+        rusqlite::params![project.to_string(), i64::try_from(crate::runtime_data::routines::ROUTINE_PAGE_SIZE).unwrap()], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).unwrap();
+    database
+        .execute(
+            "UPDATE routines SET definition_json='{' WHERE routine_id=?1",
+            [&id],
+        )
+        .unwrap();
+    window.update(|_, cx| view.update(cx, |view, cx| view.load_more_routines(cx)));
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(30),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t load more routines."))
+        },
+    )
+    .await;
+    window.update(|_, cx| {
+        let state = &view.read(cx).state;
+        assert_eq!(
+            state.rows.len(),
+            crate::runtime_data::routines::ROUTINE_PAGE_SIZE,
+            "a failed continuation retains loaded rows"
+        );
+        assert!(matches!(state.paging_state, RoutinePagingState::Error(_)));
+    });
+    database
+        .execute(
+            "UPDATE routines SET definition_json=?1 WHERE routine_id=?2",
+            rusqlite::params![definition, id],
+        )
+        .unwrap();
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .expect("paging toast Retry")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(retry, gpui::Modifiers::default());
     wait_for_routine_rows(
         window,
         &view,

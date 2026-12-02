@@ -3,7 +3,7 @@ use crate::keymap::{ActionId, KeymapState};
 use gpui::{Focusable as _, KeyDownEvent, Keystroke, ModifiersChangedEvent};
 
 #[gpui::test]
-fn focus_reveals_inbox_answer_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
+fn tab_wrap_reveals_the_inbox_requester_after_the_answer_field(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -58,6 +58,16 @@ fn focus_reveals_inbox_answer_in_a_short_window(test_cx: &mut gpui::TestAppConte
             "focused answer clipped: {:?}",
             answer.bounds()
         );
+        let requester = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Open Reviewer"))
+            .expect("requester link");
+        let viewport = view.read(cx).detail_scroll.bounds();
+        assert!(
+            requester.bounds().bottom() <= viewport.top(),
+            "the requester must require a reveal after answer focus: {:?}, {viewport:?}",
+            requester.bounds()
+        );
     });
     let mut reached = false;
     for _ in 0..30 {
@@ -69,9 +79,12 @@ fn focus_reveals_inbox_answer_in_a_short_window(test_cx: &mut gpui::TestAppConte
                 .into_iter()
                 .find(|item| item.label() == Some("Open Reviewer") && item.focused() == Some(true))
             {
+                let viewport = view.read(cx).detail_scroll.bounds();
                 assert!(
-                    item.visible() && item.bounds().top() >= gpui::px(0.),
-                    "focused requester clipped: {:?}",
+                    item.visible()
+                        && item.bounds().top() >= viewport.top()
+                        && item.bounds().bottom() <= viewport.bottom(),
+                    "focused requester clipped: {:?}, {viewport:?}",
                     item.bounds()
                 );
                 reached = true;

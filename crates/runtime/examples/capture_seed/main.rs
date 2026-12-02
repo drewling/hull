@@ -6,6 +6,7 @@
 //! offscreen-capture app and are not Runtime-backed failures.
 
 mod root_preflight;
+mod routine;
 
 use hull_core::CreateWorkInput;
 use hull_core::{
@@ -31,6 +32,7 @@ enum CaptureFixture {
     ProjectHome,
     CompletedResults,
     RoutineInstructionError,
+    RoutinePageFailure,
     BusySeatSend,
     Sidebar,
     AskUserResult,
@@ -227,6 +229,10 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
         "--routine-instruction-error-fixture",
         CaptureFixture::RoutineInstructionError,
     ),
+    (
+        "--routine-page-failure-fixture",
+        CaptureFixture::RoutinePageFailure,
+    ),
     ("--sidebar-fixture", CaptureFixture::Sidebar),
     ("--busy-seat-send-fixture", CaptureFixture::BusySeatSend),
     ("--delegation-fixture", CaptureFixture::Delegation),
@@ -256,7 +262,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--routine-instruction-error-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--routine-instruction-error-fixture|--routine-page-failure-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -308,10 +314,20 @@ async fn seed(
     }
 
     if fixture == CaptureFixture::RoutineInstructionError {
-        seed_routine_instruction_error(&runtime, root, project).await?;
+        routine::seed_instruction_error(&runtime, root, project).await?;
         runtime.shutdown(ShutdownMode::Drain).await?;
         return Ok(format!(
             "seeded a routine instruction read failure in {}",
+            root.display()
+        ));
+    }
+
+    if fixture == CaptureFixture::RoutinePageFailure {
+        routine::seed_page_failure(&runtime, root, project).await?;
+        runtime.shutdown(ShutdownMode::Drain).await?;
+        routine::corrupt_second_page(root, project)?;
+        return Ok(format!(
+            "seeded a routine page failure in {}",
             root.display()
         ));
     }
@@ -361,14 +377,14 @@ async fn seed(
         store.create_task(project, lead_task, "Review release notes", lead)?;
         seed_transcript(&store, project, lead, lead_task, fixture)?;
     }
-    let questions = if todo_fixture
+    let mut questions = if todo_fixture
         || matches!(
             fixture,
             CaptureFixture::AwayEmpty | CaptureFixture::CodeBlock
         ) {
         Vec::new()
     } else {
-        seed_questions(&store, project, &seat_ids)?
+        seed_questions(&store, project, &seat_ids, None)?
     };
     if fixture == CaptureFixture::InboxHandling {
         seed_question(
@@ -380,8 +396,8 @@ async fn seed(
         )?;
     }
     if fixture == CaptureFixture::AwayLong {
-        for _ in 0..3 {
-            seed_questions(&store, project, &seat_ids)?;
+        for batch in 2..=10 {
+            questions.extend(seed_questions(&store, project, &seat_ids, Some(batch))?);
         }
     }
     if fixture == CaptureFixture::AwayEmpty {
@@ -411,67 +427,6 @@ async fn seed(
     }
     let summary = format_seed_summary(root, project, fixture, questions.len());
     Ok(summary)
-}
-
-async fn seed_routine_instruction_error(
-    runtime: &Runtime,
-    root: &std::path::Path,
-    project: ProjectId,
-) -> Result<(), Box<dyn std::error::Error>> {
-    use hull_core::{
-        CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition,
-        RoutineId, RoutineRevision, ValidatedZone,
-    };
-
-    let target = SeatId::new();
-    runtime
-        .create_seat(project, target, "Builder".into(), "implementer".into())
-        .await?;
-    let payload = runtime
-        .author_routine_input(project, "Review the release checklist.".into())
-        .await?;
-    let path = root.join("artifacts").join(payload.path.as_str());
-    let routine = RoutineId::new();
-    runtime
-        .create_routine(CreateRoutineInput {
-            scheduled_at: Timestamp::now(),
-            definition: RoutineDefinition {
-                id: routine,
-                revision: RoutineRevision::FIRST,
-                scope: Scope::of_project(project),
-                target,
-                work: PinnedRoutineWork {
-                    outcome: "Daily release review".into(),
-                    done_condition: "The checklist is reviewed".into(),
-                    payload,
-                },
-                recurrence: Recurrence::Daily {
-                    at_local: jiff::civil::time(9, 0, 0, 0),
-                    zone: ValidatedZone::parse("Etc/UTC")?,
-                },
-                enabled: true,
-                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-                paused_ranges: Vec::new(),
-                next_due: None,
-            },
-        })
-        .await?;
-    runtime
-        .set_routine_paused(hull_core::SetRoutinePausedInput {
-            routine,
-            expected_revision: RoutineRevision::FIRST,
-            paused_at: Timestamp::now(),
-            paused: true,
-        })
-        .await?;
-    fs::write(path, b"corrupt scratch instruction")?;
-    fs::write(
-        root.join("last-destination.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "destination": "Routines", "project": project, "seat": null
-        }))?,
-    )?;
-    Ok(())
 }
 
 async fn seed_completed_result(
@@ -1017,6 +972,7 @@ fn seed_questions(
     store: &Store,
     project: ProjectId,
     seat_ids: &[(&str, SeatId)],
+    batch: Option<usize>,
 ) -> Result<Vec<(DecisionRequest, SeatId)>, Box<dyn std::error::Error>> {
     let mut requests = Vec::new();
     for (asker, question, options) in QUESTIONS {
@@ -1024,7 +980,11 @@ fn seed_questions(
             .iter()
             .find_map(|(name, id)| (name == asker).then_some(*id))
             .ok_or("question asker is not a seeded seat")?;
-        let request = seed_question(store, project, seat, question, options)?;
+        let question = batch.map_or_else(
+            || (*question).to_owned(),
+            |batch| format!("{question} (batch {batch})"),
+        );
+        let request = seed_question(store, project, seat, &question, options)?;
         store.advance_decision_route(AdvanceDecisionRouteInput {
             decision: request.id,
             expected_revision: DecisionRevision::FIRST,

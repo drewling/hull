@@ -54,6 +54,202 @@ fn failed_login_launch(
 }
 
 #[gpui::test]
+fn rename_retry_rejects_stale_failure_and_draft(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    let project = hull_core::ProjectId::new();
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_host = None;
+            shell.runtime_data = None;
+            shell.rename_project(project, window, cx);
+            shell.rename_input.update(cx, |input, cx| {
+                input.set_value("First name", window, cx);
+            });
+        });
+    });
+    let (intent, first) = window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let intent = shell.rename_dialog.as_ref().unwrap().1.clone();
+            shell.save_project_rename(project, &intent, cx);
+            let first = shell.rename_failure.as_ref().unwrap().0.clone();
+            assert!(!shell.retry_project_rename((project, &intent, &first, "Other"), cx));
+            (intent, first)
+        })
+    });
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.rename_input.update(cx, |input, cx| {
+                input.replace_all("Edited", window, cx);
+                input.replace_all("First name", window, cx);
+            });
+        });
+    });
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            assert!(!shell.retry_project_rename((project, &intent, &first, "First name"), cx));
+            shell.save_project_rename(project, &intent, cx);
+            let second = shell.rename_failure.as_ref().unwrap().0.clone();
+            assert!(!shell.retry_project_rename((project, &intent, &first, "First name"), cx));
+            assert!(!shell.retry_project_rename(
+                (hull_core::ProjectId::new(), &intent, &second, "First name"),
+                cx
+            ));
+            assert!(shell.retry_project_rename((project, &intent, &second, "First name"), cx));
+            let third = shell.rename_failure.as_ref().unwrap().0.clone();
+            shell.cancel_project_rename(project, &intent, cx).unwrap();
+            assert!(!shell.retry_project_rename((project, &intent, &third, "First name"), cx));
+        });
+    });
+}
+
+#[gpui::test]
+fn rename_failure_notice_is_reachable_and_dismiss_preserves_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::Focusable as _;
+    use std::time::Duration;
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    let project = hull_core::ProjectId::new();
+    window.simulate_resize(gpui::size(gpui::px(600.), gpui::px(350.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_host = None;
+            shell.runtime_data = None;
+            shell.rename_project(project, window, cx);
+            shell
+                .rename_input
+                .update(cx, |input, cx| input.set_value("Draft name", window, cx));
+        });
+    });
+    let first = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let intent = shell.rename_dialog.as_ref().unwrap().1.clone();
+            shell.save_project_rename(project, &intent, cx);
+        });
+        window.draw(cx).clear(cx);
+        shell.read(cx).rename_failure.as_ref().unwrap().0.clone()
+    });
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    let retry_bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(retry_bounds.center(), Modifiers::default());
+    window.update(|window, cx| {
+        let view = shell.read(cx);
+        assert!(!std::rc::Rc::ptr_eq(
+            &first,
+            &view.rename_failure.as_ref().unwrap().0
+        ));
+        assert_eq!(view.rename_input.read(cx).value(), "Draft name");
+        assert_eq!(view.rename_project, Some(project));
+        window.draw(cx).clear(cx);
+    });
+    assert!((0..32).any(|_| {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Dismiss") && item.focused() == Some(true))
+        })
+    }));
+    let keystroke = gpui::Keystroke::parse("space").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = shell.read(cx);
+        assert!(view.rename_failure.is_none());
+        assert_eq!(view.rename_input.read(cx).value(), "Draft name");
+        assert_eq!(view.rename_project, Some(project));
+        assert!(
+            view.rename_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Save") && item.disabled() != Some(true))
+        );
+    });
+}
+
+#[gpui::test]
+fn owned_dialog_centers_in_shell_content_at_wide_and_narrow_widths(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.rename_project(hull_core::ProjectId::new(), window, cx)
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    for width in [1280., 760.] {
+        window.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let content = window.debug_bounds("shell-main-content").unwrap();
+        let dialog = window.debug_bounds("dialog-0").unwrap();
+        assert!((f32::from(content.center().x - dialog.center().x)).abs() < 1.);
+        assert!(dialog.origin.x >= content.origin.x);
+        assert!(dialog.origin.x + dialog.size.width <= content.origin.x + content.size.width);
+    }
+}
+
+#[gpui::test]
+fn dialog_backdrop_dismisses_below_but_not_inside_titlebar(test_cx: &mut gpui::TestAppContext) {
+    use gpui_component::WindowExt as _;
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (_, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Probe"));
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_click(
+        gpui::point(gpui::px(400.), gpui::px(36.)),
+        Modifiers::default(),
+    );
+    window.update(|window, cx| assert!(window.has_active_dialog(cx)));
+    window.simulate_click(
+        gpui::point(gpui::px(100.), gpui::px(45.)),
+        Modifiers::default(),
+    );
+    window.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+}
+
+#[gpui::test]
 fn dismissing_preserved_data_toast_removes_it(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::ToastWindowExt as _;
     use std::time::Duration;
@@ -175,6 +371,18 @@ fn toast_does_not_move_settings_content(test_cx: &mut gpui::TestAppContext) {
     );
     assert_eq!(back_before, back_after, "toast must not move Back");
     assert!(window.debug_bounds("hull-toast-pill").is_some());
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let content = window.update(|window, cx| {
+        window
+            .root::<gpui_kit::base::Root>()
+            .flatten()
+            .unwrap()
+            .read(cx)
+            .content_bounds()
+            .unwrap()
+    });
+    assert_eq!(shelf.bottom(), content.bottom() - px(36.));
+    assert_eq!(shelf.center().x, content.center().x);
 }
 
 #[gpui::test]
@@ -315,7 +523,115 @@ fn persistent_toast_retry_and_dismiss_are_keyboard_reachable(test_cx: &mut gpui:
 }
 
 #[gpui::test]
-fn notices_share_the_top_shelf_as_it_resizes(test_cx: &mut gpui::TestAppContext) {
+fn toast_shelf_avoids_current_owner_and_clears_stale_geometry(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastLayer, ToastWindowExt as _};
+    use gpui::{Context, Render, Window, div, prelude::*, px, size};
+    use gpui_kit::base::{ElementExt as _, Root};
+    use std::time::Duration;
+
+    struct Probe {
+        obstruction: Option<(f32, bool)>,
+    }
+    impl Render for Probe {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let owner = self.obstruction.map(|(top, above)| {
+                div()
+                    .debug_selector(|| "toast-probe-owner".to_owned())
+                    .absolute()
+                    .left(px(375.))
+                    .top(px(top))
+                    .w(px(250.))
+                    .h(px(60.))
+                    .on_prepaint(move |bounds, window, cx| {
+                        Root::observe_content_obstruction(bounds, above, window, cx);
+                    })
+            });
+            div()
+                .relative()
+                .size_full()
+                .on_prepaint(|bounds, window, cx| {
+                    if let Some(root) = window.root::<Root>().flatten() {
+                        root.update(cx, |root, cx| {
+                            root.set_content_bounds(bounds, cx);
+                            root.begin_content_obstruction();
+                        });
+                    }
+                })
+                .children(owner)
+                .on_prepaint(|_, window, cx| {
+                    if let Some(root) = window.root::<Root>().flatten() {
+                        root.update(cx, |root, cx| root.finish_content_obstruction(cx));
+                    }
+                })
+                .children(ToastLayer::overlay(window, cx))
+        }
+    }
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let probe = cx.new(|_| Probe {
+            obstruction: Some((720., false)),
+        });
+        *mounted.borrow_mut() = Some(probe.clone());
+        Root::new(probe, window, cx)
+    });
+    let probe = slot.borrow().clone().unwrap();
+    window.simulate_resize(size(px(1000.), px(800.)));
+    window.update(|window, cx| {
+        window.push_toast(Notice::default().message("Probe").persistent(), cx);
+        window.draw(cx).clear(cx);
+    });
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let owner = window.debug_bounds("toast-probe-owner").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(shelf.bottom() <= owner.top() - px(12.));
+    window.update(|window, cx| {
+        probe.update(cx, |probe, cx| {
+            probe.obstruction = None;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert_eq!(shelf.bottom(), px(764.));
+    window.update(|window, cx| {
+        probe.update(cx, |probe, cx| {
+            probe.obstruction = Some((400., true));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let owner = window.debug_bounds("toast-probe-owner").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(shelf.bottom() <= owner.top() - px(12.));
+    window.simulate_resize(size(px(1000.), px(160.)));
+    window.update(|window, cx| {
+        probe.update(cx, |probe, cx| {
+            probe.obstruction = Some((0., true));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let owner = window.debug_bounds("toast-probe-owner").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(shelf.top() >= owner.bottom() + px(12.));
+    assert!(shelf.bottom() <= px(160.));
+}
+
+#[gpui::test]
+fn notices_share_the_bottom_shelf_as_it_resizes(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{px, size};
     use std::time::Duration;
@@ -329,7 +645,8 @@ fn notices_share_the_top_shelf_as_it_resizes(test_cx: &mut gpui::TestAppContext)
     window.simulate_resize(size(px(800.), px(480.)));
     for index in 0..2 {
         window.update(|window, cx| {
-            window.push_toast(Notice::default().message("Durable"), cx);
+            let label = if index == 0 { "Older" } else { "Newest" };
+            window.push_toast(Notice::default().message(label), cx);
             if index == 0 {
                 window.push_toast(Notice::default().message("Transient"), cx);
             }
@@ -343,16 +660,17 @@ fn notices_share_the_top_shelf_as_it_resizes(test_cx: &mut gpui::TestAppContext)
             window.draw(cx).clear(cx);
         });
         let viewport = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-        let transient = window.update(|window, _| {
+        let newest = window.update(|window, _| {
+            let label = if index == 0 { "Transient" } else { "Newest" };
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
-                .find(|item| item.label() == Some("Transient"))
-                .expect("transient toast")
+                .find(|item| item.label() == Some(label))
+                .expect("newest toast")
                 .bounds()
         });
         assert!(
-            transient.top() >= viewport.top() && transient.bottom() <= viewport.bottom(),
-            "{transient:?} is outside {viewport:?}"
+            newest.top() >= viewport.top() && newest.bottom() <= viewport.bottom(),
+            "newest toast {newest:?} is outside {viewport:?}"
         );
         window.simulate_resize(size(px(800.), px(320.)));
     }
@@ -404,7 +722,10 @@ fn toast_shelf_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
             .map(|item| item.bounds())
             .unwrap()
     });
-    assert!(initial_retry.bottom() > viewport.bottom());
+    assert!(
+        initial_retry.top() < viewport.top() || initial_retry.bottom() > viewport.bottom(),
+        "older Retry begins outside the bottom-anchored shelf"
+    );
     let mut retry = None;
     for _ in 0..32 {
         window.simulate_keystrokes("tab");
@@ -1620,6 +1941,69 @@ async fn competing_host_startup_error_replaces_pending_view(test_cx: &mut gpui::
 }
 
 #[gpui::test]
+async fn startup_retry_keeps_visible_focus_when_host_mismatch_is_immediate(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let (_other, other_host) = competing_host();
+    let root = tempfile::tempdir().unwrap();
+    let shell = controlled_shell(root.path(), "exit 7");
+    let launch = failed_login_launch(test_cx, root.path(), &shell);
+    let (view, window) = mount_shell_with_toasts(test_cx, launch);
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Retry")),
+    )
+    .await;
+    assert!((0..32).any(|_| {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+        })
+    }));
+    let failure = window.update(|_, cx| {
+        cx.set_global(super::RuntimeHostGlobal(std::sync::Arc::new(other_host)));
+        view.read(cx).runtime_startup_error.clone().unwrap()
+    });
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let shell = view.read(cx);
+        assert!(
+            shell
+                .runtime_startup_error
+                .as_ref()
+                .is_some_and(|current| !std::rc::Rc::ptr_eq(current, &failure)),
+            "Retry must publish the immediate host mismatch"
+        );
+        assert!(shell.runtime_bootstrap_task.is_none());
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx).sidebar_toggle_focus.is_focused(window),
+            "Retry must return focus to the sidebar toggle after immediate failure"
+        );
+    });
+    let bounds = window
+        .debug_bounds("sidebar-toggle")
+        .expect("visible sidebar toggle");
+    assert!(bounds.size.width > gpui::px(0.) && bounds.size.height > gpui::px(0.));
+}
+
+#[gpui::test]
 async fn competing_host_startup_error_releases_settings_retry(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let (_other, other_host) = competing_host();
@@ -1754,9 +2138,18 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
         ("runtime-bootstrap-content-retry", true),
     ] {
         if expire {
-            clock.advance_clock(std::time::Duration::from_secs(8));
             window.run_until_parked();
-            clock.advance_clock(std::time::Duration::from_millis(300));
+            let dismiss = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .find(|item| item.label() == Some("Dismiss"))
+                    .expect("startup Dismiss")
+                    .bounds()
+                    .center()
+            });
+            window.simulate_click(dismiss, Modifiers::default());
+            clock.advance_clock(std::time::Duration::from_secs(1));
             window.run_until_parked();
         }
         let id = gpui::ElementId::from(id);
@@ -1809,11 +2202,68 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
                 "stale {id:?} must not retry a same-copy replacement"
             );
             assert!(
-                shell.runtime_startup_toast_visible,
-                "stale Retry must not dismiss the current notice"
+                shell.runtime_startup_toast_failure.is_some()
+                    || shell.runtime_startup_toast_dismissed.is_some(),
+                "stale Retry must not dismiss the current recovery"
             );
         });
     }
+}
+
+#[gpui::test]
+async fn startup_toast_clears_the_welcome_hero_and_composer(test_cx: &mut gpui::TestAppContext) {
+    use gpui::{px, size};
+
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell = controlled_shell(root.path(), "printf private-shell-output >&2; exit 7");
+    let launch = failed_login_launch(test_cx, root.path(), &shell);
+    let (view, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t start agents."))
+                && items
+                    .iter()
+                    .any(|item| item.label() == Some("Welcome to Hull"))
+        },
+    )
+    .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let toast = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    window.update(|window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let (obstruction, _) = root.read(cx).content_obstruction().unwrap();
+        assert!(
+            toast.bottom() + px(12.) <= obstruction.top(),
+            "toast {toast:?} must clear the hero and composer {obstruction:?}"
+        );
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
+        assert!(snapshots.iter().any(|item| item.label() == Some("Dismiss")));
+    });
+    window.update(|window, cx| {
+        view.update(cx, |shell, cx| shell.open_settings(window, cx));
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        assert!(
+            root.read(cx).content_obstruction().is_none(),
+            "navigation clears Welcome geometry"
+        );
+    });
 }
 
 #[gpui::test]
@@ -1844,7 +2294,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         },
     )
     .await;
-    assert!(!snapshots.iter().any(|item| item.label() == Some("Details")));
+    assert!(snapshots.iter().any(|item| item.label() == Some("Details")));
     clock.advance_clock(std::time::Duration::from_secs(8));
     window.run_until_parked();
     clock.advance_clock(std::time::Duration::from_millis(300));
@@ -1873,7 +2323,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
             "{target} must receive visible keyboard focus"
         );
     }
-    let details_bounds = {
+    {
         for expected in ["Couldn’t start agents.", "Retry", "Details"] {
             assert!(
                 snapshots.iter().any(|item| item.label() == Some(expected)),
@@ -1885,14 +2335,12 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
                 label.contains("prepare your environment") || label.contains("private-shell-output")
             })
         }));
-        snapshots
-            .iter()
-            .find(|item| item.label().is_some_and(|label| label == "Details"))
-            .expect("collapsed details action")
-            .bounds()
-    };
+    }
     assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"x");
-    window.simulate_click(details_bounds.center(), Modifiers::default());
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -1913,7 +2361,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
 }
 
 #[gpui::test]
-async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
+async fn failed_login_retry_survives_dismissal_and_collapses_details(
     test_cx: &mut gpui::TestAppContext,
 ) {
     let clock = test_cx.executor();
@@ -1951,6 +2399,17 @@ async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
     window.run_until_parked();
     clock.advance_clock(std::time::Duration::from_millis(300));
     window.run_until_parked();
+    let dismiss_bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .expect("startup Dismiss")
+            .bounds()
+    });
+    window.simulate_click(dismiss_bounds.center(), Modifiers::default());
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
     let details_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
@@ -1960,24 +2419,37 @@ async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
             .bounds()
     });
     window.simulate_click(details_bounds.center(), Modifiers::default());
-    let retry_bounds = window.update(|window, cx| {
+    window.update(|window, cx| {
         assert!(view.read(cx).runtime_startup_error.is_some());
         assert!(view.read(cx).runtime_bootstrap_task.is_none());
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         let mut retry = snapshots
             .iter()
-            .filter(|item| item.label() == Some("Retry"));
-        let content_retry = retry.next().expect("content Retry after expiry");
+            .filter(|item| item.label() == Some("Retry starting Hull"));
+        let content_retry = retry.next().expect("content Retry after dismissal");
         assert_eq!(
             content_retry.path().last(),
             Some(&gpui::ElementId::from("runtime-bootstrap-content-retry"))
         );
         assert!(retry.next().is_none());
-        content_retry.bounds()
     });
+    assert!((0..32).any(|_| {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label() == Some("Retry starting Hull") && item.focused() == Some(true)
+                })
+        })
+    }));
     assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"x");
-    window.simulate_click(retry_bounds.center(), Modifiers::default());
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
     window
         .condition(&view, |view, _| view.runtime_bootstrap_task.is_none())
         .await;
@@ -1985,11 +2457,7 @@ async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !snapshots
-                .iter()
-                .any(|item| item.label().is_some_and(|label| label == "Details"))
-        );
+        assert!(snapshots.iter().any(|item| item.label() == Some("Details")));
         assert!(!snapshots.iter().any(|item| {
             item.label()
                 .is_some_and(|label| label.contains("prepare your environment"))

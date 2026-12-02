@@ -1,5 +1,6 @@
 //! Compact presentation of the persisted plan shared by a seat and its project lead.
 
+mod feedback;
 mod paging;
 mod presentation;
 
@@ -36,8 +37,7 @@ const WORK_PLAN_POPOVER_WIDTH: f32 = 272.0;
 const WORK_PLAN_PANEL_RADIUS: f32 = 12.0;
 const WORK_PLAN_LOADING_BODY_MIN_HEIGHT: f32 = 64.0;
 const WORK_PLAN_LOADING_BODY_TOP: f32 = 18.0;
-const WORK_PLAN_ERROR_HEIGHT: f32 = 88.0;
-const WORK_PLAN_RETRY_WIDTH: f32 = 144.0;
+const WORK_PLAN_RETRY_WIDTH: f32 = 240.0;
 const WORK_PLAN_RETRY_HEIGHT: f32 = 28.0;
 const SEAT_RECOVERY_STEP_TITLE: &str = "Resume work after seat recovery";
 const SEAT_RECOVERY_WAIT: &str = "Waiting for the seat to become available";
@@ -60,6 +60,11 @@ pub(crate) struct SeatTodoView {
     continuation_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     was_continuation_error: bool,
     load_task: Option<Task<()>>,
+    pub(crate) toast_scope: crate::toast_stack::ToastScope,
+    popup_open: bool,
+    feedback_visible: bool,
+    feedback_owner: Rc<()>,
+    announced_failure: Option<Rc<()>>,
     attention: SeatAttention,
 }
 
@@ -91,6 +96,11 @@ impl SeatTodoView {
             continuation_was_focused: std::rc::Rc::default(),
             was_continuation_error: false,
             load_task: None,
+            toast_scope: crate::toast_stack::ToastScope::new(cx),
+            popup_open: false,
+            feedback_visible: false,
+            feedback_owner: Rc::new(()),
+            announced_failure: None,
             attention,
         };
         view.load(window, cx);
@@ -98,12 +108,7 @@ impl SeatTodoView {
     }
 
     pub(crate) fn minimum_chrome_height(&self) -> f32 {
-        WORK_PLAN_HEADER_HEIGHT
-            + if matches!(self.state, TodoPlanLoadState::Failed(_)) {
-                WORK_PLAN_ERROR_HEIGHT
-            } else {
-                WORK_PLAN_LOADING_BODY_MIN_HEIGHT
-            }
+        WORK_PLAN_HEADER_HEIGHT + WORK_PLAN_LOADING_BODY_MIN_HEIGHT
     }
 
     pub(crate) fn set_target(
@@ -125,6 +130,9 @@ impl SeatTodoView {
             }
             return;
         }
+        self.clear_feedback(window, cx);
+        self.popup_open = false;
+        self.announced_failure = None;
         self.data = data.host_data();
         self.target = target;
         self.attention = attention;
@@ -242,28 +250,16 @@ impl SeatTodoView {
     }
 
     fn render_plan_error(&self, failure: Rc<()>, cx: &mut Context<Self>) -> impl IntoElement {
-        let message = "Couldn’t load the work plan.";
         let target = self.target;
         v_flex()
             .w_full()
-            .h(px(WORK_PLAN_ERROR_HEIGHT))
+            .h(px(WORK_PLAN_LOADING_BODY_MIN_HEIGHT))
             .flex_shrink_0()
             .items_start()
             .gap(px(spacing::XS))
             .px(px(spacing::MD))
             .pt(px(spacing::MD))
-            .child(
-                div()
-                    .id("seat-work-plan-error")
-                    .text_size(px(BODY_SIZE))
-                    .line_height(px(WORK_PLAN_TEXT_LINE_HEIGHT))
-                    .font_weight(gpui::FontWeight::NORMAL)
-                    .text_color(cx.hull_theme().text)
-                    .role(gpui::Role::Status)
-                    .child(message)
-                    .test_support(),
-            )
-            .child(
+            .when(!self.feedback_visible, |panel| panel.child(
                 div()
                     .id("work-plan-retry-region")
                     .track_focus(&self.retry_focus)
@@ -280,7 +276,7 @@ impl SeatTodoView {
                             crate::components::ActionVariant::Primary,
                             crate::components::ActionSize::Default,
                         )
-                        .label("Retry")
+                        .label("Retry loading work plan")
                         .w(px(WORK_PLAN_RETRY_WIDTH))
                         .h(px(WORK_PLAN_RETRY_HEIGHT))
                         .accessibility_label("Retry loading the work plan")
@@ -301,7 +297,7 @@ impl SeatTodoView {
                             },
                         )),
                     ),
-            )
+            ))
     }
 }
 

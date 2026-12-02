@@ -16,7 +16,7 @@ use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 use gpui_kit::{TestSupportExt, base::CheckboxState};
 
 const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
-const PROVIDER_MODEL_LIST_HEIGHT: f32 = 144.0;
+const PROVIDER_MODEL_LIST_MAX_HEIGHT: f32 = 3.0 * PROVIDER_MODEL_ROW_HEIGHT + 2.0;
 const PROVIDER_MODEL_SAVE_WIDTH: f32 = 144.0;
 const PROVIDER_MODEL_FIND_WIDTH: f32 = 126.0;
 
@@ -139,10 +139,13 @@ pub(super) struct ModelPage {
     saving: bool,
     pub(super) default_model: Option<String>,
     search: Entity<InputState>,
+    model_scroll: gpui::ScrollHandle,
     save_focus: gpui::FocusHandle,
     save_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) loading: bool,
     load_error: Option<Rc<str>>,
+    model_visit: Rc<()>,
+    discovery_dismissed: bool,
     discovery_unsupported: bool,
     cancellation: CancellationToken,
     task: Option<Task<()>>,
@@ -180,8 +183,12 @@ impl ProviderProfiles {
             cx.notify();
             return;
         }
-        if let Some(page) = self.model_drafts.get(&base) {
-            let refresh = !page.loading && !page.has_save_failure() && !page.discovery_unsupported;
+        if let Some(page) = self.model_drafts.get_mut(&base) {
+            page.model_visit = Rc::new(());
+            let refresh = !page.loading
+                && !page.has_save_failure()
+                && page.load_error.is_none()
+                && !page.discovery_unsupported;
             self.model_page = Some(base);
             if !refresh {
                 self.refresh_model_toast(window, cx);
@@ -231,10 +238,13 @@ impl ProviderProfiles {
                     .find(|item| Some(&item.id) == settings.default_route.as_ref())
                     .map(|item| item.model.clone()),
                 search,
+                model_scroll: gpui::ScrollHandle::new(),
                 save_focus: cx.focus_handle(),
                 save_was_focused: std::rc::Rc::default(),
                 loading: false,
                 load_error: None,
+                model_visit: Rc::new(()),
+                discovery_dismissed: false,
                 discovery_unsupported: false,
                 cancellation: CancellationToken::new(),
                 task: None,
@@ -256,6 +266,7 @@ impl ProviderProfiles {
         page.cancellation = CancellationToken::new();
         page.loading = true;
         page.load_error = None;
+        page.discovery_dismissed = false;
         page.discovery_unsupported = false;
         let route = page.route.clone();
         let cancellation = page.cancellation.clone();
@@ -292,7 +303,10 @@ impl ProviderProfiles {
                                 Some(format!("Couldn’t load {} models.", page.name).into());
                         }
                     }
-                    view.provider_profiles.refresh_model_toast(window, cx);
+                    let active =
+                        view.visible && view.page == crate::settings_view::SettingsPage::Providers;
+                    view.provider_profiles
+                        .sync_discovery_toast(active, window, cx);
                     cx.notify();
                 })
                 .ok();
@@ -546,8 +560,10 @@ impl ModelPage {
                 crate::components::outlined_surface(div(), theme)
                     .id("provider-model-list")
                     .w_full()
-                    .h(px(PROVIDER_MODEL_LIST_HEIGHT))
+                    .max_h(px(PROVIDER_MODEL_LIST_MAX_HEIGHT))
                     .overflow_y_scroll()
+                    .track_scroll(&self.model_scroll)
+                    .reveal_focused_descendant_vertically()
                     .children(rows),
             )
             .child(

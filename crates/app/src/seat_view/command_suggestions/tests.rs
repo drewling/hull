@@ -670,10 +670,28 @@ async fn footer_escape_restores_the_draft_and_enter_opens_skills(cx: &mut gpui::
 }
 
 #[gpui::test]
-async fn arrow_selection_inserts_a_hull_skill_without_sending(cx: &mut gpui::TestAppContext) {
+async fn arrow_selection_inserts_a_skill_without_sending_or_changing_the_saved_model(
+    cx: &mut gpui::TestAppContext,
+) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let host = ScriptedHost::new();
+    let seat = host.data.hull_seat_id();
+    let before = host
+        .executor
+        .block_on(host.runtime.seat_model_selection(None, seat))
+        .unwrap();
+    let chosen = hull_core::SeatModelRoute::new("host-wake-test").unwrap();
+    let saved = host
+        .executor
+        .block_on(host.runtime.request_seat_model_change(
+            None,
+            seat,
+            before.selection.revision,
+            chosen,
+        ))
+        .unwrap();
+    assert!(saved.current.is_some());
     let mut admitted = hull_runtime::testing::run_starts(&host.runtime);
     let (view, window) = mount_chat(cx, &host.data);
     window.simulate_input("/hull-team");
@@ -691,6 +709,14 @@ async fn arrow_selection_inserts_a_hull_skill_without_sending(cx: &mut gpui::Tes
         assert!(matches!(view.current_run, Ok(None)));
         assert!(!view.composer_sending);
     });
+    assert_eq!(
+        host.executor
+            .block_on(host.runtime.seat_model_selection(None, seat))
+            .unwrap()
+            .selection,
+        saved,
+        "selecting a skill must leave the explicitly saved model alone"
+    );
     window.simulate_keystrokes("backspace");
     window.update(|_, cx| assert!(view.read(cx).editor.read(cx).value().is_empty()));
     window.simulate_keystrokes("secondary-z");
