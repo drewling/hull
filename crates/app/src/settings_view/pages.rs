@@ -72,6 +72,39 @@ impl SettingsPage {
 }
 
 impl SettingsView {
+    #[cfg(feature = "offscreen-capture")]
+    pub(super) fn capture_siwc_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.captured_siwc_models
+            && self.visible
+            && self.page == SettingsPage::Providers
+            && std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+            && std::env::var("HULL_CAPTURE_SIWC_SETTINGS").as_deref() == Ok("1")
+            && self.runtime_data.as_ref().is_some_and(|data| {
+                data.data_dir()
+                    .is_some_and(crate::offscreen_capture::is_marked_scratch)
+                    && data.current_route_settings().is_ok_and(|settings| {
+                        settings.route_summaries.iter().any(|route| {
+                            route.id.as_str() == "capture-siwc"
+                                && route.provider_id == "capture-siwc"
+                                && route.oauth_provider
+                                    == Some(hull_runtime::auth::AuthProvider::OpenAi)
+                        })
+                    })
+            })
+        {
+            self.captured_siwc_models = true;
+            cx.on_next_frame(window, |view, window, cx| {
+                if view.visible && view.page == SettingsPage::Providers {
+                    view.provider_profiles.open_models(
+                        hull_runtime::RouteId::from("capture-siwc"),
+                        window,
+                        cx,
+                    );
+                }
+            });
+        }
+    }
+
     /// Settings is no longer shown: whatever was pending for the page on screen is dropped, so it
     /// cannot act the next time Settings opens.
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
