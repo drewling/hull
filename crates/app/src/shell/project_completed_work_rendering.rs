@@ -394,7 +394,19 @@ fn render_result(
         .flex()
         .flex_col()
         .gap(px(spacing::XXXS))
-        .child(summary);
+        .child(summary)
+        .when(incomplete, |content| {
+            content.child(
+                div()
+                    .id(format!("completed-result-link-guidance-{}", item.task))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .role(gpui::Role::Label)
+                    .aria_label("Links open after the full outcome loads.")
+                    .child("Links open after the full outcome loads.")
+                    .test_support(),
+            )
+        });
     if detail.is_some_and(|detail| detail.content == OutcomeContentState::Missing) {
         content = content.child(
             div()
