@@ -821,9 +821,24 @@ fn compact_learned_shelf_scrolls_without_covering_content(test_cx: &mut gpui::Te
     let learned = window.debug_bounds("settings-nav-Learned").unwrap();
     window.simulate_click(learned.center(), Modifiers::default());
     window.update(|window, cx| {
-        for label in ["First notice", "Second notice"] {
-            window.push_toast(Notice::default().message(label).persistent(), cx);
-        }
+        window.push_toast(
+            Notice::default()
+                .message("First notice")
+                .persistent()
+                .action(|_, _| {
+                    gpui_component::button::Button::new("compact-shelf-retry")
+                        .label("Retry")
+                        .on_click(|_, _, _| {})
+                }),
+            cx,
+        );
+        window.push_toast(
+            Notice::default()
+                .message("Second notice")
+                .persistent()
+                .with_dismiss("compact-shelf-dismiss"),
+            cx,
+        );
         window.draw(cx).clear(cx);
     });
     window.run_until_parked();
@@ -851,6 +866,38 @@ fn compact_learned_shelf_scrolls_without_covering_content(test_cx: &mut gpui::Te
         after.top() > before.top(),
         "before {before:?}, after {after:?}"
     );
+    window.update(|window, _| {
+        let retry = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds();
+        assert!(retry.top() >= shelf.top() && retry.bottom() <= shelf.bottom());
+    });
+    for label in ["Retry", "Dismiss"] {
+        let mut reached = false;
+        for _ in 0..40 {
+            window.simulate_keystrokes("tab");
+            reached = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .any(|item| {
+                        item.label() == Some(label)
+                            && item.focused() == Some(true)
+                            && item.bounds().top() >= shelf.top()
+                            && item.bounds().bottom() <= shelf.bottom()
+                    })
+            });
+            if reached {
+                break;
+            }
+        }
+        assert!(
+            reached,
+            "{label} must be keyboard reachable inside the shelf"
+        );
+    }
 }
 
 #[gpui::test]

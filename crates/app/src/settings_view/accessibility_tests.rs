@@ -122,6 +122,106 @@ fn learned_compact_shelf_does_not_resize_when_notice_changes(cx: &mut gpui::Test
 }
 
 #[gpui::test]
+async fn learned_loaded_focus_and_scroll_survive_notice(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::default());
+    });
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+    executor.block_on(runtime.answer_decision(answer)).unwrap();
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let settings = cx.new(|cx| {
+            let mut settings = SettingsView::new(window, cx);
+            settings.set_runtime_state(Some(data.host_data()), false, cx);
+            settings.set_inline_nav(true, cx);
+            settings
+        });
+        *capture.borrow_mut() = Some(settings.clone());
+        let host = cx.new(|_| ShelfHost(settings));
+        gpui_kit::base::Root::new(host, window, cx)
+    });
+    let settings = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(px(760.), px(480.)));
+    let learned = window.debug_bounds("settings-nav-Learned").unwrap();
+    window.simulate_click(learned.center(), gpui::Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Forget")),
+    )
+    .await;
+    let mut focused = false;
+    for _ in 0..30 {
+        window.simulate_keystrokes("tab");
+        focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Update now") && item.focused() == Some(true))
+        });
+        if focused {
+            break;
+        }
+    }
+    assert!(focused);
+    let before_scroll = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        settings.read(cx).scroll.offset()
+    });
+    let before_viewport = window.debug_bounds("settings-page-scroll").unwrap();
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .message("Couldn’t refresh profile.")
+                .persistent()
+                .with_dismiss("loaded-profile-dismiss"),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    window.update(|window, cx| {
+        assert_eq!(settings.read(cx).scroll.offset(), before_scroll);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Update now") && item.focused() == Some(true))
+        );
+    });
+    assert_eq!(
+        window.debug_bounds("settings-page-scroll").unwrap(),
+        before_viewport
+    );
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let dismiss = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Dismiss") && item.bounds().top() >= shelf.top())
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+        assert_eq!(settings.read(cx).scroll.offset(), before_scroll);
+    });
+    assert_eq!(
+        window.debug_bounds("settings-page-scroll").unwrap(),
+        before_viewport
+    );
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Checks forward and reverse focus across the complete Learned section."
