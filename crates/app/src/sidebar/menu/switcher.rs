@@ -898,7 +898,7 @@ mod tests {
                 cx,
             )
         });
-        window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(240.)));
+        window.simulate_resize(gpui::size(gpui::px(200.), gpui::px(240.)));
         window.update(|window, cx| {
             menu.read(cx)
                 .scroll
