@@ -1,0 +1,9 @@
+# 760x800, HULL_CAPTURE_DRAFT_SAVE_ERROR=1. Do not activate Retry or Send.
+click:23,133
+wait-for-button Show work plan
+click:200,700
+text:Keep this unsent draft
+wait-for-input-value Message Builder = Keep this unsent draft
+wait-for-visible Couldn't save this draft. Copy it before leaving this chat or closing Hull.
+wait-for-button Retry
+shot draft-save-error
