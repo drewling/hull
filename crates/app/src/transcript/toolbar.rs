@@ -86,7 +86,7 @@ impl TranscriptView {
             .active(|style| style.bg(theme.selected))
             .focus_visible(|style| {
                 let mut shadows = vec![crate::theme::follow_latest_shadow()];
-                shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.bg));
+                shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.raised));
                 style.shadow(shadows)
             })
             .on_click(cx.listener(move |this, _, _, cx| {
