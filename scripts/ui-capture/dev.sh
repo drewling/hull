@@ -164,6 +164,10 @@ shot|recording)
       empty) FIXTURES+=(--away-empty-fixture) ;;
       rows|partial|failed|loading) FIXTURES+=(--away-fixture) ;;
     esac
+    if [[ ${HULL_CAPTURE_SIWC_SETTINGS:-} == 1 ]] && [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} != siwc-catalog ]]; then
+      echo 'SIWC Settings capture requires the synthetic SIWC catalog fixture' >&2
+      exit 2
+    fi
     if (( ${#FIXTURES[@]} > 1 )); then
       echo "capture fixtures are mutually exclusive; choose one of: ${FIXTURES[*]}" >&2
       exit 2
@@ -408,6 +412,9 @@ PYTHON
   fi
   if [[ ${HULL_CAPTURE_VIEWER:-} == loading ]]; then
     ENV_ARGS+=("HULL_CAPTURE_VIEWER=loading")
+  fi
+  if [[ ${HULL_CAPTURE_SIWC_SETTINGS:-} == 1 ]]; then
+    ENV_ARGS+=("HULL_CAPTURE_SIWC_SETTINGS=1")
   fi
   for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_CAPTURE_FAILED_IMAGE HULL_CAPTURE_WORK_PLAN HULL_CAPTURE_ATTACHMENT_READ_ERROR HULL_AWAY_CAPTURE HULL_INBOX_CAPTURE_STALE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
     if [[ $name == HULL_AWAY_CAPTURE ]]; then
