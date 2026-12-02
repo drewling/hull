@@ -667,10 +667,8 @@ fn render_field(
         "Marked for removal"
     } else if value.mode == FieldMode::Replace {
         "Edited"
-    } else if value.configured {
-        "Configured"
     } else {
-        "Not configured"
+        "Configured"
     };
     let mut row = div()
         .w_full()
