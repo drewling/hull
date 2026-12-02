@@ -44,6 +44,17 @@ impl RuntimeHostData {
         interval: AwayIntervalId,
         cursor: Option<String>,
     ) -> Result<AwayBriefingPage, ProjectLoadError> {
+        #[cfg(feature = "offscreen-capture")]
+        if cursor.is_some()
+            && std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+            && std::env::var("HULL_CAPTURE_AWAY_PAGE_ERROR").as_deref() == Ok("1")
+            && self
+                .project_contexts
+                .data_dir()
+                .is_some_and(crate::offscreen_capture::is_marked_scratch)
+        {
+            return Err(ProjectLoadError::Busy);
+        }
         let runtime = self.runtime.clone();
         self.run_on_executor(async move {
             runtime

@@ -1,0 +1,12 @@
+# HULL_AWAY_CAPTURE=long HULL_CAPTURE_AWAY_PAGE_ERROR=1; scratch only.
+click-button Open latest Away briefing
+wait-for-focused-button Done
+hover:700,550
+scroll 0 -24000
+wait-for-button Load more
+click-button Load more
+wait-for-button Retry
+shot page-failed
+click-button Retry
+wait-for-button Retry
+shot retry-failed
