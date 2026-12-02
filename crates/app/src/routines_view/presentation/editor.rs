@@ -631,12 +631,10 @@ impl RoutinesView {
             .child(schedule)
             .when(self.frequency == Frequency::Once, |fields| {
                 fields.child(
-                    div()
+                    h_flex()
                         .max_w_full()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap(px(spacing::XS))
+                        .items_center()
+                        .gap(px(spacing::SM))
                         .child(
                             div()
                                 .text_size(px(META_SIZE))
