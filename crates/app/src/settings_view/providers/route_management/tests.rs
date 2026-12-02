@@ -403,9 +403,19 @@ async fn default_model_menu_reveals_saved_route_and_dismisses_when_anchor_scroll
             item.bounds()
         );
     });
+    let trigger_center = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.role() == Some(gpui::Role::Button) && item.label() == Some("Model L"))
+            .expect("model trigger before scrolling")
+            .bounds()
+            .center()
+            .y
+    });
+    // Scroll half the trigger out regardless of the Settings header spacing.
     window.simulate_event(gpui::ScrollWheelEvent {
         position: gpui::point(px(700.), px(400.)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-120.))),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), -trigger_center)),
         ..Default::default()
     });
     window.update(|window, cx| {
