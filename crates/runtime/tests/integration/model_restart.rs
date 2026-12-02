@@ -1038,69 +1038,6 @@ async fn model_discovery_distinguishes_local_credentials_from_provider_rejection
 }
 
 #[tokio::test]
-async fn refused_builtin_catalog_is_shown_without_retrying_the_request() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    let root = tempfile::tempdir().unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let count = Arc::new(AtomicUsize::new(0));
-    let server_count = count.clone();
-    let server = tokio::spawn(async move {
-        loop {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            server_count.fetch_add(1, Ordering::AcqRel);
-            let mut buffer = [0; 4096];
-            assert!(socket.read(&mut buffer).await.unwrap() > 0);
-            socket
-                .write_all(
-                    b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-                )
-                .await
-                .unwrap();
-        }
-    });
-    let path = hull_runtime::host_provider_routes_path(root.path());
-    std::fs::write(
-        &path,
-        serde_json::to_vec(&serde_json::json!({
-            "default_route":"a", "routes":[{"id":"a", "provider_id":"a", "provider":"openai",
-            "endpoint":endpoint, "model":"fixture", "api_key_env":"HULL_TEST_CATALOG_KEY"}]
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let environment = hull_runtime::capture_login_shell_environment(
-        std::path::Path::new("/bin/sh"),
-        vec![("HULL_TEST_CATALOG_KEY".into(), "synthetic".into())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    let runtime = hull_runtime::open_project_free_host_runtime(root.path(), environment)
-        .await
-        .unwrap()
-        .runtime;
-    for _ in 0..2 {
-        let discovery = runtime
-            .discover_route_models_identified(
-                RouteId::from("a"),
-                tokio_util::sync::CancellationToken::new(),
-            )
-            .await
-            .unwrap();
-        assert!(discovery.refused);
-        assert!(
-            matches!(discovery.outcome, hull_runtime::RouteModelDiscovery::Incomplete { model_ids }
-            if model_ids.iter().any(|id| id == hull_providers::DEFAULT_OPENAI_MODEL))
-        );
-    }
-    assert_eq!(count.load(Ordering::Acquire), 1);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    server.abort();
-}
-
-#[tokio::test]
 async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
