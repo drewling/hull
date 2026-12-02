@@ -13,7 +13,7 @@ use hull_runtime::{RouteId, RouteModelDiscovery};
 use tokio_util::sync::CancellationToken;
 
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, spacing};
 use gpui_kit::{TestSupportExt, base::CheckboxState};
 
 const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
@@ -401,6 +401,7 @@ impl ModelPage {
                             .min_w_0()
                             .whitespace_normal()
                             .text_size(px(BODY_SIZE))
+                            .line_height(px(BODY_LINE_HEIGHT))
                             .child(name.clone())
                             .managed_tooltip(move |window, cx| {
                                 Tooltip::new(tooltip.clone()).build(window, cx)
