@@ -177,6 +177,7 @@ pub(super) struct ModelPage {
     model_visit: Rc<()>,
     pub(super) discovery_dismissed: bool,
     discovery_unsupported: bool,
+    discovery_incomplete: bool,
     cancellation: CancellationToken,
     task: Option<Task<()>>,
 }
@@ -314,6 +315,7 @@ impl ProviderProfiles {
                 model_visit: Rc::new(()),
                 discovery_dismissed: false,
                 discovery_unsupported: false,
+                discovery_incomplete: false,
                 cancellation: CancellationToken::new(),
                 task: None,
             },
@@ -347,6 +349,7 @@ impl ProviderProfiles {
         page.discovery_retryable = true;
         page.discovery_dismissed = false;
         page.discovery_unsupported = false;
+        page.discovery_incomplete = false;
         let route = page.route.clone();
         let cancellation = page.cancellation.clone();
         let visit = page.model_visit.clone();
@@ -375,6 +378,8 @@ impl ProviderProfiles {
                         }
                         Ok(result.outcome)
                     });
+                    page.discovery_incomplete =
+                        matches!(&result, Ok(RouteModelDiscovery::Incomplete { .. }));
                     match result {
                         Ok(
                             RouteModelDiscovery::Complete { model_ids }
@@ -616,6 +621,18 @@ impl ModelPage {
             .flex_col()
             .gap(px(spacing::SM))
             .child(header)
+            .when(self.discovery_incomplete, |page| {
+                page.child(
+                    div()
+                        .id("provider-models-incomplete")
+                        .role(gpui::Role::Status)
+                        .aria_label("Model list may be incomplete. Availability is unverified.")
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Model list may be incomplete. Availability is unverified.")
+                        .test_support(),
+                )
+            })
             .when(self.discovery_unsupported, |page| {
                 page.child(
                     div()
