@@ -423,6 +423,65 @@ async fn subscription_catalog_uses_bearer_and_returns_all_account_pages() {
 }
 
 #[tokio::test]
+async fn subscription_catalog_surfaces_http_denials_for_the_no_retry_gate() {
+    for status in [401, 403, 404] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let store = Arc::new(MemoryStore::default());
+        let reference = CredentialRef::from("synthetic-catalog-denial");
+        store
+            .save(
+                &reference,
+                &StoredTokens {
+                    access_token: "synthetic-access".into(),
+                    refresh_token: "synthetic-refresh".into(),
+                    expires_at: unix_now() + 3600,
+                    scopes: vec!["user:inference".into()],
+                },
+            )
+            .unwrap();
+        let (sessions, _lock_root) =
+            manager(store, Url::parse("http://127.0.0.1:1/token").unwrap());
+        let adapter = super::super::AnthropicAdapter::with_subscription_oauth_base_url(
+            crate::ProviderId::from("anthropic"),
+            endpoint.clone(),
+            Arc::new(sessions),
+        );
+        let route = crate::Route::new(
+            crate::RouteId::from("synthetic"),
+            crate::ProviderId::from("anthropic"),
+            endpoint,
+            "synthetic",
+            Some(reference),
+        );
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt as _;
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_request(&mut stream).await;
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status} Test\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let result = crate::Provider::list_models(
+            &adapter,
+            &route,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
+        assert!(
+            matches!(result, Err(crate::ProviderError::HttpResponse { status: actual, .. }) if actual == status)
+        );
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
     for status in [403, 503] {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
