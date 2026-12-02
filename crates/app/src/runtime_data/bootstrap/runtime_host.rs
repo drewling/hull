@@ -287,6 +287,7 @@ fn initialize_runtime(
         })?;
     let user_root = shell_environment.user_root().map(Path::to_owned);
     let open_host = || {
+        eprintln!("hull: opening host runtime");
         tokio
             .block_on(open_project_free_host_runtime(root, shell_environment))
             .map_err(|error| {
@@ -305,6 +306,7 @@ fn initialize_runtime(
     };
     #[cfg(not(feature = "offscreen-capture"))]
     let opened = open_host()?;
+    eprintln!("hull: host runtime opened; restoring project context");
     let runtime = opened.runtime;
     let route_settings = opened.route_settings;
     let selected_project = load_saved_project_id(root).and_then(|project| {
@@ -313,6 +315,7 @@ fn initialize_runtime(
             .ok()
             .map(|roster| (project, roster.project.name))
     });
+    eprintln!("hull: starting routine scheduler");
     tokio
         .block_on(async { runtime.start_routine_scheduler() })
         .map_err(|_| HostStartupError {
