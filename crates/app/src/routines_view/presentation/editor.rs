@@ -767,7 +767,6 @@ impl RoutinesView {
                     ActionVariant::Primary,
                     ActionSize::Default,
                 )
-                .w(px(ACTION_WIDTH))
                 .label(if self.mutation_busy {
                     "Saving…"
                 } else {
