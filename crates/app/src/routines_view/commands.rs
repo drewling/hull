@@ -47,9 +47,27 @@ fn show_command_error(
     );
 }
 
+fn expired_paused_one_off(recurrence: &Recurrence, enabled: bool, now: Timestamp) -> bool {
+    !enabled && matches!(recurrence, Recurrence::OneOff { at } if *at <= now)
+}
+
+#[cfg(test)]
+#[test]
+fn paused_one_off_requires_a_future_instant_at_each_submission() {
+    let at = Timestamp::from_utc(jiff::Timestamp::new(2_000_000_000, 0).unwrap()).unwrap();
+    let before = Timestamp::from_utc(jiff::Timestamp::new(1_999_999_999, 0).unwrap()).unwrap();
+    let after = Timestamp::from_utc(jiff::Timestamp::new(2_000_000_001, 0).unwrap()).unwrap();
+    let recurrence = Recurrence::OneOff { at };
+    assert!(!expired_paused_one_off(&recurrence, false, before));
+    assert!(expired_paused_one_off(&recurrence, false, at));
+    assert!(expired_paused_one_off(&recurrence, false, after));
+    assert!(!expired_paused_one_off(&recurrence, true, after));
+}
+
 impl RoutinesView {
     pub(super) fn matches_author_draft(&self, author: &PendingAuthor, cx: &Context<Self>) -> bool {
         self.outcome_input.read(cx).value().trim() == author.title
+            && (author.editing.is_some() || self.create_enabled == author.enabled)
             && self.instruction_input.read(cx).value() == author.instruction
             && self.selected_target == Some(author.target)
             && parse_clock(&self.time_input.read(cx).value()).is_some_and(|(hour, minute)| {
@@ -184,6 +202,13 @@ impl RoutinesView {
         let Some(recurrence) = self.editor_recurrence(hour, minute, cx) else {
             return;
         };
+        if self.editing.is_none()
+            && expired_paused_one_off(&recurrence, self.create_enabled, Timestamp::now())
+        {
+            self.editor_error = Some("Choose a future time for a paused one-off routine.");
+            cx.notify();
+            return;
+        }
         if !self.instruction_editable {
             let Some(mut original) = self.editing.clone() else {
                 return;
@@ -241,6 +266,7 @@ impl RoutinesView {
             title: title.trim().to_owned(),
             recurrence,
             editing: self.editing.clone(),
+            enabled: self.create_enabled,
         };
         self.pending_author = Some(author.clone());
         self.author_new_routine(author, cx);
@@ -292,6 +318,30 @@ impl RoutinesView {
                             view.stale_save_failure.clone(),
                         ));
                     };
+                    if author.editing.is_none()
+                        && expired_paused_one_off(
+                            &author.recurrence,
+                            author.enabled,
+                            Timestamp::now(),
+                        )
+                    {
+                        view.mutation_busy = false;
+                        view.pending_author = None;
+                        if view.editor_open
+                            && view
+                                .editor_dialog
+                                .as_ref()
+                                .zip(author.editor_intent.as_ref())
+                                .is_some_and(|((_, current), submitted)| {
+                                    Rc::ptr_eq(current, submitted)
+                                })
+                        {
+                            view.editor_error =
+                                Some("Choose a future time for a paused one-off routine.");
+                        }
+                        cx.notify();
+                        return None;
+                    }
                     let command = if let Some(mut original) = author.editing {
                         let Some(revision) = original.revision.next() else {
                             view.mutation_busy = false;
@@ -334,7 +384,7 @@ impl RoutinesView {
                                     payload: pins,
                                 },
                                 recurrence: author.recurrence,
-                                enabled: true,
+                                enabled: author.enabled,
                                 missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                                 paused_ranges: Vec::new(),
                                 next_due: None,
@@ -391,12 +441,43 @@ impl RoutinesView {
         {
             return false;
         }
+        if self.pending_author.as_ref().is_some_and(|author| {
+            author.editing.is_none()
+                && expired_paused_one_off(&author.recurrence, author.enabled, Timestamp::now())
+        }) {
+            self.save_failure = None;
+            self.pending_command = None;
+            self.pending_author = None;
+            self.editor_error = Some("Choose a future time for a paused one-off routine.");
+            cx.notify();
+            return true;
+        }
         self.retry_command(cx);
         true
     }
 
     pub(super) fn retry_command(&mut self, cx: &mut Context<Self>) {
-        if let Some(command) = self.pending_command.clone() {
+        if let Some(mut command) = self.pending_command.clone() {
+            if let PendingCommand::Create(input) = &mut command
+                && !input.definition.enabled
+            {
+                let now = Timestamp::now();
+                if expired_paused_one_off(
+                    &input.definition.recurrence,
+                    input.definition.enabled,
+                    now,
+                ) {
+                    self.pending_command = None;
+                    self.pending_author = None;
+                    self.mutation_error = Some(Rc::from(
+                        "Choose a future time for a paused one-off routine.",
+                    ));
+                    cx.notify();
+                    return;
+                }
+                input.scheduled_at = now;
+                self.pending_command = Some(command.clone());
+            }
             self.submit_command(command, cx);
         } else if let Some(author) = self.pending_author.clone() {
             self.author_new_routine(author, cx);

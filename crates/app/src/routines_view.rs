@@ -90,6 +90,9 @@ pub(crate) struct RoutinesView {
     schedule_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     editor_return: Option<EditorReturnTarget>,
     editing: Option<RoutineDefinition>,
+    create_enabled: bool,
+    create_enabled_focus: FocusHandle,
+    create_enabled_was_focused: Rc<std::cell::Cell<bool>>,
     confirm_delete: Option<RoutineDefinition>,
     delete_dialog: Option<(Option<FocusHandle>, Rc<()>)>,
     editor_error: Option<&'static str>,
@@ -362,6 +365,7 @@ struct PendingAuthor {
     title: String,
     recurrence: Recurrence,
     editing: Option<RoutineDefinition>,
+    enabled: bool,
 }
 
 impl RoutinesView {
@@ -499,6 +503,9 @@ impl RoutinesView {
             schedule_was_focused: std::rc::Rc::default(),
             editor_return: None,
             editing: None,
+            create_enabled: true,
+            create_enabled_focus: cx.focus_handle(),
+            create_enabled_was_focused: Rc::new(std::cell::Cell::new(false)),
             confirm_delete: None,
             delete_dialog: None,
             editor_error: None,

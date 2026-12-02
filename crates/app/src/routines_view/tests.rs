@@ -1764,6 +1764,95 @@ async fn wait_for_routine_rows(
 }
 
 #[gpui::test]
+async fn enabled_routine_retry_preserves_original_schedule_time(cx: &mut gpui::TestAppContext) {
+    use crate::test_wait::RealCondition as _;
+    use gpui::AppContext as _;
+    use hull_core::{
+        CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, RoutineDefinition, RoutineId,
+        RoutineRevision, Scope, SeatId, ValidatedZone,
+    };
+    use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let (root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let project = data.project();
+    let seat = SeatId::new();
+    executor
+        .block_on(runtime.create_seat(project, seat, "Worker".into(), "worker".into()))
+        .unwrap();
+    let payload = executor
+        .block_on(runtime.author_routine_input(project, "Do the work".into()))
+        .unwrap();
+    let scheduled_at = Timestamp::from_utc("2099-05-01T08:59:00Z".parse().unwrap()).unwrap();
+    let expected_due = Timestamp::from_utc("2099-05-01T09:00:00Z".parse().unwrap()).unwrap();
+    let routine = RoutineId::new();
+    let command = super::PendingCommand::Create(CreateRoutineInput {
+        scheduled_at,
+        definition: RoutineDefinition {
+            id: routine,
+            revision: RoutineRevision::FIRST,
+            scope: Scope::of_project(project),
+            target: seat,
+            work: PinnedRoutineWork {
+                outcome: "Enabled retry".into(),
+                done_condition: "Done".into(),
+                payload,
+            },
+            recurrence: Recurrence::Daily {
+                at_local: jiff::civil::time(9, 0, 0, 0),
+                zone: ValidatedZone::parse("Etc/UTC").unwrap(),
+            },
+            enabled: true,
+            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+            paused_ranges: Vec::new(),
+            next_due: None,
+        },
+    });
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection.execute_batch("CREATE TRIGGER enabled_retry_fail BEFORE INSERT ON routines BEGIN SELECT RAISE(ABORT, 'scratch save failure'); END").unwrap();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".into(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_editor(None, window, cx);
+            view.submit_command(command, cx);
+        })
+    });
+    window
+        .real_condition(&view, "failed enabled create", |view, _| {
+            !view.mutation_busy && view.pending_command.is_some() && view.save_failure.is_some()
+        })
+        .await;
+    connection
+        .execute_batch("DROP TRIGGER enabled_retry_fail")
+        .unwrap();
+    window.update(|_, cx| view.update(cx, |view, cx| view.retry_command(cx)));
+    wait_for_routine_rows(window, &view, 1, Duration::from_secs(5)).await;
+    let saved = executor
+        .block_on(runtime.routine(project, routine))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved.definition.next_due.unwrap().resolved_at,
+        Some(expected_due)
+    );
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Exercises the mounted save failure and explicit retry through the routine list."
@@ -1878,13 +1967,43 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.open_editor(None, window, cx);
-            view.frequency = Frequency::Daily;
+            view.frequency = Frequency::Once;
+            view.date_picker.update(cx, |picker, cx| {
+                picker.set_date(
+                    super::Date::Single(Some("2001-01-01".parse().unwrap())),
+                    window,
+                    cx,
+                );
+            });
             view.outcome_input
                 .update(cx, |input, cx| input.set_value("Earlier draft", window, cx));
             view.instruction_input
                 .update(cx, |input, cx| input.set_value("Do the work", window, cx));
             view.time_input
                 .update(cx, |input, cx| input.set_value("09:00", window, cx));
+        });
+        window.draw(cx).clear(cx);
+    });
+    let enabled = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Enable routine when created"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(enabled, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(!view.create_enabled, "switch turns creation off");
+            view.begin_save(window, cx);
+            assert_eq!(
+                view.editor_error,
+                Some("Choose a future time for a paused one-off routine.")
+            );
+            assert!(view.pending_author.is_none());
+            assert_eq!(view.outcome_input.read(cx).value(), "Earlier draft");
+            view.frequency = Frequency::Daily;
             view.begin_save(window, cx);
             view.outcome_input
                 .update(cx, |input, cx| input.set_value("Retry check", window, cx));
@@ -1975,14 +2094,41 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
         );
         assert!(!view.editor_open);
     });
-    assert_eq!(
-        executor
-            .block_on(runtime.list_routines(project, 0, 20))
-            .unwrap()
-            .routines
-            .len(),
-        2
+    let routines = executor
+        .block_on(runtime.list_routines(project, 0, 20))
+        .unwrap()
+        .routines;
+    assert_eq!(routines.len(), 2);
+    let created = routines
+        .iter()
+        .find(|routine| routine.definition.work.outcome == "Retry check")
+        .unwrap();
+    assert!(
+        !created.definition.enabled,
+        "Retry retains the paused draft"
     );
+    assert_eq!(created.definition.paused_ranges.len(), 1);
+    assert!(created.definition.paused_ranges[0].resumed_at.is_none());
+    executor
+        .block_on(
+            runtime.set_routine_paused(hull_core::SetRoutinePausedInput {
+                routine: created.definition.id,
+                expected_revision: created.definition.revision,
+                paused_at: Timestamp::now(),
+                paused: false,
+            }),
+        )
+        .unwrap();
+    let resumed = executor
+        .block_on(runtime.list_routines(project, 0, 20))
+        .unwrap()
+        .routines;
+    let resumed = resumed
+        .iter()
+        .find(|routine| routine.definition.id == created.definition.id)
+        .unwrap();
+    assert!(resumed.definition.enabled);
+    assert!(resumed.definition.paused_ranges[0].resumed_at.is_some());
     window.executor().advance_clock(Duration::from_secs(1));
     window.run_until_parked();
     connection.execute_batch("CREATE TRIGGER edit_fail BEFORE UPDATE ON routines BEGIN SELECT RAISE(ABORT, 'scratch edit failure'); END").unwrap();
