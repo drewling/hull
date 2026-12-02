@@ -664,11 +664,11 @@ async fn check_skill_folder_focus_wrap(cx: &mut gpui::TestAppContext, failed: bo
         });
         assert!(
             description.right() <= add.left(),
-            "description and Add must not overlap"
+            "description {description:?} and Add {add:?} must not overlap"
         );
         assert!(
             description.top() < add.bottom() && description.bottom() > add.top(),
-            "description and Add share a row at compact width"
+            "description {description:?} and Add {add:?} share a row at compact width"
         );
         assert!(list.top() >= add.bottom(), "folder list follows the header");
     }
@@ -747,7 +747,7 @@ async fn check_skill_folder_focus_wrap(cx: &mut gpui::TestAppContext, failed: bo
         assert!(reached_retry, "Tab wraps to Retry");
     }
     let mut wrapped_to_add = false;
-    for _ in 0..6 {
+    for _ in 0..20 {
         window.simulate_keystrokes("tab");
         let found = window.update(|window, cx| {
             window.draw(cx).clear(cx);

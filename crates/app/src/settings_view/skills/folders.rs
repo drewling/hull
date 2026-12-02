@@ -153,6 +153,7 @@ fn folder_dialog_content(
             )
         });
     let mut body = v_flex()
+        .w_full()
         .min_w_0()
         .gap(px(spacing::MD))
         .child(header)
@@ -164,6 +165,7 @@ fn folder_dialog_content(
         body = body
             .child(
                 crate::components::outlined_surface(div(), theme)
+                    .w_full()
                     .debug_selector(|| "skill-folder-list".into())
                     .rounded(px(crate::theme::CONTROL_RADIUS))
                     .overflow_hidden()
