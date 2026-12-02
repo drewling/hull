@@ -1458,11 +1458,17 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
             });
             window.draw(cx).clear(cx);
         });
-        let bounds = window.update(|window, _| {
+        window.simulate_event(gpui::ScrollWheelEvent {
+            position: gpui::point(gpui::px(380.), gpui::px(250.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-600.))),
+            ..Default::default()
+        });
+        let bounds = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
             let snapshots = gpui_kit::base::test_support::snapshots(window);
             snapshots
                 .iter()
-                .find(|item| item.label() == Some(field))
+                .find(|item| item.label() == Some(field) && item.visible())
                 .unwrap_or_else(|| {
                     panic!(
                         "missing {field}: {:?}",
@@ -1483,7 +1489,7 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
             let menu = snapshots
                 .iter()
                 .find(|item| item.role() == Some(gpui::Role::Menu))
-                .expect("day menu")
+                .unwrap_or_else(|| panic!("{field} menu missing after click at {bounds:?}"))
                 .bounds();
             let mut rows = snapshots
                 .iter()
