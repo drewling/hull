@@ -1,0 +1,4 @@
+# Use HULL_CAPTURE_ATTACHMENT_READ_ERROR=long-name at 640x480.
+# Never open the picker or activate Remove/Send.
+wait-for-visible Attached file: architecture-review-and-release-notes.md
+shot long-attachment-name
