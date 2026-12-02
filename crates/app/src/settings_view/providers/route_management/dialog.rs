@@ -4,7 +4,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, ElementExt as _, Sizable,
+    Disableable, ElementExt as _, Sizable, StyledExt as _,
     button::Button,
     dialog::{Confirm, Dialog, DialogContent, DialogFooter},
     h_flex,
