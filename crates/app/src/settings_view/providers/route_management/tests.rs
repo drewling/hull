@@ -847,7 +847,8 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
 #[gpui::test]
 fn nested_scroll_reveals_a_focused_control_in_both_viewports(cx: &mut TestAppContext) {
     use gpui::{
-        Context, InteractiveElement as _, ParentElement as _, Render, Styled as _, Window, div,
+        Context, InteractiveElement as _, ParentElement as _, Render,
+        StatefulInteractiveElement as _, Styled as _, Window, div,
     };
 
     struct NestedScroll {
@@ -889,7 +890,8 @@ fn nested_scroll_reveals_a_focused_control_in_both_viewports(cx: &mut TestAppCon
         focus: cx.focus_handle(),
     });
     window.update(|window, cx| {
-        view.read(cx).focus.focus(window, cx);
+        let focus = view.read(cx).focus.clone();
+        focus.focus(window, cx);
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
