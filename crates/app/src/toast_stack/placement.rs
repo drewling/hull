@@ -104,32 +104,57 @@ impl ToastLayer {
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(
-                    div()
-                        .id("hull-toasts-flow-scroll")
-                        .debug_selector(|| "hull-toasts-flow-scroll".to_owned())
-                        .w(width)
-                        .max_w_full()
-                        .min_h(px(TOAST_HEIGHT).min(max_height))
-                        .max_h(max_height)
-                        .overflow_y_scroll()
-                        .track_focus(&layer.top.flow_focus)
-                        .track_scroll(&layer.top.flow_scroll)
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XS))
-                        .children(layer.top.notices.iter().map(|(_, notice, _)| {
-                            let item = div().flex_shrink_0().child(notice.clone());
-                            if notice.read(cx).scope.is_some() {
-                                gpui::deferred(item)
-                                    .with_priority(gpui_kit::base::POPUP_PRIORITY)
-                                    .preserve_content_mask()
-                                    .into_any_element()
-                            } else {
-                                item.into_any_element()
-                            }
-                        })),
-                ),
+                .child(layer.flow_content(width, max_height, cx)),
         )
+    }
+
+    pub(crate) fn compact_chat_shelf(window: &Window, cx: &App) -> impl gpui::IntoElement + use<> {
+        let content = Self::get(window, cx).and_then(|layer| {
+            let layer = layer.read(cx);
+            (!layer.top.notices.is_empty())
+                .then(|| layer.flow_content(px(WIDE_TOAST_WIDTH), px(TOAST_HEIGHT), cx))
+        });
+        div()
+            .id("compact-chat-notice-shelf")
+            .debug_selector(|| "compact-chat-notice-shelf".to_owned())
+            .w_full()
+            .h(px(TOAST_HEIGHT + 2. * TOAST_OBSTRUCTION_GAP))
+            .flex_shrink_0()
+            .flex()
+            .justify_center()
+            .items_center()
+            .children(content)
+    }
+
+    fn flow_content(
+        &self,
+        width: gpui::Pixels,
+        max_height: gpui::Pixels,
+        cx: &App,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id("hull-toasts-flow-scroll")
+            .debug_selector(|| "hull-toasts-flow-scroll".to_owned())
+            .w(width)
+            .max_w_full()
+            .min_h(px(TOAST_HEIGHT).min(max_height))
+            .max_h(max_height)
+            .overflow_y_scroll()
+            .track_focus(&self.top.flow_focus)
+            .track_scroll(&self.top.flow_scroll)
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .children(self.top.notices.iter().map(|(_, notice, _)| {
+                let item = div().flex_shrink_0().child(notice.clone());
+                if notice.read(cx).scope.is_some() {
+                    gpui::deferred(item)
+                        .with_priority(gpui_kit::base::POPUP_PRIORITY)
+                        .preserve_content_mask()
+                        .into_any_element()
+                } else {
+                    item.into_any_element()
+                }
+            }))
     }
 }
