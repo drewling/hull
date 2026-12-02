@@ -1387,7 +1387,10 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
     use gpui::AppContext as _;
     use std::{cell::RefCell, collections::HashMap, rc::Rc};
     test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let (root, runtime, executor, project_data) =
         crate::runtime_data::test_support::local_project_fixture();
@@ -1414,9 +1417,33 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
         gpui_kit::base::Root::new(view, window, cx)
     });
     let view = slot.borrow().clone().unwrap();
-    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(800.)));
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window.update(|window, cx| window.draw(cx).clear(cx));
     wait_for_routine_view_idle(window, &view).await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.open_editor(None, window, cx));
+        window.draw(cx).clear(cx);
+    });
+    let seat = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Seat"))
+            .expect("seat selector")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(seat, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let menu = snapshots
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Menu))
+            .expect("seat menu");
+        assert!(menu.bounds().size.height < gpui::px(204.));
+        assert!(snapshots.iter().any(|item| item.label() == Some("Worker")));
+    });
+    window.simulate_keystrokes("escape");
     for (frequency, field, selected) in [
         (
             Frequency::Weekly(jiff::civil::Weekday::Sunday),
@@ -1427,16 +1454,21 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
     ] {
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.open_editor(None, window, cx);
                 view.select_frequency(frequency, window, cx);
             });
             window.draw(cx).clear(cx);
         });
-        let bounds = window.update(|window, _| {
+        window.simulate_event(gpui::ScrollWheelEvent {
+            position: gpui::point(gpui::px(380.), gpui::px(250.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-600.))),
+            ..Default::default()
+        });
+        let bounds = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
             let snapshots = gpui_kit::base::test_support::snapshots(window);
             snapshots
                 .iter()
-                .find(|item| item.label() == Some(field))
+                .find(|item| item.label() == Some(field) && item.visible())
                 .unwrap_or_else(|| {
                     panic!(
                         "missing {field}: {:?}",
@@ -1457,7 +1489,7 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
             let menu = snapshots
                 .iter()
                 .find(|item| item.role() == Some(gpui::Role::Menu))
-                .expect("day menu")
+                .unwrap_or_else(|| panic!("{field} menu missing after click at {bounds:?}"))
                 .bounds();
             let mut rows = snapshots
                 .iter()
@@ -1494,6 +1526,14 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
                 expected.iter().map(String::as_str).collect::<Vec<_>>()
             );
             assert_eq!(menu.size.width, gpui::px(200.));
+            assert!(
+                menu.size.height <= gpui::px(212.),
+                "{field} menu exceeds the viewport cap: {menu:?}"
+            );
+            assert!(
+                rows.iter()
+                    .all(|item| item.bounds().size.height == gpui::px(28.))
+            );
             assert_eq!(
                 rows.iter()
                     .filter(|item| item.checked() == Some(true))
@@ -1511,7 +1551,14 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
                 row.bounds()
             );
         });
-        window.simulate_keystrokes("escape");
+        if field == "Day of month" {
+            window.simulate_keystrokes("up up enter");
+            window.update(|_, cx| {
+                assert!(matches!(view.read(cx).frequency, Frequency::Monthly(30)));
+            });
+        } else {
+            window.simulate_keystrokes("escape");
+        }
     }
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
