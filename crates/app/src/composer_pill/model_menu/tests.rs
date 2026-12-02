@@ -189,6 +189,11 @@ fn failed_send_recovery_stays_actionable_alongside_a_notice(cx: &mut TestAppCont
         );
     });
     let action = window.debug_bounds("composer-retry").unwrap();
+    let surface = window.debug_bounds("composer-surface").unwrap();
+    assert!(
+        action.top() >= surface.top() && action.bottom() <= surface.bottom(),
+        "failed-send recovery stays inside the composer"
+    );
     window.simulate_click(action.center(), gpui::Modifiers::default());
     window.update(|_, cx| assert!(view.read(cx).retry_requested));
 }
