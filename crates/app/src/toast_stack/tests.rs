@@ -574,7 +574,7 @@ fn notices_keep_one_line_and_fixed_action_insets(cx: &mut gpui::TestAppContext) 
     window.simulate_resize(size(px(600.), px(400.)));
     for message in [
         "Short",
-        "This provider sign-in cannot list models. Use a supported connection to browse its catalog.",
+        "Model list may be incomplete. Availability is unverified.",
     ] {
         window.update(|window, cx| {
             window.push_toast(

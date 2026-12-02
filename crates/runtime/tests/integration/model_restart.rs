@@ -1330,7 +1330,13 @@ async fn unsupported_model_discovery_reports_a_safe_capability_failure() {
         .unwrap()
         .outcome;
 
-    assert_eq!(discovered, hull_runtime::RouteModelDiscovery::Unsupported);
+    assert!(matches!(
+        discovered,
+        hull_runtime::RouteModelDiscovery::Failed {
+            retryable: false,
+            ..
+        }
+    ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

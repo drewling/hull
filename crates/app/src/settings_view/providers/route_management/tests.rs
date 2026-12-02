@@ -1024,11 +1024,6 @@ async fn subscription_model_discovery_offers_builtin_models_and_keeps_saved_sele
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            !items
-                .iter()
-                .any(|item| item.label() == Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED))
-        );
-        assert!(
             items
                 .iter()
                 .any(|item| item.label() == Some("GPT-6") && item.checked() == Some(true))

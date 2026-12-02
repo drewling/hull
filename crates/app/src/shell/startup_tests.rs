@@ -513,7 +513,7 @@ fn durable_toast_is_not_clipped_during_entry(test_cx: &mut gpui::TestAppContext)
     window.update(|window, cx| {
         window.push_toast(
             Notice::error()
-                .message("This provider sign-in cannot list models. Use a supported connection to browse its catalog.")
+                .message("Model list may be incomplete. Availability is unverified.")
                 .action(|_, _| gpui_component::button::Button::new("retry-entry").label("Retry")),
             cx,
         );
