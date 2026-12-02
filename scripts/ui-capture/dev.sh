@@ -451,6 +451,10 @@ PYTHON
     touch "$DATA/.hull-inbox-refresh-fail"
     ENV_ARGS+=("HULL_CAPTURE_INBOX_REFRESH_FAILURE=1")
   fi
+  if [[ ${HULL_CAPTURE_INBOX_PAGE_ERROR:-} == 1 ]]; then
+    [[ $MODE == shot && ${HULL_AWAY_CAPTURE:-} == long ]] || { echo 'Inbox page error requires the long scratch fixture' >&2; exit 2; }
+    ENV_ARGS+=("HULL_CAPTURE_INBOX_PAGE_ERROR=1")
+  fi
   if [[ ${HULL_CAPTURE_AWAY_PAGE_ERROR:-} == 1 ]]; then
     [[ $MODE == shot && ${HULL_AWAY_CAPTURE:-} == long ]] || { echo 'Away page error requires the long scratch fixture' >&2; exit 2; }
     ENV_ARGS+=("HULL_CAPTURE_AWAY_PAGE_ERROR=1")
