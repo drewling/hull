@@ -108,6 +108,8 @@ pub(crate) struct SettingsView {
     window_handle: gpui::AnyWindowHandle,
     runtime_starting: bool,
     runtime_data: Option<crate::runtime_data::RuntimeHostData>,
+    #[cfg(feature = "offscreen-capture")]
+    captured_siwc_models: bool,
     learned: Option<gpui::Entity<crate::user_model_view::UserModelView>>,
     skills: Option<gpui::Entity<skills::SkillsView>>,
     mcp: gpui::Entity<mcp::McpSettingsView>,
@@ -175,6 +177,8 @@ impl SettingsView {
             window_handle,
             runtime_starting: false,
             runtime_data: None,
+            #[cfg(feature = "offscreen-capture")]
+            captured_siwc_models: false,
             learned: None,
             skills: Some(cx.new(|cx| {
                 let mut view = skills::SkillsView::new(None, None, window, cx);
@@ -412,6 +416,34 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::toast_stack::ToastWindowExt as _;
+        #[cfg(feature = "offscreen-capture")]
+        if !self.captured_siwc_models
+            && self.visible
+            && self.page == SettingsPage::Providers
+            && std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+            && std::env::var("HULL_CAPTURE_SIWC_SETTINGS").as_deref() == Ok("1")
+            && self.runtime_data.as_ref().is_some_and(|data| {
+                data.data_dir()
+                    .is_some_and(crate::offscreen_capture::is_marked_scratch)
+                    && data.current_route_settings().is_ok_and(|settings| {
+                        settings.route_summaries.iter().any(|route| {
+                            route.id.as_str() == "capture-siwc"
+                                && route.provider_id == "capture-siwc"
+                                && route.oauth_provider
+                                    == Some(hull_runtime::auth::AuthProvider::OpenAi)
+                        })
+                    })
+            })
+        {
+            self.captured_siwc_models = true;
+            cx.on_next_frame(window, |view, window, cx| {
+                view.provider_profiles.open_models(
+                    hull_runtime::RouteId::from("capture-siwc"),
+                    window,
+                    cx,
+                );
+            });
+        }
         let theme = cx.hull_theme();
         let viewport = self.scroll.bounds();
         let bottom_padding = window
