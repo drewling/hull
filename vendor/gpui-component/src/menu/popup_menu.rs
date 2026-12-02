@@ -1288,6 +1288,7 @@ impl PopupMenu {
         };
 
         let this = MenuItemElement::new(ix)
+            .flex_shrink_0()
             .checked(item.is_checked())
             .relative()
             .text_sm()
