@@ -1162,7 +1162,7 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
     assert_eq!(heading.size.height, px(18.));
     assert_eq!(help.size.height, px(16.));
     assert_eq!(help.top() - heading.bottom(), px(crate::theme::spacing::XS));
-    assert_eq!(search.top() - help.bottom(), px(crate::theme::spacing::XS));
+    assert_eq!(search.top() - help.bottom(), px(crate::theme::spacing::SM));
     assert_eq!(
         models.top() - search.bottom(),
         px(crate::theme::spacing::SM)
