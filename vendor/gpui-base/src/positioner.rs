@@ -68,8 +68,14 @@ pub struct Positioner {
     refresh_on_side: bool,
     on_position: Option<Box<dyn Fn(ResolvedPosition)>>,
     margin: Pixels,
-    occlude: bool,
+    occlusion: Occlusion,
     children: Vec<AnyElement>,
+}
+
+enum Occlusion {
+    None,
+    Mouse,
+    Popup,
 }
 
 #[doc(hidden)]
@@ -105,7 +111,7 @@ impl Positioner {
             refresh_on_side: false,
             on_position: None,
             margin: px(4.),
-            occlude: false,
+            occlusion: Occlusion::None,
             children: Vec::new(),
         }
     }
@@ -124,7 +130,7 @@ impl Positioner {
             refresh_on_side: false,
             on_position: None,
             margin: px(4.),
-            occlude: false,
+            occlusion: Occlusion::None,
             children: Vec::new(),
         }
     }
@@ -205,7 +211,12 @@ impl Positioner {
     /// popover, a menu, a dropdown — wants it on: what the surface covers is
     /// the surface's, not the panel underneath.
     pub fn occlude(mut self) -> Self {
-        self.occlude = true;
+        self.occlusion = Occlusion::Mouse;
+        self
+    }
+
+    pub(crate) fn occlude_popup(mut self) -> Self {
+        self.occlusion = Occlusion::Popup;
         self
     }
 
@@ -326,7 +337,10 @@ pub fn available_panel_above(
             }
             let rank = ((x + width.half() - center).abs(), preferred_width - width);
             if best.as_ref().is_none_or(|(previous, _)| rank < *previous) {
-                best = Some((rank, Bounds::new(point(x, top), Size::new(width, bottom - top))));
+                best = Some((
+                    rank,
+                    Bounds::new(point(x, top), Size::new(width, bottom - top)),
+                ));
             }
         }
     }
@@ -531,8 +545,12 @@ impl Element for Positioner {
         }
         // Ahead of the children so it blocks what is behind the popup without
         // blocking the popup's own content.
-        if self.occlude {
-            window.insert_hitbox(position.bounds, HitboxBehavior::BlockMouse);
+        match self.occlusion {
+            Occlusion::None => {}
+            Occlusion::Mouse => {
+                window.insert_hitbox(position.bounds, HitboxBehavior::BlockMouse);
+            }
+            Occlusion::Popup => window.insert_popup_hitbox(position.bounds),
         }
 
         let offset = position.bounds.origin - bounds.origin;
@@ -616,9 +634,16 @@ mod tests {
             available_panel_above(viewport, anchor, &[composer, folder], widths, clearance),
             Some(trigger(410., 520., 334., 184.)),
         );
-        assert!(available_panel_above(
-            viewport, anchor, &[composer, folder, connect], widths, clearance,
-        ).is_none());
+        assert!(
+            available_panel_above(
+                viewport,
+                anchor,
+                &[composer, folder, connect],
+                widths,
+                clearance,
+            )
+            .is_none()
+        );
     }
 
     #[test]

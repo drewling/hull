@@ -849,6 +849,7 @@ pub struct Hitbox {
     pub content_mask: ContentMask<Pixels>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
+    popup_occlusion: bool,
 }
 
 impl Hitbox {
@@ -1169,6 +1170,14 @@ impl Frame {
                 })),
             })
             .into_inner()
+    }
+
+    fn popup_obstructions(&self) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
+        self.hitboxes
+            .iter()
+            .filter(|hitbox| hitbox.popup_occlusion)
+            .map(|hitbox| hitbox.bounds.intersect(&hitbox.content_mask.bounds))
+            .filter(|bounds| bounds.size.width > px(0.) && bounds.size.height > px(0.))
     }
 
     pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
@@ -3521,6 +3530,10 @@ impl Window {
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
         let previous_window_active = self.rendered_frame.window_active;
+        let popup_obstructions_changed = self
+            .rendered_frame
+            .popup_obstructions()
+            .ne(self.next_frame.popup_obstructions());
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.next_frame.clear();
         let current_focus_path = self.rendered_frame.focus_path();
@@ -3569,7 +3582,7 @@ impl Window {
         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
-        if self.focus != focus_before_listeners {
+        if self.focus != focus_before_listeners || popup_obstructions_changed {
             self.refresh();
         }
         self.needs_present.set(true);
@@ -3906,7 +3919,15 @@ impl Window {
             traversal_order.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
 
             for deferred_draw_ix in traversal_order {
-                let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range, content_mask) = {
+                let (
+                    element,
+                    parent_node,
+                    current_view,
+                    rem_size,
+                    absolute_offset,
+                    prepaint_range,
+                    content_mask,
+                ) = {
                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
                     self.element_id_stack
                         .clone_from(&deferred_draw.element_id_stack);
@@ -5307,6 +5328,25 @@ impl Window {
     ///
     /// This method should only be called as part of the prepaint phase of element drawing.
     pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
+        self.record_hitbox(bounds, behavior, false)
+    }
+
+    /// Block mouse input behind a popup and expose its clipped bounds to overlays.
+    pub fn insert_popup_hitbox(&mut self, bounds: Bounds<Pixels>) {
+        self.record_hitbox(bounds, HitboxBehavior::BlockMouse, true);
+    }
+
+    /// Settled popup rectangles from the last completed frame, in window coordinates.
+    pub fn popup_obstructions(&self) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
+        self.rendered_frame.popup_obstructions()
+    }
+
+    fn record_hitbox(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        behavior: HitboxBehavior,
+        popup_occlusion: bool,
+    ) -> Hitbox {
         self.invalidator.debug_assert_prepaint();
 
         let content_mask = self.content_mask();
@@ -5317,6 +5357,7 @@ impl Window {
             bounds,
             content_mask,
             behavior,
+            popup_occlusion,
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
