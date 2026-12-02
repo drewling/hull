@@ -43,10 +43,14 @@ fn startup_details_band(
 fn startup_details_disclosure(
     trigger: Button,
     failure: &Rc<str>,
-    bounds: Option<gpui::Bounds<gpui::Pixels>>,
-    band: Option<gpui::Bounds<gpui::Pixels>>,
+    placement: (
+        Option<gpui::Bounds<gpui::Pixels>>,
+        Option<gpui::Bounds<gpui::Pixels>>,
+    ),
     open_guard: impl Fn(&Window, &App) -> bool + 'static,
+    dismiss_view: Option<gpui::WeakEntity<AppShell>>,
 ) -> gpui::AnyElement {
+    let (bounds, band) = placement;
     let key = Rc::as_ptr(failure).cast::<()>() as usize;
     // Startup errors are issue-based recovery copy; keep backup names out of the disclosure.
     let guidance = failure
@@ -54,11 +58,14 @@ fn startup_details_disclosure(
         .next()
         .unwrap_or_default()
         .to_owned();
+    let detail_failure = failure.clone();
     gpui_kit::base::Popover::new(("startup-details", key))
         .anchor(gpui::Anchor::BottomCenter)
         .offset(px(spacing::SM))
         .constrain_height(true)
-        .minimum_chrome_height(px(crate::theme::CONTROL_HEIGHT + 2. * spacing::MD))
+        .minimum_chrome_height(px(2. * crate::theme::CONTROL_HEIGHT
+            + 2. * spacing::MD
+            + spacing::XS))
         .when_some(bounds, gpui_kit::base::Popover::positioning_bounds)
         .trigger(trigger)
         .open_guard(open_guard)
@@ -67,15 +74,52 @@ fn startup_details_disclosure(
         })
         .when(bounds.is_some() && band.is_none(), |popover| {
             let guidance = guidance.clone();
+            let dismiss_view = dismiss_view.clone();
+            let failure = failure.clone();
             popover.open_fallback(move |window, cx| {
                 use gpui_component::WindowExt as _;
                 if !window.has_active_dialog(cx) {
                     let guidance = guidance.clone();
+                    let dismiss_view = dismiss_view.clone();
+                    let failure = failure.clone();
                     window.open_dialog(cx, move |dialog, _, _| {
+                        let dismiss_view = dismiss_view.clone();
+                        let failure = failure.clone();
                         dialog
                             .title("Startup details")
                             .width(px(STARTUP_DETAILS_WIDTH))
                             .child(guidance.clone())
+                            .when_some(dismiss_view, |dialog, view| {
+                                dialog.child(
+                                    crate::components::action_button(
+                                        "startup-details-dismiss-notice",
+                                        crate::components::ActionVariant::Outline,
+                                        crate::components::ActionSize::Default,
+                                    )
+                                    .label("Dismiss notice")
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            if view
+                                                .update(cx, |shell, cx| {
+                                                    shell.dismiss_startup_notice(
+                                                        &failure, window, cx,
+                                                    )
+                                                })
+                                                .unwrap_or(false)
+                                            {
+                                                window.close_dialog(cx);
+                                                if window.last_input_was_keyboard() {
+                                                    drop(view.update(cx, |shell, cx| {
+                                                        shell
+                                                            .sidebar_toggle_focus
+                                                            .focus(window, cx);
+                                                    }));
+                                                }
+                                            }
+                                        },
+                                    ),
+                                )
+                            })
                     });
                 }
             })
@@ -139,6 +183,33 @@ fn startup_details_disclosure(
                         .child(guidance.clone())
                         .test_support(),
                 )
+                .when_some(dismiss_view.clone(), |panel, view| {
+                    let failure = detail_failure.clone();
+                    let popover = cx.weak_entity();
+                    panel.child(
+                        crate::components::action_button(
+                            "startup-details-dismiss-notice",
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Default,
+                        )
+                        .label("Dismiss notice")
+                        .on_click(move |_, window, cx| {
+                            if view
+                                .update(cx, |shell, cx| {
+                                    shell.dismiss_startup_notice(&failure, window, cx)
+                                })
+                                .unwrap_or(false)
+                            {
+                                drop(popover.update(cx, |state, cx| state.dismiss(window, cx)));
+                                if window.last_input_was_keyboard() {
+                                    drop(view.update(cx, |shell, cx| {
+                                        shell.sidebar_toggle_focus.focus(window, cx);
+                                    }));
+                                }
+                            }
+                        }),
+                    )
+                })
         })
         .into_any_element()
 }
@@ -1005,33 +1076,15 @@ impl AppShell {
                 window.remove_toast::<RuntimeStartupToast>(cx);
                 return;
             };
-            let weak = cx.weak_entity();
-            let retry_view = weak.clone();
+            let retry_view = cx.weak_entity();
             let retry_failure = failure.clone();
-            let details_view = weak.clone();
+            let details_view = cx.weak_entity();
             let details_failure = failure.clone();
             window.push_toast(
                 Notice::error()
                     .id::<RuntimeStartupToast>()
                     .message("Couldn’t start agents.")
                     .persistent()
-                    .with_dismiss("runtime-bootstrap-dismiss")
-                    .on_dismiss(move |_, cx| {
-                        // The shell may close before this toast is dismissed.
-                        drop(weak.update(cx, |shell, cx| {
-                            if same_startup_failure(
-                                shell.runtime_startup_error.as_ref(),
-                                Some(&failure),
-                            ) && same_startup_failure(
-                                shell.runtime_startup_toast_failure.as_ref(),
-                                Some(&failure),
-                            ) {
-                                shell.runtime_startup_toast_failure = None;
-                                shell.runtime_startup_toast_dismissed = Some(failure.clone());
-                                cx.notify();
-                            }
-                        }));
-                    })
                     .action(move |_, _| {
                         let weak = retry_view.clone();
                         let failure = retry_failure.clone();
@@ -1080,11 +1133,38 @@ impl AppShell {
                         .text_size(px(crate::theme::META_SIZE));
                         let band =
                             bounds.and_then(|anchor| startup_details_band(anchor, window, cx));
-                        startup_details_disclosure(trigger, &details_failure, bounds, band, current)
+                        startup_details_disclosure(
+                            trigger,
+                            &details_failure,
+                            (bounds, band),
+                            current,
+                            Some(details_view.clone()),
+                        )
                     }),
                 cx,
             );
         });
+    }
+
+    fn dismiss_startup_notice(
+        &mut self,
+        failure: &Rc<str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::toast_stack::ToastWindowExt as _;
+
+        if self.runtime_bootstrap_task.is_some()
+            || !same_startup_failure(self.runtime_startup_error.as_ref(), Some(failure))
+            || !same_startup_failure(self.runtime_startup_toast_failure.as_ref(), Some(failure))
+        {
+            return false;
+        }
+        window.remove_toast::<RuntimeStartupToast>(cx);
+        self.runtime_startup_toast_failure = None;
+        self.runtime_startup_toast_dismissed = Some(failure.clone());
+        cx.notify();
+        true
     }
 
     fn retry_startup_failure(
@@ -1156,8 +1236,7 @@ impl AppShell {
                             )
                             .label("Details"),
                             &error,
-                            None,
-                            None,
+                            (None, None),
                             {
                                 let view = cx.weak_entity();
                                 let failure = error.clone();
@@ -1179,6 +1258,7 @@ impl AppShell {
                                     })
                                 }
                             },
+                            None,
                         ))
                 },
             )
