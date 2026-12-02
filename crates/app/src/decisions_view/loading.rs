@@ -204,6 +204,7 @@ impl DecisionsView {
         self.failed_load = None;
         self.state.handling_load.loading = false;
         let cursor = if append { self.state.next } else { None };
+        let ready_page = append && self.state.status == InboxStatus::Ready && cursor.is_some();
         #[cfg(feature = "offscreen-capture")]
         let capture_failure = !append
             && self.capture_retained_refresh()
@@ -281,10 +282,14 @@ impl DecisionsView {
             } else {
                 None
             };
+            let page_busy = ready_page && matches!(&result.result, Err(ProjectLoadError::Busy));
             let load_succeeded = result.result.is_ok() && count.as_ref().is_none_or(Result::is_ok);
             let handling_failed = handling.as_ref().is_some_and(Result::is_err);
             let applied = cx.update_window(window_handle, |_, window, app| {
                 let applied = this.update(app, |this, cx| {
+                    if this.project_scope != project_scope || this.state.filter != filter {
+                        return None;
+                    }
                     let disconnected =
                         matches!(&result.result, Err(ProjectLoadError::ExecutorStopped));
                     let selected_before_load = this.state.selected;
@@ -292,6 +297,7 @@ impl DecisionsView {
                         result.request,
                         result.result.map_err(|e| read_error(&e).to_owned()),
                         append,
+                        page_busy,
                     );
                     if !accepted {
                         return None;
@@ -355,7 +361,11 @@ impl DecisionsView {
                         window,
                         app,
                         this.clone(),
-                        "Couldn’t load the Inbox.",
+                        if page_busy {
+                            "Couldn’t load more questions."
+                        } else {
+                            "Couldn’t load the Inbox."
+                        },
                         move |view, _, cx| view.retry_list_load(request, cx),
                     );
                 }
@@ -389,9 +399,12 @@ impl DecisionsView {
     ) {
         cx.update_window(window_handle, |_, window, app| {
             let accepted = this.update(app, |this, cx| {
-                let accepted =
-                    this.state
-                        .finish_load(request, Err(read_error(error).to_owned()), append);
+                let accepted = this.state.finish_load(
+                    request,
+                    Err(read_error(error).to_owned()),
+                    append,
+                    false,
+                );
                 if accepted {
                     this.failed_load = Some((request, append));
                     this.state.inbox_count = crate::decisions::InboxCountState::Failed;
