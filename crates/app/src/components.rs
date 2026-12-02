@@ -111,7 +111,20 @@ pub(crate) fn reveal_focused(
     let scroll = scroll.into();
     move |bounds, window, cx| {
         let focused = focus.contains_focused(window, cx);
-        if was_focused.replace(focused) || !focused {
+        let viewport = match &scroll {
+            RevealScroll::Container(scroll) | RevealScroll::BelowToast(scroll) => scroll.bounds(),
+            RevealScroll::List(list) => list.viewport_bounds(),
+        };
+        let shrank = window.with_global_id(gpui::ElementId::from(&focus), |id, window| {
+            window.with_element_state(id, |previous: Option<gpui::Size<gpui::Pixels>>, _| {
+                let shrank =
+                    previous.is_some_and(|previous| viewport.size.height < previous.height);
+                (shrank, viewport.size)
+            })
+        });
+        let was_focused = was_focused.replace(focused);
+        let fully_clipped = bounds.bottom() <= viewport.top() || bounds.top() >= viewport.bottom();
+        if !focused || (was_focused && (!shrank || !fully_clipped)) {
             return;
         }
         if matches!(&scroll, RevealScroll::List(_)) {
@@ -881,6 +894,86 @@ mod tests {
             .advance_clock(std::time::Duration::from_secs(1));
         window.run_until_parked();
         window.update(|window, cx| assert!(host.read(cx).1.is_focused(window)));
+    }
+
+    #[gpui::test]
+    fn shrinking_viewport_reveals_focused_control_without_overriding_wheel(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Root {
+            scroll: gpui::ScrollHandle,
+            focus: gpui::FocusHandle,
+            was_focused: std::rc::Rc<std::cell::Cell<bool>>,
+            height: f32,
+        }
+        impl gpui::Render for Root {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                div()
+                    .id("resize-reveal-viewport")
+                    .w(px(120.))
+                    .h(px(self.height))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        div().h(px(240.)).child(
+                            div()
+                                .id("resize-reveal-target")
+                                .mt(px(130.))
+                                .size(px(20.))
+                                .track_focus(&self.focus)
+                                .on_prepaint(crate::components::reveal_focused(
+                                    self.scroll.clone(),
+                                    self.focus.clone(),
+                                    self.was_focused.clone(),
+                                )),
+                        ),
+                    )
+            }
+        }
+        cx.update(crate::theme::init_test_app);
+        let (root, window) = cx.add_window_view(|_, cx| Root {
+            scroll: gpui::ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            was_focused: Default::default(),
+            height: 160.,
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            root.read(cx).focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+            root.update(cx, |root, cx| {
+                root.height = 80.;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let target = window.debug_bounds("resize-reveal-target").unwrap();
+        let viewport = window.debug_bounds("resize-reveal-viewport").unwrap();
+        assert!(
+            target.bottom() <= viewport.bottom(),
+            "focused target {target:?} should be revealed inside {viewport:?}"
+        );
+        window.simulate_event(gpui::ScrollWheelEvent {
+            position: gpui::point(px(10.), px(10.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(500.))),
+            touch_phase: gpui::TouchPhase::Moved,
+            modifiers: gpui::Modifiers::default(),
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                root.read(cx).scroll.offset().y,
+                px(0.),
+                "wheel scroll must not snap back"
+            );
+            assert!(root.read(cx).focus.is_focused(window));
+        });
     }
 
     #[gpui::test]
