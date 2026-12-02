@@ -1124,6 +1124,30 @@ async fn project_mission_and_slice_rows_open_with_keyboard(test_cx: &mut gpui::T
     });
 }
 
+pub(crate) async fn mount_compact_seat_shell(
+    cx: &mut gpui::TestAppContext,
+    data: crate::runtime_data::RuntimeProjectData,
+    seat: hull_core::SeatView,
+) -> (
+    gpui::Entity<SeatViewEntity>,
+    &mut gpui::VisualTestContext,
+    tempfile::TempDir,
+) {
+    let (shell, window, root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(760.), px(480.)));
+    let view = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.set_destination(AppDestination::Seats, cx);
+            shell.selected_index = Some(0);
+            shell.sync_seat_view(window, cx);
+            shell.active_seat_view(cx).unwrap().clone()
+        })
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    (view, window, root)
+}
+
 #[gpui::test]
 async fn compact_chat_notice_shelf_keeps_transcript_and_composer_stable(
     cx: &mut gpui::TestAppContext,
@@ -1135,17 +1159,7 @@ async fn compact_chat_notice_shelf_keeps_transcript_and_composer_stable(
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
-    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
-    window.simulate_resize(size(px(760.), px(480.)));
-    window.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            mount_seat_project(shell, data, seat, window, cx);
-            shell.set_destination(AppDestination::Seats, cx);
-            shell.selected_index = Some(0);
-            shell.sync_seat_view(window, cx);
-        });
-        window.draw(cx).clear(cx);
-    });
+    let (_view, window, _shell_root) = mount_compact_seat_shell(cx, data, seat).await;
     let shelf = window.debug_bounds("compact-chat-notice-shelf").unwrap();
     assert_eq!(shelf.size.height, px(72.));
     let transcript = window.debug_bounds("transcript-view").unwrap();
