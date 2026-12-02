@@ -135,6 +135,7 @@ fn folder_dialog_content(
         .gap(px(spacing::SM))
         .child(
             div()
+                .debug_selector(|| "skill-folder-description".into())
                 .text_size(px(crate::theme::BODY_SIZE))
                 .text_color(theme.text_muted)
                 .child("Hull discovers skills in these folders."),
@@ -163,6 +164,7 @@ fn folder_dialog_content(
         body = body
             .child(
                 crate::components::outlined_surface(div(), theme)
+                    .debug_selector(|| "skill-folder-list".into())
                     .rounded(px(crate::theme::CONTROL_RADIUS))
                     .overflow_hidden()
                     .children(rows),
