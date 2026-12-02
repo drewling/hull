@@ -5,6 +5,7 @@ use std::{
 
 use crate::theme::ActiveHullTheme as _;
 use crate::toast_stack::ToastWindowExt as _;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyWindowHandle, AppContext, AsyncApp, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
@@ -32,6 +33,7 @@ struct ReloadRequest {
     seat: SeatId,
     discover_models: bool,
     discovery_routes: Vec<RouteId>,
+    retry_only: bool,
     discovery_cancellation: CancellationToken,
     request_cancellation: CancellationToken,
     window: Option<AnyWindowHandle>,
@@ -52,6 +54,7 @@ impl ModelPicker {
     pub(super) fn reload_selection(
         &mut self,
         discover_models: bool,
+        retry_routes: Option<Vec<RouteId>>,
         window: Option<AnyWindowHandle>,
         cx: &mut Context<Self>,
     ) {
@@ -69,6 +72,7 @@ impl ModelPicker {
         self.menu_notice = None;
         let settings = self.data.current_route_settings();
         self.settings = settings.as_ref().ok().cloned();
+        let retry_only = retry_routes.is_some();
         let discovery_routes: Vec<RouteId> = settings
             .as_ref()
             .ok()
@@ -82,6 +86,14 @@ impl ModelPicker {
                     .collect()
             })
             .unwrap_or_default();
+        let discovery_routes = if let Some(retry_routes) = retry_routes {
+            discovery_routes
+                .into_iter()
+                .filter(|route| retry_routes.contains(route))
+                .collect()
+        } else {
+            discovery_routes
+        };
         let discovery_cancellation = CancellationToken::new();
         if !discovery_routes.is_empty() {
             self.discovery_cancellation = Some(discovery_cancellation.clone());
@@ -92,6 +104,7 @@ impl ModelPicker {
             seat,
             discover_models,
             discovery_routes,
+            retry_only,
             request_cancellation: discovery_cancellation.child_token(),
             discovery_cancellation,
             window,
@@ -127,7 +140,7 @@ async fn run_reload(
         .ok()
         .is_some_and(|loaded| loaded);
     if request.discover_models && selection_loaded && !request.discovery_routes.is_empty() {
-        let (models, result) = discover_models(&request, cx).await;
+        let (models, result, retry_routes, completed_routes) = discover_models(&request, cx).await;
         if !request.discovery_cancellation.is_cancelled() {
             if let Some(handle) = request.window {
                 cx.update_window(handle, |_, window, cx| {
@@ -135,7 +148,7 @@ async fn run_reload(
                         update_discovered_models(
                             this,
                             &request,
-                            (models, result),
+                            (models, result, retry_routes, completed_routes),
                             Some(window),
                             cx,
                         );
@@ -145,7 +158,13 @@ async fn run_reload(
                 .ok();
             } else {
                 this.update(cx, |this, cx| {
-                    update_discovered_models(this, &request, (models, result), None, cx);
+                    update_discovered_models(
+                        this,
+                        &request,
+                        (models, result, retry_routes, completed_routes),
+                        None,
+                        cx,
+                    );
                 })
                 .ok();
             }
@@ -222,6 +241,13 @@ pub(super) enum DiscoveryStatus {
     Failed,
 }
 
+type DiscoveryResult = (
+    Vec<(RouteId, String)>,
+    Result<DiscoveryStatus, ()>,
+    Vec<RouteId>,
+    Vec<RouteId>,
+);
+
 /// Lists each route in turn, keeping models from completed routes if the shared budget expires.
 /// Provider failures are reduced to a safe aggregate status; their details never reach the UI.
 async fn list_routes_until<L, LFut, Budget, BudgetFut, Cancelled>(
@@ -229,7 +255,7 @@ async fn list_routes_until<L, LFut, Budget, BudgetFut, Cancelled>(
     mut list_route: L,
     mut budget: Budget,
     cancelled: Cancelled,
-) -> (Vec<(RouteId, String)>, Result<DiscoveryStatus, ()>)
+) -> DiscoveryResult
 where
     L: FnMut(RouteId) -> LFut,
     LFut: Future<Output = Result<RouteModelDiscovery, String>>,
@@ -239,15 +265,23 @@ where
 {
     let mut discovered = Vec::new();
     let mut status = DiscoveryStatus::Complete;
-    for route in routes {
+    let mut retry_routes = Vec::new();
+    let mut completed_routes = Vec::new();
+    for (index, route) in routes.iter().enumerate() {
         if cancelled() {
-            return (discovered, Ok(status));
+            return (discovered, Ok(status), retry_routes, completed_routes);
         }
         match complete_before_timeout(list_route(route.clone()), budget()).await {
             Ok(Ok(RouteModelDiscovery::Complete { model_ids })) => {
+                completed_routes.push(route.clone());
                 discovered.extend(model_ids.into_iter().map(|model| (route.clone(), model)));
             }
             Ok(Ok(RouteModelDiscovery::Incomplete { model_ids })) => {
+                if model_ids.is_empty() {
+                    retry_routes.push(route.clone());
+                } else {
+                    completed_routes.push(route.clone());
+                }
                 discovered.extend(model_ids.into_iter().map(|model| (route.clone(), model)));
                 if status == DiscoveryStatus::Complete {
                     status = DiscoveryStatus::Incomplete;
@@ -258,19 +292,26 @@ where
                     status = DiscoveryStatus::Unsupported;
                 }
             }
-            Ok(Ok(RouteModelDiscovery::Failed { .. })) | Ok(Err(_)) => {
+            Ok(Ok(RouteModelDiscovery::Failed { retryable, .. })) => {
+                if retryable {
+                    retry_routes.push(route.clone());
+                }
                 status = DiscoveryStatus::Failed;
             }
-            Err(()) => return (discovered, Err(())),
+            Ok(Err(_)) => {
+                retry_routes.push(route.clone());
+                status = DiscoveryStatus::Failed;
+            }
+            Err(()) => {
+                retry_routes.extend(routes.iter().skip(index).cloned());
+                return (discovered, Err(()), retry_routes, completed_routes);
+            }
         }
     }
-    (discovered, Ok(status))
+    (discovered, Ok(status), retry_routes, completed_routes)
 }
 
-async fn discover_models(
-    request: &ReloadRequest,
-    cx: &mut AsyncApp,
-) -> (Vec<(RouteId, String)>, Result<DiscoveryStatus, ()>) {
+async fn discover_models(request: &ReloadRequest, cx: &mut AsyncApp) -> DiscoveryResult {
     let deadline = Instant::now() + DISCOVERY_TIMEOUT;
     let listed = list_routes_until(
         &request.discovery_routes,
@@ -295,7 +336,7 @@ async fn discover_models(
 fn update_discovered_models(
     this: &mut ModelPicker,
     request: &ReloadRequest,
-    (models, result): (Vec<(RouteId, String)>, Result<DiscoveryStatus, ()>),
+    (models, result, retry_routes, completed_routes): DiscoveryResult,
     error_window: Option<&mut Window>,
     cx: &mut Context<ModelPicker>,
 ) {
@@ -312,7 +353,14 @@ fn update_discovered_models(
     } else {
         discovery_status(result)
     };
-    this.discovered_models = models;
+    if request.retry_only {
+        this.discovered_models
+            .retain(|(route, _)| !completed_routes.contains(route));
+        this.discovered_models.extend(models);
+    } else {
+        this.discovered_models = models;
+    }
+    this.discovery_retry_routes = retry_routes;
     this.status = if unsupported {
         Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED.to_owned())
     } else {
@@ -341,30 +389,33 @@ fn update_discovered_models(
                             .test_support()
                             .into_any_element()
                     })
-                    .action(move |_, cx| {
-                        let weak = weak.clone();
-                        let failure = failure.clone();
-                        let notification = cx.weak_entity();
-                        let retry_visible = retry_visible.clone();
-                        crate::theme::toast_retry("model-picker-discovery-retry")
-                            .bg(cx.hull_theme().bg)
-                            .on_click(move |_, window, cx| {
-                                drop(weak.update(cx, |picker, cx| {
-                                    if !retry_visible.get() || !picker.can_retry_discovery(&failure)
-                                    {
-                                        return;
-                                    }
-                                    if window.last_input_was_keyboard()
-                                        && let Some(focus) = &picker.discovery_focus
-                                    {
-                                        focus.focus(window, cx);
-                                    }
-                                    notification
-                                        .update(cx, |notice, cx| notice.dismiss(window, cx))
-                                        .ok();
-                                    picker.retry_discovery(&failure, window, cx);
-                                }));
-                            })
+                    .when(!this.discovery_retry_routes.is_empty(), |notice| {
+                        notice.action(move |_, cx| {
+                            let weak = weak.clone();
+                            let failure = failure.clone();
+                            let notification = cx.weak_entity();
+                            let retry_visible = retry_visible.clone();
+                            crate::theme::toast_retry("model-picker-discovery-retry")
+                                .bg(cx.hull_theme().bg)
+                                .on_click(move |_, window, cx| {
+                                    drop(weak.update(cx, |picker, cx| {
+                                        if !retry_visible.get()
+                                            || !picker.can_retry_discovery(&failure)
+                                        {
+                                            return;
+                                        }
+                                        if window.last_input_was_keyboard()
+                                            && let Some(focus) = &picker.discovery_focus
+                                        {
+                                            focus.focus(window, cx);
+                                        }
+                                        notification
+                                            .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                            .ok();
+                                        picker.retry_discovery(&failure, window, cx);
+                                    }));
+                                })
+                        })
                     }),
                 cx,
             );

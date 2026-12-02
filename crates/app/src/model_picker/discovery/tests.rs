@@ -62,9 +62,10 @@ fn run(
     budget: impl FnMut() -> Budget,
     cancelled: bool,
 ) -> (Vec<(RouteId, String)>, Result<DiscoveryStatus, ()>) {
-    list_routes_until(routes, list, budget, move || cancelled)
+    let (models, status, _, _) = list_routes_until(routes, list, budget, move || cancelled)
         .now_or_never()
-        .expect("every route and budget is decided synchronously in these tests")
+        .expect("every route and budget is decided synchronously in these tests");
+    (models, status)
 }
 
 #[test]
@@ -91,6 +92,66 @@ fn completed_and_failed_routes_keep_successes_and_hide_failure_details() {
         discovery_status(status),
         Some(super::super::MODEL_DISCOVERY_FAILED)
     );
+}
+
+#[test]
+fn retry_lists_only_retryable_routes_after_a_mixed_failure() {
+    let routes = [route("healthy"), route("denied"), route("temporary")];
+    let (found, status, retry, completed) = list_routes_until(
+        &routes,
+        |id| match id.as_str() {
+            "healthy" => models(&["m1"]),
+            "denied" => Box::pin(async {
+                Ok(RouteModelDiscovery::Failed {
+                    reason: "refused".to_owned(),
+                    retryable: false,
+                })
+            }),
+            _ => failed_models(),
+        },
+        budget_never,
+        || false,
+    )
+    .now_or_never()
+    .expect("synthetic discovery completes");
+    assert_eq!(found, vec![(route("healthy"), "m1".to_owned())]);
+    assert_eq!(status, Ok(DiscoveryStatus::Failed));
+    assert_eq!(retry, vec![route("temporary")]);
+    assert_eq!(completed, vec![route("healthy")]);
+    let calls = std::cell::RefCell::new(Vec::new());
+    let _ = list_routes_until(
+        &retry,
+        |id| {
+            calls.borrow_mut().push(id);
+            models(&["m2"])
+        },
+        budget_never,
+        || false,
+    )
+    .now_or_never()
+    .expect("synthetic retry completes");
+    assert_eq!(*calls.borrow(), vec![route("temporary")]);
+}
+
+#[test]
+fn denied_only_route_has_no_retry_target() {
+    let (_, status, retry, _) = list_routes_until(
+        &[route("denied")],
+        |_| {
+            Box::pin(async {
+                Ok(RouteModelDiscovery::Failed {
+                    reason: "refused".to_owned(),
+                    retryable: false,
+                })
+            })
+        },
+        budget_never,
+        || false,
+    )
+    .now_or_never()
+    .expect("synthetic discovery completes");
+    assert_eq!(status, Ok(DiscoveryStatus::Failed));
+    assert!(retry.is_empty());
 }
 
 #[test]
@@ -192,7 +253,7 @@ async fn refreshing_keeps_cached_models_visible(test_cx: &mut TestAppContext) {
         picker.seat = Some(hull_core::SeatId::new());
         picker.include_catalog = true;
         picker.discovered_models = vec![(route.clone(), "gpt-6".to_owned())];
-        picker.reload_selection(true, None, cx);
+        picker.reload_selection(true, None, None, cx);
         picker.settings = Some(hull_runtime::HostProviderRouteSettings {
             route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
                 id: route,
@@ -264,6 +325,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 seat,
                 discover_models: true,
                 discovery_routes: vec![route("a")],
+                retry_only: false,
                 request_cancellation: cancellation.child_token(),
                 discovery_cancellation: cancellation.clone(),
                 window: Some(window.window_handle()),
@@ -274,6 +336,8 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 (
                     vec![(route("a"), "partial".to_owned())],
                     Ok(DiscoveryStatus::Unsupported),
+                    vec![],
+                    vec![route("a")],
                 ),
                 Some(window),
                 cx,
@@ -304,6 +368,8 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 (
                     vec![(route("a"), "partial".to_owned())],
                     Ok(DiscoveryStatus::Incomplete),
+                    vec![],
+                    vec![route("a")],
                 ),
                 None,
                 cx,
@@ -323,6 +389,27 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 (
                     vec![(route("a"), "partial".to_owned())],
                     Ok(DiscoveryStatus::Failed),
+                    vec![],
+                    vec![],
+                ),
+                Some(window),
+                cx,
+            );
+            assert!(!picker.can_retry_discovery(&cancellation));
+            assert!(!picker.choices().iter().any(|choice| {
+                matches!(
+                    choice.target,
+                    Some(crate::composer_pill::ModelChoiceTarget::RetryDiscovery(_))
+                )
+            }));
+            super::update_discovered_models(
+                picker,
+                &request,
+                (
+                    vec![(route("a"), "partial".to_owned())],
+                    Ok(DiscoveryStatus::Failed),
+                    vec![route("a")],
+                    vec![],
                 ),
                 Some(window),
                 cx,
@@ -414,7 +501,7 @@ async fn starting_a_new_reload_cancels_the_previous_reload_task(test_cx: &mut Te
     });
     test_cx.run_until_parked();
     picker.update(test_cx, |picker, cx| {
-        picker.reload_selection(false, None, cx)
+        picker.reload_selection(false, None, None, cx)
     });
     test_cx.run_until_parked();
 
