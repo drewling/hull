@@ -335,6 +335,8 @@ fn render_fields(
 ) -> AnyElement {
     let mut body = div().w_full().flex().flex_col().gap(px(spacing::SM));
     let mut incompatible = div().w_full().flex().flex_col().gap(px(spacing::SM));
+    let mut advanced = div().w_full().flex().flex_col().gap(px(spacing::SM));
+    let mut advanced_configured = false;
     let mut has_incompatible = false;
     for (field, label, value, optional) in [
         (
@@ -377,6 +379,12 @@ fn render_fields(
         {
             continue;
         }
+        let is_advanced = applicable && matches!(field, Field::Args | Field::Env | Field::Headers);
+        if is_advanced {
+            advanced_configured |= value.configured
+                || value.mode == FieldMode::Clear
+                || !value.input.read(app).value().is_empty();
+        }
         if editor.direct_new || (applicable && !value.configured && value.mode != FieldMode::Clear)
         {
             let (input_label, help) = match field {
@@ -386,44 +394,52 @@ fn render_fields(
                 Field::Cwd => (label, Some("Absolute path to an existing folder.")),
                 _ => (label, None),
             };
-            body = body.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::ICON_GAP))
-                    .child(
+            let row = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::ICON_GAP))
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .line_height(px(RELAXED_LINE_HEIGHT))
+                        .child(input_label),
+                )
+                .child(crate::components::text_input_state(
+                    Input::new(&value.input)
+                        .aria_label(input_label)
+                        .content_type(InputContentType::Password),
+                    busy,
+                    false,
+                    app,
+                ))
+                .when_some(help, |row, help| {
+                    row.child(
                         div()
-                            .text_size(px(BODY_SIZE))
-                            .line_height(px(RELAXED_LINE_HEIGHT))
-                            .child(input_label),
+                            .text_size(px(META_SIZE))
+                            .line_height(px(BODY_LINE_HEIGHT))
+                            .text_color(app.hull_theme().text_muted)
+                            .child(help),
                     )
-                    .child(crate::components::text_input_state(
-                        Input::new(&value.input)
-                            .aria_label(input_label)
-                            .content_type(InputContentType::Password),
-                        busy,
-                        false,
-                        app,
-                    ))
-                    .when_some(help, |row, help| {
-                        row.child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .line_height(px(BODY_LINE_HEIGHT))
-                                .text_color(app.hull_theme().text_muted)
-                                .child(help),
-                        )
-                    }),
-            );
+                });
+            if is_advanced {
+                advanced = advanced.child(row);
+            } else {
+                body = body.child(row);
+            }
         } else {
             if applicable {
-                body = body.child(render_field(
+                let row = render_field(
                     (field, label, value, optional),
                     busy,
                     (weak.clone(), context.clone(), editor.intent.clone()),
                     app,
-                ));
+                );
+                if is_advanced {
+                    advanced = advanced.child(row);
+                } else {
+                    body = body.child(row);
+                }
             } else {
                 has_incompatible = true;
                 incompatible = incompatible.child(render_incompatible_field(
@@ -444,7 +460,7 @@ fn render_fields(
                 && serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text)
                     .is_err()
             {
-                body = body.child(
+                advanced = advanced.child(
                     div()
                         .id(if matches!(field, Field::Env) {
                             "mcp-env-json-error"
@@ -460,6 +476,43 @@ fn render_fields(
                 );
             }
         }
+    }
+    let expanded = editor.advanced_expanded;
+    let intent = editor.intent.clone();
+    let disclosure = action_button("mcp-advanced", ActionVariant::Ghost, ActionSize::Default)
+        .label(if advanced_configured {
+            "Advanced · Configured"
+        } else {
+            "Advanced"
+        })
+        .icon(if expanded {
+            gpui_component::IconName::ChevronDown
+        } else {
+            gpui_component::IconName::ChevronRight
+        })
+        .accessibility_label(if expanded {
+            "Collapse Advanced"
+        } else {
+            "Expand Advanced"
+        })
+        .disabled(busy)
+        .on_click(move |_, _, app| {
+            if !context.is_cancelled() {
+                drop(weak.update(app, |view, cx| {
+                    if !view.busy
+                        && let Some(editor) = &mut view.editor
+                        && std::rc::Rc::ptr_eq(&editor.intent, &intent)
+                        && editor.advanced_expanded == expanded
+                    {
+                        editor.advanced_expanded = !expanded;
+                        cx.notify();
+                    }
+                }));
+            }
+        });
+    body = body.child(disclosure);
+    if expanded {
+        body = body.child(advanced);
     }
     if has_incompatible {
         body = body.child(
