@@ -204,11 +204,11 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
                 .any(|item| item.label() == Some("Save server") && item.disabled() == Some(true))
         );
     });
-    click(window, "Expand Advanced");
+    click(window, "Expand Advanced, configured");
     click(window, "Clear Headers (JSON object)");
     click(window, "Undo clear Headers (JSON object)");
-    click(window, "Collapse Advanced");
-    click(window, "Expand Advanced");
+    click(window, "Collapse Advanced, configured");
+    click(window, "Expand Advanced, configured");
     click(window, "Replace Endpoint URL");
     click(window, "Endpoint URL");
     window.simulate_input("https://draft.invalid/mcp");
