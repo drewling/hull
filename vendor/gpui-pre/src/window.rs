@@ -951,6 +951,9 @@ pub enum HitboxBehavior {
     /// inconsistent UI where clicks and moves interact with elements that are not considered to
     /// be hovered.
     BlockMouseExceptScroll,
+
+    /// Same input behavior as `BlockMouse`, and publishes the clipped popup bounds.
+    BlockMousePopup,
 }
 
 /// An identifier for a tooltip.
@@ -1171,6 +1174,14 @@ impl Frame {
             .into_inner()
     }
 
+    fn popup_obstructions(&self) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
+        self.hitboxes
+            .iter()
+            .filter(|hitbox| hitbox.behavior == HitboxBehavior::BlockMousePopup)
+            .map(|hitbox| hitbox.bounds.intersect(&hitbox.content_mask.bounds))
+            .filter(|bounds| bounds.size.width > px(0.) && bounds.size.height > px(0.))
+    }
+
     pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
         let mut set_hover_hitbox_count = false;
         let mut hit_test = HitTest::default();
@@ -1184,7 +1195,10 @@ impl Frame {
                     hit_test.hover_hitbox_count = hit_test.ids.len();
                     set_hover_hitbox_count = true;
                 }
-                if hitbox.behavior == HitboxBehavior::BlockMouse {
+                if matches!(
+                    hitbox.behavior,
+                    HitboxBehavior::BlockMouse | HitboxBehavior::BlockMousePopup
+                ) {
                     break;
                 }
             }
@@ -3521,6 +3535,10 @@ impl Window {
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
         let previous_window_active = self.rendered_frame.window_active;
+        let popup_obstructions_changed = self
+            .rendered_frame
+            .popup_obstructions()
+            .ne(self.next_frame.popup_obstructions());
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.next_frame.clear();
         let current_focus_path = self.rendered_frame.focus_path();
@@ -3569,7 +3587,7 @@ impl Window {
         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
-        if self.focus != focus_before_listeners {
+        if self.focus != focus_before_listeners || popup_obstructions_changed {
             self.refresh();
         }
         self.needs_present.set(true);
@@ -5320,6 +5338,11 @@ impl Window {
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
+    }
+
+    /// Settled popup rectangles from the last completed frame, in window coordinates.
+    pub fn popup_obstructions(&self) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
+        self.rendered_frame.popup_obstructions()
     }
 
     /// Set a hitbox which will act as a control area of the platform window.

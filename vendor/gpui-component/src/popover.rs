@@ -107,6 +107,7 @@ pub struct Popover {
     horizontal_offset: Pixels,
     match_trigger_width: bool,
     constrain_height: bool,
+    notice_obstruction: bool,
     minimum_chrome_height: Pixels,
     fallback_active: Option<Rc<Cell<bool>>>,
     arrow: bool,
@@ -143,6 +144,7 @@ impl Popover {
             horizontal_offset: px(0.),
             match_trigger_width: false,
             constrain_height: false,
+            notice_obstruction: false,
             minimum_chrome_height: px(0.),
             fallback_active: None,
             arrow: false,
@@ -187,6 +189,12 @@ impl Popover {
 
     pub fn match_trigger_width(mut self, enabled: bool) -> Self {
         self.match_trigger_width = enabled;
+        self
+    }
+
+    /// Let the notice shelf avoid this independently anchored popover.
+    pub fn notice_obstruction(mut self) -> Self {
+        self.notice_obstruction = true;
         self
     }
 
@@ -397,6 +405,7 @@ impl RenderOnce for Popover {
             .horizontal_offset(self.horizontal_offset)
             .match_trigger_width(self.match_trigger_width)
             .constrain_height(constrain_height)
+            .when(self.notice_obstruction, BasePopover::notice_obstruction)
             .minimum_chrome_height(self.minimum_chrome_height)
             .when_some(self.fallback_active, |this, active| {
                 this.fallback_active(active)

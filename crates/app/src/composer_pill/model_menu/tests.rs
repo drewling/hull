@@ -870,6 +870,12 @@ fn model_picker_uses_preferred_width_and_fits_narrow_viewport(cx: &mut TestAppCo
         window.draw(cx).clear(cx);
         let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
         let list = menu.read(cx).scroll.bounds();
+        let popup = window
+            .popup_obstructions()
+            .next()
+            .expect("open picker registers notice obstruction");
+        assert_eq!(window.popup_obstructions().count(), 1);
+        assert!(popup.left() <= list.left() && popup.right() >= list.right());
         assert!(
             list.size.width >= gpui::px(270.),
             "normal picker retains 280pt shell: {list:?}"
