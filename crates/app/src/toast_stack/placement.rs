@@ -16,7 +16,7 @@ impl ToastLayer {
         let width = (content.size.width - px(2. * spacing::LG))
             .max(px(0.))
             .min(px(WIDE_TOAST_WIDTH));
-        let cap = (content.size.height / 2.)
+        let mut cap = (content.size.height / 2.)
             .max(px(TOAST_HEIGHT))
             .min(content.size.height);
         let count = layer.top.notices.iter().count();
@@ -38,7 +38,8 @@ impl ToastLayer {
                 if above >= minimum {
                     bottom = bottom.max(content.size.height - above);
                 } else if below >= minimum {
-                    bottom = below - height.min(below);
+                    bottom = px(TOAST_OBSTRUCTION_GAP).min((below - minimum).max(px(0.)));
+                    cap = cap.min(below - bottom);
                 } else {
                     bottom = (content.size.height - minimum).max(px(0.));
                 }
