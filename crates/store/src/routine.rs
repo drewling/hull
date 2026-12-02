@@ -153,10 +153,6 @@ impl Store {
         self.create_routine_inner(input, RoutineCreationAuthority::Seat { run, seat })
     }
 
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "Routine creation authority and request are consumed together as one Store operation."
-    )]
     fn create_routine_inner(
         &self,
         mut input: CreateRoutineInput,
