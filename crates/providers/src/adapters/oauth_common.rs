@@ -17,6 +17,9 @@ pub enum OAuthError {
     /// Security.framework reports that the User default Keychain does not exist.
     #[error("sign-in failed")]
     NoDefaultKeychainCause(#[source] Arc<dyn StdError + Send + Sync>),
+    /// The OAuth endpoint explicitly rejected this request.
+    #[error("sign-in failed")]
+    Refused { status: u16 },
     /// An OAuth, validation, or unclassified Keychain operation failed.
     #[error("sign-in failed")]
     Other,

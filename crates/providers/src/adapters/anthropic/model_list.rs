@@ -42,12 +42,16 @@ pub(super) async fn list_models(
             sessions
                 .valid_access_token(credential_ref)
                 .await
-                .map_err(|source| {
-                    if source.is_keychain_denied() {
-                        ProviderError::KeychainAccessDenied
-                    } else {
-                        ProviderError::with_source(FailureKind::Authentication, source)
+                .map_err(|source| match source {
+                    crate::adapters::OAuthError::Refused { status } => {
+                        ProviderError::HttpResponse {
+                            status,
+                            message: None,
+                            source: Box::new(ProviderError::Authentication),
+                        }
                     }
+                    source if source.is_keychain_denied() => ProviderError::KeychainAccessDenied,
+                    source => ProviderError::with_source(FailureKind::Authentication, source),
                 })?,
             true,
         ),

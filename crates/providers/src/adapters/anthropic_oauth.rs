@@ -479,7 +479,12 @@ struct RefreshResponse {
 
 async fn checked_response(response: Response) -> Result<Vec<u8>, OAuthError> {
     if response.status() != StatusCode::OK {
-        return Err(OAuthError::Other);
+        return Err(match response.status() {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => OAuthError::Refused {
+                status: response.status().as_u16(),
+            },
+            _ => OAuthError::Other,
+        });
     }
     let mut response = response;
     let mut body = Vec::new();
