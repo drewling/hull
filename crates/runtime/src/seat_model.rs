@@ -33,6 +33,23 @@ pub(crate) enum CatalogKey {
 }
 
 impl CatalogKey {
+    fn built_in_models(&self) -> Option<RouteModelDiscovery> {
+        let Self::Host(identity) = self else {
+            return None;
+        };
+        let provider = match identity.provider {
+            hull_providers::ProviderKind::Anthropic => "anthropic",
+            hull_providers::ProviderKind::Openai => "openai",
+            _ => return None,
+        };
+        Some(RouteModelDiscovery::Incomplete {
+            model_ids: catalog_models(provider)
+                .into_iter()
+                .map(|model| model.id.to_owned())
+                .collect(),
+        })
+    }
+
     pub(crate) fn matches_saved_transition(
         &self,
         other: &Self,
@@ -248,6 +265,9 @@ impl Runtime {
             ));
         }
         if gate.refused.load(std::sync::atomic::Ordering::Acquire) {
+            if let Some(fallback) = key.built_in_models() {
+                return Ok(identified(fallback, true));
+            }
             return Ok(identified(RouteModelDiscovery::Failed {
                 reason: "The provider denied access. Check the credentials and permissions, then try again.".to_owned(),
                 retryable: false,
@@ -270,6 +290,16 @@ impl Runtime {
         }
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
+        }
+        if matches!(
+            &result,
+            Err(ProviderError::HttpResponse {
+                status: 401 | 403 | 404,
+                ..
+            }) | Err(ProviderError::Protocol)
+        ) && let Some(fallback) = key.built_in_models()
+        {
+            return Ok(identified(fallback, refused));
         }
         match result {
             Ok(models) => Ok(match models.completeness {
