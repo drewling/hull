@@ -191,6 +191,89 @@ fn scoped_toast_retry_and_escape_remain_in_popover_scope(cx: &mut gpui::TestAppC
     });
 }
 
+struct OverlappingPopover {
+    scope: super::ToastScope,
+}
+
+impl Render for OverlappingPopover {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let hit_scope = self.scope.clone();
+        let content_scope = self.scope.clone();
+        div()
+            .size_full()
+            .child(
+                gpui_component::popover::Popover::new("overlap-popover")
+                    .trigger(div().id("overlap-trigger").size(px(28.)).child("Open"))
+                    .associated_focus(self.scope.focus())
+                    .outside_interaction(move |event, window, _| hit_scope.contains(event, window))
+                    .content(move |_, _, cx| {
+                        content_scope.attach(cx.weak_entity());
+                        div()
+                            .debug_selector(|| "overlap-content".into())
+                            .w(px(580.))
+                            .h(px(360.))
+                    }),
+            )
+            .children(super::ToastLayer::overlay(window, cx))
+    }
+}
+
+#[gpui::test]
+fn owned_toast_action_receives_pointer_over_its_popover(cx: &mut gpui::TestAppContext) {
+    use std::{cell::Cell, rc::Rc};
+    cx.update(crate::theme::init_test_app);
+    let calls = Rc::new(Cell::new(0));
+    let scope = cx.update(|cx| super::ToastScope::new(cx));
+    let (_, window) = cx.add_window_view({
+        let scope = scope.clone();
+        move |window, cx| {
+            let content = cx.new(|_| OverlappingPopover { scope });
+            gpui_kit::base::Root::new(content, window, cx)
+        }
+    });
+    window.simulate_resize(size(px(600.), px(400.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(gpui::point(px(14.), px(14.)), Default::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        window.push_toast(
+            Notice::error()
+                .message("Failed")
+                .persistent()
+                .scoped(scope)
+                .action({
+                    let calls = calls.clone();
+                    move |_, _| {
+                        let calls = calls.clone();
+                        crate::theme::toast_retry("overlap-retry")
+                            .on_click(move |_, _, _| calls.set(calls.get() + 1))
+                    }
+                }),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry") && item.bounds().top() > px(200.))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    let popover = window.debug_bounds("overlap-content").unwrap();
+    assert!(
+        popover.contains(&retry),
+        "retry {retry:?} must overlap {popover:?}"
+    );
+    window.simulate_click(retry, Default::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(calls.get(), 1);
+    assert!(window.debug_bounds("overlap-content").is_some());
+}
+
 #[gpui::test]
 fn notice_stays_inside_window_on_entry_and_after_settling(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
