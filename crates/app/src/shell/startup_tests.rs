@@ -1302,8 +1302,10 @@ async fn first_run_welcome_keeps_draft_and_provider_recovery_available(
 }
 
 fn assert_first_run_welcome(window: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let composer = window.debug_bounds("composer-surface").unwrap();
+    assert_eq!(composer.size.height, gpui::px(122.));
     window.update(|window, cx| {
-        window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(snapshots.iter().any(|item| {
             item.label() == Some("Welcome to Hull") && item.role() == Some(gpui::Role::Heading)
