@@ -6,12 +6,12 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 mode = sys.argv[2] if len(sys.argv) > 2 else "stop"
-if mode not in ("stop", "catalog"):
+if mode not in ("stop", "catalog", "duplicate"):
     raise SystemExit("unknown capture provider mode")
 response = sys.argv[3] if len(sys.argv) > 3 else "success"
 if response not in ("success", "500", "401", "malformed", "slow") or (mode != "catalog" and response != "success"):
     raise SystemExit("unknown capture model response")
-MODEL = "gpt-5.1" if mode == "catalog" else "fixture-agent-stop"
+MODEL = "fixture-agent-stop" if mode == "stop" else "gpt-5.1"
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -28,7 +28,7 @@ class Provider(BaseHTTPRequestHandler):
             self.send_error(int(response))
             return
         payload = b"{invalid json" if response == "malformed" else json.dumps(
-            {"data": [{"id": MODEL}, {"id": "gpt-5-mini"}]} if mode == "catalog" else {"data": [{"id": MODEL}]}
+            {"data": [{"id": MODEL}]} if mode == "stop" else {"data": [{"id": MODEL}, {"id": "gpt-5-mini"}]}
         ).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -67,7 +67,14 @@ with HTTPServer(("127.0.0.1", 0), Provider) as server:
     else:
         route["preset"] = "lmstudio"
     pending = root / "agent-stop-route.tmp"
-    pending.write_text(json.dumps({"default_route": "fixture", "routes": [route]}))
+    if mode == "duplicate":
+        routes = [
+            {**route, "id": f"fixture-{index}", "provider_id": f"fixture-{index}"}
+            for index in (1, 2)
+        ]
+    else:
+        routes = [route]
+    pending.write_text(json.dumps({"default_route": routes[0]["id"], "routes": routes}))
     pending.replace(root / "provider-routes.json")
     while time.monotonic() < deadline:
         server.handle_request()
