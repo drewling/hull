@@ -30,6 +30,7 @@ pub(crate) fn init(cx: &mut App) {
 }
 
 type OpenChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+type OpenGuard = Rc<dyn Fn(&Window, &App) -> bool>;
 
 /// State and focus lifecycle for an unstyled popover.
 ///
@@ -205,6 +206,7 @@ pub struct Popover {
     mouse_button: MouseButton,
     overlay_closable: bool,
     outside_interaction: Option<Box<dyn Fn(&gpui::MouseDownEvent, &Window, &App) -> bool>>,
+    open_guard: Option<OpenGuard>,
     on_open_change: Option<OpenChangeHandler>,
 }
 
@@ -231,6 +233,7 @@ impl Popover {
             mouse_button: MouseButton::Left,
             overlay_closable: true,
             outside_interaction: None,
+            open_guard: None,
             on_open_change: None,
         }
     }
@@ -310,6 +313,12 @@ impl Popover {
         trigger: impl FnOnce(bool, &Window, &App) -> AnyElement + 'static,
     ) -> Self {
         self.trigger = Some(Box::new(trigger));
+        self
+    }
+
+    /// Recheck the owning surface before a trigger opens and takes focus.
+    pub fn open_guard(mut self, guard: impl Fn(&Window, &App) -> bool + 'static) -> Self {
+        self.open_guard = Some(Rc::new(guard));
         self
     }
 
@@ -423,21 +432,25 @@ impl RenderOnce for Popover {
             .key_context(CONTEXT)
             .on_action({
                 let state = state.clone();
+                let guard = self.open_guard.clone();
                 move |_: &Confirm, window, cx| {
-                    state.update(cx, |state, cx| state.toggle_open(window, cx));
-                    cx.notify(parent_view_id);
+                    if state.read(cx).is_open() || guard.as_ref().is_none_or(|guard| guard(window, cx)) {
+                        state.update(cx, |state, cx| state.toggle_open(window, cx));
+                        cx.notify(parent_view_id);
+                    }
                 }
             })
             .on_mouse_down(self.mouse_button, {
                 let state = state.clone();
+                let guard = self.open_guard;
                 move |_, window, cx| {
                     cx.stop_propagation();
-                    state.update(cx, |state, cx| {
-                        if state.is_open() == open {
-                            state.toggle_open(window, cx);
-                        }
-                    });
-                    cx.notify(parent_view_id);
+                    if state.read(cx).is_open() == open
+                        && (open || guard.as_ref().is_none_or(|guard| guard(window, cx)))
+                    {
+                        state.update(cx, |state, cx| state.toggle_open(window, cx));
+                        cx.notify(parent_view_id);
+                    }
                 }
             });
         if !open {
