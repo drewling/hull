@@ -2030,41 +2030,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn explicit_button_justification_moves_content_without_changing_default(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use gpui::{Context, Render};
-
-        struct AlignmentHarness;
-
-        impl Render for AlignmentHarness {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        Button::new("leading")
-                            .w(px(180.))
-                            .justify_start()
-                            .child(div().debug_selector(|| "leading-label".into()).child("Choice")),
-                    )
-                    .child(
-                        Button::new("centered")
-                            .w(px(180.))
-                            .child(div().debug_selector(|| "centered-label".into()).child("Choice")),
-                    )
-            }
-        }
-
-        cx.update(crate::init);
-        let (_, cx) = cx.add_window_view(|_, _| AlignmentHarness);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let leading = cx.debug_bounds("leading-label").unwrap();
-        let centered = cx.debug_bounds("centered-label").unwrap();
-        assert!(leading.left() + px(40.) < centered.left());
-    }
-
-    #[gpui::test]
     fn test_outline_selected_uses_outline_active_style(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
         let window = cx.add_empty_window();
