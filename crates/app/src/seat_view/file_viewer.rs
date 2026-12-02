@@ -406,7 +406,13 @@ impl SeatView {
                 .text_size(px(crate::theme::LARGE_BODY_SIZE))
                 .text_center()
                 .text_color(theme.text_muted)
-                .child("Select a file to preview")
+                .when(
+                    !self
+                        .file_tree
+                        .as_ref()
+                        .is_some_and(|tree| tree.visible && tree.is_empty()),
+                    |preview| preview.child("Select a file to preview"),
+                )
                 .into_any_element(),
             FileContent::Loading => div()
                 .id("file-viewer-loading")

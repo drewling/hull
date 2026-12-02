@@ -53,6 +53,12 @@ pub(super) struct FileTree {
 }
 
 impl FileTree {
+    pub(super) fn is_empty(&self) -> bool {
+        self.loading.is_none()
+            && self.error.is_none()
+            && self.entries.get(&self.root).is_some_and(Vec::is_empty)
+    }
+
     fn insert_entries(
         &mut self,
         directory: PathBuf,
@@ -523,9 +529,13 @@ impl SeatView {
                         )),
                     ),
             );
-        } else if tree.loading.is_none() && tree.entries.get(&tree.root).is_some_and(Vec::is_empty)
-        {
-            list = list.child(div().px(px(spacing::SM)).child("No files in this project."));
+        } else if tree.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(spacing::SM))
+                    .text_color(theme.text_muted)
+                    .child("No files in this project."),
+            );
         }
         body = body.child(list);
         body.into_any_element()
