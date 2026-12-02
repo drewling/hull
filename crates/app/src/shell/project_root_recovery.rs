@@ -112,20 +112,23 @@ fn project_root_recovery_issue_notice(
     cx: &gpui::App,
 ) -> Option<AnyElement> {
     let theme = cx.hull_theme();
+    let card = crate::components::raised_surface(theme)
+        .flex()
+        .w_full()
+        .items_start()
+        .gap(px(spacing::SM))
+        .mt(px(spacing::LG))
+        .px(px(spacing::MD))
+        .py(px(spacing::SM));
     if issue == crate::runtime_data::ProjectRecoveryIssue::MissingRoot
         && model.root_recovery_path.is_none()
     {
         return Some(project_root_missing_path_notice(
-            div()
-                .flex()
-                .items_start()
-                .w_full()
-                .gap(px(spacing::SM))
-                .child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size(px(ICON_SIZE))
-                        .text_color(theme.status_waiting),
-                ),
+            card.child(
+                Icon::new(IconName::TriangleAlert)
+                    .size(px(ICON_SIZE))
+                    .text_color(theme.status_waiting),
+            ),
             cx,
         ));
     }
@@ -134,15 +137,7 @@ fn project_root_recovery_issue_notice(
     let copy = project_root_recovery_copy(issue)?;
     let result = project_root_recovery_result(model.root_recovery_feedback);
     Some(
-        crate::components::raised_surface(theme)
-            .id("project-root-recovery-notice")
-            .flex()
-            .w_full()
-            .items_start()
-            .gap(px(spacing::SM))
-            .mt(px(spacing::LG))
-            .px(px(spacing::MD))
-            .py(px(spacing::SM))
+        card.id("project-root-recovery-notice")
             .child(project_root_recovery_details(copy, path, result, cx))
             .child(project_root_recovery_retry_button(
                 (model.selection, issue),
