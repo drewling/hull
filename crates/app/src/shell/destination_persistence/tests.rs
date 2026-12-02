@@ -535,18 +535,12 @@ async fn malformed_destination_is_preserved_and_reported(test_cx: &mut gpui::Tes
         std::fs::read(backups[0].path()).unwrap(),
         b"malformed-saved-screen"
     );
-    let name = backups[0].file_name();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| {
-                    item.label().is_some_and(|label| {
-                        label.starts_with("Previous screen file preserved.")
-                            && label.ends_with(&*name.to_string_lossy())
-                    })
-                })
+                .any(|item| item.label() == Some("Previous screen saved as backup."))
         );
     });
 }

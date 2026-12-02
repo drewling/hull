@@ -391,7 +391,7 @@ fn preserved_data_notice_expires_without_a_persistent_banner(test_cx: &mut gpui:
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
     let (shell, window) = mount_shell_with_toasts(test_cx, launch);
-    let message = "Backup in data folder: hull.sqlite.v99.bak.";
+    let message = "Previous data saved as backup.";
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.pending_data_reset_notice = Some(message.to_owned());
@@ -416,7 +416,9 @@ fn preserved_data_notice_expires_without_a_persistent_banner(test_cx: &mut gpui:
 }
 
 #[gpui::test]
-async fn reset_notice_uses_the_actual_preserved_backup_name(test_cx: &mut gpui::TestAppContext) {
+async fn reset_notice_confirms_the_backup_without_exposing_its_name(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
@@ -427,7 +429,7 @@ async fn reset_notice_uses_the_actual_preserved_backup_name(test_cx: &mut gpui::
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
     let (_shell, window) = mount_shell_with_toasts(test_cx, launch);
-    let message = "Backup in data folder: hull.sqlite.v2147483647.bak.";
+    let message = "Previous data saved as backup.";
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),

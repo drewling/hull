@@ -284,9 +284,8 @@ impl AppShell {
             self.start_destination_storage(root, cx);
         }
         self.start_destination_restore(provider_data.clone(), cx);
-        if let Some(backup) = host.data_reset() {
-            let notice = format!("Backup in data folder: {backup}.");
-            self.pending_data_reset_notice = Some(notice);
+        if host.data_reset().is_some() {
+            self.pending_data_reset_notice = Some("Previous data saved as backup.".to_owned());
         }
         self.runtime_host = Some(host);
         self.start_run_change_consumer(&provider_data, cx);

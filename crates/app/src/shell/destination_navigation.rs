@@ -295,11 +295,7 @@ impl AppShell {
         let lead = match designation.map(|designation| designation.state) {
             Some(hull_core::ProjectLeadState::Uninitialized) => {
                 self.request_project_load(cx);
-                self.show_lead_unavailable(
-                    "The project lead is starting. Try again after the project loads.",
-                    window,
-                    cx,
-                );
+                self.show_lead_unavailable("Project lead is still starting.", window, cx);
                 return None;
             }
             Some(hull_core::ProjectLeadState::Designated) => {
@@ -313,11 +309,7 @@ impl AppShell {
                 .iter()
                 .position(|seat| seat.project == project && seat.seat == lead)
         }) else {
-            self.show_lead_unavailable(
-                "The project lead could not be confirmed. Try again after the project loads.",
-                window,
-                cx,
-            );
+            self.show_lead_unavailable("Couldn’t confirm project lead.", window, cx);
             return None;
         };
         Some(index)
@@ -559,7 +551,7 @@ impl AppShell {
         {
             self.open_hull_conversation(window, cx);
         } else {
-            Self::show_seat_notice("The requesting seat is unavailable.", window, cx);
+            Self::show_seat_notice("Requesting seat unavailable.", window, cx);
         }
     }
 
