@@ -1,0 +1,4 @@
+click:135,18
+wait-for-button Retry loading projects
+wait-for-visible Couldn't load projects.
+shot initial-switcher-error
