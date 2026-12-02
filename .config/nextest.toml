@@ -11,11 +11,6 @@ failure-output = "final"
 status-level = "retry"
 final-status-level = "slow"
 
-# Report each failed attempt while diagnosing the Routine switch delivery flake.
-[[profile.ci.overrides]]
-filter = 'test(=routines_view::tests::retrying_a_failed_routine_save_reloads_the_list)'
-failure-output = "immediate"
-
 # Temporary CI-only stopgap; remove after dev.qa's GPUI wait fix is integrated.
 # The removal is tracked by qitem-20261123144832-107250ecb84bbceb.
 # GPUI interaction tests wait on a real event loop and flake when the shared Mac is busy: retry them, report as flaky.
