@@ -1481,7 +1481,7 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
     test_cx: &mut gpui::TestAppContext,
 ) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
-    use gpui::{Focusable as _, px, size};
+    use gpui::{px, size};
 
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
@@ -1509,7 +1509,7 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
     });
     let before = window.debug_bounds("hull-welcome-scroll").unwrap();
     let composer = window.debug_bounds("composer-surface").unwrap();
-    let offset = window.update(|_, cx| chat.read(cx).welcome_scroll.offset());
+    let title = window.debug_bounds("hull-welcome-title").unwrap();
     let buttons = window.update(|window, _| {
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         ["Connect", "Open folder"].map(|label| {
@@ -1543,14 +1543,14 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
     });
     assert_eq!(window.debug_bounds("hull-welcome-scroll"), Some(before));
     assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
-    window.update(|window, cx| {
-        assert_eq!(chat.read(cx).welcome_scroll.offset(), offset);
+    assert_eq!(window.debug_bounds("hull-welcome-title"), Some(title));
+    window.update(|window, _| {
         assert!(
-            chat.read(cx)
-                .editor
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window)
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label() == Some("Message Hull") && item.focused() == Some(true)
+                })
         );
     });
     let dismiss = window.update(|window, _| {
@@ -1568,10 +1568,7 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
     });
     assert_eq!(window.debug_bounds("hull-welcome-scroll"), Some(before));
     assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
-    assert_eq!(
-        window.update(|_, cx| chat.read(cx).welcome_scroll.offset()),
-        offset
-    );
+    assert_eq!(window.debug_bounds("hull-welcome-title"), Some(title));
     window.update(|window, cx| {
         chat.update(cx, |chat, cx| {
             chat.set_open_folder_prompt(false, Some(1), cx);
@@ -1589,7 +1586,30 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
         grown.size.height > px(122.),
         "the connected draft grows naturally"
     );
-    let scroll = window.update(|_, cx| chat.read(cx).welcome_scroll.offset());
+    window.simulate_resize(size(px(760.), px(360.)));
+    window.update(|window, cx| {
+        for _ in 0..3 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let viewport = window.debug_bounds("hull-welcome-scroll").unwrap();
+    let before_scroll = window.debug_bounds("hull-welcome-title").unwrap();
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(viewport.left() + px(4.), viewport.center().y),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-120.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        for _ in 0..3 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let title = window.debug_bounds("hull-welcome-title").unwrap();
+    assert!(
+        title.top() < before_scroll.top(),
+        "long content must scroll manually"
+    );
+    let grown = window.debug_bounds("composer-surface").unwrap();
     window.update(|window, cx| {
         window.push_toast(
             Notice::default()
@@ -1601,20 +1621,18 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
         for _ in 0..3 {
             window.draw(cx).clear(cx);
         }
-        assert_eq!(chat.read(cx).welcome_scroll.offset(), scroll);
         assert!(
-            chat.read(cx)
-                .editor
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window)
-        );
-        assert_eq!(
-            chat.read(cx).editor.read(cx).value(),
-            "one\ntwo\nthree\nfour\nfive\nsix\nseven"
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label() == Some("Message Hull")
+                        && item.focused() == Some(true)
+                        && item.value() == Some("one\ntwo\nthree\nfour\nfive\nsix\nseven")
+                })
         );
     });
     assert_eq!(window.debug_bounds("composer-surface"), Some(grown));
+    assert_eq!(window.debug_bounds("hull-welcome-title"), Some(title));
 }
 
 #[gpui::test]
