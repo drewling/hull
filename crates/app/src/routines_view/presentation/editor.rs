@@ -598,7 +598,7 @@ impl RoutinesView {
                 choices
                     .iter()
                     .fold(
-                        routine_choice_menu(menu).scrollable(true),
+                        routine_choice_menu(menu).max_h(px(204.)).scrollable(true),
                         |menu, (label, frequency)| {
                             let weak = weak.clone();
                             let frequency = *frequency;
