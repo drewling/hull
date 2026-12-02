@@ -96,7 +96,11 @@ impl RoutinesView {
             schedule,
             next,
             last_run,
-            last_label: if queued { "Run status" } else { "Last run" },
+            last_label: if queued {
+                "Run status"
+            } else {
+                "Last recorded run"
+            },
             last_icon: if queued {
                 gpui_kit::assets::IconName::LoaderCircle
             } else if result_last_run
