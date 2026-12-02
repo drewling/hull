@@ -630,6 +630,19 @@ impl SeatView {
                 TextView::markdown("file-viewer-markdown", text.clone())
                     .style(
                         TextViewStyle::from_theme(&PreviewTheme::global(cx))
+                            .with_heading(|level| match level {
+                                1 => div()
+                                    .text_size(px(crate::theme::PAGE_TITLE_SIZE))
+                                    .line_height(px(crate::theme::PAGE_TITLE_LINE))
+                                    .style()
+                                    .clone(),
+                                2 => div()
+                                    .text_size(px(16.))
+                                    .line_height(px(21.))
+                                    .style()
+                                    .clone(),
+                                _ => gpui::StyleRefinement::default(),
+                            })
                             .with_code_block(code_block)
                             .with_code_block_top_insets(
                                 px(spacing::XL),
