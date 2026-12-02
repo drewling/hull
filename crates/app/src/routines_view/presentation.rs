@@ -317,7 +317,7 @@ impl RoutinesView {
                     .items_start()
                     .gap(px(spacing::SM))
                     .child(empty_state(
-                        IconName::Calendar,
+                        gpui_kit::assets::IconName::CalendarClock,
                         "No routines yet",
                         "Schedule work to run on its own, like a daily review.",
                         cx,
