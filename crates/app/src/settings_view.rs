@@ -238,8 +238,13 @@ impl SettingsView {
             && let Some(dir) = data.data_dir()
         {
             let (root, executor) = (dir.join("artifacts"), data.executor());
-            self.voice_install =
-                Some(cx.new(|cx| voice_install::VoiceInstall::new(root, executor, cx)));
+            let window = self.window_handle;
+            let active = self.visible && self.page == SettingsPage::Voice;
+            self.voice_install = Some(cx.new(|cx| {
+                let mut card = voice_install::VoiceInstall::new(root, executor, window, cx);
+                card.set_active(active, cx);
+                card
+            }));
         }
         if let Some(data) = data.clone() {
             if let Some(view) = &self.skills {
