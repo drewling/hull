@@ -2767,6 +2767,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
     let panel = window
         .debug_bounds("startup-details-disclosure")
         .expect("expanded startup details");
+    assert!(window.update(|window, _| window.popup_obstructions().next().is_none()));
     let folder = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
