@@ -432,7 +432,7 @@ fn render_setup(
     cx: &mut App,
 ) -> AnyElement {
     let busy = display.previewing;
-    let mut form = div().w_full().flex().flex_col().gap(px(spacing::MD)).when(
+    let mut form = div().w_full().flex().flex_col().gap(px(spacing::SM)).when(
         matches!(provider, ProviderRouteSetupKind::OpenAiCompatible) && display.models.is_empty(),
         |form| {
             form.child(
@@ -500,7 +500,7 @@ fn render_server_fields(
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::XS))
+            .gap(px(spacing::ICON_GAP))
             .child(
                 div()
                     .debug_selector(|| "provider-server-label".into())
@@ -543,7 +543,7 @@ fn render_api_key_fields(
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::XS))
+            .gap(px(spacing::ICON_GAP))
             .child(
                 div()
                     .debug_selector(|| "provider-key-label".into())
