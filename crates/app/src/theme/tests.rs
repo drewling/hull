@@ -41,7 +41,7 @@ fn list_row_hover_covers_its_full_width_without_a_real_pointer(cx: &mut gpui::Te
 }
 
 #[gpui::test]
-fn primary_hover_stays_distinct_and_readable_on_any_surface(cx: &mut gpui::TestAppContext) {
+fn primary_hover_and_press_stay_distinct_and_readable(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
     for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
         for increased_contrast in [false, true] {
@@ -49,11 +49,13 @@ fn primary_hover_stays_distinct_and_readable_on_any_surface(cx: &mut gpui::TestA
             cx.update(|cx| {
                 theme.apply_to_kit(cx);
                 let colors = &gpui_component::Theme::global(cx).colors;
-                let hover: gpui::Rgba = colors.button_primary_hover.into();
-                assert_eq!(hover.a, 1.0, "hover must not inherit its host surface");
-                assert_ne!(colors.button_primary_hover, colors.button_primary);
                 assert_ne!(colors.button_primary_hover, colors.button_primary_active);
-                assert!(contrast_ratio(colors.button_primary_foreground.into(), hover) >= 4.5);
+                for fill in [colors.button_primary_hover, colors.button_primary_active] {
+                    assert_ne!(fill, colors.button_primary);
+                    let fill: gpui::Rgba = fill.into();
+                    assert_eq!(fill.a, 1.0, "fill must not inherit its host surface");
+                    assert!(contrast_ratio(colors.button_primary_foreground.into(), fill) >= 4.5);
+                }
             });
         }
     }
