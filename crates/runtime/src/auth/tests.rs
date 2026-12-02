@@ -67,6 +67,7 @@ async fn route_retry_selects_saved_profile_when_clean_install_default_is_unusabl
         AuthProvider::Anthropic,
         route_id.as_str(),
         &CredentialRef::from("synthetic-route-retry-reference"),
+        None,
     )
     .unwrap();
 
@@ -81,7 +82,7 @@ async fn route_retry_selects_saved_profile_when_clean_install_default_is_unusabl
     .unwrap();
 
     let settings = runtime
-        .retry_provider_routes(&data_dir, &route_id, None)
+        .retry_provider_routes_locked(&data_dir, &route_id, None)
         .unwrap();
     assert_eq!(settings.default_route, Some(route_id));
 
@@ -105,6 +106,7 @@ async fn route_retry_replaces_a_default_route_that_was_removed() {
         AuthProvider::Anthropic,
         route_id.as_str(),
         &CredentialRef::from("synthetic-removed-default-reference"),
+        None,
     )
     .unwrap();
     let runtime = crate::Runtime::new_with_tools(
@@ -118,7 +120,7 @@ async fn route_retry_replaces_a_default_route_that_was_removed() {
     .unwrap();
 
     let settings = runtime
-        .retry_provider_routes(
+        .retry_provider_routes_locked(
             &data_dir,
             &route_id,
             Some(crate::RouteId::from("removed-route")),
@@ -139,6 +141,7 @@ async fn route_retry_preserves_a_configured_existing_default() {
         AuthProvider::OpenAi,
         "openai_siwc",
         &CredentialRef::from("synthetic-valid-default-reference"),
+        None,
     )
     .unwrap();
     let route_id = crate::RouteId::from("anthropic_subscription_oauth");
@@ -147,6 +150,7 @@ async fn route_retry_preserves_a_configured_existing_default() {
         AuthProvider::Anthropic,
         route_id.as_str(),
         &CredentialRef::from("synthetic-connected-reference"),
+        None,
     )
     .unwrap();
     let runtime = crate::Runtime::new_with_tools(
@@ -160,7 +164,7 @@ async fn route_retry_preserves_a_configured_existing_default() {
     .unwrap();
 
     let settings = runtime
-        .retry_provider_routes(
+        .retry_provider_routes_locked(
             &data_dir,
             &route_id,
             Some(crate::RouteId::from("openai_siwc")),
@@ -178,6 +182,49 @@ fn unsupported_provider_names_the_supported_choices() {
     assert_eq!(
         AuthProvider::parse("unknown").unwrap_err().to_string(),
         "unsupported provider 'unknown'; choose 'openai' or 'anthropic'"
+    );
+}
+
+#[test]
+fn superseded_auth_receipt_cannot_commit_credential_mutation() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let directory = tempfile::tempdir().unwrap();
+    let stale = super::begin_auth_receipt(directory.path(), "route-a").unwrap();
+    let current = super::begin_auth_receipt(directory.path(), "route-a").unwrap();
+    let mutations = std::sync::Arc::new(AtomicUsize::new(0));
+    let stale_counter = mutations.clone();
+    let rejected = super::guarded_commit(&stale)(Box::new(move || {
+        stale_counter.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }));
+    assert!(rejected.is_err());
+    let current_counter = mutations.clone();
+    super::guarded_commit(&current)(Box::new(move || {
+        current_counter.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }))
+    .unwrap();
+    assert_eq!(mutations.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn stale_logout_cannot_remove_a_newer_saved_binding() {
+    let directory = tempfile::tempdir().unwrap();
+    let old = super::begin_auth_receipt(directory.path(), "route-a").unwrap();
+    let newer = super::begin_auth_receipt(directory.path(), "route-a").unwrap();
+    let reference = CredentialRef::from("synthetic-newer-binding");
+    set_credential(
+        directory.path(),
+        AuthProvider::OpenAi,
+        "route-a",
+        &reference,
+        Some(&newer),
+    )
+    .unwrap();
+    assert!(remove_credential(directory.path(), "route-a", &old).is_err());
+    assert_eq!(
+        route_credential_reference(directory.path(), AuthProvider::OpenAi, "route-a").unwrap(),
+        Some(reference)
     );
 }
 
@@ -205,6 +252,7 @@ async fn cancelling_logout_waiter_does_not_skip_metadata_cleanup() {
         AuthProvider::Anthropic,
         "route-a",
         &reference,
+        None,
     )
     .unwrap();
 
@@ -214,7 +262,7 @@ async fn cancelling_logout_waiter_does_not_skip_metadata_cleanup() {
         directory.path().to_owned(),
         AuthProvider::Anthropic,
         "route-a".to_owned(),
-        move |actual_reference| async move {
+        move |actual_reference, _commit| async move {
             assert_eq!(actual_reference, reference);
             let _test_result = started_tx.send(());
             let _test_result = finish_rx.await;
@@ -251,6 +299,7 @@ async fn logout_provider_error_preserves_mapping_for_retry() {
         AuthProvider::Anthropic,
         "route-a",
         &reference,
+        None,
     )
     .unwrap();
 
@@ -258,7 +307,7 @@ async fn logout_provider_error_preserves_mapping_for_retry() {
         directory.path().to_owned(),
         AuthProvider::Anthropic,
         "route-a".to_owned(),
-        |_| async { Err(AuthError::Provider) },
+        |_, _| async { Err(AuthError::Provider) },
     )
     .await
     .unwrap();
@@ -279,6 +328,7 @@ async fn unconfirmed_openai_revocation_clears_route_and_reports_uncertainty() {
         AuthProvider::OpenAi,
         "route-a",
         &reference,
+        None,
     )
     .unwrap();
 
@@ -286,7 +336,7 @@ async fn unconfirmed_openai_revocation_clears_route_and_reports_uncertainty() {
         directory.path().to_owned(),
         AuthProvider::OpenAi,
         "route-a".to_owned(),
-        |_| async { Err(AuthError::RevocationUnconfirmed) },
+        |_, _| async { Err(AuthError::RevocationUnconfirmed) },
     )
     .await
     .unwrap();
@@ -372,6 +422,7 @@ fn credential_reference_status_reads_only_local_metadata() {
         AuthProvider::OpenAi,
         "route-a",
         &CredentialRef::from("opaque-client-ref"),
+        None,
     )
     .unwrap();
     assert!(
@@ -388,6 +439,7 @@ fn auth_metadata_keeps_opaque_refs_per_route_profile() {
         AuthProvider::OpenAi,
         "route-a",
         &reference,
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -491,8 +543,8 @@ fn concurrent_metadata_saves_and_remove_preserve_other_profiles() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let original = CredentialRef::from("initial-ref");
-    set_credential(root, AuthProvider::OpenAi, "keep", &original).unwrap();
-    set_credential(root, AuthProvider::OpenAi, "remove", &original).unwrap();
+    set_credential(root, AuthProvider::OpenAi, "keep", &original, None).unwrap();
+    set_credential(root, AuthProvider::OpenAi, "remove", &original, None).unwrap();
     let barrier = std::sync::Barrier::new(3);
     std::thread::scope(|scope| {
         for (provider, profile, reference) in [
@@ -502,12 +554,20 @@ fn concurrent_metadata_saves_and_remove_preserve_other_profiles() {
             let barrier = &barrier;
             scope.spawn(move || {
                 barrier.wait();
-                set_credential(root, provider, profile, &CredentialRef::from(reference)).unwrap();
+                set_credential(
+                    root,
+                    provider,
+                    profile,
+                    &CredentialRef::from(reference),
+                    None,
+                )
+                .unwrap();
             });
         }
         scope.spawn(|| {
             barrier.wait();
-            remove_credential(root, "remove").unwrap();
+            let receipt = super::begin_auth_receipt(root, "remove").unwrap();
+            remove_credential(root, "remove", &receipt).unwrap();
         });
     });
     assert_eq!(
@@ -534,11 +594,13 @@ async fn async_auth_metadata_round_trips_local_opaque_reference() {
     let directory = tempfile::tempdir().unwrap();
     let reference = CredentialRef::from("local-opaque-ref");
 
+    let receipt = super::begin_auth_receipt(directory.path(), "route-local").unwrap();
     set_credential_async(
         directory.path(),
         AuthProvider::OpenAi,
         "route-local",
         &reference,
+        &receipt,
     )
     .await
     .unwrap();
@@ -550,7 +612,8 @@ async fn async_auth_metadata_round_trips_local_opaque_reference() {
             .as_str(),
         "local-opaque-ref"
     );
-    remove_credential(directory.path(), "route-local").unwrap();
+    let receipt = super::begin_auth_receipt(directory.path(), "route-local").unwrap();
+    remove_credential(directory.path(), "route-local", &receipt).unwrap();
     assert!(
         credential_for_async(directory.path(), AuthProvider::OpenAi, "route-local")
             .await
@@ -568,11 +631,13 @@ async fn failed_auth_metadata_binding_preserves_error_and_data() {
     fs::write(&metadata, b"invalid metadata").unwrap();
     let reference = CredentialRef::from("private-synthetic-reference");
 
+    let receipt = super::begin_auth_receipt(directory.path(), "route-local").unwrap();
     let error = set_credential_async(
         directory.path(),
         AuthProvider::OpenAi,
         "route-local",
         &reference,
+        &receipt,
     )
     .await
     .unwrap_err();

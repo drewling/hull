@@ -1,5 +1,8 @@
 use hull_core::{SeatId, SeatModelRoute};
-use hull_runtime::{RouteModelDiscovery, SeatModelSelection, SeatModelSelectionView};
+use hull_runtime::{
+    CatalogRequestIdentity, IdentifiedRouteModelDiscovery, RouteId, SeatModelSelection,
+    SeatModelSelectionView,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::RuntimeHostData;
@@ -70,16 +73,25 @@ impl RuntimeModelData {
         RuntimeHostData::resolve_route_with_settings(settings, route_id)
     }
 
+    pub(crate) fn catalog_request_identity(
+        &self,
+        route: &RouteId,
+    ) -> Result<Option<CatalogRequestIdentity>, String> {
+        self.runtime
+            .catalog_request_identity(route)
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) async fn discover_route_models(
         &self,
-        route: hull_runtime::RouteId,
+        route: RouteId,
         cancellation: CancellationToken,
-    ) -> Result<RouteModelDiscovery, String> {
+    ) -> Result<IdentifiedRouteModelDiscovery, String> {
         let runtime = self.runtime.clone();
         self.tracker
             .drain_operation(&self.executor, async move {
                 runtime
-                    .discover_route_models(route, cancellation)
+                    .discover_route_models_identified(route, cancellation)
                     .await
                     .map_err(|error| error.to_string())
             })

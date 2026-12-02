@@ -47,8 +47,13 @@ pub(crate) struct ModelPicker {
     selection: Option<SeatModelSelectionView>,
     settings: Option<HostProviderRouteSettings>,
     discovered_models: Vec<(hull_runtime::RouteId, String)>,
+    discovered_model_identities: Vec<(hull_runtime::RouteId, hull_runtime::CatalogRequestIdentity)>,
+    discovery_reopen_routes: Vec<hull_runtime::RouteId>,
     discovery_cancellation: Option<CancellationToken>,
+    discovery_route_cancellations: Vec<(hull_runtime::RouteId, CancellationToken)>,
     discovery_error: Option<(&'static str, CancellationToken)>,
+    discovery_retry_routes: Vec<hull_runtime::RouteId>,
+    discovery_denied_routes: Vec<(hull_runtime::RouteId, hull_runtime::CatalogRequestIdentity)>,
     discovery_active: bool,
     discovery_focus: Option<FocusHandle>,
     reload_task: Option<Task<()>>,
@@ -72,8 +77,13 @@ impl ModelPicker {
             selection: None,
             settings: None,
             discovered_models: Vec::new(),
+            discovered_model_identities: Vec::new(),
+            discovery_reopen_routes: Vec::new(),
             discovery_cancellation: None,
+            discovery_route_cancellations: Vec::new(),
             discovery_error: None,
+            discovery_retry_routes: Vec::new(),
+            discovery_denied_routes: Vec::new(),
             discovery_active: true,
             discovery_focus: None,
             reload_task: None,
@@ -110,11 +120,17 @@ impl ModelPicker {
         }
         self.save_cancellation.cancel();
         self.save_cancellation = CancellationToken::new();
+        if !self.data.same_host(&data) {
+            self.discovery_denied_routes.clear();
+        }
         self.data = data;
         self.seat = seat;
         self.selection = None;
         self.settings = None;
         self.discovered_models.clear();
+        self.discovered_model_identities.clear();
+        self.discovery_reopen_routes.clear();
+        self.discovery_retry_routes.clear();
         self.open = false;
         self.saving = false;
         self.saved_notice_pending = false;
@@ -128,12 +144,31 @@ impl ModelPicker {
             return;
         }
         self.open = open;
+        if open {
+            self.discovery_denied_routes.retain(|(route, identity)| {
+                let changed = self
+                    .data
+                    .catalog_request_identity(route)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|current| current != *identity);
+                if changed && !self.discovery_reopen_routes.contains(route) {
+                    self.discovery_reopen_routes.push(route.clone());
+                }
+                !changed
+            });
+        }
         if !open {
             self.cancel_discovery();
             *self.menu.borrow_mut() = None;
         }
-        if open && !self.saving && self.discovery_error.is_none() {
-            self.reload_selection(true, Some(window.window_handle()), cx);
+        if open && !self.saving && self.discovery_cancellation.is_none() {
+            if self.discovery_error.is_none() {
+                self.reload_selection(true, None, Some(window.window_handle()), cx);
+            } else if !self.discovery_reopen_routes.is_empty() {
+                let routes = self.discovery_reopen_routes.clone();
+                self.reload_selection(true, Some(routes), Some(window.window_handle()), cx);
+            }
         }
         cx.notify();
     }
@@ -163,6 +198,46 @@ impl ModelPicker {
         {
             self.select(choice.as_ref().clone(), window, cx);
         }
+    }
+
+    pub(crate) fn provider_credentials_changed(
+        &mut self,
+        base_route: &hull_runtime::RouteId,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = self.data.current_route_settings().ok();
+        let settings = settings.as_ref().or(self.settings.as_ref());
+        let matches_route = |route: &hull_runtime::RouteId| {
+            route == base_route
+                || settings.is_some_and(|settings| {
+                    settings.route_summaries.iter().any(|summary| {
+                        &summary.id == route
+                            && summary.credential_route.as_ref() == Some(base_route)
+                    })
+                })
+        };
+        for (route, cancellation) in &self.discovery_route_cancellations {
+            if matches_route(route) {
+                cancellation.cancel();
+            }
+        }
+        let mut cleared = Vec::new();
+        self.discovery_denied_routes.retain(|(route, _)| {
+            let matches = matches_route(route);
+            if matches {
+                cleared.push(route.clone());
+            }
+            !matches
+        });
+        if self.discovery_error.is_some() {
+            for route in cleared {
+                if !self.discovery_retry_routes.contains(&route) {
+                    self.discovery_retry_routes.push(route);
+                }
+            }
+        }
+        self.sync_open_menu(cx);
+        cx.notify();
     }
 
     pub(crate) fn set_discovery_focus(&mut self, focus: FocusHandle) {
@@ -196,6 +271,7 @@ impl ModelPicker {
 
     fn can_retry_discovery(&self, failure: &CancellationToken) -> bool {
         self.discovery_active
+            && !self.discovery_retry_routes.is_empty()
             && !self.saving
             && !self.loading
             && self.discovery_cancellation.is_none()
@@ -215,9 +291,10 @@ impl ModelPicker {
             return;
         }
         self.discovery_error = None;
+        let routes = std::mem::take(&mut self.discovery_retry_routes);
         window.remove_toast1::<discovery::DiscoveryToast>(("discovery", cx.entity_id()), cx);
         self.set_open(false, window, cx);
-        self.reload_selection(true, Some(window.window_handle()), cx);
+        self.reload_selection(true, Some(routes), Some(window.window_handle()), cx);
     }
 
     pub fn set_include_catalog(&mut self, include: bool) {
@@ -231,7 +308,7 @@ impl ModelPicker {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.reload_selection(false, None, cx);
+        self.reload_selection(false, None, None, cx);
     }
 
     pub fn select(
@@ -243,7 +320,7 @@ impl ModelPicker {
         let target = match target {
             ModelChoiceTarget::RefreshSelection => {
                 if !self.loading && !self.saving {
-                    self.reload_selection(false, None, cx);
+                    self.reload_selection(false, None, None, cx);
                 }
                 return;
             }

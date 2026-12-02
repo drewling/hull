@@ -188,6 +188,7 @@ impl AnthropicOAuthSessionManager {
     pub async fn complete_sign_in(
         &self,
         attempt: AnthropicOAuthSignInAttempt,
+        commit: Option<super::CredentialCommit>,
     ) -> Result<(), OAuthError> {
         let callback = wait_for_callback(attempt.listener, &attempt.redirect_uri)
             .await
@@ -229,7 +230,8 @@ impl AnthropicOAuthSessionManager {
             scopes,
         };
         validate_tokens(&tokens)?;
-        self.save_locked(&attempt.reference, tokens, epoch).await
+        self.save_locked(&attempt.reference, tokens, epoch, commit)
+            .await
     }
 
     /// Gets a valid user-inference token, refreshing and persisting it before return if needed.
@@ -312,7 +314,7 @@ impl AnthropicOAuthSessionManager {
         };
         validate_tokens(&refreshed)?;
         let access_token = refreshed.access_token.clone();
-        self.save_locked(&reference, refreshed, guard).await?;
+        self.save_locked(&reference, refreshed, guard, None).await?;
         Ok(Secret::new(access_token))
     }
 
@@ -320,14 +322,17 @@ impl AnthropicOAuthSessionManager {
     ///
     /// # Errors
     /// Returns a redacted error if the Keychain removal fails.
-    pub async fn sign_out(&self, reference: &CredentialRef) -> Result<(), OAuthError> {
+    pub async fn sign_out(
+        &self,
+        reference: &CredentialRef,
+        commit: Option<super::CredentialCommit>,
+    ) -> Result<(), OAuthError> {
         let lock = profile_lock(reference);
-        let mut epoch = Arc::clone(&lock).lock_owned().await;
-        *epoch = epoch.checked_add(1).ok_or(OAuthError::Other)?;
+        let epoch = Arc::clone(&lock).lock_owned().await;
         let _file_lock = OAuthFileLock::acquire(&self.lock_root, "anthropic", reference.as_str())
             .await
             .map_err(OAuthError::with_source)?;
-        self.remove_locked(reference, epoch).await
+        self.remove_locked(reference, epoch, commit).await
     }
 
     /// Copies an existing Claude Code login into Hull's own Keychain entry. Calling this is the
@@ -338,13 +343,14 @@ impl AnthropicOAuthSessionManager {
     pub async fn import_claude_code_login(
         &self,
         reference: &CredentialRef,
+        commit: Option<super::CredentialCommit>,
     ) -> Result<(), OAuthError> {
         let tokens = tokio::task::spawn_blocking(read_claude_code_login)
             .await
             .map_err(OAuthError::with_source)?
             .ok_or(OAuthError::NoClaudeCodeLogin)?;
         let guard = Arc::clone(&profile_lock(reference)).lock_owned().await;
-        self.save_locked(reference, tokens, guard).await
+        self.save_locked(reference, tokens, guard, commit).await
     }
 
     async fn exchange_code(
@@ -405,11 +411,17 @@ impl AnthropicOAuthSessionManager {
         reference: &CredentialRef,
         tokens: StoredTokens,
         guard: OwnedMutexGuard<u64>,
+        commit: Option<super::CredentialCommit>,
     ) -> Result<(), OAuthError> {
         let store = Arc::clone(&self.store);
         let reference = reference.clone();
         tokio::task::spawn_blocking(move || {
-            let result = store.save(&reference, &tokens);
+            let action = Box::new(move || store.save(&reference, &tokens));
+            let result = if let Some(commit) = commit {
+                commit(action)
+            } else {
+                action()
+            };
             drop(guard);
             result
         })
@@ -420,14 +432,21 @@ impl AnthropicOAuthSessionManager {
     async fn remove_locked(
         &self,
         reference: &CredentialRef,
-        guard: OwnedMutexGuard<u64>,
+        mut guard: OwnedMutexGuard<u64>,
+        commit: Option<super::CredentialCommit>,
     ) -> Result<(), OAuthError> {
         let store = Arc::clone(&self.store);
         let reference = reference.clone();
         tokio::task::spawn_blocking(move || {
-            let result = store.remove(&reference);
-            drop(guard);
-            result
+            let action: Box<dyn FnOnce() -> Result<(), OAuthError> + Send> = Box::new(move || {
+                *guard = guard.checked_add(1).ok_or(OAuthError::Other)?;
+                store.remove(&reference)
+            });
+            if let Some(commit) = commit {
+                commit(action)
+            } else {
+                action()
+            }
         })
         .await
         .map_err(OAuthError::with_source)?

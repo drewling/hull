@@ -32,6 +32,7 @@ struct ReloadRequest {
     seat: SeatId,
     discover_models: bool,
     discovery_routes: Vec<RouteId>,
+    route_cancellations: Vec<(RouteId, CancellationToken)>,
     discovery_cancellation: CancellationToken,
     request_cancellation: CancellationToken,
     window: Option<AnyWindowHandle>,
@@ -52,6 +53,7 @@ impl ModelPicker {
     pub(super) fn reload_selection(
         &mut self,
         discover_models: bool,
+        retry_routes: Option<Vec<RouteId>>,
         window: Option<AnyWindowHandle>,
         cx: &mut Context<Self>,
     ) {
@@ -67,6 +69,7 @@ impl ModelPicker {
         };
         self.loading = true;
         self.menu_notice = None;
+        self.invalidate_changed_catalogs();
         let settings = self.data.current_route_settings();
         self.settings = settings.as_ref().ok().cloned();
         let discovery_routes: Vec<RouteId> = settings
@@ -82,9 +85,30 @@ impl ModelPicker {
                     .collect()
             })
             .unwrap_or_default();
+        let discovery_routes: Vec<RouteId> = discovery_routes
+            .into_iter()
+            .filter(|route| {
+                let Some(current) = self.data.catalog_request_identity(route).ok().flatten() else {
+                    return false;
+                };
+                self.discovery_denied_routes
+                    .iter()
+                    .all(|(denied, identity)| denied != route || current != *identity)
+            })
+            .filter(|route| {
+                retry_routes
+                    .as_ref()
+                    .is_none_or(|retry| retry.contains(route))
+            })
+            .collect();
         let discovery_cancellation = CancellationToken::new();
+        let route_cancellations = discovery_routes
+            .iter()
+            .map(|route| (route.clone(), discovery_cancellation.child_token()))
+            .collect::<Vec<_>>();
         if !discovery_routes.is_empty() {
             self.discovery_cancellation = Some(discovery_cancellation.clone());
+            self.discovery_route_cancellations = route_cancellations.clone();
         }
         self.sync_open_menu(cx);
         let request = ReloadRequest {
@@ -92,6 +116,7 @@ impl ModelPicker {
             seat,
             discover_models,
             discovery_routes,
+            route_cancellations,
             request_cancellation: discovery_cancellation.child_token(),
             discovery_cancellation,
             window,
@@ -101,12 +126,29 @@ impl ModelPicker {
         }));
     }
 
+    fn invalidate_changed_catalogs(&mut self) {
+        self.discovered_model_identities
+            .retain(|(route, previous)| {
+                let changed = self
+                    .data
+                    .catalog_request_identity(route)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|current| current != *previous);
+                if changed {
+                    self.discovered_models.retain(|(id, _)| id != route);
+                }
+                !changed
+            });
+    }
+
     pub(super) fn cancel_reload(&mut self) {
         self.cancel_discovery();
         drop(self.reload_task.take());
     }
 
     pub(super) fn cancel_discovery(&mut self) {
+        self.discovery_route_cancellations.clear();
         if let Some(cancellation) = self.discovery_cancellation.take() {
             cancellation.cancel();
         }
@@ -127,7 +169,8 @@ async fn run_reload(
         .ok()
         .is_some_and(|loaded| loaded);
     if request.discover_models && selection_loaded && !request.discovery_routes.is_empty() {
-        let (models, result) = discover_models(&request, cx).await;
+        let ((models, result, retry_routes, completed_routes, denied_routes), refusals) =
+            discover_models(&request, cx).await;
         if !request.discovery_cancellation.is_cancelled() {
             if let Some(handle) = request.window {
                 cx.update_window(handle, |_, window, cx| {
@@ -135,7 +178,14 @@ async fn run_reload(
                         update_discovered_models(
                             this,
                             &request,
-                            (models, result),
+                            (
+                                models,
+                                result,
+                                retry_routes,
+                                completed_routes,
+                                denied_routes,
+                            ),
+                            refusals,
                             Some(window),
                             cx,
                         );
@@ -145,7 +195,20 @@ async fn run_reload(
                 .ok();
             } else {
                 this.update(cx, |this, cx| {
-                    update_discovered_models(this, &request, (models, result), None, cx);
+                    update_discovered_models(
+                        this,
+                        &request,
+                        (
+                            models,
+                            result,
+                            retry_routes,
+                            completed_routes,
+                            denied_routes,
+                        ),
+                        refusals,
+                        None,
+                        cx,
+                    );
                 })
                 .ok();
             }
@@ -222,6 +285,14 @@ pub(super) enum DiscoveryStatus {
     Failed,
 }
 
+type DiscoveryResult = (
+    Vec<(RouteId, String)>,
+    Result<DiscoveryStatus, ()>,
+    Vec<RouteId>,
+    Vec<RouteId>,
+    Vec<RouteId>,
+);
+
 /// Lists each route in turn, keeping models from completed routes if the shared budget expires.
 /// Provider failures are reduced to a safe aggregate status; their details never reach the UI.
 async fn list_routes_until<L, LFut, Budget, BudgetFut, Cancelled>(
@@ -229,7 +300,7 @@ async fn list_routes_until<L, LFut, Budget, BudgetFut, Cancelled>(
     mut list_route: L,
     mut budget: Budget,
     cancelled: Cancelled,
-) -> (Vec<(RouteId, String)>, Result<DiscoveryStatus, ()>)
+) -> DiscoveryResult
 where
     L: FnMut(RouteId) -> LFut,
     LFut: Future<Output = Result<RouteModelDiscovery, String>>,
@@ -239,15 +310,30 @@ where
 {
     let mut discovered = Vec::new();
     let mut status = DiscoveryStatus::Complete;
-    for route in routes {
+    let mut retry_routes = Vec::new();
+    let mut completed_routes = Vec::new();
+    let mut denied_routes = Vec::new();
+    for (index, route) in routes.iter().enumerate() {
         if cancelled() {
-            return (discovered, Ok(status));
+            return (
+                discovered,
+                Ok(status),
+                retry_routes,
+                completed_routes,
+                denied_routes,
+            );
         }
         match complete_before_timeout(list_route(route.clone()), budget()).await {
             Ok(Ok(RouteModelDiscovery::Complete { model_ids })) => {
+                completed_routes.push(route.clone());
                 discovered.extend(model_ids.into_iter().map(|model| (route.clone(), model)));
             }
             Ok(Ok(RouteModelDiscovery::Incomplete { model_ids })) => {
+                if model_ids.is_empty() {
+                    retry_routes.push(route.clone());
+                } else {
+                    completed_routes.push(route.clone());
+                }
                 discovered.extend(model_ids.into_iter().map(|model| (route.clone(), model)));
                 if status == DiscoveryStatus::Complete {
                     status = DiscoveryStatus::Incomplete;
@@ -258,26 +344,81 @@ where
                     status = DiscoveryStatus::Unsupported;
                 }
             }
-            Ok(Ok(RouteModelDiscovery::Failed { .. })) | Ok(Err(_)) => {
+            Ok(Ok(RouteModelDiscovery::Failed { retryable, .. })) => {
+                if retryable {
+                    retry_routes.push(route.clone());
+                } else {
+                    denied_routes.push(route.clone());
+                }
                 status = DiscoveryStatus::Failed;
             }
-            Err(()) => return (discovered, Err(())),
+            Ok(Err(_)) => {
+                retry_routes.push(route.clone());
+                status = DiscoveryStatus::Failed;
+            }
+            Err(()) => {
+                retry_routes.extend(routes.iter().skip(index).cloned());
+                return (
+                    discovered,
+                    Err(()),
+                    retry_routes,
+                    completed_routes,
+                    denied_routes,
+                );
+            }
         }
     }
-    (discovered, Ok(status))
+    (
+        discovered,
+        Ok(status),
+        retry_routes,
+        completed_routes,
+        denied_routes,
+    )
 }
 
 async fn discover_models(
     request: &ReloadRequest,
     cx: &mut AsyncApp,
-) -> (Vec<(RouteId, String)>, Result<DiscoveryStatus, ()>) {
+) -> (
+    DiscoveryResult,
+    Vec<(RouteId, hull_runtime::CatalogRequestIdentity, bool)>,
+) {
     let deadline = Instant::now() + DISCOVERY_TIMEOUT;
+    let refusals = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let listed = list_routes_until(
         &request.discovery_routes,
         |route| {
-            request
-                .data
-                .discover_route_models(route, request.request_cancellation.child_token())
+            let cancellation = request
+                .route_cancellations
+                .iter()
+                .find(|(id, _)| id == &route)
+                .map(|(_, cancellation)| cancellation.clone())
+                .unwrap_or_else(|| {
+                    let cancellation = CancellationToken::new();
+                    cancellation.cancel();
+                    cancellation
+                });
+            let data = request.data.clone();
+            let refusals = refusals.clone();
+            async move {
+                let result = data
+                    .discover_route_models(route.clone(), cancellation)
+                    .await?;
+                let current = data.catalog_request_identity(&route)?;
+                if result.identity.is_none() || result.identity != current {
+                    return Ok(RouteModelDiscovery::Failed {
+                        reason: "Provider settings changed.".to_owned(),
+                        retryable: current.is_some(),
+                    });
+                }
+                if let Some(identity) = result.identity {
+                    refusals
+                        .borrow_mut()
+                        .push((route, identity, result.refused));
+                }
+                Ok(result.outcome)
+            }
         },
         || {
             cx.background_executor()
@@ -288,21 +429,92 @@ async fn discover_models(
     .await;
     if listed.1.is_err() {
         request.request_cancellation.cancel();
+        for (route, cancellation) in &request.route_cancellations {
+            if listed.2.contains(route) {
+                cancellation.cancel();
+            }
+        }
     }
-    listed
+    let refusals = refusals.borrow().clone();
+    (listed, refusals)
 }
 
 fn update_discovered_models(
     this: &mut ModelPicker,
     request: &ReloadRequest,
-    (models, result): (Vec<(RouteId, String)>, Result<DiscoveryStatus, ()>),
-    error_window: Option<&mut Window>,
+    (mut models, mut result, mut retry_routes, mut completed_routes, denied_routes): DiscoveryResult,
+    mut refusals: Vec<(RouteId, hull_runtime::CatalogRequestIdentity, bool)>,
+    mut error_window: Option<&mut Window>,
     cx: &mut Context<ModelPicker>,
 ) {
     if request.discovery_cancellation.is_cancelled() {
         return;
     }
     this.discovery_cancellation = None;
+    this.discovery_route_cancellations.clear();
+    this.invalidate_changed_catalogs();
+    for route in &this.discovery_retry_routes {
+        if !request.discovery_routes.contains(route) && !retry_routes.contains(route) {
+            retry_routes.push(route.clone());
+            result = Ok(DiscoveryStatus::Failed);
+        }
+    }
+    for (route, cancellation) in &request.route_cancellations {
+        if cancellation.is_cancelled() {
+            models.retain(|(id, _)| id != route);
+            completed_routes.retain(|id| id != route);
+            refusals.retain(|(id, _, _)| id != route);
+            if !retry_routes.contains(route) {
+                retry_routes.push(route.clone());
+            }
+            result = Ok(DiscoveryStatus::Failed);
+        }
+    }
+    let refused_routes: Vec<RouteId> = refusals
+        .iter()
+        .filter(|(_, _, refused)| *refused)
+        .map(|(route, _, _)| route.clone())
+        .collect();
+    this.discovery_reopen_routes = denied_routes
+        .into_iter()
+        .filter(|route| !refused_routes.contains(route))
+        .filter(|route| {
+            this.data
+                .catalog_request_identity(route)
+                .ok()
+                .flatten()
+                .is_some()
+        })
+        .collect();
+    for (route, identity, refused) in refusals {
+        let current = this.data.catalog_request_identity(&route).ok().flatten();
+        if current.as_ref() != Some(&identity) {
+            models.retain(|(id, _)| id != &route);
+            completed_routes.retain(|id| id != &route);
+            retry_routes.retain(|id| id != &route);
+            if current.is_some() {
+                retry_routes.push(route.clone());
+            }
+            result = Ok(DiscoveryStatus::Failed);
+        } else {
+            if models.iter().any(|(id, _)| id == &route) || completed_routes.contains(&route) {
+                this.discovered_model_identities
+                    .retain(|(id, _)| id != &route);
+                this.discovered_model_identities
+                    .push((route.clone(), identity.clone()));
+            }
+            this.discovery_denied_routes
+                .retain(|(id, previous)| id != &route || previous == &identity);
+            if refused
+                && !this
+                    .discovery_denied_routes
+                    .iter()
+                    .any(|(id, _)| id == &route)
+            {
+                this.discovery_denied_routes.push((route, identity));
+            }
+        }
+    }
     let incomplete = matches!(result, Ok(DiscoveryStatus::Incomplete)) && !models.is_empty();
     let unsupported = matches!(result, Ok(DiscoveryStatus::Unsupported));
     let message = if matches!(result, Ok(DiscoveryStatus::Incomplete)) && !incomplete {
@@ -312,12 +524,29 @@ fn update_discovered_models(
     } else {
         discovery_status(result)
     };
-    this.discovered_models = models;
+    this.discovered_models.retain(|(route, _)| {
+        !completed_routes.contains(route)
+            && !models.iter().any(|(id, _)| id == route)
+            && this.settings.as_ref().is_none_or(|settings| {
+                settings
+                    .route_summaries
+                    .iter()
+                    .any(|summary| &summary.id == route)
+            })
+    });
+    this.discovered_models.extend(models);
+    this.discovery_retry_routes = retry_routes;
     this.status = if unsupported {
         Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED.to_owned())
     } else {
         incomplete.then(|| "This endpoint did not confirm the model list is complete.".to_owned())
     };
+    if message.is_none() {
+        this.discovery_error = None;
+        if let Some(window) = error_window.as_deref_mut() {
+            window.remove_toast1::<DiscoveryToast>(("discovery", cx.entity_id()), cx);
+        }
+    }
     if let Some((window, message)) = error_window.zip(message) {
         let failure = request.discovery_cancellation.clone();
         this.discovery_error = Some((message, failure.clone()));
@@ -325,49 +554,50 @@ fn update_discovered_models(
             let weak = cx.weak_entity();
             let retry_visible = std::rc::Rc::new(std::cell::Cell::new(true));
             let dismiss_retry = retry_visible.clone();
-            window.push_toast(
-                crate::toast_stack::Notice::error()
-                    .id1::<DiscoveryToast>(("discovery", cx.entity_id()))
-                    .persistent()
-                    .with_dismiss("dismiss-model-discovery")
-                    .on_dismiss(move |_, _| dismiss_retry.set(false))
-                    .content(move || {
-                        div()
-                            .id("model-picker-discovery-error")
-                            .role(gpui::Role::Status)
-                            .aria_label(message)
-                            .text_size(px(crate::theme::BODY_SIZE))
-                            .child(message)
-                            .test_support()
-                            .into_any_element()
-                    })
-                    .action(move |_, cx| {
-                        let weak = weak.clone();
-                        let failure = failure.clone();
-                        let notification = cx.weak_entity();
-                        let retry_visible = retry_visible.clone();
-                        crate::theme::toast_retry("model-picker-discovery-retry")
-                            .bg(cx.hull_theme().bg)
-                            .on_click(move |_, window, cx| {
-                                drop(weak.update(cx, |picker, cx| {
-                                    if !retry_visible.get() || !picker.can_retry_discovery(&failure)
-                                    {
-                                        return;
-                                    }
-                                    if window.last_input_was_keyboard()
-                                        && let Some(focus) = &picker.discovery_focus
-                                    {
-                                        focus.focus(window, cx);
-                                    }
-                                    notification
-                                        .update(cx, |notice, cx| notice.dismiss(window, cx))
-                                        .ok();
-                                    picker.retry_discovery(&failure, window, cx);
-                                }));
-                            })
-                    }),
-                cx,
-            );
+            let notice = crate::toast_stack::Notice::error()
+                .id1::<DiscoveryToast>(("discovery", cx.entity_id()))
+                .persistent()
+                .with_dismiss("dismiss-model-discovery")
+                .on_dismiss(move |_, _| dismiss_retry.set(false))
+                .content(move || {
+                    div()
+                        .id("model-picker-discovery-error")
+                        .role(gpui::Role::Status)
+                        .aria_label(message)
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .child(message)
+                        .test_support()
+                        .into_any_element()
+                });
+            let notice = if this.discovery_retry_routes.is_empty() {
+                notice
+            } else {
+                notice.action(move |_, cx| {
+                    let weak = weak.clone();
+                    let failure = failure.clone();
+                    let notification = cx.weak_entity();
+                    let retry_visible = retry_visible.clone();
+                    crate::theme::toast_retry("model-picker-discovery-retry")
+                        .bg(cx.hull_theme().bg)
+                        .on_click(move |_, window, cx| {
+                            drop(weak.update(cx, |picker, cx| {
+                                if !retry_visible.get() || !picker.can_retry_discovery(&failure) {
+                                    return;
+                                }
+                                if window.last_input_was_keyboard()
+                                    && let Some(focus) = &picker.discovery_focus
+                                {
+                                    focus.focus(window, cx);
+                                }
+                                notification
+                                    .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                    .ok();
+                                picker.retry_discovery(&failure, window, cx);
+                            }));
+                        })
+                })
+            };
+            window.push_toast(notice, cx);
         }
     }
     this.sync_open_menu(cx);

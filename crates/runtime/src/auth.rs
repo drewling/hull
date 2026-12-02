@@ -17,7 +17,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
 };
 use thiserror::Error;
 
@@ -26,7 +26,13 @@ pub const NO_CLAUDE_CODE_LOGIN_MESSAGE: &str =
     "No Claude Code login found on this Mac. Sign in with the claude command first.";
 const AUTH_FILE: &str = "provider-auth.json";
 const AUTH_FILE_VERSION: u32 = 1;
-static METADATA_WRITE_LOCK: Mutex<()> = Mutex::new(());
+mod metadata;
+#[cfg(test)]
+use metadata::set_credential;
+pub(crate) use metadata::{
+    AuthReceipt, begin_auth_receipt, set_credential_async, with_saved_receipt,
+};
+use metadata::{guarded_commit, metadata_worker, remove_credential};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -227,16 +233,6 @@ pub fn credential_reference_configured(
         .map(|reference| reference.is_some())
 }
 
-async fn metadata_worker<T, F>(operation: F) -> Result<T, AuthError>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T, AuthError> + Send + 'static,
-{
-    tokio::task::spawn_blocking(operation)
-        .await
-        .map_err(AuthError::MetadataWorker)?
-}
-
 async fn credential_for_async(
     data_dir: &Path,
     provider: AuthProvider,
@@ -245,61 +241,6 @@ async fn credential_for_async(
     let data_dir = data_dir.to_owned();
     let route_profile = route_profile.to_owned();
     metadata_worker(move || route_credential_reference(&data_dir, provider, &route_profile)).await
-}
-
-/// Binds the credential reference to a route profile, re-reading the file so other profiles are
-/// kept.
-fn set_credential(
-    data_dir: &Path,
-    provider: AuthProvider,
-    route_profile: &str,
-    credential_ref: &CredentialRef,
-) -> Result<(), AuthError> {
-    let key = profile_key(route_profile)?.to_owned();
-    let _guard = METADATA_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let mut metadata = read_metadata(data_dir)?;
-    metadata.profiles.insert(
-        key,
-        AuthProfile {
-            provider: provider.key().to_owned(),
-            credential_ref: credential_ref.as_str().to_owned(),
-        },
-    );
-    write_metadata(data_dir, &metadata)
-}
-
-fn remove_credential(data_dir: &Path, route_profile: &str) -> Result<(), AuthError> {
-    let key = profile_key(route_profile)?;
-    let _guard = METADATA_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let mut metadata = read_metadata(data_dir)?;
-    metadata.profiles.remove(key);
-    write_metadata(data_dir, &metadata)
-}
-
-fn write_metadata(data_dir: &Path, metadata: &AuthMetadata) -> Result<(), AuthError> {
-    let bytes = serde_json::to_vec(metadata).map_err(AuthError::SerializeMetadata)?;
-    crate::host_config::write_atomically(&data_dir.join(AUTH_FILE), &bytes)
-        .map_err(AuthError::MetadataIoCause)
-}
-
-pub(crate) async fn set_credential_async(
-    data_dir: &Path,
-    provider: AuthProvider,
-    route_profile: &str,
-    credential_ref: &CredentialRef,
-) -> Result<(), AuthError> {
-    let data_dir = data_dir.to_owned();
-    let route_profile = route_profile.to_owned();
-    let credential_ref = credential_ref.as_str().to_owned();
-    metadata_worker(move || {
-        let credential_ref = CredentialRef::from(credential_ref.as_str());
-        set_credential(&data_dir, provider, &route_profile, &credential_ref)
-    })
-    .await
 }
 
 // Keep diagnostics to fixed stage/class fields; never format OAuth causes or request data.
@@ -334,6 +275,25 @@ pub async fn login(
     route_profile: &str,
     import_claude_code: bool,
 ) -> Result<(), AuthError> {
+    let receipt = begin_auth_receipt(data_dir, route_profile)?;
+    login_with_receipt(
+        data_dir,
+        provider,
+        route_profile,
+        import_claude_code,
+        &receipt,
+    )
+    .await
+    .map(|_| ())
+}
+
+pub(crate) async fn login_with_receipt(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+    import_claude_code: bool,
+    receipt: &AuthReceipt,
+) -> Result<CredentialRef, AuthError> {
     let existing = credential_for_async(data_dir, provider, route_profile)
         .await
         .inspect_err(|_| log_auth_failure("metadata", "read_failed"))?;
@@ -348,38 +308,49 @@ pub async fn login(
                 .await
                 .map_err(|error| provider_auth_failure("begin", &error))?;
             open_browser(attempt.authorization_url().as_str()).await?;
-            sessions.complete_sign_in(attempt).await.map_err(|error| {
-                if error.is_user_cancelled() {
-                    AuthError::SignInCancelled
-                } else {
-                    provider_auth_failure("complete", &error)
-                }
-            })?
+            sessions
+                .complete_sign_in(attempt, Some(guarded_commit(receipt)))
+                .await
+                .map_err(|error| {
+                    if error.is_user_cancelled() {
+                        AuthError::SignInCancelled
+                    } else {
+                        provider_auth_failure("complete", &error)
+                    }
+                })?
         }
         AuthProvider::Anthropic => {
             let reference = existing
                 .clone()
                 .unwrap_or_else(|| CredentialRef::from(route_profile));
-            login_anthropic(data_dir, &reference, import_claude_code).await?;
+            login_anthropic(
+                data_dir,
+                &reference,
+                import_claude_code,
+                guarded_commit(receipt),
+            )
+            .await?;
             reference
         }
     };
-    set_credential_async(data_dir, provider, route_profile, &credential)
+    set_credential_async(data_dir, provider, route_profile, &credential, receipt)
         .await
         .map_err(|source| {
             log_auth_failure("metadata", "write_failed");
             AuthError::MetadataSave {
                 provider,
-                credential,
+                credential: credential.clone(),
                 source: Box::new(source),
             }
-        })
+        })?;
+    Ok(credential)
 }
 
 async fn login_anthropic(
     data_dir: &Path,
     reference: &CredentialRef,
     import_claude_code: bool,
+    commit: hull_providers::adapters::CredentialCommit,
 ) -> Result<(), AuthError> {
     let sessions = Arc::new(
         AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
@@ -387,7 +358,7 @@ async fn login_anthropic(
     );
     if import_claude_code {
         sessions
-            .import_claude_code_login(reference)
+            .import_claude_code_login(reference, Some(commit))
             .await
             .map_err(|error| match error {
                 OAuthError::NoClaudeCodeLogin => AuthError::NoClaudeCodeLogin,
@@ -399,13 +370,16 @@ async fn login_anthropic(
             .await
             .map_err(|error| provider_auth_failure("begin", &error))?;
         open_browser(attempt.authorization_url().as_str()).await?;
-        sessions.complete_sign_in(attempt).await.map_err(|error| {
-            if error.is_user_cancelled() {
-                AuthError::SignInCancelled
-            } else {
-                provider_auth_failure("complete", &error)
-            }
-        })?;
+        sessions
+            .complete_sign_in(attempt, Some(commit))
+            .await
+            .map_err(|error| {
+                if error.is_user_cancelled() {
+                    AuthError::SignInCancelled
+                } else {
+                    provider_auth_failure("complete", &error)
+                }
+            })?;
     }
     Ok(())
 }
@@ -525,14 +499,14 @@ pub async fn logout(
         data_dir,
         provider,
         route_profile,
-        move |reference| async move {
+        move |reference, commit| async move {
             match provider {
                 AuthProvider::OpenAi => {
                     let outcome = OpenAiSiwcSessionManager::new_with_lock_root(
                         sign_out_data_dir.join("oauth-refresh-locks"),
                     )
                     .map_err(|_| AuthError::Provider)?
-                    .sign_out(&reference)
+                    .sign_out(&reference, Some(commit))
                     .await
                     .map_err(|_| AuthError::Provider)?;
                     if outcome == RevocationOutcome::NotConfirmed {
@@ -544,7 +518,7 @@ pub async fn logout(
                         sign_out_data_dir.join("oauth-refresh-locks"),
                     )
                     .map_err(|_| AuthError::Provider)?
-                    .sign_out(&reference)
+                    .sign_out(&reference, Some(commit))
                     .await
                     .map_err(|_| AuthError::Provider)?;
                 }
@@ -562,28 +536,32 @@ fn spawn_logout_operation<F, Fut>(
     sign_out: F,
 ) -> tokio::task::JoinHandle<Result<(), AuthError>>
 where
-    F: FnOnce(CredentialRef) -> Fut + Send + 'static,
+    F: FnOnce(CredentialRef, hull_providers::adapters::CredentialCommit) -> Fut + Send + 'static,
     Fut: Future<Output = Result<(), AuthError>> + Send + 'static,
 {
-    tokio::spawn(async move { logout_operation(data_dir, provider, route_profile, sign_out).await })
+    let receipt = begin_auth_receipt(&data_dir, &route_profile);
+    tokio::spawn(async move {
+        logout_operation(data_dir, provider, route_profile, receipt?, sign_out).await
+    })
 }
 
 async fn logout_operation<F, Fut>(
     data_dir: PathBuf,
     provider: AuthProvider,
     route_profile: String,
+    receipt: AuthReceipt,
     sign_out: F,
 ) -> Result<(), AuthError>
 where
-    F: FnOnce(CredentialRef) -> Fut,
+    F: FnOnce(CredentialRef, hull_providers::adapters::CredentialCommit) -> Fut,
     Fut: Future<Output = Result<(), AuthError>>,
 {
     let Some(reference) = credential_for_async(&data_dir, provider, &route_profile).await? else {
         return Ok(());
     };
-    let outcome = sign_out(reference).await;
+    let outcome = sign_out(reference, guarded_commit(&receipt)).await;
     if matches!(outcome, Err(AuthError::RevocationUnconfirmed) | Ok(())) {
-        metadata_worker(move || remove_credential(&data_dir, &route_profile)).await?;
+        metadata_worker(move || remove_credential(&data_dir, &route_profile, &receipt)).await?;
     }
     outcome.map_err(|error| match error {
         AuthError::RevocationUnconfirmed => error,

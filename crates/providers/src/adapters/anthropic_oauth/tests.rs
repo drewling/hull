@@ -73,7 +73,7 @@ async fn complete_with_callback(
 ) -> Result<(), OAuthError> {
     let redirect_uri = Url::parse(&attempt.redirect_uri).unwrap();
     let port = redirect_uri.port().unwrap();
-    let task = tokio::spawn(async move { sessions.complete_sign_in(attempt).await });
+    let task = tokio::spawn(async move { sessions.complete_sign_in(attempt, None).await });
     let mut callback = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let request = format!(
         "GET /callback?{query} HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -120,7 +120,7 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
     let expected_state = state.clone();
     let manager_task = tokio::spawn({
         let sessions = sessions.clone();
-        async move { sessions.complete_sign_in(attempt).await }
+        async move { sessions.complete_sign_in(attempt, None).await }
     });
     let token_task = tokio::spawn(async move {
         let (mut stream, _) = token_listener.accept().await.unwrap();
@@ -190,7 +190,7 @@ async fn wrong_state_and_sign_out_never_save_pending_authorizations() {
     assert!(store.load(&reference).unwrap().is_none());
 
     let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
-    sessions.sign_out(&reference).await.unwrap();
+    sessions.sign_out(&reference, None).await.unwrap();
     let query: HashMap<_, _> = attempt
         .authorization_url()
         .query_pairs()
@@ -432,6 +432,64 @@ async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
             ));
         }
     }
+}
+
+#[tokio::test]
+async fn superseded_sign_in_and_sign_out_cannot_mutate_saved_tokens() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let token_url = Url::parse(&format!(
+        "http://{}/oauth/token",
+        listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let reference = CredentialRef::from("synthetic-superseded-operation");
+    let existing = StoredTokens {
+        access_token: "current-synthetic-access".into(),
+        refresh_token: "current-synthetic-refresh".into(),
+        expires_at: unix_now() + 3600,
+        scopes: vec!["user:inference".into()],
+    };
+    store.save(&reference, &existing).unwrap();
+    let (sessions, _lock_root) = manager(store.clone(), token_url);
+    let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
+    let port = Url::parse(&attempt.redirect_uri).unwrap().port().unwrap();
+    let state = attempt.state.clone();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = calls.clone();
+    let reject: super::super::CredentialCommit = Arc::new(move |_| {
+        observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(OAuthError::Other)
+    });
+    let completion = tokio::spawn({
+        let sessions = sessions.clone();
+        let reject = reject.clone();
+        async move { sessions.complete_sign_in(attempt, Some(reject)).await }
+    });
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _request = read_request(&mut stream).await;
+        write_response(&mut stream, r#"{"access_token":"rejected-synthetic","refresh_token":"rejected-refresh","expires_in":3600,"token_type":"Bearer","scope":"user:inference"}"#).await;
+    });
+    let mut callback = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    callback.write_all(format!("GET /callback?code=synthetic&state={state} HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    let mut response = Vec::new();
+    callback.read_to_end(&mut response).await.unwrap();
+    server.await.unwrap();
+    assert!(completion.await.unwrap().is_err());
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        store.load(&reference).unwrap().unwrap().access_token,
+        existing.access_token
+    );
+    let before = *profile_lock(&reference).lock().await;
+    assert!(sessions.sign_out(&reference, Some(reject)).await.is_err());
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(*profile_lock(&reference).lock().await, before);
+    assert_eq!(
+        store.load(&reference).unwrap().unwrap().refresh_token,
+        existing.refresh_token
+    );
 }
 
 #[tokio::test]

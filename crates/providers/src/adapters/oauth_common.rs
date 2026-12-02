@@ -8,6 +8,13 @@ use sha2::{Digest, Sha256};
 use std::{error::Error as StdError, fmt, sync::Arc};
 use thiserror::Error;
 
+/// Runs a credential mutation only while its owning operation remains current.
+pub type CredentialCommit = Arc<
+    dyn Fn(Box<dyn FnOnce() -> Result<(), OAuthError> + Send>) -> Result<(), OAuthError>
+        + Send
+        + Sync,
+>;
+
 /// A redacted sign-in failure. Diagnostics stay in the source chain, never in the message.
 #[derive(Clone, Error)]
 pub enum OAuthError {

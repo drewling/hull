@@ -1,5 +1,8 @@
 use std::path::Path;
 
+mod reconnect;
+pub use reconnect::ProviderReconnectReceipt;
+
 use thiserror::Error;
 
 use crate::auth::AuthProvider;
@@ -44,10 +47,11 @@ pub enum ProviderRecoveryStatus {
 pub enum ProviderReconnectOutcome {
     SignInCompleted {
         route_id: RouteId,
+        reset_picker: bool,
     },
     SignInCompletedButRefreshFailed {
         route_id: RouteId,
-        initial_default: Option<RouteId>,
+        receipt: ProviderReconnectReceipt,
         reason: &'static str,
     },
 }
@@ -60,7 +64,7 @@ pub enum ProviderConnectionError {
     MetadataSave {
         provider: AuthProvider,
         credential: hull_providers::CredentialRef,
-        initial_default: Option<RouteId>,
+        receipt: ProviderReconnectReceipt,
         #[source]
         source: Box<auth::AuthError>,
     },
@@ -226,106 +230,6 @@ impl Runtime {
         }
     }
 
-    /// Reconnects an OAuth provider and selects it only when the host default is unusable.
-    /// Re-sign-in preserves any usable existing default.
-    ///
-    /// # Errors
-    /// Returns a redacted login or profile error. A post-login refresh problem is returned as a
-    /// partial-success outcome because credentials may already be stored.
-    pub async fn reconnect_provider(
-        &self,
-        data_dir: &Path,
-        route_id: RouteId,
-        import_claude_code: bool,
-    ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
-        let profile = find_profile(data_dir, &route_id)?;
-        let initial_default = load_host_provider_routes(data_dir)?
-            .settings()
-            .default_route;
-        if let Err(error) = auth::login(
-            data_dir,
-            profile.provider,
-            &profile.route_id,
-            import_claude_code,
-        )
-        .await
-        {
-            return Err(match error {
-                auth::AuthError::MetadataSave {
-                    provider,
-                    credential,
-                    source,
-                } => ProviderConnectionError::MetadataSave {
-                    provider,
-                    credential,
-                    initial_default,
-                    source,
-                },
-                error => ProviderConnectionError::Authentication(error),
-            });
-        }
-        Ok(self
-            .finish_provider_connection(data_dir, route_id, initial_default)
-            .await)
-    }
-
-    async fn finish_provider_connection(
-        &self,
-        data_dir: &Path,
-        route_id: RouteId,
-        initial_default: Option<RouteId>,
-    ) -> ProviderReconnectOutcome {
-        let invalidated = self.invalidate_catalog_refusal(&route_id).await.is_ok();
-        let updated = (|| {
-            if !invalidated {
-                return None;
-            }
-            let _guard = self.inner.provider_config_writes.lock().ok()?;
-            let routes = load_host_provider_routes(data_dir).ok()?;
-            select_connected_route(
-                data_dir,
-                &route_id,
-                routes.settings().default_route == initial_default,
-            )
-            .ok()?;
-            self.refresh_host_provider_routes_locked(data_dir).ok()?;
-            Some(())
-        })();
-        if updated.is_some() {
-            ProviderReconnectOutcome::SignInCompleted { route_id }
-        } else {
-            ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
-                route_id,
-                initial_default,
-                reason: "Provider settings could not be updated.",
-            }
-        }
-    }
-
-    /// Retries only the metadata write for a previously completed sign-in.
-    ///
-    /// # Errors
-    /// Returns an error if the profile changed, Runtime is shutting down, or the write fails.
-    pub async fn retry_provider_metadata(
-        &self,
-        data_dir: &Path,
-        route_id: &RouteId,
-        retry: (AuthProvider, hull_providers::CredentialRef, Option<RouteId>),
-    ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
-        let (provider, credential, initial_default) = retry;
-        let _operation = self
-            .begin_public_operation()
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?;
-        let profile = find_profile(data_dir, route_id)?;
-        if profile.provider != provider {
-            return Err(ProviderConnectionError::ProfileUnavailable);
-        }
-        auth::set_credential_async(data_dir, provider, &profile.route_id, &credential).await?;
-        Ok(self
-            .finish_provider_connection(data_dir, route_id.clone(), initial_default)
-            .await)
-    }
-
     /// Signs out only the selected configured OAuth profile without changing route selection.
     ///
     /// Runtime routes are refreshed whether local sign-out succeeds or reports a partial failure,
@@ -350,31 +254,6 @@ impl Runtime {
         refresh_result
             .map(|_| ())
             .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)
-    }
-
-    /// Retries route setup after credentials were saved but the initial route refresh failed.
-    /// This never starts OAuth again.
-    ///
-    /// # Errors
-    /// Returns an error if the saved profile or credential reference is unavailable, updating the
-    /// default route fails, or the host route configuration cannot be refreshed.
-    pub fn retry_provider_routes(
-        &self,
-        data_dir: &Path,
-        route_id: &RouteId,
-        initial_default: Option<RouteId>,
-    ) -> Result<HostProviderRouteSettings, ProviderConnectionError> {
-        let _guard = self
-            .inner
-            .provider_config_writes
-            .lock()
-            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
-        let current_default = load_host_provider_routes(data_dir)?
-            .settings()
-            .default_route;
-        select_connected_route(data_dir, route_id, current_default == initial_default)?;
-        self.refresh_host_provider_routes_locked(data_dir)
-            .map_err(ProviderConnectionError::Configuration)
     }
 
     /// Reloads host routes atomically for future admissions. Active generations keep their cloned
