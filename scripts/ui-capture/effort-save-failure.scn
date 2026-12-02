@@ -1,0 +1,19 @@
+# A scratch-only local settings write failure; do not activate Retry or Send.
+tab tab
+wait-for-focused-button Model: No model selected
+enter
+sleep:850
+click:510,404
+sleep:550
+click:500,450
+text:Retain this synthetic effort draft.
+wait-for-button Send message
+click:635,555
+sleep:300
+fail-effort-save
+click:622,524
+wait-for-button Dismiss
+shot effort-save-error
+click-button Dismiss
+sleep:500
+shot effort-save-recovery
