@@ -166,7 +166,6 @@ pub struct AppShell {
     startup_welcome_scroll: gpui::ScrollHandle,
     runtime_startup_toast_failure: Option<Rc<str>>,
     runtime_startup_toast_dismissed: Option<Rc<str>>,
-    runtime_startup_details_expanded: bool,
     runtime_data: Option<RuntimeProjectData>,
     project_picker_task: Option<Task<()>>,
     project_picker_failure: Option<Rc<()>>,
@@ -277,7 +276,6 @@ impl AppShell {
         }
         self.runtime_startup_error = None;
         self.runtime_startup_toast_dismissed = None;
-        self.runtime_startup_details_expanded = false;
         self.runtime_data = host.selected_project_data();
         let provider_data = host.data();
         if let Some(root) = provider_data.data_dir().map(std::path::Path::to_owned) {
@@ -435,7 +433,6 @@ impl AppShell {
             startup_welcome_scroll: gpui::ScrollHandle::new(),
             runtime_startup_toast_failure: None,
             runtime_startup_toast_dismissed: None,
-            runtime_startup_details_expanded: false,
             runtime_data: None,
             sidebar,
             sidebar_toggle_focus,
@@ -584,7 +581,6 @@ impl AppShell {
         if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
             return;
         }
-        self.runtime_startup_details_expanded = false;
         match self.use_global_runtime_host(cx) {
             Ok(Some(host)) => {
                 self.attach_runtime_host(host, cx);
@@ -593,7 +589,6 @@ impl AppShell {
             Ok(None) => {}
             Err(error) => {
                 self.runtime_startup_error = Some(error.into());
-                self.runtime_startup_details_expanded = false;
                 return;
             }
         }
@@ -622,7 +617,6 @@ impl AppShell {
                             Ok(host) => host,
                             Err(error) => {
                                 shell.runtime_startup_error = Some(error.into());
-                                shell.runtime_startup_details_expanded = false;
                                 if let Some(view) = &shell.settings_view {
                                     view.update(cx, |view, cx| {
                                         view.set_runtime_state(None, false, cx)
@@ -637,7 +631,6 @@ impl AppShell {
                     Err(error) => {
                         shell.runtime_startup_error =
                             Some(startup_error::startup_error_copy(error).into());
-                        shell.runtime_startup_details_expanded = false;
                         if let Some(view) = &shell.settings_view {
                             view.update(cx, |view, cx| view.set_runtime_state(None, false, cx));
                         }

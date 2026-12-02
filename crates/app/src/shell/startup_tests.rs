@@ -2219,8 +2219,11 @@ async fn retained_startup_details_does_not_expand_a_new_failure_or_pending_retry
                 .to_platform_input(),
                 cx,
             );
+            window.draw(cx).clear(cx);
             assert!(
-                !view.read(cx).runtime_startup_details_expanded,
+                !gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() == Some("Close")),
                 "retained Details must not expand a replacement or pending Retry"
             );
         });
