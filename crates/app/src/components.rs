@@ -561,6 +561,33 @@ mod tests {
     }
 
     #[gpui::test]
+    fn shared_dialog_aligns_title_and_body_at_standard_inset(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, size};
+        use gpui_component::WindowExt as _;
+        cx.update(crate::theme::init_test_app);
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let content = cx.new(|_| gpui::EmptyView);
+            gpui_component::Root::new(content, window, cx)
+        });
+        window.simulate_resize(size(px(760.), px(480.)));
+        window.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| {
+                dialog
+                    .title(div().debug_selector(|| "inset-title".into()).child("Title"))
+                    .child(div().debug_selector(|| "inset-body".into()).child("Body"))
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let dialog = window.debug_bounds("dialog-0").unwrap();
+        let title = window.debug_bounds("inset-title").unwrap();
+        let body = window.debug_bounds("inset-body").unwrap();
+        assert_eq!(title.left() - dialog.left(), px(25.));
+        assert_eq!(body.left(), title.left());
+        assert_eq!(body.right(), title.right());
+    }
+
+    #[gpui::test]
     fn tab_reveals_last_control_in_a_tall_shared_dialog(cx: &mut gpui::TestAppContext) {
         use gpui::{AppContext as _, size};
         use gpui_component::WindowExt as _;

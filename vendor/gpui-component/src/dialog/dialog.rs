@@ -691,6 +691,13 @@ impl RenderOnce for Dialog {
         if let Some(pr) = self.style.padding.right {
             paddings.right = pr.to_pixels(base_size, rem_size);
         }
+        let close_right_padding = paddings.right;
+        if self.style.padding.left.is_none() {
+            paddings.left = px(24.);
+        }
+        if self.style.padding.right.is_none() {
+            paddings.right = px(24.);
+        }
         if let Some(pt) = self.style.padding.top {
             paddings.top = pt.to_pixels(base_size, rem_size);
         }
@@ -850,7 +857,7 @@ impl RenderOnce for Dialog {
                                         .children(self.footer)
                                         .children(self.props.close_button.then(|| {
                                             let top = (paddings.top - px(10.)).max(px(8.));
-                                            let right = (paddings.right - px(10.)).max(px(8.));
+                                            let right = (close_right_padding - px(10.)).max(px(8.));
 
                                             gpui_base::DialogClose::new()
                                                 .absolute()
