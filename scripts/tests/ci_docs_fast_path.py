@@ -76,6 +76,20 @@ class DocsFastPathTests(unittest.TestCase):
             "steps": [{"name": name, "conclusion": "success"} for name in ci_docs_fast_path.REQUIRED_STEPS],
         }
 
+    def test_split_ci_authorizes_only_a_successful_full_aggregate(self):
+        job = self.green_job()
+        job["steps"] = [
+            {"name": "Require successful Rust jobs", "conclusion": "success"},
+            {"name": "Full compiled checks passed", "conclusion": "success"},
+        ]
+        jobs = {"jobs": [job]}
+        self.assertTrue(ci_docs_fast_path.has_full_successful_job(jobs))
+        job["steps"][1]["conclusion"] = "skipped"
+        self.assertFalse(ci_docs_fast_path.has_full_successful_job(jobs))
+        job["steps"][1]["conclusion"] = "success"
+        job["conclusion"] = "failure"
+        self.assertFalse(ci_docs_fast_path.has_full_successful_job(jobs))
+
     def environment(self, sha, **overrides):
         values = {
             "GITHUB_EVENT_NAME": "push",
@@ -251,12 +265,15 @@ class DocsFastPathTests(unittest.TestCase):
         self.assertIn("name: fmt, clippy, test", workflow)
         self.assertIn("  actions: read", workflow)
         self.assertIn("ref: ${{ github.sha }}", workflow)
-        full_check = "if: steps.docs-fast-path.outcome != 'success' || steps.docs-fast-path.outputs.skip_compiled != 'true'"
-        self.assertEqual(workflow.count(full_check), 2)
+        self.assertIn("needs: [classify, lint, tests]", workflow)
+        self.assertIn("name: Full compiled checks passed", workflow)
+        self.assertIn('test "$TESTS" = skipped', workflow)
+        self.assertIn('test "$TESTS" = success', workflow)
+        self.assertIn("shard: [1, 2]", workflow)
         self.assertIn("steps.docs-fast-path.outcome == 'success' && steps.docs-fast-path.outputs.skip_compiled == 'true'", workflow)
         self.assertIn("scripts/check --fast", workflow)
         self.assertIn("            scripts/check\n", workflow)
-        self.assertIn("cargo nextest run --locked --workspace --profile ci", workflow)
+        self.assertIn("cargo nextest run --locked --workspace --profile ci --partition count:${{ matrix.shard }}/2", workflow)
 
 
 if __name__ == "__main__":
