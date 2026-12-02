@@ -159,6 +159,8 @@ shot|recording)
     unset HULL_CAPTURE_SKILL_FOLDERS
     [[ ${HULL_CAPTURE_ROUTINE_INSTRUCTION_ERROR:-} == 1 ]] && FIXTURES+=(--routine-instruction-error-fixture)
     [[ ${HULL_CAPTURE_ROUTINE_PAGE_FAILURE:-} == 1 ]] && FIXTURES+=(--routine-page-failure-fixture)
+    [[ ${HULL_CAPTURE_ROUTINE_RESULT:-} == 1 ]] && FIXTURES+=(--routine-result-fixture)
+    unset HULL_CAPTURE_ROUTINE_RESULT
     unset HULL_CAPTURE_ROUTINE_PAGE_FAILURE
     [[ ${HULL_CAPTURE_INBOX_HANDLING_FIXTURE:-} == 1 ]] && FIXTURES+=(--inbox-handling-fixture)
     case "${HULL_AWAY_CAPTURE:-}" in
