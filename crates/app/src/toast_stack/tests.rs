@@ -203,7 +203,14 @@ impl Render for OverlappingPopover {
             .size_full()
             .child(
                 gpui_component::popover::Popover::new("overlap-popover")
-                    .trigger(div().id("overlap-trigger").size(px(28.)).child("Open"))
+                    .trigger(
+                        crate::components::action_button(
+                            "overlap-trigger",
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Default,
+                        )
+                        .label("Open"),
+                    )
                     .associated_focus(self.scope.focus())
                     .outside_interaction(move |event, window, _| hit_scope.contains(event, window))
                     .content(move |_, _, cx| {
