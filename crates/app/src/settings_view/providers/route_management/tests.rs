@@ -1052,6 +1052,30 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
         },
     )
     .await;
+    let (search, save) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let bounds = |label| {
+            items
+                .iter()
+                .find(|item| item.label() == Some(label))
+                .unwrap()
+                .bounds()
+        };
+        (bounds("Search models"), bounds("Save"))
+    });
+    let heading = window.debug_bounds("provider-model-heading").unwrap();
+    let help = window.debug_bounds("provider-model-help").unwrap();
+    let models = window.debug_bounds("provider-model-list").unwrap();
+    assert_eq!(heading.size.height, px(18.));
+    assert_eq!(help.size.height, px(16.));
+    assert_eq!(help.top() - heading.bottom(), px(crate::theme::spacing::XS));
+    assert_eq!(search.top() - help.bottom(), px(crate::theme::spacing::XS));
+    assert_eq!(
+        models.top() - search.bottom(),
+        px(crate::theme::spacing::SM)
+    );
+    assert_eq!(save.top() - models.bottom(), px(crate::theme::spacing::SM));
     let clock = test_cx.executor();
     clock.advance_clock(Duration::from_secs(8));
     window.run_until_parked();
