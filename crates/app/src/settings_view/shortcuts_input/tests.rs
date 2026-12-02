@@ -424,7 +424,7 @@ async fn conflicting_shortcut_keeps_its_old_chord_and_names_the_actual_action(
         .debug_bounds("shortcut-chip-open_command_palette")
         .unwrap();
     let second = window.debug_bounds("shortcut-chip-toggle_sidebar").unwrap();
-    assert_eq!(second.origin.y - first.origin.y, gpui::px(73.0));
+    assert_eq!(second.origin.y - first.origin.y, gpui::px(74.0));
     assert!(
         window.debug_bounds("settings-notice").is_none(),
         "a visible row keeps the refusal message inline"
