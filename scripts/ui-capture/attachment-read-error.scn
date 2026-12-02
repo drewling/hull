@@ -4,6 +4,6 @@ wait-for-visible Attached file: notes.md
 click:200,390
 text:Can_you_review_the_attached_file?
 click-button Attach file. Files up to 5 MiB.
-wait-for-visible Couldn't read file. Try again.
+wait-for-visible Couldn’t read file. Try again.
 wait-for-visible Attached file: notes.md
 shot attachment-read-error
