@@ -483,6 +483,53 @@ fn one_and_two_line_toasts_keep_fixed_height_and_action_insets(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn long_notice_keeps_its_full_message_and_dismiss_inside_a_bounded_shelf(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let content = cx.new(|_| Empty);
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.simulate_resize(size(px(600.), px(400.)));
+    let message = format!(
+        "The old screen was preserved. Find the backup named {}. Restart Hull to continue.",
+        "backup".repeat(100)
+    );
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .message(message.clone())
+                .with_dismiss("dismiss-long")
+                .persistent(),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let pill = window.debug_bounds("hull-toast-pill").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let (dismiss, accessible) = window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        (
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some("Dismiss"))
+                .unwrap()
+                .bounds(),
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some(message.as_str())),
+        )
+    });
+    assert!(pill.size.height > px(48.));
+    assert!(shelf.size.height <= px(200.));
+    assert!(dismiss.top() >= shelf.top() && dismiss.bottom() <= shelf.bottom());
+    assert!(accessible, "the full message must remain accessible");
+}
+
+#[gpui::test]
 fn persistent_recovery_keeps_retry_and_dismiss_after_plain_notice_expires(
     cx: &mut gpui::TestAppContext,
 ) {

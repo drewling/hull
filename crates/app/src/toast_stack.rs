@@ -262,6 +262,12 @@ impl Render for Notice {
         };
         let fade = Animation::new(duration).with_easing(move |t| easing.sample(t));
         let in_flow = ToastLayer::flow_host(window, cx);
+        let content_height = window
+            .root::<Root>()
+            .flatten()
+            .and_then(|root| root.read(cx).content_bounds())
+            .map_or(window.viewport_size().height, |bounds| bounds.size.height);
+        let max_message_height = (content_height / 2. - px(12.)).max(px(36.));
         let actions = has_actions.then(|| {
             let buttons = gpui_component::h_flex()
                 .flex_shrink_0()
@@ -317,7 +323,8 @@ impl Render for Notice {
                     .flex()
                     .items_center()
                     .max_w_full()
-                    .h(px(TOAST_HEIGHT))
+                    .min_h(px(TOAST_HEIGHT))
+                    .py(px(5.))
                     .relative()
                     .when_some(self.scope.clone(), |card, scope| {
                         let popover = scope.popover.clone();
@@ -351,10 +358,11 @@ impl Render for Notice {
                     .text_center()
                     .child(
                         div()
+                            .id("hull-toast-message")
+                            .debug_selector(|| "hull-toast-message".to_owned())
                             .min_w_0()
-                            .max_h(px(36.))
-                            .overflow_hidden()
-                            .line_clamp(2)
+                            .max_h(max_message_height)
+                            .overflow_y_scroll()
                             .children(self.message.clone())
                             .children(content),
                     )

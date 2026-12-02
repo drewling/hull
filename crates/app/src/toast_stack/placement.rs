@@ -20,8 +20,13 @@ impl ToastLayer {
             .max(px(TOAST_HEIGHT))
             .min(content.size.height);
         let count = layer.top.notices.iter().count();
-        let height =
-            px(TOAST_HEIGHT * count as f32 + spacing::XS * count.saturating_sub(1) as f32).min(cap);
+        let scroll = &layer.top.flow_scroll;
+        let previous_height = scroll.bounds().size.height;
+        let height = if previous_height > px(0.) {
+            previous_height.min(cap)
+        } else {
+            px(TOAST_HEIGHT * count as f32 + spacing::XS * count.saturating_sub(1) as f32).min(cap)
+        };
         let mut bottom = px(TOAST_BOTTOM_MARGIN);
         if let Some((obstruction, anchor_above)) = root.content_obstruction() {
             let left = content.origin.x + (content.size.width - width) / 2.;
@@ -46,7 +51,6 @@ impl ToastLayer {
         }
         bottom = bottom.min((content.size.height - px(TOAST_HEIGHT)).max(px(0.)));
         let max_height = cap.min((content.size.height - bottom).max(px(0.)));
-        let scroll = &layer.top.flow_scroll;
         if scroll.bounds().size.height > max_height
             && scroll.offset().y <= -scroll.max_offset().y
             && !layer.top.flow_focus.contains_focused(window, cx)
@@ -67,6 +71,11 @@ impl ToastLayer {
                     div()
                         .id("hull-toasts-flow-scroll")
                         .debug_selector(|| "hull-toasts-flow-scroll".to_owned())
+                        .on_prepaint(move |bounds, window, _| {
+                            if bounds.size.height != previous_height {
+                                window.refresh();
+                            }
+                        })
                         .w(width)
                         .max_w_full()
                         .min_h(px(TOAST_HEIGHT).min(max_height))
