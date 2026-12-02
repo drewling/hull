@@ -165,6 +165,7 @@ enum Step {
     },
     Sleep(Duration),
     LogFocus,
+    FailEffortSave,
     ClickControl(String),
     WaitForControl {
         label: String,
@@ -294,6 +295,29 @@ impl OffscreenCapture {
         for step in &self.steps {
             match step {
                 Step::Sleep(duration) => advance_frames_for(window, cx, *duration).await?,
+                Step::FailEffortSave => {
+                    let root = std::env::var_os("HULL_CAPTURE_DATA_DIR")
+                        .and_then(|path| std::fs::canonicalize(path).ok())
+                        .filter(|root| is_marked_scratch(root))
+                        .ok_or("effort failure requires marked capture scratch data")?;
+                    let route_file = root.join("provider-routes.json");
+                    let metadata = std::fs::symlink_metadata(&route_file)
+                        .map_err(|error| format!("cannot inspect scratch routes: {error}"))?;
+                    if !metadata.is_file() {
+                        return Err("scratch routes must be a regular file".into());
+                    }
+                    let replacement =
+                        root.join(format!(".capture-routes-{}", uuid::Uuid::now_v7()));
+                    let mut file = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&replacement)
+                        .map_err(|error| format!("cannot create scratch routes: {error}"))?;
+                    file.write_all(b"{")
+                        .map_err(|error| format!("cannot write scratch routes: {error}"))?;
+                    std::fs::rename(&replacement, route_file)
+                        .map_err(|error| format!("cannot replace scratch routes: {error}"))?;
+                }
                 Step::LogFocus => {
                     cx.update_window(window, |_, window, cx| {
                         next_frame(window, cx);
@@ -531,6 +555,7 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
         }
         Step::Sleep(_)
         | Step::LogFocus
+        | Step::FailEffortSave
         | Step::ClickControl(_)
         | Step::WaitForControl { .. }
         | Step::Shot(_) => {}
@@ -637,6 +662,9 @@ fn parse_scenario(text: &str) -> Result<Vec<Step>, String> {
 fn parse_token(token: &str) -> Result<Step, String> {
     if token == "log-focus" {
         return Ok(Step::LogFocus);
+    }
+    if token == "fail-effort-save" {
+        return Ok(Step::FailEffortSave);
     }
     if let Some(text) = token.strip_prefix("text:") {
         return Ok(Step::Text(text.replace('_', " ")));
