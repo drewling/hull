@@ -361,13 +361,13 @@ impl SeatView {
                     self.stop_run(self.target, run, cx);
                 }
             }
-            ComposerEvent::RecoveryAction(index, identity) => {
+            ComposerEvent::RecoveryAction(index, identity)
                 if self.recovery_notice(window, cx).is_some_and(|notice| {
                     !notice.busy && std::rc::Rc::ptr_eq(&notice.identity, identity)
-                }) {
-                    let restore_focus = self.composer.read(cx).recovery_action_focused(window);
-                    self.run_recovery_action(*index, restore_focus, window, cx);
-                }
+                }) =>
+            {
+                let restore_focus = self.composer.read(cx).recovery_action_focused(window);
+                self.run_recovery_action(*index, restore_focus, window, cx);
             }
             _ => {}
         }
