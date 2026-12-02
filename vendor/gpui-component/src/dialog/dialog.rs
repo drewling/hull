@@ -831,13 +831,14 @@ impl RenderOnce for Dialog {
                                                 })
                                                 .when(!self.children.is_empty(), |this| {
                                                     this.child(
-                                                        div().flex_1().overflow_hidden().child(
+                                                        div().flex_1().mt(-body_clearance).overflow_hidden().child(
                                                             // Body
                                                             v_flex()
                                                                 .size_full()
                                                                 .debug_selector(|| "dialog-scroll-body".into())
                                                                 .overflow_y_scrollbar()
                                                                 .reveal_focused_vertically()
+                                                                .pt(body_clearance)
                                                                 .pb(body_clearance)
                                                                 .pl(paddings.left)
                                                                 .pr(paddings.right)
