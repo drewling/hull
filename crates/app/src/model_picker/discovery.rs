@@ -33,7 +33,6 @@ struct ReloadRequest {
     discover_models: bool,
     discovery_routes: Vec<RouteId>,
     route_cancellations: Vec<(RouteId, CancellationToken)>,
-    retry_only: bool,
     discovery_cancellation: CancellationToken,
     request_cancellation: CancellationToken,
     window: Option<AnyWindowHandle>,
@@ -72,7 +71,6 @@ impl ModelPicker {
         self.menu_notice = None;
         let settings = self.data.current_route_settings();
         self.settings = settings.as_ref().ok().cloned();
-        let retry_only = retry_routes.is_some();
         let discovery_routes: Vec<RouteId> = settings
             .as_ref()
             .ok()
@@ -118,7 +116,6 @@ impl ModelPicker {
             discover_models,
             discovery_routes,
             route_cancellations,
-            retry_only,
             request_cancellation: discovery_cancellation.child_token(),
             discovery_cancellation,
             window,
@@ -481,20 +478,16 @@ fn update_discovered_models(
     } else {
         discovery_status(result)
     };
-    if request.retry_only {
-        this.discovered_models
-            .retain(|(route, _)| !completed_routes.contains(route));
-        this.discovered_models.extend(models);
-    } else if this.discovery_denied_routes.is_empty() {
-        this.discovered_models = models;
-    } else {
-        this.discovered_models.retain(|(route, _)| {
-            this.discovery_denied_routes
-                .iter()
-                .any(|(id, _)| id == route)
-        });
-        this.discovered_models.extend(models);
-    }
+    this.discovered_models.retain(|(route, _)| {
+        !completed_routes.contains(route)
+            && this.settings.as_ref().is_none_or(|settings| {
+                settings
+                    .route_summaries
+                    .iter()
+                    .any(|summary| &summary.id == route)
+            })
+    });
+    this.discovered_models.extend(models);
     this.discovery_retry_routes = retry_routes;
     this.status = if unsupported {
         Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED.to_owned())
