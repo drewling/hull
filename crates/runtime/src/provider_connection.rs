@@ -264,17 +264,22 @@ impl Runtime {
                 error => ProviderConnectionError::Authentication(error),
             });
         }
-        Ok(self.finish_provider_connection(data_dir, route_id, initial_default))
+        Ok(self
+            .finish_provider_connection(data_dir, route_id, initial_default)
+            .await)
     }
 
-    fn finish_provider_connection(
+    async fn finish_provider_connection(
         &self,
         data_dir: &Path,
         route_id: RouteId,
         initial_default: Option<RouteId>,
     ) -> ProviderReconnectOutcome {
+        let invalidated = self.invalidate_catalog_refusal(&route_id).await.is_ok();
         let updated = (|| {
-            self.invalidate_catalog_refusal(&route_id).ok()?;
+            if !invalidated {
+                return None;
+            }
             let _guard = self.inner.provider_config_writes.lock().ok()?;
             let routes = load_host_provider_routes(data_dir).ok()?;
             select_connected_route(
@@ -316,7 +321,9 @@ impl Runtime {
             return Err(ProviderConnectionError::ProfileUnavailable);
         }
         auth::set_credential_async(data_dir, provider, &profile.route_id, &credential).await?;
-        Ok(self.finish_provider_connection(data_dir, route_id.clone(), initial_default))
+        Ok(self
+            .finish_provider_connection(data_dir, route_id.clone(), initial_default)
+            .await)
     }
 
     /// Signs out only the selected configured OAuth profile without changing route selection.
@@ -420,16 +427,6 @@ impl Runtime {
             }
         }
         let settings = loaded.settings();
-        self.inner
-            .catalog_refusals
-            .lock()
-            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?
-            .retain(|(known, _)| {
-                registry
-                    .catalog_identities
-                    .values()
-                    .any(|identity| identity == known)
-            });
         registry.host_settings = Some(settings.clone());
         let mut current = self
             .inner

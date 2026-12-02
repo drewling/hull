@@ -45,17 +45,22 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
             ..HostProviderRouteSettings::default()
         })
         .expect("set fake-provider route selection");
-    let host_routes = HostProviderRoutes {
-        routes: vec![route],
-        providers: vec![ProviderRegistration {
-            id: ProviderId::from("foreground-test-provider"),
-            name: "foreground-test-provider".into(),
-            adapter,
-        }],
-        default_route: Some(route_id),
-        request_defaults: Vec::new(),
-        route_summaries: Vec::new(),
-    };
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(directory),
+        serde_json::to_vec(&serde_json::json!({
+            "default_route": "foreground-test-route",
+            "routes": [{
+                "id": "foreground-test-route",
+                "provider_id": "foreground-test-provider",
+                "provider": "chat_completions",
+                "endpoint": "https://example.invalid",
+                "model": "test-model"
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let host_routes = hull_runtime::load_host_provider_routes(directory).unwrap();
     runtime
         .create_project(
             project,

@@ -1146,6 +1146,41 @@ async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
         }
     ));
     assert_eq!(count.load(Ordering::Acquire), 2);
+    let loaded = hull_runtime::load_host_provider_routes(root.path()).unwrap();
+    let mut routes = loaded.routes;
+    for route in &mut routes {
+        route.provider = ProviderId::from("a");
+    }
+    let injected =
+        Runtime::open_with_providers(&root.path().join("injected"), routes, loaded.providers)
+            .await
+            .unwrap();
+    let (a, b) = tokio::join!(
+        injected.discover_route_models(
+            RouteId::from("a"),
+            tokio_util::sync::CancellationToken::new()
+        ),
+        injected.discover_route_models(
+            RouteId::from("b"),
+            tokio_util::sync::CancellationToken::new()
+        ),
+    );
+    assert!(matches!(
+        a.unwrap(),
+        hull_runtime::RouteModelDiscovery::Failed {
+            retryable: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        b.unwrap(),
+        hull_runtime::RouteModelDiscovery::Failed {
+            retryable: false,
+            ..
+        }
+    ));
+    assert_eq!(count.load(Ordering::Acquire), 3);
+    injected.shutdown(ShutdownMode::Drain).await.unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     stop.store(true, Ordering::Release);
     server.join().unwrap();

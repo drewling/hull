@@ -228,11 +228,13 @@ async fn concurrent_fixture(
 async fn completed_save_does_not_replace_a_newer_unavailable_default() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, data_dir, _, _, _) = concurrent_fixture(directory.path()).await;
-    let outcome = runtime.finish_provider_connection(
-        &data_dir,
-        RouteId::from("anthropic"),
-        Some(RouteId::from("base")),
-    );
+    let outcome = runtime
+        .finish_provider_connection(
+            &data_dir,
+            RouteId::from("anthropic"),
+            Some(RouteId::from("base")),
+        )
+        .await;
     assert!(matches!(
         outcome,
         ProviderReconnectOutcome::SignInCompleted { .. }
