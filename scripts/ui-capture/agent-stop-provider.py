@@ -9,7 +9,7 @@ mode = sys.argv[2] if len(sys.argv) > 2 else "stop"
 if mode not in ("stop", "catalog", "duplicate"):
     raise SystemExit("unknown capture provider mode")
 response = sys.argv[3] if len(sys.argv) > 3 else "success"
-if response not in ("success", "500", "401", "malformed", "slow") or (mode != "catalog" and response != "success"):
+if response not in ("success", "500", "401", "malformed", "slow", "slow-refresh") or (mode != "catalog" and response != "success"):
     raise SystemExit("unknown capture model response")
 MODEL = "fixture-agent-stop" if mode == "stop" else "gpt-5.1"
 
@@ -22,7 +22,9 @@ class Provider(BaseHTTPRequestHandler):
         if self.path.split("?", 1)[0] != "/v1/models" or self.headers.get("Authorization") != expected_auth:
             self.send_error(404)
             return
-        if response == "slow":
+        requests = getattr(self.server, "catalog_requests", 0)
+        self.server.catalog_requests = requests + 1
+        if response == "slow" or (response == "slow-refresh" and requests > 0):
             time.sleep(30)
         if response in ("500", "401"):
             self.send_error(int(response))
