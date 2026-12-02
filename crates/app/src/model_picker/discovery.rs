@@ -480,6 +480,7 @@ fn update_discovered_models(
     };
     this.discovered_models.retain(|(route, _)| {
         !completed_routes.contains(route)
+            && !models.iter().any(|(id, _)| id == route)
             && this.settings.as_ref().is_none_or(|settings| {
                 settings
                     .route_summaries

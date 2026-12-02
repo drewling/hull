@@ -758,7 +758,7 @@ async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestA
     });
     std::fs::write(
         root.path().join("provider-routes.json"),
-        br#"{"routes":[]}"#,
+        br#"{"default_route":null,"routes":[]}"#,
     )
     .unwrap();
     runtime.refresh_host_provider_routes(root.path()).unwrap();
