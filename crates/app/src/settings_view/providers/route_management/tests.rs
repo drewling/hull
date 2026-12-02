@@ -731,8 +731,9 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
     test_cx.update(crate::theme::init_test_app);
     let (root, runtime, executor, project_data) =
         crate::runtime_data::test_support::local_project_fixture();
-    let (endpoint, server) =
-        model_list_server(&[r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#]);
+    let (endpoint, server) = model_list_server(&[
+        r#"{"data":[{"id":"model-a"},{"id":"model-with-a-very-long-name-and-many-qualifiers-for-compact-layout"}]}"#,
+    ]);
     let config = serde_json::json!({"default_route":"a","routes":[
         {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
     ]});
@@ -774,9 +775,15 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
             window.draw(cx).clear(cx);
             let viewport = settings.read(cx).scroll.bounds();
             let snapshots = gpui_kit::base::test_support::snapshots(window);
-            focused_model |= snapshots
-                .iter()
-                .any(|item| item.focused() == Some(true) && item.label() == Some("Model B"));
+            focused_model |= snapshots.iter().any(|item| {
+                item.focused() == Some(true)
+                    && item.label()
+                        == Some(
+                            "Model With A Very Long Name And Many Qualifiers For Compact Layout",
+                        )
+                    && item.visible()
+                    && item.bounds().right() <= viewport.right()
+            });
             snapshots
                 .into_iter()
                 .find(|item| item.focused() == Some(true) && item.label() == Some("Save"))
