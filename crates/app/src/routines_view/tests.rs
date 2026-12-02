@@ -1878,7 +1878,14 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.open_editor(None, window, cx);
-            view.frequency = Frequency::Daily;
+            view.frequency = Frequency::Once;
+            view.date_picker.update(cx, |picker, cx| {
+                picker.set_date(
+                    super::Date::Single(Some("2001-01-01".parse().unwrap())),
+                    window,
+                    cx,
+                );
+            });
             view.outcome_input
                 .update(cx, |input, cx| input.set_value("Earlier draft", window, cx));
             view.instruction_input
@@ -1900,6 +1907,14 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             assert!(!view.create_enabled, "switch turns creation off");
+            view.begin_save(window, cx);
+            assert_eq!(
+                view.editor_error,
+                Some("Choose a future time for a paused one-off routine.")
+            );
+            assert!(view.pending_author.is_none());
+            assert_eq!(view.outcome_input.read(cx).value(), "Earlier draft");
+            view.frequency = Frequency::Daily;
             view.begin_save(window, cx);
             view.outcome_input
                 .update(cx, |input, cx| input.set_value("Retry check", window, cx));
