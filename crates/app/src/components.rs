@@ -262,7 +262,7 @@ pub(crate) fn text_input_state(
     cx: &gpui::App,
 ) -> Input {
     let theme = cx.hull_theme();
-    input
+    gpui::Styled::h(input, px(crate::theme::CONTROL_HEIGHT))
         .disabled(disabled)
         .when(disabled, |input| {
             input.bg(theme.disabled_surface.opacity(0.6))

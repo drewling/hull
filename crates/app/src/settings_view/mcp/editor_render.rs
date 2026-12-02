@@ -192,7 +192,12 @@ fn render(
                 .flex_col()
                 .gap(px(spacing::ICON_GAP))
                 .child(div().text_size(px(BODY_SIZE)).line_height(px(RELAXED_LINE_HEIGHT)).font_weight(gpui::FontWeight::MEDIUM).child("Name"))
-                .child(Input::new(&editor.name).aria_label("Server name").disabled(busy)),
+                .child(crate::components::text_input_state(
+                    Input::new(&editor.name).aria_label("Server name"),
+                    busy,
+                    false,
+                    app,
+                )),
         )
         .child(render_transport(
             (editor.transport, editor.intent.clone()),
