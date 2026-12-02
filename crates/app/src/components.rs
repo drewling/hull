@@ -620,7 +620,55 @@ mod tests {
         assert_eq!(title.top() - dialog.top(), px(25.));
         assert_eq!(body.top() - title.bottom(), px(12.));
         assert_eq!(body.left(), title.left());
-        assert_eq!(body.right(), title.right());
+        let close = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.visible() && item.label() == Some("Close"))
+                .expect("dialog close")
+                .bounds()
+        });
+        assert_eq!(close.size, size(px(28.), px(28.)));
+        assert_eq!(dialog.right() - close.right(), px(25.));
+        assert_eq!(close.top() - dialog.top(), px(21.));
+        assert!(title.right() + px(8.) <= close.left());
+    }
+
+    #[gpui::test]
+    fn compact_dialog_keeps_close_clear_of_a_wrapped_title_with_custom_padding(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{AppContext as _, size};
+        use gpui_component::WindowExt as _;
+        cx.update(crate::theme::init_test_app);
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let content = cx.new(|_| gpui::EmptyView);
+            gpui_component::Root::new(content, window, cx)
+        });
+        window.simulate_resize(size(px(360.), px(480.)));
+        window.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| {
+                dialog.width(px(320.)).p(px(32.)).title(
+                    div()
+                        .debug_selector(|| "wrapped-title".into())
+                        .child("A long dialog title that wraps without covering the close button"),
+                )
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let dialog = window.debug_bounds("dialog-0").unwrap();
+        let title = window.debug_bounds("wrapped-title").unwrap();
+        let close = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.visible() && item.label() == Some("Close"))
+                .expect("dialog close")
+                .bounds()
+        });
+        assert_eq!(close.size, size(px(28.), px(28.)));
+        assert_eq!(dialog.right() - close.right(), px(33.));
+        assert_eq!(close.top() - dialog.top(), px(29.));
+        assert!(title.right() + px(8.) <= close.left());
     }
 
     #[gpui::test]
