@@ -143,7 +143,10 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
     use hull_core::{ContentBlock, Message, MessageId, Role, TaskId};
 
     cx.executor().allow_parking();
-    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
     let (_root, runtime, executor, data) =
         crate::runtime_data::test_support::local_project_fixture();
     let project = data.project();

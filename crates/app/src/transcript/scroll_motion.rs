@@ -42,9 +42,8 @@ impl ScrollMotion {
     ) {
         let list = view.list.clone();
         let start = list.scroll_px_offset_for_scrollbar().y;
-        list.scroll_to_end();
-        let target = list.scroll_px_offset_for_scrollbar().y;
-        list.set_offset_from_scrollbar(point(Pixels::ZERO, start));
+        let target = -list.max_offset_for_scrollbar().y;
+        list.set_follow_mode(FollowMode::Normal);
         self.animate(view, start, target, None, cx);
     }
 
@@ -63,11 +62,7 @@ impl ScrollMotion {
             return;
         }
 
-        let (duration, easing) = if reveal_item.is_none() {
-            crate::interaction_motion::smooth()
-        } else {
-            crate::interaction_motion::snappy()
-        };
+        let (duration, easing) = crate::interaction_motion::smooth();
         let active = Rc::new(Cell::new(true));
         *self.0.borrow_mut() = Some(active.clone());
         let weak = cx.entity().downgrade();
@@ -82,11 +77,21 @@ impl ScrollMotion {
             easing,
         };
         let window = view.window;
-        if let Err(error) = window.update(cx, move |_, window, _| schedule_frame(frame, window)) {
-            tracing::warn!(?error, "Could not animate transcript scroll");
-            self.cancel();
-            finish_scroll(view, reveal_item, Some(target));
-        }
+        cx.defer(move |cx| {
+            if !frame.active.get() {
+                return;
+            }
+            let weak = frame.weak.clone();
+            if let Err(error) = window.update(cx, move |_, window, _| schedule_frame(frame, window))
+            {
+                tracing::warn!(?error, "Could not animate transcript scroll");
+                weak.update(cx, |view, cx| {
+                    finish_scroll(view, reveal_item, Some(target));
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
     }
 }
 
@@ -126,9 +131,14 @@ fn schedule_frame(mut frame: ScrollFrame, window: &mut Window) {
         frame.elapsed = frame.elapsed.saturating_add(FRAME_DURATION);
         let progress = (frame.elapsed.as_secs_f32() / frame.duration.as_secs_f32()).clamp(0.0, 1.0);
         let eased = (frame.easing)(progress).clamp(0.0, 1.0);
-        let scroll = interpolate(frame.start, frame.target, eased);
         let finished = progress >= 1.0;
         let updated = frame.weak.update(cx, |view, cx| {
+            let target = if frame.reveal_item.is_none() {
+                -view.list.max_offset_for_scrollbar().y
+            } else {
+                frame.target
+            };
+            let scroll = interpolate(frame.start, target, eased);
             view.list
                 .set_offset_from_scrollbar(point(Pixels::ZERO, scroll));
             if finished {
