@@ -1997,11 +1997,14 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
     assert_eq!(routines.len(), 2);
     let created = routines
         .iter()
-        .find(|routine| routine.work.outcome == "Retry check")
+        .find(|routine| routine.definition.work.outcome == "Retry check")
         .unwrap();
-    assert!(!created.enabled, "Retry retains the paused draft");
     assert!(
-        created.next_due.is_none(),
+        !created.definition.enabled,
+        "Retry retains the paused draft"
+    );
+    assert!(
+        created.definition.next_due.is_none(),
         "a newly paused routine is not scheduled"
     );
     window.executor().advance_clock(Duration::from_secs(1));
