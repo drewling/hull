@@ -121,7 +121,9 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
     let is_connect = |item: &gpui_kit::base::test_support::ElementSnapshot| {
         item.label() == Some("Connect a provider")
             && item.visible()
-            && item.path().last() == Some(&gpui::ElementId::from("seat-chat.recovery-action"))
+            && item
+                .path()
+                .contains(&gpui::ElementId::from("seat-chat.composer"))
     };
     let connect = crate::notification_test_support::wait_for_rendered_view(
         window,
