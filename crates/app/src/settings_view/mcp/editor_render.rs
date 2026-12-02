@@ -178,7 +178,7 @@ fn render(
         .flex_col()
         .gap(px(spacing::SM))
         .child(
-            div().text_size(px(META_SIZE)).text_color(theme.text_muted).child(
+            div().text_size(px(BODY_SIZE)).line_height(px(BODY_LINE_HEIGHT)).text_color(theme.text_muted).child(
                 if editor.original.is_none() {
                     "When added, enabled servers may start for all seats."
                 } else {
