@@ -108,6 +108,8 @@ pub(crate) struct SettingsView {
     window_handle: gpui::AnyWindowHandle,
     runtime_starting: bool,
     runtime_data: Option<crate::runtime_data::RuntimeHostData>,
+    #[cfg(feature = "offscreen-capture")]
+    captured_siwc_models: bool,
     learned: Option<gpui::Entity<crate::user_model_view::UserModelView>>,
     skills: Option<gpui::Entity<skills::SkillsView>>,
     mcp: gpui::Entity<mcp::McpSettingsView>,
@@ -175,6 +177,8 @@ impl SettingsView {
             window_handle,
             runtime_starting: false,
             runtime_data: None,
+            #[cfg(feature = "offscreen-capture")]
+            captured_siwc_models: false,
             learned: None,
             skills: Some(cx.new(|cx| {
                 let mut view = skills::SkillsView::new(None, None, window, cx);
@@ -412,6 +416,8 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::toast_stack::ToastWindowExt as _;
+        #[cfg(feature = "offscreen-capture")]
+        self.capture_siwc_models(window, cx);
         let theme = cx.hull_theme();
         let viewport = self.scroll.bounds();
         let bottom_padding = window
