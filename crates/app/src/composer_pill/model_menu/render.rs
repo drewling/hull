@@ -355,9 +355,7 @@ impl Render for ModelMenu {
                         )
                         .child("Manage providers…")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            if this.has_settings_footer() {
-                                this.activate(this.choices.len(), window, cx);
-                            }
+                            this.activate(this.choices.len(), window, cx);
                         }))
                         .test_support(),
                 )
