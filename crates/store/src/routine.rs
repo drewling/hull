@@ -132,7 +132,7 @@ enum RoutineCreationAuthority {
 }
 
 impl Store {
-    /// Persists an enabled routine's first immutable definition revision.
+    /// Persists a routine's first immutable definition revision.
     ///
     /// # Errors
     /// Returns an error if validation or persistence fails.
@@ -159,9 +159,23 @@ impl Store {
     )]
     fn create_routine_inner(
         &self,
-        input: CreateRoutineInput,
+        mut input: CreateRoutineInput,
         authority: RoutineCreationAuthority,
     ) -> Result<(), StoreError> {
+        if !input.definition.enabled {
+            if !matches!(authority, RoutineCreationAuthority::User)
+                || !input.definition.paused_ranges.is_empty()
+            {
+                return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
+            }
+            input.definition.paused_ranges.push(hull_core::PausedRange {
+                paused_at: input.scheduled_at,
+                resumed_at: None,
+                first: None,
+                last: None,
+                skipped_count: 0,
+            });
+        }
         validate_routine_definition(&input.definition)?;
         let project = input.definition.scope.project();
         self.with_connection(|connection| {
@@ -169,7 +183,7 @@ impl Store {
             if let RoutineCreationAuthority::Seat { run, seat } = authority {
                 super::runs::validate_live_run_owner(&transaction, run, seat)?;
             }
-            if input.definition.revision != RoutineRevision::FIRST || !input.definition.enabled {
+            if input.definition.revision != RoutineRevision::FIRST {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             }
             validate_scope_parents(&transaction, &input.definition.scope)?;
