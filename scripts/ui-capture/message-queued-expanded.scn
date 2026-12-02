@@ -1,0 +1,9 @@
+# Expand a seeded, last-recorded queued message; no tool is dispatched.
+cmd+k
+text:Builder
+enter
+enter
+wait-for-button Show details for Queued (as last recorded) · Hull lead, status Done
+click-button Show details for Queued (as last recorded) · Hull lead, status Done
+wait-for-button Hide details for Queued (as last recorded) · Hull lead, status Done
+shot queued-message-expanded
