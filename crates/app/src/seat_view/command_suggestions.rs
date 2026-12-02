@@ -12,6 +12,8 @@ use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
 
+pub(super) type CommandRowFocus = (gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>);
+
 const COMMAND_MENU_WIDTH: f32 = 360.0;
 const COMMAND_MENU_MAX_HEIGHT: f32 = 398.0;
 const COMMAND_MENU_NAME_WIDTH: f32 = 96.0;
