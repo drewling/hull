@@ -190,6 +190,7 @@ pub struct Popover {
     anchor: Anchor,
     offset: gpui::Pixels,
     horizontal_offset: gpui::Pixels,
+    positioning_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     match_trigger_width: bool,
     constrain_height: bool,
     minimum_chrome_height: gpui::Pixels,
@@ -215,6 +216,7 @@ impl Popover {
             anchor: Anchor::TopLeft,
             offset: gpui::px(0.),
             horizontal_offset: gpui::px(0.),
+            positioning_bounds: None,
             match_trigger_width: false,
             constrain_height: false,
             minimum_chrome_height: gpui::px(0.),
@@ -247,6 +249,12 @@ impl Popover {
     /// Moves the horizontal anchor before the popup is clamped to the window.
     pub fn horizontal_offset(mut self, offset: gpui::Pixels) -> Self {
         self.horizontal_offset = offset;
+        self
+    }
+
+    /// Positions the disclosure against another surface without changing its trigger.
+    pub fn positioning_bounds(mut self, bounds: gpui::Bounds<gpui::Pixels>) -> Self {
+        self.positioning_bounds = Some(bounds);
         self
     }
 
@@ -393,6 +401,7 @@ impl RenderOnce for Popover {
             .anchor(self.anchor)
             .offset(self.offset)
             .horizontal_offset(self.horizontal_offset)
+            .when_some(self.positioning_bounds, Popup::positioning_bounds)
             .match_trigger_width(self.match_trigger_width)
             .constrain_height(self.constrain_height)
             .when(open, |popup| {
