@@ -152,6 +152,18 @@ fn main() {
         }
     };
     #[cfg(feature = "offscreen-capture")]
+    if offscreen
+        .as_ref()
+        .is_some_and(|capture| capture.scenario.attachment_read_error)
+        && !launch
+            .data_dir
+            .as_deref()
+            .is_some_and(offscreen_capture::is_marked_scratch)
+    {
+        eprintln!("attachment read capture requires marked scratch data");
+        std::process::exit(2);
+    }
+    #[cfg(feature = "offscreen-capture")]
     let mut startup_trace = offscreen
         .is_none()
         .then(|| startup_trace::StartupTrace::new(launch_started_at));
