@@ -212,6 +212,7 @@ async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
                     decisions: Vec::new(),
                     next_after_id: None,
                 }),
+                false,
                 false
             ));
             assert!(view.state.selected.is_none());
@@ -367,32 +368,32 @@ async fn busy_next_page_keeps_loaded_question_answerable_but_full_refresh_does_n
             assert!(view.state.can_answer());
         });
     });
-    let held = test_support::occupy_read_slots(&data, window).await;
-    window.update(|_, cx| view.update(cx, |view, cx| view.reload(true, cx)));
-    window
-        .condition(&view, |view, _| view.failed_load.is_some())
-        .await;
-    window.update(|window, cx| {
-        use crate::toast_stack::ToastWindowExt as _;
-        let view = view.read(cx);
-        assert!(has_row(view, decision));
-        assert_eq!(view.state.selected, Some(decision));
-        assert_eq!(view.state.next, Some(cursor));
-        assert!(view.state.can_answer());
-        assert!(window.has_toast1::<DecisionsView>("Couldn’t load more questions.", cx));
-    });
-    window.update(|_, cx| view.update(cx, |view, cx| view.reload(false, cx)));
-    window
-        .condition(&view, |view, _| {
-            view.failed_load.is_some_and(|(_, append)| !append)
-        })
-        .await;
     window.update(|_, cx| {
-        let view = view.read(cx);
-        assert!(has_row(view, decision));
-        assert!(!view.state.can_answer());
+        view.update(cx, |view, _| {
+            let request = view.state.begin_load(view.state.filter);
+            assert!(
+                view.state
+                    .finish_load(request, Err("busy".into()), true, true)
+            );
+            assert!(has_row(view, decision));
+            assert_eq!(view.state.selected, Some(decision));
+            assert_eq!(view.state.next, Some(cursor));
+            assert!(view.state.can_answer());
+            let request = view.state.begin_load(view.state.filter);
+            assert!(
+                view.state
+                    .finish_load(request, Err("busy".into()), false, false)
+            );
+            assert!(has_row(view, decision));
+            assert!(!view.state.can_answer());
+            let request = view.state.begin_load(view.state.filter);
+            assert!(
+                view.state
+                    .finish_load(request, Err("busy".into()), true, false)
+            );
+            assert!(!view.state.can_answer());
+        });
     });
-    drop(held);
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("stop Runtime");

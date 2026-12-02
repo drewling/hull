@@ -297,16 +297,10 @@ impl DecisionsView {
                         result.request,
                         result.result.map_err(|e| read_error(&e).to_owned()),
                         append,
+                        page_busy,
                     );
                     if !accepted {
                         return None;
-                    }
-                    if page_busy
-                        && this.project_scope == project_scope
-                        && this.state.filter == filter
-                    {
-                        this.state.status = InboxStatus::Ready;
-                        this.state.error = None;
                     }
                     if this.state.selected != selected_before_load {
                         this.sync_answer_editor(window, cx);
@@ -405,9 +399,12 @@ impl DecisionsView {
     ) {
         cx.update_window(window_handle, |_, window, app| {
             let accepted = this.update(app, |this, cx| {
-                let accepted =
-                    this.state
-                        .finish_load(request, Err(read_error(error).to_owned()), append);
+                let accepted = this.state.finish_load(
+                    request,
+                    Err(read_error(error).to_owned()),
+                    append,
+                    false,
+                );
                 if accepted {
                     this.failed_load = Some((request, append));
                     this.state.inbox_count = crate::decisions::InboxCountState::Failed;
