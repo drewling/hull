@@ -2067,29 +2067,33 @@ impl Element for Div {
             },
         );
         if reveal {
-            let target = window.focused_bounds_capture.take().flatten();
-            window.focused_bounds_capture = previous_capture;
-            if let (Some(target), Some(handle)) =
+            let mut target = window.focused_bounds_capture.take().flatten();
+            if let (Some(target_bounds), Some(handle)) =
                 (target, self.interactivity.tracked_scroll_handle.as_ref())
             {
                 let mut state = handle.0.borrow_mut();
                 if state.revealed_focus_generation != Some(window.focus_generation) {
                     state.revealed_focus_generation = Some(window.focus_generation);
                     let inset = px(4.);
-                    let delta = if target.top() < state.bounds.top() + inset {
-                        state.bounds.top() + inset - target.top()
-                    } else if target.bottom() > state.bounds.bottom() - inset {
-                        state.bounds.bottom() - inset - target.bottom()
+                    let delta = if target_bounds.top() < state.bounds.top() + inset {
+                        state.bounds.top() + inset - target_bounds.top()
+                    } else if target_bounds.bottom() > state.bounds.bottom() - inset {
+                        state.bounds.bottom() - inset - target_bounds.bottom()
                     } else {
                         px(0.)
                     };
                     if delta != px(0.) {
                         let mut offset = state.offset.borrow_mut();
-                        offset.y = (offset.y + delta).clamp(-state.max_offset.y, px(0.));
+                        let next = (offset.y + delta).clamp(-state.max_offset.y, px(0.));
+                        if let Some(target) = target.as_mut() {
+                            target.origin.y += next - offset.y;
+                        }
+                        offset.y = next;
                         window.refresh();
                     }
                 }
             }
+            window.focused_bounds_capture = previous_capture.map(|previous| previous.or(target));
         }
         result
     }

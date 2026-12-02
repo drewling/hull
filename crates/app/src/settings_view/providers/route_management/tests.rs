@@ -717,7 +717,7 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
     let long_id =
         "model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let (endpoint, server) = model_list_server(&[
-        r#"{"data":[{"id":"model-a"},{"id":"model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#,
+        r#"{"data":[{"id":"model-a"},{"id":"model-1"},{"id":"model-2"},{"id":"model-3"},{"id":"model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#,
     ]);
     let long_name = crate::model_display::name(long_id);
     let config = serde_json::json!({"default_route":"a","routes":[
@@ -760,23 +760,45 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
         .expect("long model row");
     assert!(label.top() - row.top() >= px(crate::theme::spacing::XS));
     assert!(row.bottom() - label.bottom() >= px(crate::theme::spacing::XS));
-    let list = window.debug_bounds("provider-model-list").unwrap();
+    let initial_list = window.debug_bounds("provider-model-list").unwrap();
+    let initial_row_offset = row.top() - initial_list.top();
     click_label(&mut window, "Search models");
     let mut found = false;
     let mut focused_model = false;
     let mut toggled_model = false;
     for _ in 0..20 {
         window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let list = window.debug_bounds("provider-model-list").unwrap();
+        let row = window.debug_bounds("provider-model-row-model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
         let result = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
             let viewport = settings.read(cx).scroll.bounds();
             let snapshots = gpui_kit::base::test_support::snapshots(window);
             focused_model |= snapshots.iter().any(|item| {
-                item.focused() == Some(true)
-                    && item.label() == Some(long_name.as_str())
-                    && item.visible()
-                    && item.bounds().right() <= list.right()
+                if item.focused() != Some(true) || item.label() != Some(long_name.as_str()) {
+                    return false;
+                }
+                let bounds = item.bounds();
+                assert!(
+                    bounds.top() >= viewport.top() && bounds.bottom() + px(2.) <= viewport.bottom(),
+                    "focused model checkbox {bounds:?} has no focus-ring room inside {viewport:?}"
+                );
+                assert!(
+                    bounds.top() >= list.top() && bounds.bottom() + px(2.) <= list.bottom(),
+                    "focused model checkbox {bounds:?} has no focus-ring room inside {list:?}"
+                );
+                assert!(
+                    settings.read(cx).scroll.offset().y < px(0.),
+                    "outer settings viewport must scroll"
+                );
+                assert!(
+                    row.top() - list.top() < initial_row_offset,
+                    "inner model list must scroll"
+                );
+                item.visible() && bounds.right() <= list.right()
             });
             snapshots
                 .into_iter()
@@ -820,6 +842,76 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
+}
+
+#[gpui::test]
+fn nested_scroll_reveals_a_focused_control_in_both_viewports(cx: &mut TestAppContext) {
+    use gpui::{
+        Context, InteractiveElement as _, ParentElement as _, Render,
+        StatefulInteractiveElement as _, Styled as _, Window, div,
+    };
+
+    struct NestedScroll {
+        outer: gpui::ScrollHandle,
+        inner: gpui::ScrollHandle,
+        focus: gpui::FocusHandle,
+    }
+    impl Render for NestedScroll {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+            div()
+                .id("outer-scroll")
+                .size(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&self.outer)
+                .reveal_focused_descendant_vertically()
+                .child(div().h(px(200.)))
+                .child(
+                    div()
+                        .id("inner-scroll")
+                        .h(px(100.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.inner)
+                        .reveal_focused_descendant_vertically()
+                        .child(div().h(px(200.)))
+                        .child(
+                            div()
+                                .id("nested-target")
+                                .debug_selector(|| "nested-target".into())
+                                .track_focus(&self.focus)
+                                .h(px(20.)),
+                        ),
+                )
+                .child(div().h(px(200.)))
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(|_, cx| NestedScroll {
+        outer: gpui::ScrollHandle::new(),
+        inner: gpui::ScrollHandle::new(),
+        focus: cx.focus_handle(),
+    });
+    window.update(|window, cx| {
+        let focus = view.read(cx).focus.clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let target = window.debug_bounds("nested-target").unwrap();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        let outer = view.outer.bounds();
+        let inner = view.inner.bounds();
+        assert!(view.outer.offset().y < px(0.) && view.inner.offset().y < px(0.));
+        assert!(
+            target.top() >= outer.top() && target.bottom() <= outer.bottom(),
+            "outer {outer:?}, target {target:?}"
+        );
+        assert!(
+            target.top() >= inner.top() && target.bottom() <= inner.bottom(),
+            "inner {inner:?}, target {target:?}"
+        );
+    });
 }
 
 #[gpui::test]
