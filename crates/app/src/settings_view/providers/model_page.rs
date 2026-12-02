@@ -419,11 +419,8 @@ impl ModelPage {
             })
             .collect::<Vec<_>>();
         let count = rows.len();
-        let mut page = div()
+        let header = div()
             .w_full()
-            .px(px(spacing::MD))
-            .pt(px(spacing::XXS))
-            .pb(px(spacing::MD))
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
@@ -431,16 +428,20 @@ impl ModelPage {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(spacing::XXS))
+                    .gap(px(spacing::XS))
                     .child(
                         div()
+                            .debug_selector(|| "provider-model-heading".into())
                             .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                            .line_height(px(18.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child("Models"),
                     )
                     .child(
                         div()
+                            .debug_selector(|| "provider-model-help".into())
                             .text_size(px(META_SIZE))
+                            .line_height(px(16.))
                             .text_color(theme.text_muted)
                             .child("Choose the models you want to use."),
                     ),
@@ -515,7 +516,16 @@ impl ModelPage {
                             )
                         },
                     ),
-            )
+            );
+        let mut page = div()
+            .w_full()
+            .px(px(spacing::MD))
+            .pt(px(spacing::XS))
+            .pb(px(spacing::MD))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM))
+            .child(header)
             .when(self.discovery_unsupported, |page| {
                 page.child(
                     div()
@@ -585,6 +595,7 @@ impl ModelPage {
             .child(
                 crate::components::outlined_surface(div(), theme)
                     .id("provider-model-list")
+                    .debug_selector(|| "provider-model-list".into())
                     .w_full()
                     .max_h(px(PROVIDER_MODEL_LIST_MAX_HEIGHT))
                     .overflow_y_scroll()
