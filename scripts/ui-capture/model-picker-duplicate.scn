@@ -1,0 +1,13 @@
+# Use 760x480 with HULL_CAPTURE_CONFIGURED_MODEL=duplicate. No model turn is sent.
+sleep:1200
+tab tab
+wait-for-focused-button Model: No model selected
+enter
+sleep:1000
+shot duplicate-profiles
+enter
+sleep:1200
+shot selected
+enter
+sleep:700
+shot reopened
