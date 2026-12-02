@@ -37,6 +37,8 @@ When changing offscreen-capture Rust code or fixtures, compile with `cargo check
 
 For other Away briefing states, `HULL_AWAY_CAPTURE` also accepts `long`, `empty`, `partial`, `loading`, and `failed`.
 
+For a populated MCP registry, set `HULL_CAPTURE_MCP_ROWS=1` and use `mcp-managed-rows.scn`. It seeds one disabled synthetic HTTP server in the new scratch data directory; no server is contacted.
+
 For a read-only Work Plan with more steps than fit in the compact panel, set `HULL_CAPTURE_WORK_PLAN=long` and use `work-plan-overflow.scn` at 760×480. It scrolls the first page without loading more steps. This scratch fixture does not hold or demonstrate the transient Loading state.
 
 `missing-without-saved-path` supplies a synthetic missing-folder outcome with no roster path. The notice should say “Project folder not saved” with no folder Retry. It does not change or delete the seeded directory or prove a normal Runtime read can produce that outcome.

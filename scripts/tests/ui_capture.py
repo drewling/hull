@@ -254,6 +254,12 @@ elif sys.argv[1] in ("kill", "remove"):
         seeded = json.loads((root / "seed-observed").read_text())
         assert (seeded[0] if flag else None) == flag
         assert (Path(seeded[-1]) / "seeded").is_file()
+    result = run("dev.sh", ["shot", root / "mcp-rows-out", scenario],
+                 {"TMPDIR": str(scratch), "HULL_CAPTURE_MCP_ROWS": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    seeded = json.loads((root / "seed-observed").read_text())
+    registry = json.loads((Path(seeded[-1]) / "mcp.json").read_text())
+    assert registry == {"mcpServers": {"Context7": {"type": "http", "url": "https://example.invalid/mcp", "enabled": False}}}
     result = run("dev.sh", ["shot", root / "empty-hull-out", scenario],
                  {"TMPDIR": str(scratch), "HULL_CAPTURE_EMPTY_HULL": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
