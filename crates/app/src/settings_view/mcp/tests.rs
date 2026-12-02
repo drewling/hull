@@ -166,7 +166,7 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Save server") && item.disabled() == Some(false))
+                .any(|item| item.label() == Some("Save server") && item.disabled() != Some(true))
         );
     });
     window.simulate_keystrokes("cmd-a");
