@@ -179,7 +179,7 @@ impl Composer {
 
     pub(super) fn toolbar(
         &self,
-        window: &Window,
+        window: &mut Window,
         presentation: &ComposerPillPresentation,
         dictate_shortcut: Option<String>,
         cx: &mut Context<Self>,
