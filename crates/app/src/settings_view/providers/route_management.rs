@@ -364,7 +364,7 @@ impl RouteManagement {
                         "The provider finished listing models. Availability is checked when a request runs."
                     }
                     ModelListCompleteness::Incomplete => {
-                        "This endpoint did not confirm the model list is complete. Availability is checked when a request runs."
+                        "The model list may be incomplete. Availability is checked when a request runs."
                     }
                 });
                 flow.message_is_error = false;
