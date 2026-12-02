@@ -20,7 +20,9 @@ const ACTION_ID: &str = "voice-model-action";
 /// Card geometry from the approved frames: 20px inset, a 36px icon tile with a 24px glyph, and text
 /// lines of 17px (title) and 15px (status and detail).
 const CARD_INSET: f32 = 20.0;
-const CARD_BODY_MIN_HEIGHT: f32 = 60.0;
+const CARD_BORDER: f32 = 1.0;
+const CARD_MIN_HEIGHT: f32 = 102.0;
+const TEXT_GAP: f32 = 7.0;
 const ICON_TILE: f32 = 36.0;
 const ICON_GLYPH: f32 = 24.0;
 const TITLE_LINE: f32 = 17.0;
@@ -405,13 +407,14 @@ impl Render for VoiceInstall {
             .id("voice-model-card")
             .track_focus(&self.focus_anchor)
             .w_full()
-            .p(px(CARD_INSET))
+            .p(px(CARD_INSET - CARD_BORDER))
+            .min_h(px(CARD_MIN_HEIGHT))
             .flex()
             .flex_col()
-            .gap(px(spacing::XS))
+            .gap(px(spacing::MD))
             .child(
                 h_flex()
-                    .min_h(px(CARD_BODY_MIN_HEIGHT))
+                    .flex_grow_1()
                     .gap(px(spacing::MD))
                     .items_start()
                     .when(failed, |row| row.items_center())
@@ -463,7 +466,7 @@ impl Render for VoiceInstall {
             .children(self.download_fraction().map(|fraction| {
                 div()
                     .ml(px(ICON_TILE + spacing::MD))
-                    .mt(px(spacing::XS))
+                    .pb(px(CARD_BORDER))
                     .child(download_bar(fraction, cx))
             }))
     }
@@ -488,7 +491,7 @@ impl VoiceInstall {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(spacing::XS))
+            .gap(px(TEXT_GAP))
             .child(
                 div()
                     .line_height(px(TITLE_LINE))
