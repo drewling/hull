@@ -3893,8 +3893,8 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
             |_, _| failures.get() > before,
         )
         .await;
-    assert_switcher_failure(window, "Couldn't load more projects");
-    retry_failed_switcher(window, &shell, &failures, "Couldn't load more projects").await;
+    assert_switcher_failure(window, "Couldn't load projects.");
+    retry_failed_switcher(window, &shell, &failures, "Couldn't load projects.").await;
     let before = failures.get();
     window.update(|_, cx| sidebar.update(cx, |sidebar, cx| sidebar.reload(host, cx)));
     window
