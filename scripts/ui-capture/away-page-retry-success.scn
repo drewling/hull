@@ -8,7 +8,5 @@ click-button Load more
 wait-for-button Retry
 shot page-failed
 click-button Retry
-wait-for-button Load more
-scroll 0 -24000
 wait-for-visible Which support channel should launch first?
 shot retry-recovered
