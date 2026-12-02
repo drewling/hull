@@ -608,6 +608,7 @@ impl AppShell {
         });
         self.runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
             let result = bootstrap.await;
+            eprintln!("hull: startup result received by shell");
             // The view or window may already be closed.
             this.update(cx, |shell, cx| {
                 shell.runtime_bootstrap_task = None;
@@ -627,6 +628,7 @@ impl AppShell {
                             }
                         };
                         shell.attach_runtime_host(host, cx);
+                        eprintln!("hull: runtime host attached to shell");
                     }
                     Err(error) => {
                         shell.runtime_startup_error =
