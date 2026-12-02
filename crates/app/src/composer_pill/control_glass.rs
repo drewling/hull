@@ -1,6 +1,5 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::OnceLock;
 
 use gpui::{Window, canvas, prelude::*};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -40,12 +39,10 @@ fn native_view(window: &Window) -> Option<NonNull<c_void>> {
 }
 
 pub(crate) fn enabled(window: &Window) -> bool {
-    static OPT_IN: OnceLock<bool> = OnceLock::new();
-    *OPT_IN.get_or_init(|| std::env::var_os("HULL_EXPERIMENTAL_SEND_GLASS").is_some())
-        && native_view(window).is_some_and(|view| {
-            // SAFETY: GPUI exposes its live NSView during rendering on the UI thread.
-            unsafe { hull_control_glass_available(view.as_ptr()) }
-        })
+    native_view(window).is_some_and(|view| {
+        // SAFETY: GPUI exposes its live NSView during rendering on the UI thread.
+        unsafe { hull_control_glass_available(view.as_ptr()) }
+    })
 }
 
 pub(crate) fn backplate(id: String, radius: f32) -> impl IntoElement {
