@@ -979,7 +979,7 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
 }
 
 #[gpui::test]
-async fn unsupported_model_discovery_keeps_saved_models_without_retry(
+async fn subscription_model_discovery_offers_builtin_models_and_keeps_saved_selection(
     test_cx: &mut TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -1006,28 +1006,26 @@ async fn unsupported_model_discovery_keeps_saved_models_without_retry(
                 .open_models(hull_runtime::RouteId::from("main"), window, cx);
         });
     });
-    crate::notification_test_support::wait_for_rendered_view(
-        &mut window,
-        Duration::from_secs(3),
-        |items| {
-            items
-                .iter()
-                .any(|item| item.label() == Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED))
-        },
-    )
+    wait_for_route_management_state(&mut window, &settings, "built-in models load", |view| {
+        view.provider_profiles
+            .model_drafts
+            .get(&hull_runtime::RouteId::from("main"))
+            .is_some_and(|page| {
+                !page.loading
+                    && page
+                        .models
+                        .iter()
+                        .any(|model| model == hull_providers::DEFAULT_OPENAI_MODEL)
+            })
+    })
     .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            items
-                .iter()
-                .any(|item| item.label() == Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED))
-        );
-        assert!(
             !items
                 .iter()
-                .any(|item| matches!(item.label(), Some("Retry" | "Find models")))
+                .any(|item| item.label() == Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED))
         );
         assert!(
             items
