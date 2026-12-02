@@ -75,6 +75,7 @@ pub(crate) fn welcome_column(
                 .child(
                     div()
                         .id("hull-welcome-title")
+                        .debug_selector(|| "hull-welcome-title".to_owned())
                         .role(gpui::Role::Heading)
                         .aria_label(title)
                         .text_size(px(WELCOME_TITLE_SIZE))
