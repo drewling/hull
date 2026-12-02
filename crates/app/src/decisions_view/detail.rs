@@ -787,7 +787,7 @@ impl DecisionsView {
                 this.select_answer_choice(decision_id, index, window, cx);
             }));
         }
-        if busy || !can_answer {
+        if busy || (self.retained_load_failure().is_some() && !can_answer) {
             row = row.opacity(INBOX_PENDING_CHOICE_OPACITY);
         }
         if can_answer && index < 2 {
