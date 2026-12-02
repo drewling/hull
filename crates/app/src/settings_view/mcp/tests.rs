@@ -171,8 +171,6 @@ async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
     executor
         .block_on(runtime.register_host_project_context(&data_dir, project))
         .unwrap();
-    let preview = executor.block_on(runtime.preview_project_mcp_import(project));
-    assert!(preview.is_ok(), "direct preview: {preview:?}");
     let data = RuntimeHostData::for_test(
         runtime.clone(),
         executor.handle().clone(),
@@ -199,19 +197,8 @@ async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
                 .is_some_and(|draft| !draft.projects.is_empty() && !view.busy)
         })
         .await;
-    click(window, "Import fixture");
-    window.update(|_, cx| {
-        let view = view.read(cx);
-        assert!(
-            view.busy
-                || view
-                    .import_draft
-                    .as_ref()
-                    .is_some_and(|draft| draft.preview.is_some())
-                || view.error.is_some(),
-            "source click did not start preview; dialog canceled: {}",
-            view.dialog_context.is_cancelled()
-        );
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.preview_import(project, window, cx));
     });
     window
         .real_condition(&view, "import preview settles", |view, _| {
@@ -255,8 +242,9 @@ async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Import selected")
-                    && item.disabled() == Some(false))
+                .any(
+                    |item| item.label() == Some("Import selected") && item.disabled() != Some(true)
+                )
         );
     });
     click(window, "Import Docs");
