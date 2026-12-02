@@ -10,6 +10,11 @@ use crate::{Selectable, button::Button, menu::PopupMenu, popover::Popover};
 
 /// A dropdown menu trait for buttons and other interactive elements
 pub trait DropdownMenu: Styled + Selectable + InteractiveElement + IntoElement + 'static {
+    #[doc(hidden)]
+    fn bind_dropdown_focus(&mut self, _: &FocusHandle) -> bool {
+        false
+    }
+
     /// Create a dropdown menu with the given items, anchored to the TopLeft corner
     fn dropdown_menu(
         self,
@@ -30,10 +35,15 @@ pub trait DropdownMenu: Styled + Selectable + InteractiveElement + IntoElement +
     }
 }
 
-impl DropdownMenu for Button {}
+impl DropdownMenu for Button {
+    fn bind_dropdown_focus(&mut self, focus: &FocusHandle) -> bool {
+        self.focus_handle = Some(focus.clone());
+        true
+    }
+}
 
 #[derive(IntoElement)]
-pub struct DropdownMenuPopover<T: Selectable + IntoElement + 'static> {
+pub struct DropdownMenuPopover<T: DropdownMenu> {
     id: ElementId,
     anchor: Anchor,
     offset: Option<Pixels>,
@@ -43,10 +53,7 @@ pub struct DropdownMenuPopover<T: Selectable + IntoElement + 'static> {
     on_open_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
 }
 
-impl<T> DropdownMenuPopover<T>
-where
-    T: Selectable + IntoElement + 'static,
-{
+impl<T: DropdownMenu> DropdownMenuPopover<T> {
     fn new(
         id: ElementId,
         anchor: impl Into<Anchor>,
@@ -99,25 +106,21 @@ struct DropdownMenuState {
     menu: Option<Entity<PopupMenu>>,
 }
 
-impl<T> RenderOnce for DropdownMenuPopover<T>
-where
-    T: Selectable + IntoElement + 'static,
-{
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+impl<T: DropdownMenu> RenderOnce for DropdownMenuPopover<T> {
+    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
         TriggerFocus::new(self.id.clone(), move |trigger_focus, window, cx| {
-            self.render_popover(trigger_focus, window, cx)
-                .into_any_element()
+            let focusable = self.trigger.bind_dropdown_focus(&trigger_focus);
+            let popover = self.render_popover(trigger_focus, focusable, window, cx);
+            (popover.into_any_element(), !focusable)
         })
     }
 }
 
-impl<T> DropdownMenuPopover<T>
-where
-    T: Selectable + IntoElement + 'static,
-{
+impl<T: DropdownMenu> DropdownMenuPopover<T> {
     fn render_popover(
         self,
         trigger_focus: FocusHandle,
+        focusable: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Popover {
@@ -154,7 +157,10 @@ where
                                 .scrollable(true)
                         });
                         menu.update(cx, |menu, cx| {
-                            menu.set_trigger_focus(Some(trigger_focus.clone()), cx)
+                            menu.set_trigger_focus(Some(trigger_focus.clone()), cx);
+                            if focusable {
+                                menu.keyboard_return_focus = Some(trigger_focus.clone());
+                            }
                         });
                         menu_state.update(cx, |state, _| {
                             state.menu = Some(menu.clone());
@@ -203,7 +209,7 @@ where
     }
 }
 
-type TriggerFocusBuild = Box<dyn FnOnce(FocusHandle, &mut Window, &mut App) -> AnyElement>;
+type TriggerFocusBuild = Box<dyn FnOnce(FocusHandle, &mut Window, &mut App) -> (AnyElement, bool)>;
 
 /// Registers a focus handle on the trigger's dispatch node without ever
 /// focusing it, so the menu opened from the trigger can resolve its shortcut
@@ -221,14 +227,14 @@ struct TriggerFocusState {
 }
 
 struct TriggerFocusFrame {
-    focus_handle: FocusHandle,
+    focus_proxy: Option<FocusHandle>,
     child: AnyElement,
 }
 
 impl TriggerFocus {
     fn new(
         id: ElementId,
-        build: impl FnOnce(FocusHandle, &mut Window, &mut App) -> AnyElement + 'static,
+        build: impl FnOnce(FocusHandle, &mut Window, &mut App) -> (AnyElement, bool) + 'static,
     ) -> Self {
         Self {
             id,
@@ -274,13 +280,13 @@ impl Element for TriggerFocus {
                 (focus_handle, Some(state))
             });
         let build = self.build.take().expect("TriggerFocus is laid out once");
-        let mut child = build(focus_handle.clone(), window, cx);
+        let (mut child, needs_proxy) = build(focus_handle.clone(), window, cx);
         let layout_id = child.request_layout(window, cx);
 
         (
             layout_id,
             TriggerFocusFrame {
-                focus_handle,
+                focus_proxy: needs_proxy.then_some(focus_handle),
                 child,
             },
         )
@@ -295,7 +301,9 @@ impl Element for TriggerFocus {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.set_focus_handle(&frame.focus_handle, cx);
+        if let Some(proxy) = &frame.focus_proxy {
+            window.set_focus_handle(proxy, cx);
+        }
         frame.child.prepaint(window, cx);
     }
 

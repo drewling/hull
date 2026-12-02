@@ -304,6 +304,7 @@ pub struct PopupMenu {
     /// the very frame the menu opens. GPUI looks a handle up in the previously
     /// rendered frame, and the trigger was in it when the menu was not yet.
     pub(crate) trigger_focus_handle: Option<FocusHandle>,
+    pub(crate) keyboard_return_focus: Option<FocusHandle>,
     selected_index: Option<usize>,
     min_width: Option<Pixels>,
     max_width: Option<Pixels>,
@@ -350,6 +351,7 @@ impl PopupMenu {
             action_context: None,
             previous_focus_handle: None,
             trigger_focus_handle: None,
+            keyboard_return_focus: None,
             parent_menu: None,
             menu_items: Vec::new(),
             selected_index: None,
@@ -903,6 +905,21 @@ impl PopupMenu {
         self.activate(&ClickEvent::default(), window, cx);
     }
 
+    fn restore_trigger_on_confirm(
+        &self,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(event, ClickEvent::Keyboard(_))
+            && self.focus_handle.contains_focused(window, cx)
+            && let Some(trigger) = &self.keyboard_return_focus
+            && trigger.is_rendered(window)
+        {
+            trigger.focus(window, cx);
+        }
+    }
+
     fn activate(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected_index {
             Some(index) => {
@@ -917,6 +934,7 @@ impl PopupMenu {
                             self.dispatch_confirm_action(action, window, cx);
                         }
 
+                        self.restore_trigger_on_confirm(event, window, cx);
                         self.dismiss(&Cancel, window, cx)
                     }
                     Some(PopupMenuItem::ElementItem {
@@ -927,6 +945,7 @@ impl PopupMenu {
                         } else if let Some(action) = action.as_ref() {
                             self.dispatch_confirm_action(action, window, cx);
                         }
+                        self.restore_trigger_on_confirm(event, window, cx);
                         self.dismiss(&Cancel, window, cx)
                     }
                     _ => {}
