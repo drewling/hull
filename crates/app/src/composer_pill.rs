@@ -207,6 +207,7 @@ pub(crate) struct ComposerStatus {
     pub input_label: String,
     pub initial_history_pending: bool,
     pub show_open_folder: bool,
+    pub ordinary_welcome: bool,
     /// Only the Hull chat composer has the gradient outline and glow; seat and lead composers keep a plain outline.
     pub glow: ComposerGlow,
     pub attachment_name: Option<String>,
@@ -480,10 +481,19 @@ impl Render for Composer {
         let composer = self.container(open_folder, pill).children(turn_failure);
         // First-run controls sit in the Welcome column, not at the window bottom.
         let anchor_above = !status.show_open_folder;
-        self.attach_focus_handlers(composer, focus_order, cx)
-            .on_prepaint(move |bounds, window, cx| {
-                gpui_kit::base::Root::observe_content_obstruction(bounds, anchor_above, window, cx);
-            })
+        self.attach_focus_handlers(composer, focus_order, cx).when(
+            !status.ordinary_welcome,
+            |composer| {
+                composer.on_prepaint(move |bounds, window, cx| {
+                    gpui_kit::base::Root::observe_content_obstruction(
+                        bounds,
+                        anchor_above,
+                        window,
+                        cx,
+                    );
+                })
+            },
+        )
     }
 }
 
