@@ -29,44 +29,42 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
         let message = match error {
             ProviderConnectionError::Authentication(
                 AuthError::Browser | AuthError::BrowserWorker(_),
-            ) => "Hull couldn't open the system browser. Try again.",
+            ) => "Couldn’t open the browser.",
             ProviderConnectionError::Authentication(AuthError::NoClaudeCodeLogin) => {
-                hull_runtime::auth::NO_CLAUDE_CODE_LOGIN_MESSAGE
+                "Sign in with the claude command first."
             }
             ProviderConnectionError::Authentication(AuthError::NoDefaultKeychain) => {
-                "No default Keychain is available. Set a default Keychain in Keychain Access, then try again."
+                "Set a default Keychain in Keychain Access."
             }
             ProviderConnectionError::Authentication(AuthError::Provider) => {
-                "Provider connection couldn’t be completed. Check your provider account."
+                "Provider sign-in failed. Check your account."
             }
-            ProviderConnectionError::MetadataSave { .. } => {
-                "Hull couldn't update provider connection details."
-            }
+            ProviderConnectionError::MetadataSave { .. } => "Couldn’t save provider connection.",
             ProviderConnectionError::Authentication(
                 AuthError::InvalidMetadata
                 | AuthError::InvalidMetadataJson(_)
                 | AuthError::SerializeMetadata(_),
-            ) => "Provider connection metadata is invalid. Review provider settings and try again.",
+            ) => "Provider connection metadata is invalid.",
             ProviderConnectionError::Authentication(
                 AuthError::MetadataIo
                 | AuthError::MetadataIoCause(_)
                 | AuthError::MetadataWorker(_),
-            ) => "Hull couldn't update provider connection details. Try again.",
+            ) => "Couldn’t save provider connection.",
             ProviderConnectionError::Authentication(AuthError::ProfileNotConfigured)
             | ProviderConnectionError::ProfileUnavailable => {
-                "The selected provider profile is no longer configured. Refresh provider settings and try again."
+                "Provider profile is no longer configured."
             }
             ProviderConnectionError::Configuration(_) => {
-                "Provider settings are invalid or unavailable. Review the configuration and try again."
+                "Provider settings are invalid or unavailable."
             }
             ProviderConnectionError::SafeUpdateUnavailable => {
-                "Provider settings could not be updated safely. Refresh and try again."
+                "Couldn’t safely update provider settings."
             }
             ProviderConnectionError::RuntimeUnavailable => {
-                "Hull is unavailable. Reopen the project and try again."
+                "Hull is unavailable. Reopen the project."
             }
             ProviderConnectionError::Authentication(_) => {
-                "Provider connection could not be completed. Review the provider settings and try again."
+                "Couldn’t connect provider. Check settings."
             }
         };
         let retry_metadata = match error {
@@ -288,7 +286,7 @@ mod tests {
         let feedback = completion.feedback.expect("sign-in failure shows feedback");
         assert_eq!(
             feedback.message,
-            "No default Keychain is available. Set a default Keychain in Keychain Access, then try again."
+            "Set a default Keychain in Keychain Access."
         );
         assert!(feedback.is_error);
         assert!(feedback.retry_sign_in);
@@ -321,10 +319,7 @@ mod tests {
             panic!("metadata binding failure should show feedback");
         };
 
-        assert_eq!(
-            feedback.message,
-            "Hull couldn't update provider connection details."
-        );
+        assert_eq!(feedback.message, "Couldn’t save provider connection.");
         assert!(feedback.is_error);
         assert!(!feedback.retry_sign_in);
         assert!(feedback.retry_route_refresh);
