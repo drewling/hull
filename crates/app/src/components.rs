@@ -494,9 +494,10 @@ pub(crate) fn section_heading(
     let label = div()
         .flex_1()
         .min_w_0()
-        .text_size(px(crate::theme::META_SIZE))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.text_muted)
+        .text_size(px(16.))
+        .line_height(px(20.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.text)
         .child(label);
     h_flex()
         .w_full()
