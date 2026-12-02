@@ -630,6 +630,7 @@ impl SeatView {
                 TextView::markdown("file-viewer-markdown", text.clone())
                     .style(
                         TextViewStyle::from_theme(&PreviewTheme::global(cx))
+                            .with_section_gap(px(44.))
                             .with_heading(|level| match level {
                                 1 => div()
                                     .text_size(px(crate::theme::PAGE_TITLE_SIZE))

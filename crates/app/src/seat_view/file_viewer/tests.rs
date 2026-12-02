@@ -5,6 +5,49 @@ use hull_runtime::testing::ScriptedProvider;
 use std::sync::Arc;
 
 #[gpui::test]
+fn document_section_gap_preserves_paragraphs_and_first_heading(cx: &mut gpui::TestAppContext) {
+    use gpui::Render;
+
+    struct SectionGapRoot;
+    impl Render for SectionGapRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let document = "# Title\n\nFirst paragraph.\n\n## Section\n\nSecond paragraph.";
+            let paragraphs = "First paragraph.\n\nSecond paragraph.";
+            div().flex().items_start().children(
+                [
+                    ("document-default", document, false),
+                    ("document-spaced", document, true),
+                    ("paragraphs-default", paragraphs, false),
+                    ("paragraphs-spaced", paragraphs, true),
+                    ("first-default", "# Title", false),
+                    ("first-spaced", "# Title", true),
+                ]
+                .into_iter()
+                .map(|(id, text, spaced)| {
+                    let style = if spaced {
+                        TextViewStyle::default().with_section_gap(px(64.))
+                    } else {
+                        TextViewStyle::default()
+                    };
+                    div()
+                        .w(px(250.))
+                        .debug_selector(move || id.into())
+                        .child(TextView::markdown(id, text).style(style))
+                }),
+            )
+        }
+    }
+
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|_, _| SectionGapRoot);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let mut height = |id| window.debug_bounds(id).unwrap().size.height;
+    assert!(height("document-spaced") > height("document-default"));
+    assert_eq!(height("paragraphs-spaced"), height("paragraphs-default"));
+    assert_eq!(height("first-spaced"), height("first-default"));
+}
+
+#[gpui::test]
 async fn retained_image_retry_only_reopens_the_displayed_failed_image(
     cx: &mut gpui::TestAppContext,
 ) {

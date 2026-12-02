@@ -20,6 +20,7 @@ pub struct TextViewStyle {
     border: Hsla,
     strong_border: Hsla,
     paragraph_gap: Rems,
+    section_gap: Option<Pixels>,
     heading: Arc<dyn Fn(u8) -> StyleRefinement + Send + Sync + 'static>,
     code_block: StyleRefinement,
     code_block_top_insets: Option<(Pixels, Pixels)>,
@@ -37,6 +38,7 @@ pub struct TextViewStyle {
 impl PartialEq for TextViewStyle {
     fn eq(&self, other: &Self) -> bool {
         self.paragraph_gap == other.paragraph_gap
+            && self.section_gap == other.section_gap
             && self.foreground == other.foreground
             && self.muted_foreground == other.muted_foreground
             && self.link == other.link
@@ -87,6 +89,7 @@ impl TextViewStyle {
             border: colors.border,
             strong_border: colors.border,
             paragraph_gap: rems(0.75),
+            section_gap: None,
             heading: Arc::new(|_| StyleRefinement::default()),
             code_block: StyleRefinement::default(),
             code_block_top_insets: None,
@@ -151,6 +154,12 @@ impl TextViewStyle {
     /// Sets the gap between paragraphs. Defaults to 0.75 rem.
     pub fn with_paragraph_gap(mut self, gap: Rems) -> Self {
         self.paragraph_gap = gap;
+        self
+    }
+
+    /// Sets the space before a heading following a non-heading block.
+    pub fn with_section_gap(mut self, gap: Pixels) -> Self {
+        self.section_gap = Some(gap);
         self
     }
 
@@ -266,6 +275,11 @@ impl TextViewStyle {
     /// The gap between paragraphs.
     pub fn paragraph_gap(&self) -> Rems {
         self.paragraph_gap
+    }
+
+    /// The optional space before a heading following a non-heading block.
+    pub fn section_gap(&self) -> Option<Pixels> {
+        self.section_gap
     }
 
     /// The style refinement for a heading at `level` (1-6).
