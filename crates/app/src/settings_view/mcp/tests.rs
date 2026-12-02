@@ -62,7 +62,7 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
     click(window, "Stdio");
     click(window, "Working directory");
     window.simulate_input(root.path().to_str().unwrap());
-    click(window, "Environment (JSON object)");
+    click(window, "Environment (optional)");
     window.simulate_input("{\"private\":3}");
     click(window, "Working directory");
     window.update(|window, cx| {
@@ -76,7 +76,7 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
                 })
         );
     });
-    click(window, "Environment (JSON object)");
+    click(window, "Environment (optional)");
     window.simulate_keystrokes("cmd-a");
     window.simulate_input("{\"private\":\"value\"}");
     click(window, "Confirm add server");
