@@ -57,6 +57,10 @@ impl Composer {
             let label = if available { "Schedule" } else { "Run now" };
             let handler = Self::emit(cx, ComposerEvent::RoutineIntent(available && !selected));
             let click_handler = handler.clone();
+            #[cfg(target_os = "macos")]
+            let glass = super::control_glass::enabled(window);
+            #[cfg(not(target_os = "macos"))]
+            let glass = false;
             let button = action_button(id("schedule"), ActionVariant::Outline, ActionSize::Default)
                 .accessibility_label(label)
                 .child(div().text_size(px(META_SIZE)).child(label))
@@ -87,8 +91,9 @@ impl Composer {
                 })
                 .tab_stop(false)
                 .on_click(move |event, window, cx| click_handler(event, window, cx))
-                .w(px(96.));
-            actions = actions.child(Self::focusable_control(
+                .w(px(96.))
+                .when(glass, |button| button.bg(gpui::transparent_black()));
+            let control = Self::focusable_control(
                 inset_focus_control(
                     button,
                     &self.focus.routine,
@@ -97,7 +102,15 @@ impl Composer {
                     (CONTROL_HEIGHT / 2., true),
                 ),
                 &handler,
-            ));
+            );
+            #[cfg(target_os = "macos")]
+            let control = control.relative().when(glass, |control| {
+                control.child(super::control_glass::backplate(
+                    id("schedule-glass"),
+                    CONTROL_HEIGHT / 2.,
+                ))
+            });
+            actions = actions.child(control);
         }
         actions
             .when_some(
