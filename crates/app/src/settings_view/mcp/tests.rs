@@ -99,6 +99,7 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
 ) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
+    cx.update(|cx| cx.set_reduce_motion(true));
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("mcp.json"), br#"{"mcpServers":{"scratch":{"type":"http","url":"https://example.invalid/mcp","enabled":false}}}"#).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
@@ -150,13 +151,21 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
         );
     });
     click(window, "Stdio");
+    window
+        .real_condition(&view, "stdio transport selected", |view, _| {
+            view.editor
+                .as_ref()
+                .is_some_and(|editor| editor.transport == hull_runtime::HostMcpTransport::Stdio)
+        })
+        .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
         assert!(
             items
                 .iter()
-                .any(|item| item.visible() && item.label() == Some("Clear Endpoint URL"))
+                .any(|item| item.visible() && item.label() == Some("Clear Endpoint URL")),
+            "configured endpoint must remain visible and clearable after switching"
         );
         assert!(
             items
