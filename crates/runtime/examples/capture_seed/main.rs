@@ -34,6 +34,7 @@ enum CaptureFixture {
     CompletedResults,
     RoutineInstructionError,
     RoutinePageFailure,
+    SkillFolders,
     BusySeatSend,
     Sidebar,
     AskUserResult,
@@ -236,6 +237,7 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
         "--routine-page-failure-fixture",
         CaptureFixture::RoutinePageFailure,
     ),
+    ("--skill-folders-fixture", CaptureFixture::SkillFolders),
     ("--sidebar-fixture", CaptureFixture::Sidebar),
     ("--busy-seat-send-fixture", CaptureFixture::BusySeatSend),
     ("--delegation-fixture", CaptureFixture::Delegation),
@@ -265,7 +267,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--routine-instruction-error-fixture|--routine-page-failure-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--routine-instruction-error-fixture|--routine-page-failure-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -336,6 +338,15 @@ async fn seed(
     }
 
     let seat_ids = create_capture_seats(&runtime, project).await?;
+    if fixture == CaptureFixture::SkillFolders {
+        for index in 1..=5 {
+            let path = root.join(format!("capture-skill-folder-{index}"));
+            fs::create_dir_all(&path)?;
+            runtime
+                .register_skill_source(hull_runtime::SkillSourceScope::User, &path)
+                .await?;
+        }
+    }
     if sidebar_fixture {
         author_sidebar_pods(root)?;
         runtime.project_roster(project, seat_ids.len()).await?;
