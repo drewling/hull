@@ -618,7 +618,7 @@ impl AppShell {
                     self.selected_index = Some(index);
                     self.set_destination(AppDestination::Seats, cx);
                 } else {
-                    Self::show_seat_notice("The requesting seat is unavailable.", window, cx);
+                    Self::show_seat_notice("Requesting seat unavailable.", window, cx);
                 }
             }
             self.rail_index = self
