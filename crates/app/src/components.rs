@@ -914,6 +914,7 @@ mod tests {
             focus: gpui::FocusHandle,
             was_focused: std::rc::Rc<std::cell::Cell<bool>>,
             height: f32,
+            width: f32,
         }
         impl gpui::Render for Root {
             fn render(
@@ -924,7 +925,7 @@ mod tests {
                 div()
                     .id("resize-reveal-viewport")
                     .debug_selector(|| "resize-reveal-viewport".into())
-                    .w(px(120.))
+                    .w(px(self.width))
                     .h(px(self.height))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
@@ -951,6 +952,7 @@ mod tests {
             focus: cx.focus_handle(),
             was_focused: Default::default(),
             height: 160.,
+            width: 120.,
         });
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -985,6 +987,17 @@ mod tests {
                 "wheel scroll must not snap back"
             );
             assert!(root.read(cx).focus.is_focused(window));
+            root.update(cx, |root, cx| {
+                root.width = 100.;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                root.read(cx).scroll.offset().y,
+                px(0.),
+                "resize must not undo intentional clipping"
+            );
         });
     }
 
