@@ -5,6 +5,235 @@ use super::shortcuts_input::normalize_query;
 use super::shortcuts_render::ordered_shortcut_sections;
 use super::*;
 
+struct ShelfHost(gpui::Entity<SettingsView>);
+
+impl gpui::Render for ShelfHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::base::{ElementExt as _, Root};
+        div()
+            .size_full()
+            .on_prepaint(|bounds, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| {
+                        root.set_content_bounds(bounds, cx);
+                        root.begin_content_obstruction();
+                    });
+                }
+            })
+            .child(self.0.clone())
+            .on_prepaint(|_, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| root.finish_content_obstruction(cx));
+                }
+            })
+            .children(crate::toast_stack::ToastLayer::overlay(window, cx))
+    }
+}
+
+#[gpui::test]
+fn learned_compact_shelf_does_not_resize_when_notice_changes(cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let settings = cx.new(|cx| {
+            let mut settings = SettingsView::new(window, cx);
+            settings.page = SettingsPage::Learned;
+            settings
+        });
+        let host = cx.new(|_| ShelfHost(settings));
+        gpui_kit::base::Root::new(host, window, cx)
+    });
+    window.simulate_resize(gpui::size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let before = window.debug_bounds("settings-page-scroll").unwrap();
+    assert_eq!(before.size.height, px(408.));
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .message("Couldn’t load profile.")
+                .persistent()
+                .with_dismiss("dismiss-profile"),
+            cx,
+        );
+        window.push_toast(
+            Notice::error()
+                .message("Couldn’t refresh profile.")
+                .persistent()
+                .with_dismiss("dismiss-refresh"),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let visible = window.debug_bounds("settings-page-scroll").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert_eq!(visible, before);
+    assert!(shelf.top() >= visible.bottom() + px(12.));
+    assert_eq!(shelf.size.height, px(48.));
+    assert_eq!(shelf.bottom(), px(468.));
+    let dismiss = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    assert_eq!(window.debug_bounds("settings-page-scroll").unwrap(), before);
+    window.simulate_resize(gpui::size(px(760.), px(481.)));
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    assert_eq!(
+        window
+            .debug_bounds("settings-page-scroll")
+            .unwrap()
+            .size
+            .height,
+        px(481.)
+    );
+    window.simulate_resize(gpui::size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    assert_eq!(
+        window
+            .debug_bounds("settings-page-scroll")
+            .unwrap()
+            .size
+            .height,
+        px(800.)
+    );
+}
+
+#[gpui::test]
+async fn learned_loaded_focus_and_scroll_survive_notice(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::default());
+    });
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+    executor.block_on(runtime.answer_decision(answer)).unwrap();
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let settings = cx.new(|cx| {
+            let mut settings = SettingsView::new(window, cx);
+            settings.set_runtime_state(Some(data.host_data()), false, cx);
+            settings.set_inline_nav(true, cx);
+            settings
+        });
+        *capture.borrow_mut() = Some(settings.clone());
+        let host = cx.new(|_| ShelfHost(settings));
+        gpui_kit::base::Root::new(host, window, cx)
+    });
+    let settings = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(px(760.), px(480.)));
+    let learned = window.debug_bounds("settings-nav-Learned").unwrap();
+    window.simulate_click(learned.center(), gpui::Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Forget")),
+    )
+    .await;
+    let mut focused = false;
+    for _ in 0..30 {
+        window.simulate_keystrokes("tab");
+        focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Update now") && item.focused() == Some(true))
+        });
+        if focused {
+            break;
+        }
+    }
+    assert!(focused);
+    let before_scroll = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        settings.read(cx).scroll.offset()
+    });
+    let before_viewport = window.debug_bounds("settings-page-scroll").unwrap();
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .message("Couldn’t refresh profile.")
+                .persistent()
+                .with_dismiss("loaded-profile-dismiss"),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    window.update(|window, cx| {
+        assert_eq!(settings.read(cx).scroll.offset(), before_scroll);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Update now") && item.focused() == Some(true))
+        );
+    });
+    assert_eq!(
+        window.debug_bounds("settings-page-scroll").unwrap(),
+        before_viewport
+    );
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let dismiss = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Dismiss") && item.bounds().top() >= shelf.top())
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, gpui::Modifiers::default());
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t refresh profile."))
+        );
+        assert_eq!(settings.read(cx).scroll.offset(), before_scroll);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Update now") && item.focused() == Some(true))
+        );
+    });
+    assert_eq!(
+        window.debug_bounds("settings-page-scroll").unwrap(),
+        before_viewport
+    );
+}
+
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,

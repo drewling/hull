@@ -23,6 +23,14 @@ use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 const WIDE_TOAST_WIDTH: f32 = 400.0;
 const TOAST_BOTTOM_MARGIN: f32 = 36.0;
 const TOAST_OBSTRUCTION_GAP: f32 = 12.0;
+const COMPACT_SHELF_MAX_HEIGHT: f32 = 480.0;
+
+pub(crate) fn compact_shelf_viewport_height(window: &Window, cx: &App) -> Option<gpui::Pixels> {
+    let root = window.root::<Root>().flatten()?;
+    let height = root.read(cx).content_bounds()?.size.height;
+    (height <= px(COMPACT_SHELF_MAX_HEIGHT))
+        .then(|| (height - px(TOAST_HEIGHT + 2. * TOAST_OBSTRUCTION_GAP)).max(px(0.)))
+}
 
 fn toast_motion(cx: &App) -> ToastMotion {
     let motion = cx.theme().motion_tokens();
