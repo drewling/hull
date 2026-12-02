@@ -802,6 +802,105 @@ fn notices_share_the_bottom_shelf_as_it_resizes(test_cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn compact_learned_shelf_scrolls_without_covering_content(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use gpui::{px, size};
+    use std::time::Duration;
+
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    let learned = window.debug_bounds("settings-nav-Learned").unwrap();
+    window.simulate_click(learned.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::default()
+                .message("First notice")
+                .persistent()
+                .action(|_, _| {
+                    gpui_component::button::Button::new("compact-shelf-retry")
+                        .label("Retry")
+                        .on_click(|_, _, _| {})
+                }),
+            cx,
+        );
+        window.push_toast(
+            Notice::default()
+                .message("Second notice")
+                .persistent()
+                .with_dismiss("compact-shelf-dismiss"),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let viewport = window.debug_bounds("settings-page-scroll").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(shelf.top() >= viewport.bottom() + px(12.));
+    assert_eq!(shelf.size.height, px(48.));
+    let before = window.debug_bounds("hull-toast-content").unwrap();
+    window.simulate_mouse_move(shelf.center(), None, Modifiers::default());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: shelf.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(100.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let after = window.debug_bounds("hull-toast-content").unwrap();
+    assert!(
+        after.top() > before.top(),
+        "before {before:?}, after {after:?}"
+    );
+    window.update(|window, _| {
+        let retry = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds();
+        assert!(retry.top() >= shelf.top() && retry.bottom() <= shelf.bottom());
+    });
+    for label in ["Retry", "Dismiss"] {
+        let mut reached = false;
+        for _ in 0..40 {
+            window.simulate_keystrokes("tab");
+            reached = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .any(|item| {
+                        item.label() == Some(label)
+                            && item.focused() == Some(true)
+                            && item.bounds().top() >= shelf.top()
+                            && item.bounds().bottom() <= shelf.bottom()
+                    })
+            });
+            if reached {
+                break;
+            }
+        }
+        assert!(
+            reached,
+            "{label} must be keyboard reachable inside the shelf"
+        );
+    }
+}
+
+#[gpui::test]
 fn toast_shelf_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{px, size};
