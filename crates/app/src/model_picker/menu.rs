@@ -348,11 +348,7 @@ fn pending_failure_label(selection: &SeatModelSelectionView) -> Option<String> {
 fn route_label(route: &SeatModelRouteStatus) -> String {
     match route {
         SeatModelRouteStatus::Unavailable { .. } => "Model unavailable".to_owned(),
-        SeatModelRouteStatus::Configured {
-            provider_name,
-            model,
-            ..
-        } => format!("{provider_name} · {}", crate::model_display::name(model)),
+        SeatModelRouteStatus::Configured { model, .. } => crate::model_display::name(model),
     }
 }
 
@@ -369,9 +365,5 @@ pub(super) fn unavailable_saved_model_label(
     if route.model.trim().is_empty() {
         return None;
     }
-    Some(format!(
-        "{} · {}",
-        route.provider_name,
-        crate::model_display::name(&route.model)
-    ))
+    Some(crate::model_display::name(&route.model))
 }

@@ -50,7 +50,38 @@ fn unavailable_selection_keeps_only_a_still_configured_saved_model_label() {
 
     assert_eq!(
         unavailable_saved_model_label(&explicit, Some(&settings)).as_deref(),
-        Some("OpenAI · GPT-Test")
+        Some("GPT-Test")
+    );
+}
+
+#[test]
+fn pending_subscription_model_uses_the_model_name_not_the_route_id() {
+    let route = SeatModelRoute {
+        route_id: "anthropic-subscription".to_owned(),
+    };
+    let selection = hull_runtime::SeatModelSelectionView {
+        selection: hull_core::SeatModelSelection {
+            project: None,
+            seat: hull_core::SeatId::new(),
+            revision: 1,
+            current: Some(route.clone()),
+            pending: Some(route),
+            pending_failed: false,
+        },
+        route_settings: None,
+        current_route: hull_runtime::SeatModelRouteStatus::Unavailable {
+            reason: hull_runtime::SeatModelUnavailableReason::RouteRemoved,
+        },
+        pending_route: Some(hull_runtime::SeatModelRouteStatus::Configured {
+            route_id: RouteId::from("anthropic-subscription"),
+            provider_id: "anthropic-subscription".to_owned(),
+            provider_name: "anthropic-subscription".to_owned(),
+            model: "claude-haiku-5-5".to_owned(),
+        }),
+    };
+    assert_eq!(
+        selection_notice(&selection).as_deref(),
+        Some("Next: Claude Haiku 5.5")
     );
 }
 

@@ -271,7 +271,7 @@ pub(super) fn render_saved_route_row(
                         .truncate()
                         .text_size(px(NAME_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(route.display_name.clone()),
+                        .child(crate::model_display::name(&route.model_id)),
                 )
                 .child(
                     h_flex()
@@ -279,7 +279,7 @@ pub(super) fn render_saved_route_row(
                         .text_size(px(META_SIZE))
                         .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                         .text_color(theme.text_muted)
-                        .child("Route saved")
+                        .child(route.display_name.clone())
                         .child("·")
                         .child(mode)
                         .when(route.is_default, |row| row.child("· Default")),

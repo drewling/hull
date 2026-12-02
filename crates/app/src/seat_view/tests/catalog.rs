@@ -1660,9 +1660,7 @@ async fn wait_for_model_selection_applied(
         .condition(picker, |picker, _| {
             !picker.is_loading()
                 && picker.submission_blocker().is_none()
-                && picker
-                    .label()
-                    .ends_with(&format!(" · {}", crate::model_display::name(model)))
+                && picker.label() == crate::model_display::name(model)
         })
         .await;
 }
