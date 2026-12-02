@@ -223,7 +223,7 @@ impl Composer {
                     ))
             },
         );
-        chip.into_any_element()
+        chip.test_support().into_any_element()
     }
 
     pub(super) fn surface(
