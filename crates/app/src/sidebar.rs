@@ -3,6 +3,7 @@ pub(crate) const SIDEBAR_WIDTH: f32 = 248.0;
 pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 220.0;
 pub(crate) const SIDEBAR_MAX_WIDTH: f32 = 360.0;
 pub(crate) const SIDEBAR_RAIL_WIDTH: f32 = 48.0;
+pub(crate) const SWITCHER_WIDTH: f32 = 259.0;
 pub(crate) const SEAT_ROW_HEIGHT: f32 = 36.0;
 pub(crate) const SIDEBAR_ROW_PAD_X: f32 = 12.0;
 pub(crate) const SIDEBAR_STATUS_SLOT: f32 = 16.0;
