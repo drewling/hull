@@ -306,6 +306,15 @@ impl RoutinesView {
                         .accessibility_label("Enable routine when created")
                         .on_change(move |checked, _, window, cx| {
                             drop(weak.update(cx, |view, cx| {
+                                #[cfg(test)]
+                                eprintln!(
+                                    "routine switch callback: checked={checked}, rendered={enabled}, current={}, open={}, creating={}, busy={}, intent_current={}",
+                                    view.create_enabled,
+                                    view.editor_open,
+                                    view.editing.is_none(),
+                                    view.mutation_busy,
+                                    view.editor_dialog.as_ref().zip(intent.as_ref()).is_some_and(|((_, current), rendered)| Rc::ptr_eq(current, rendered)),
+                                );
                                 if view.editor_open
                                     && view.editing.is_none()
                                     && !view.mutation_busy
