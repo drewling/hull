@@ -1508,10 +1508,13 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
     let offset = window.update(|_, cx| chat.read(cx).welcome_scroll.offset());
     let buttons = window.update(|window, _| {
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        ["Connect a provider", "Open folder"].map(|label| {
+        ["Connect", "Open folder"].map(|label| {
             snapshots
                 .iter()
-                .find(|item| item.label() == Some(label))
+                .find(|item| {
+                    item.label() == Some(label)
+                        || (label == "Connect" && item.label() == Some("Connect a provider"))
+                })
                 .unwrap()
                 .bounds()
         })
