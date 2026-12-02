@@ -441,6 +441,7 @@ impl Render for VoiceInstall {
                     .flex_shrink_0()
                     .rounded(px(SURFACE_RADIUS + spacing::XXXS))
                     .bg(theme.surface)
+                    .text_color(theme.text_muted)
                     .flex()
                     .items_center()
                     .justify_center()
