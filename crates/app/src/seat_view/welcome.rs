@@ -28,7 +28,12 @@ const EXAMPLES: [(&str, &str, IconName); 3] = [
     ("Plan next steps", "Break down a task", IconName::Target),
 ];
 
-pub(crate) fn welcome_column(first_run: bool, away: bool, cx: &gpui::App) -> gpui::Div {
+pub(crate) fn welcome_column(
+    first_run: bool,
+    away: bool,
+    compact: bool,
+    cx: &gpui::App,
+) -> gpui::Div {
     let theme = cx.hull_theme();
     let title = if first_run {
         "Welcome to Hull"
@@ -54,16 +59,18 @@ pub(crate) fn welcome_column(first_run: bool, away: bool, cx: &gpui::App) -> gpu
                         );
                     })
                 })
-                .child(
-                    svg()
-                        .data(include_bytes!(
-                            "../../../../assets/icon/Hull.icon/Assets/icon.svg"
-                        ))
-                        .size(px(WELCOME_MARK_SIZE))
-                        .when(first_run, |mark| mark.mb(px(21.0)))
-                        .when(!first_run, |mark| mark.mb(px(WELCOME_HERO_GAP)))
-                        .text_color(theme.text),
-                )
+                .when(!compact, |hero| {
+                    hero.child(
+                        svg()
+                            .data(include_bytes!(
+                                "../../../../assets/icon/Hull.icon/Assets/icon.svg"
+                            ))
+                            .size(px(WELCOME_MARK_SIZE))
+                            .when(first_run, |mark| mark.mb(px(21.0)))
+                            .when(!first_run, |mark| mark.mb(px(WELCOME_HERO_GAP)))
+                            .text_color(theme.text),
+                    )
+                })
                 .when(away, |column| column.child(crate::away::status_badge(cx)))
                 .child(
                     div()
@@ -75,7 +82,13 @@ pub(crate) fn welcome_column(first_run: bool, away: bool, cx: &gpui::App) -> gpu
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_center()
                         .when(first_run, |title| title.mb(px(7.0)))
-                        .when(!first_run, |title| title.mb(px(WELCOME_TITLE_COMPOSER_GAP)))
+                        .when(!first_run, |title| {
+                            title.mb(px(if compact {
+                                spacing::MD
+                            } else {
+                                WELCOME_TITLE_COMPOSER_GAP
+                            }))
+                        })
                         .child(title)
                         .test_support(),
                 )
@@ -89,7 +102,7 @@ pub(crate) fn welcome_column(first_run: bool, away: bool, cx: &gpui::App) -> gpu
                             .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .text_center()
-                            .mb(px(spacing::LG))
+                            .mb(px(if compact { spacing::MD } else { spacing::LG }))
                             .child("Your AI team starts here.")
                             .test_support(),
                     )
@@ -97,13 +110,19 @@ pub(crate) fn welcome_column(first_run: bool, away: bool, cx: &gpui::App) -> gpu
         )
 }
 
-pub(crate) fn welcome_scroll(content: gpui::Div, scroll: &gpui::ScrollHandle) -> impl IntoElement {
+pub(crate) fn welcome_scroll(
+    content: gpui::Div,
+    scroll: &gpui::ScrollHandle,
+    compact_height: Option<gpui::Pixels>,
+) -> impl IntoElement {
     div()
         .id("hull-welcome-scroll")
+        .debug_selector(|| "hull-welcome-scroll".to_owned())
         .track_scroll(scroll)
         .flex_1()
         .min_h_0()
         .w_full()
+        .when_some(compact_height, |view, height| view.max_h(height))
         .overflow_y_scroll()
         .child(
             div()
@@ -112,7 +131,7 @@ pub(crate) fn welcome_scroll(content: gpui::Div, scroll: &gpui::ScrollHandle) ->
                 .flex()
                 .flex_col()
                 .items_center()
-                .justify_center()
+                .when(compact_height.is_none(), |view| view.justify_center())
                 .px(px(spacing::MD))
                 .py(px(spacing::MD))
                 .child(content),
@@ -135,7 +154,8 @@ impl SeatView {
         let first_run = self.showing_open_folder(cx);
         let show_examples = self.loaded_project_count.is_some_and(|count| count > 0)
             && self.editor.read(cx).value().is_empty();
-        let content = welcome_column(first_run, self.away, cx)
+        let compact_height = crate::toast_stack::compact_shelf_viewport_height(window, cx);
+        let content = welcome_column(first_run, self.away, compact_height.is_some(), cx)
             .child(Self::with_command_suggestion_actions(
                 div()
                     .w_full()
@@ -159,7 +179,7 @@ impl SeatView {
             .when(show_examples, |column| {
                 column.child(self.render_welcome_examples(window, cx))
             });
-        welcome_scroll(content, &self.welcome_scroll)
+        welcome_scroll(content, &self.welcome_scroll, compact_height)
     }
 
     fn render_welcome_examples(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
