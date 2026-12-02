@@ -410,8 +410,10 @@ impl Runtime {
         data_dir: &Path,
     ) -> Result<HostProviderRouteSettings, HostProviderConfigError> {
         let loaded = load_host_provider_routes(data_dir)?;
-        let mut registry = RouteRegistry::default();
-        registry.catalog_identities = loaded.catalog_identities.iter().cloned().collect();
+        let mut registry = RouteRegistry {
+            catalog_identities: loaded.catalog_identities.iter().cloned().collect(),
+            ..RouteRegistry::default()
+        };
         for route in loaded.routes.iter().cloned() {
             if registry.routes.insert(route.id.clone(), route).is_some() {
                 return Err(HostProviderConfigError::Invalid);
