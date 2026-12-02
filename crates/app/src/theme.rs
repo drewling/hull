@@ -308,6 +308,7 @@ impl Theme {
             }
             colors.popover = self.raised.into();
             colors.popover_foreground = self.text.into();
+            colors.overlay = gpui::hsla(0., 0., 0., if self.dark { 0.65 } else { 0.55 });
             colors.sidebar = self.surface.into();
             colors.sidebar_foreground = self.text.into();
             colors.sidebar_border = self.border.into();

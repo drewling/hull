@@ -18,6 +18,7 @@ const BRIEFING_ACTION_WIDTH: f32 = 64.0;
 impl Render for AwayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
+        let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let failure = self
             .briefing_failure
             .clone()
@@ -57,8 +58,10 @@ impl Render for AwayView {
                     div()
                         .w_full()
                         .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-                        .px(px(spacing::XXS))
-                        .pr(px(spacing::SM))
+                        .when(narrow, |column| {
+                            column.px(px(spacing::XXS)).pr(px(spacing::SM))
+                        })
+                        .when(!narrow, |column| column.px(px(spacing::LG)))
                         .py(px(spacing::XL + spacing::XS - spacing::XXXS))
                         .child(content),
                 ),

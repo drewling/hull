@@ -1010,7 +1010,7 @@ async fn unsupported_model_discovery_keeps_saved_models_without_retry(
 }
 
 #[gpui::test]
-async fn failed_model_discovery_keeps_retry_after_toast_expiry(test_cx: &mut TestAppContext) {
+async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (root, runtime, executor, project_data) =
@@ -1040,6 +1040,7 @@ async fn failed_model_discovery_keeps_retry_after_toast_expiry(test_cx: &mut Tes
         view.provider_profiles.route_management.is_loaded()
     })
     .await;
+    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     crate::notification_test_support::wait_for_rendered_view(
         &mut window,
@@ -1056,18 +1057,27 @@ async fn failed_model_discovery_keeps_retry_after_toast_expiry(test_cx: &mut Tes
     window.run_until_parked();
     clock.advance_clock(Duration::from_millis(300));
     window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        let mut retries = items.iter().filter(|item| item.label() == Some("Retry"));
-        let retry = retries.next().expect("catalog Retry after expiry");
-        assert_eq!(
-            retry.path().last(),
-            Some(&gpui::ElementId::from("provider-model-content-retry"))
-        );
-        assert!(retries.next().is_none());
-    });
-    click_label(&mut window, "Retry");
+    let shown = rendered_labels(&mut window);
+    assert!(shown.iter().any(|label| label == "Retry"));
+    assert!(shown.iter().any(|label| label == "Dismiss"));
+    assert!(!shown.iter().any(|label| label == "Retry model discovery"));
+    click_label(&mut window, "Dismiss");
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    let shown = rendered_labels(&mut window);
+    assert!(
+        !shown
+            .iter()
+            .any(|label| label == "Couldn’t load this provider’s models.")
+    );
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Retry model discovery")
+    );
+    click_label(&mut window, "Retry model discovery");
     wait_for_route_management_state(
         &mut window,
         &settings,
@@ -1571,7 +1581,13 @@ fn focus_and_activate_control(window: &mut VisualTestContext, label: &str) {
                 .any(|snapshot| snapshot.label() == Some(label) && snapshot.focused() == Some(true))
         });
         if focused {
-            window.simulate_keystrokes("enter");
+            let keystroke = Keystroke::parse("enter").unwrap();
+            window.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            window.simulate_event(KeyUpEvent { keystroke });
             return;
         }
     }
@@ -1579,6 +1595,10 @@ fn focus_and_activate_control(window: &mut VisualTestContext, label: &str) {
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises compact preview wheel, focus, selection and footer through the mounted dialog."
+)]
 async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -1612,6 +1632,29 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
             });
         })
     });
+    for label in ["Server URL", "API key"] {
+        click_label(&mut window, label);
+        let enter = gpui::Keystroke::parse("enter").unwrap();
+        window.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+        window.update(|_, cx| {
+            let flow = settings
+                .read(cx)
+                .provider_profiles
+                .route_management
+                .flow
+                .as_ref()
+                .unwrap();
+            assert!(
+                !flow.previewing && flow.preview.is_none(),
+                "Enter in {label} must not dismiss or submit the form"
+            );
+        });
+    }
     click_label(&mut window, "Check provider models");
     wait_for_route_management_state(&mut window, &settings, "model preview completes", |view| {
         view.provider_profiles
@@ -1622,6 +1665,54 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
     })
     .await;
     let mut saw_first = false;
+    for _ in 0..20 {
+        window.simulate_keystrokes("tab");
+        saw_first = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Model 0") && item.focused() == Some(true))
+        });
+        if saw_first {
+            break;
+        }
+    }
+    assert!(saw_first, "Tab reaches the first preview model");
+    let (position, outer_before) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let management = &settings.read(cx).provider_profiles.route_management;
+        let bounds = management.model_scroll.bounds();
+        let visible_top = bounds.top().max(management.dialog_scroll.bounds().top());
+        assert!(visible_top + px(10.) < management.dialog_scroll.bounds().bottom());
+        (
+            gpui::point(bounds.center().x, visible_top + px(10.)),
+            management.dialog_scroll.offset(),
+        )
+    });
+    window.simulate_mouse_move(position, None, gpui::Modifiers::default());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-40.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let management = &settings.read(cx).provider_profiles.route_management;
+        assert!(
+            management.model_scroll.offset().y < px(0.),
+            "wheel must scroll model viewport: position {position:?}, model bounds {:?}, model offset {:?}, outer bounds {:?}, outer offset {:?}",
+            management.model_scroll.bounds(), management.model_scroll.offset(), management.dialog_scroll.bounds(), management.dialog_scroll.offset()
+        );
+        assert_eq!(
+            management.dialog_scroll.offset(),
+            outer_before,
+            "wheel stays in model viewport"
+        );
+        management
+            .model_scroll
+            .set_offset(gpui::point(px(0.), px(0.)));
+    });
     let mut saw_last = false;
     for _ in 0..30 {
         window.simulate_keystrokes("tab");
@@ -1648,7 +1739,7 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
                                 .read(cx)
                                 .provider_profiles
                                 .route_management
-                                .dialog_scroll
+                                .model_scroll
                                 .bounds(),
                         )
                     })
@@ -1663,6 +1754,10 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
             );
             assert!(saw_first, "Tab reaches first model before last");
             assert!(
+                bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
+                "focused model must be inside the model viewport: {bounds:?}, {viewport:?}"
+            );
+            assert!(
                 bounds.bottom() <= footer_top,
                 "focused last model {bounds:?} under footer at {footer_top:?}"
             );
@@ -1672,6 +1767,100 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
     }
     assert!(saw_first, "Tab reaches the first preview model");
     assert!(saw_last, "Tab reveals the last preview model");
+    let row_position = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Model 9"))
+            .expect("last model")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(row_position, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        settings.update(cx, |view, _| {
+            let flow = view
+                .provider_profiles
+                .route_management
+                .flow
+                .as_mut()
+                .unwrap();
+            assert_eq!(
+                flow.selected_model_id.as_deref(),
+                Some("model-9"),
+                "pointer selection reaches the callback"
+            );
+            flow.selected_model_id = None;
+        });
+    });
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "last model selected by Enter",
+        |view| {
+            view.provider_profiles
+                .route_management
+                .flow
+                .as_ref()
+                .is_some_and(|flow| flow.selected_model_id.as_deref() == Some("model-9"))
+        },
+    )
+    .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Add selected provider route") && item.visible()),
+            "footer remains reachable"
+        );
+    });
+    let mut footer_focused = false;
+    for _ in 0..20 {
+        window.simulate_keystrokes("tab");
+        footer_focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label() == Some("Add selected provider route")
+                        && item.focused() == Some(true)
+                })
+        });
+        if footer_focused {
+            break;
+        }
+    }
+    assert!(
+        footer_focused,
+        "selected provider footer is keyboard reachable"
+    );
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "provider added by keyboard",
+        |view| {
+            view.provider_profiles
+                .route_management
+                .routes()
+                .is_some_and(|routes| routes.iter().any(|route| route.model_id == "model-9"))
+        },
+    )
+    .await;
     server.join().unwrap();
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }

@@ -391,6 +391,10 @@ impl AppShell {
                     if !current {
                         return;
                     }
+                    #[cfg(feature = "offscreen-capture")]
+                    let outcome = crate::offscreen_capture::CaptureScenario::project_home_outcome(
+                        outcome, cx,
+                    );
                     if let Some(results) = &shell.completed_results {
                         results.update(cx, |results, cx| {
                             results.apply_initial(&outcome.completed_work, cx);

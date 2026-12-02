@@ -42,47 +42,57 @@ pub(crate) fn welcome_column(first_run: bool, away: bool, cx: &gpui::App) -> gpu
         .flex_col()
         .items_center()
         .child(
-            svg()
-                .data(include_bytes!(
-                    "../../../../assets/icon/Hull.icon/Assets/icon.svg"
-                ))
-                .size(px(WELCOME_MARK_SIZE))
-                .when(first_run, |mark| mark.mb(px(spacing::XS)))
-                .when(!first_run, |mark| mark.mb(px(WELCOME_HERO_GAP)))
-                .text_color(theme.text),
-        )
-        .when(away, |column| column.child(crate::away::status_badge(cx)))
-        .child(
             div()
-                .id("hull-welcome-title")
-                .role(gpui::Role::Heading)
-                .aria_label(title)
-                .text_size(px(WELCOME_TITLE_SIZE))
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_center()
-                .when(first_run, |title| title.mb(px(spacing::XXS)))
-                .when(!first_run, |title| {
-                    title
-                        .line_height(px(WELCOME_TITLE_LINE_HEIGHT))
-                        .mb(px(WELCOME_TITLE_COMPOSER_GAP))
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .on_prepaint(|bounds, window, cx| {
+                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
                 })
-                .child(title)
-                .test_support(),
+                .child(
+                    svg()
+                        .data(include_bytes!(
+                            "../../../../assets/icon/Hull.icon/Assets/icon.svg"
+                        ))
+                        .size(px(WELCOME_MARK_SIZE))
+                        .when(first_run, |mark| mark.mb(px(spacing::XS)))
+                        .when(!first_run, |mark| mark.mb(px(WELCOME_HERO_GAP)))
+                        .text_color(theme.text),
+                )
+                .when(away, |column| column.child(crate::away::status_badge(cx)))
+                .child(
+                    div()
+                        .id("hull-welcome-title")
+                        .role(gpui::Role::Heading)
+                        .aria_label(title)
+                        .text_size(px(WELCOME_TITLE_SIZE))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_center()
+                        .when(first_run, |title| title.mb(px(spacing::XXS)))
+                        .when(!first_run, |title| {
+                            title
+                                .line_height(px(WELCOME_TITLE_LINE_HEIGHT))
+                                .mb(px(WELCOME_TITLE_COMPOSER_GAP))
+                        })
+                        .child(title)
+                        .test_support(),
+                )
+                .when(first_run, |column| {
+                    column.child(
+                        div()
+                            .id("hull-first-run-subtitle")
+                            .role(gpui::Role::Label)
+                            .aria_label("Your AI team starts here.")
+                            .text_size(px(crate::theme::BODY_SIZE))
+                            .text_color(theme.text_muted)
+                            .text_center()
+                            .mb(px(spacing::LG))
+                            .child("Your AI team starts here.")
+                            .test_support(),
+                    )
+                }),
         )
-        .when(first_run, |column| {
-            column.child(
-                div()
-                    .id("hull-first-run-subtitle")
-                    .role(gpui::Role::Label)
-                    .aria_label("Your AI team starts here.")
-                    .text_size(px(crate::theme::BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .text_center()
-                    .mb(px(spacing::LG))
-                    .child("Your AI team starts here.")
-                    .test_support(),
-            )
-        })
 }
 
 pub(crate) fn welcome_scroll(content: gpui::Div, scroll: &gpui::ScrollHandle) -> impl IntoElement {
@@ -133,7 +143,7 @@ impl SeatView {
                     .child(self.composer_with_suggestions(true, window, cx))
                     .children(self.render_attachment_recovery(window, cx))
                     .children(self.expired_provider_recovery(window, cx))
-                    .children(self.expired_effort_recovery(window, cx))
+                    .children(self.dismissed_effort_recovery(window, cx))
                     .children(self.render_model_save_recovery(window, cx)),
                 cx,
             ))
@@ -483,25 +493,24 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let picker = self.model_picker.as_ref()?;
-        let choice = picker.read(cx).expired_save_choice(window, cx)?;
+        let choice = picker.read(cx).dismissed_save_choice(window, cx)?;
         let picker = picker.downgrade();
         Some(
-            div()
-                .w_full()
-                .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-                .child(crate::components::error_state(
+            div().w_full().max_w(px(CHAT_COLUMN_MAX_WIDTH)).child(
+                crate::components::action_button(
                     "composer-model-save-content-retry",
-                    "Couldn’t change model.",
-                    false,
-                    move |_, window, cx| {
-                        picker
-                            .update(cx, |picker, cx| {
-                                picker.retry_saved_choice(choice.clone(), window, cx)
-                            })
-                            .ok();
-                    },
-                    cx,
-                )),
+                    crate::components::ActionVariant::Outline,
+                    crate::components::ActionSize::Small,
+                )
+                .label("Retry changing model")
+                .on_click(move |_, window, cx| {
+                    picker
+                        .update(cx, |picker, cx| {
+                            picker.retry_saved_choice(choice.clone(), window, cx)
+                        })
+                        .ok();
+                }),
+            ),
         )
     }
 
@@ -585,7 +594,7 @@ impl SeatView {
                 )
                 .children(
                     (!initial_history_pending)
-                        .then(|| self.expired_effort_recovery(window, cx))
+                        .then(|| self.dismissed_effort_recovery(window, cx))
                         .flatten(),
                 )
                 .children(

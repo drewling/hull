@@ -189,9 +189,6 @@ impl ProviderProfiles {
                     && row.option.provider == option.provider
             });
             let busy = self.active_actions.contains(option.route_id.as_str());
-            let feedback = previous
-                .filter(|row| row.option.provider == option.provider)
-                .and_then(|row| row.feedback.clone());
             self.rows.push(ProviderProfileRow {
                 option,
                 label,
@@ -205,7 +202,7 @@ impl ProviderProfiles {
                     |row| row.route_retry_focus.clone(),
                 ),
                 busy,
-                feedback,
+                feedback: previous.and_then(|row| row.feedback.clone()),
                 feedback_id: previous.map_or_else(|| Rc::new(()), |row| row.feedback_id.clone()),
                 feedback_dismissed: previous.is_some_and(|row| row.feedback_dismissed),
                 retry_sign_in_action: previous

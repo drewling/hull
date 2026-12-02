@@ -117,6 +117,7 @@ pub struct OffscreenCapture {
 pub(crate) enum ProjectHomeState {
     Loading,
     Error,
+    MissingWithoutSavedPath,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -150,7 +151,8 @@ enum Step {
     Pointer {
         x: f32,
         y: f32,
-        click: bool,
+        down: bool,
+        up: bool,
     },
     Scroll {
         dx: f32,
@@ -193,6 +195,7 @@ impl OffscreenCapture {
         let project_home = match std::env::var("HULL_CAPTURE_PROJECT_HOME_STATE").as_deref() {
             Ok("loading") => Some(ProjectHomeState::Loading),
             Ok("error") => Some(ProjectHomeState::Error),
+            Ok("missing-without-saved-path") => Some(ProjectHomeState::MissingWithoutSavedPath),
             _ => None,
         };
         let scenario = CaptureScenario {
@@ -454,7 +457,7 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 cx,
             );
         }
-        Step::Pointer { x, y, click } => {
+        Step::Pointer { x, y, down, up } => {
             let position = point(px(*x), px(*y));
             window.dispatch_event(
                 PlatformInput::MouseMove(MouseMoveEvent {
@@ -463,25 +466,26 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 }),
                 cx,
             );
-            if !click {
-                return;
+            if *down {
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
             }
-            window.dispatch_event(
-                PlatformInput::MouseDown(MouseDownEvent {
-                    button: MouseButton::Left,
-                    position,
-                    ..Default::default()
-                }),
-                cx,
-            );
-            window.dispatch_event(
-                PlatformInput::MouseUp(MouseUpEvent {
-                    button: MouseButton::Left,
-                    position,
-                    ..Default::default()
-                }),
-                cx,
-            );
+            if *up {
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            }
         }
         Step::Scroll { dx, dy } => {
             window.dispatch_event(
@@ -607,7 +611,8 @@ fn parse_token(token: &str) -> Result<Step, String> {
     if let Some(text) = token.strip_prefix("text:") {
         return Ok(Step::Text(text.replace('_', " ")));
     }
-    if let Some((action @ ("click" | "hover"), coordinates)) = token.split_once(':') {
+    if let Some((action @ ("click" | "hover" | "down" | "up"), coordinates)) = token.split_once(':')
+    {
         let (x, y) = coordinates
             .split_once(',')
             .ok_or_else(|| format!("invalid pointer token {token}"))?;
@@ -621,7 +626,8 @@ fn parse_token(token: &str) -> Result<Step, String> {
         return Ok(Step::Pointer {
             x: parse_coordinate(x)?,
             y: parse_coordinate(y)?,
-            click: action == "click",
+            down: action == "click" || action == "down",
+            up: action == "click" || action == "up",
         });
     }
     if let Some(ms) = token.strip_prefix("sleep:") {
@@ -651,6 +657,24 @@ impl CaptureScenario {
         })
     }
 
+    pub(crate) fn project_home_outcome(
+        mut outcome: crate::runtime_data::ProjectHomeLoadOutcome,
+        cx: &App,
+    ) -> crate::runtime_data::ProjectHomeLoadOutcome {
+        if cx.try_global::<Self>().is_some_and(|scenario| {
+            matches!(
+                scenario.project_home,
+                Some(ProjectHomeState::MissingWithoutSavedPath)
+            )
+        }) {
+            // Normal folder health comes from a roster that also carries the saved path.
+            outcome.roster = Err(crate::runtime_data::ProjectLoadError::ExecutorStopped);
+            outcome.folder_issue = Some(crate::runtime_data::ProjectRecoveryIssue::MissingRoot);
+            outcome.folder_health_confirmed = false;
+        }
+        outcome
+    }
+
     pub(crate) fn initialize_project_home(
         model: Option<&mut crate::project_home::ProjectHomeModel>,
         cx: &mut App,
@@ -658,7 +682,12 @@ impl CaptureScenario {
         use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
         use crate::runtime_data::ProjectLoadError;
         let Some(model) = model else { return };
-        if cx.try_global::<Self>().is_none() {
+        if cx.try_global::<Self>().is_none_or(|scenario| {
+            matches!(
+                scenario.project_home,
+                Some(ProjectHomeState::MissingWithoutSavedPath)
+            )
+        }) {
             return;
         }
         let state = cx.update_global::<Self, _>(|scenario, _| scenario.project_home.take());
