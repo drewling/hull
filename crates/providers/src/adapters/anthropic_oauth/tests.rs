@@ -361,6 +361,68 @@ async fn refresh_uses_oauth_beta_and_retains_unrotated_refresh_token() {
 }
 
 #[tokio::test]
+async fn subscription_catalog_uses_bearer_and_returns_all_account_pages() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let store = Arc::new(MemoryStore::default());
+    let reference = CredentialRef::from("synthetic-catalog-account");
+    store
+        .save(
+            &reference,
+            &StoredTokens {
+                access_token: "synthetic-access".into(),
+                refresh_token: "synthetic-refresh".into(),
+                expires_at: unix_now() + 3600,
+                scopes: vec!["user:inference".into()],
+            },
+        )
+        .unwrap();
+    let (sessions, _lock_root) = manager(store, Url::parse("http://127.0.0.1:1/token").unwrap());
+    let adapter = super::super::AnthropicAdapter::with_subscription_oauth_base_url(
+        crate::ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(sessions),
+    );
+    let route = crate::Route::new(
+        crate::RouteId::from("synthetic"),
+        crate::ProviderId::from("anthropic"),
+        endpoint,
+        "synthetic",
+        Some(reference),
+    );
+    let server = tokio::spawn(async move {
+        for (cursor, body) in [
+            (
+                None,
+                r#"{"data":[{"id":"model-first"}],"has_more":true,"last_id":"next"}"#,
+            ),
+            (
+                Some("after_id=next"),
+                r#"{"data":[{"id":"model-second"}],"has_more":false}"#,
+            ),
+        ] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request = read_request(&mut stream).await;
+            let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            assert!(request.starts_with("get /v1/models?"));
+            assert!(request.contains("authorization: bearer synthetic-access"));
+            assert!(request.contains("anthropic-beta: oauth-2025-04-20"));
+            if let Some(cursor) = cursor {
+                assert!(request.contains(cursor));
+            }
+            write_response(&mut stream, body).await;
+        }
+    });
+    let catalog =
+        crate::Provider::list_models(&adapter, &route, tokio_util::sync::CancellationToken::new())
+            .await
+            .unwrap();
+    assert_eq!(catalog.model_ids, ["model-first", "model-second"]);
+    assert_eq!(catalog.completeness, crate::ModelListCompleteness::Complete);
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
     for status in [403, 503] {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
