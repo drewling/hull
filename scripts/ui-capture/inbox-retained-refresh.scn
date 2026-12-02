@@ -9,4 +9,7 @@ f12
 wait-for-button Retry
 wait-for-input-value Keep this draft while refreshing.
 shot inbox-retained-refresh-error
-# Retry is intentionally not activated.
+click-button Retry
+sleep:500
+wait-for-input-value Keep this draft while refreshing.
+shot inbox-after-retry

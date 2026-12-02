@@ -436,6 +436,7 @@ PYTHON
   done
   if [[ ${HULL_CAPTURE_INBOX_REFRESH_FAILURE:-} == 1 ]]; then
     [[ $MODE == shot ]] || { echo 'Inbox refresh failure requires an offscreen scratch shot' >&2; exit 2; }
+    touch "$DATA/.hull-inbox-refresh-fail"
     ENV_ARGS+=("HULL_CAPTURE_INBOX_REFRESH_FAILURE=1")
   fi
   if [[ ${HULL_CAPTURE_AWAY_PAGE_ERROR:-} == 1 ]]; then
