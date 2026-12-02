@@ -176,7 +176,7 @@ fn render(
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(spacing::MD))
+        .gap(px(spacing::SM))
         .child(
             div().text_size(px(META_SIZE)).text_color(theme.text_muted).child(
                 if editor.original.is_none() {
@@ -187,12 +187,12 @@ fn render(
             ),
         )
         .child(
-            div().text_size(px(BODY_SIZE)).line_height(px(RELAXED_LINE_HEIGHT)).font_weight(gpui::FontWeight::MEDIUM).child("Name"),
-        )
-        .child(
-            Input::new(&editor.name)
-                .aria_label("Server name")
-                .disabled(busy),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::ICON_GAP))
+                .child(div().text_size(px(BODY_SIZE)).line_height(px(RELAXED_LINE_HEIGHT)).font_weight(gpui::FontWeight::MEDIUM).child("Name"))
+                .child(Input::new(&editor.name).aria_label("Server name").disabled(busy)),
         )
         .child(render_transport(
             (editor.transport, editor.intent.clone()),
@@ -308,7 +308,7 @@ fn render_transport(
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(spacing::XS))
+        .gap(px(spacing::ICON_GAP))
         .child(
             div()
                 .text_size(px(BODY_SIZE))
@@ -386,7 +386,7 @@ fn render_fields(
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(spacing::XS))
+                    .gap(px(spacing::ICON_GAP))
                     .child(
                         div()
                             .text_size(px(BODY_SIZE))
