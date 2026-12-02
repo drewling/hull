@@ -32,6 +32,25 @@ pub(crate) enum CatalogKey {
     ),
 }
 
+impl CatalogKey {
+    pub(crate) fn matches_saved_transition(
+        &self,
+        other: &Self,
+        credential: &hull_providers::CredentialRef,
+    ) -> bool {
+        match (self, other) {
+            (Self::Host(before), Self::Host(after)) => {
+                before.provider == after.provider
+                    && before.auth == after.auth
+                    && before.endpoint == after.endpoint
+                    && before.api_key_env == after.api_key_env
+                    && after.credential.as_ref() == Some(credential)
+            }
+            _ => self == other,
+        }
+    }
+}
+
 impl PartialEq for CatalogKey {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -48,11 +67,14 @@ impl PartialEq for CatalogKey {
 }
 
 pub(crate) struct CatalogGate {
-    admission: tokio::sync::Semaphore,
-    refused: std::sync::atomic::AtomicBool,
+    pub(crate) admission: std::sync::Arc<tokio::sync::Semaphore>,
+    pub(crate) refused: std::sync::atomic::AtomicBool,
 }
 
-fn catalog_key(registry: &crate::RouteRegistry, route_id: &RouteId) -> Option<CatalogKey> {
+pub(crate) fn catalog_key(
+    registry: &crate::RouteRegistry,
+    route_id: &RouteId,
+) -> Option<CatalogKey> {
     let route = registry.routes.get(route_id)?;
     let provider = registry.providers.get(&route.provider)?;
     Some(registry.catalog_identities.get(route_id).map_or_else(
@@ -157,7 +179,7 @@ impl Runtime {
                 gate.clone()
             } else {
                 let gate = std::sync::Arc::new(CatalogGate {
-                    admission: tokio::sync::Semaphore::new(1),
+                    admission: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
                     refused: std::sync::atomic::AtomicBool::new(false),
                 });
                 gates.push((key.clone(), gate.clone()));
@@ -240,34 +262,6 @@ impl Runtime {
                 .to_owned(),
             }),
         }
-    }
-
-    pub(crate) async fn invalidate_catalog_refusal(
-        &self,
-        route: &RouteId,
-    ) -> Result<(), RuntimeError> {
-        let registry = self.route_registry_snapshot()?;
-        let Some(key) = catalog_key(&registry, route) else {
-            return Ok(());
-        };
-        let gate = self
-            .inner
-            .catalog_refusals
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .iter()
-            .find(|(known, _)| known == &key)
-            .map(|(_, gate)| gate.clone());
-        if let Some(gate) = gate {
-            let _permit = gate
-                .admission
-                .acquire()
-                .await
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            gate.refused
-                .store(false, std::sync::atomic::Ordering::Release);
-        }
-        Ok(())
     }
 
     /// Creates or reuses the catalog route, refreshes configuration, and saves the seat selection.

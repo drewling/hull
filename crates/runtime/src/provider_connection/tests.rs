@@ -58,8 +58,7 @@ async fn route_retry_keeps_unrelated_provider_config_edits() {
 
     let anthropic = RouteId::from("anthropic_subscription_oauth");
     let settings = runtime
-        .retry_provider_routes(&data_dir, &anthropic, Some(RouteId::from("openai_siwc")))
-        .await
+        .retry_provider_routes_locked(&data_dir, &anthropic, Some(RouteId::from("openai_siwc")))
         .unwrap();
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -74,36 +73,27 @@ async fn metadata_retry_saves_the_same_reference_without_sign_in() {
     let data_dir = directory.path();
     initialize_host_provider_routes(data_dir).unwrap();
     let runtime = Runtime::open_local(data_dir).await.unwrap();
+    runtime.refresh_host_provider_routes(data_dir).unwrap();
     let route = RouteId::from("anthropic_subscription_oauth");
     let credential = hull_providers::CredentialRef::from("synthetic-private-reference");
+    let profile = find_profile(data_dir, &route).unwrap();
+    let receipt = runtime
+        .begin_reconnect(data_dir, route.clone(), &profile)
+        .await
+        .unwrap()
+        .saved(credential.clone());
     let path = data_dir.join("provider-auth.json");
     fs::write(&path, b"invalid metadata").unwrap();
     assert!(
         runtime
-            .retry_provider_metadata(
-                data_dir,
-                &route,
-                (
-                    AuthProvider::Anthropic,
-                    credential.clone(),
-                    Some(RouteId::from("openai_siwc"))
-                )
-            )
+            .retry_provider_metadata(data_dir, &route, receipt.clone())
             .await
             .is_err()
     );
     assert_eq!(fs::read(&path).unwrap(), b"invalid metadata");
     fs::remove_file(&path).unwrap();
     let outcome = runtime
-        .retry_provider_metadata(
-            data_dir,
-            &route,
-            (
-                AuthProvider::Anthropic,
-                credential.clone(),
-                Some(RouteId::from("openai_siwc")),
-            ),
-        )
+        .retry_provider_metadata(data_dir, &route, receipt.clone())
         .await
         .unwrap();
     assert!(matches!(
@@ -124,59 +114,160 @@ async fn metadata_retry_saves_the_same_reference_without_sign_in() {
         Some(credential.clone())
     );
     let newer = hull_providers::CredentialRef::from("newer-synthetic-reference");
+    let newer_receipt = runtime
+        .begin_reconnect(data_dir, route.clone(), &profile)
+        .await
+        .unwrap()
+        .saved(newer.clone());
     runtime
-        .retry_provider_metadata(
-            data_dir,
-            &route,
-            (
-                AuthProvider::Anthropic,
-                newer,
-                Some(RouteId::from("openai_siwc")),
-            ),
-        )
+        .retry_provider_metadata(data_dir, &route, newer_receipt)
         .await
         .unwrap();
-    runtime
-        .retry_provider_metadata(
-            data_dir,
-            &route,
-            (
-                AuthProvider::Anthropic,
-                credential.clone(),
-                Some(RouteId::from("openai_siwc")),
-            ),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        auth::route_credential_reference(data_dir, AuthProvider::Anthropic, route.as_str())
-            .unwrap(),
-        Some(credential.clone())
-    );
-    let saved = fs::read(&path).unwrap();
     assert!(
         runtime
-            .retry_provider_metadata(
-                data_dir,
-                &route,
-                (
-                    AuthProvider::OpenAi,
-                    credential.clone(),
-                    Some(RouteId::from("openai_siwc"))
-                )
-            )
+            .retry_provider_metadata(data_dir, &route, receipt.clone())
             .await
             .is_err()
     );
-    assert_eq!(fs::read(&path).unwrap(), saved);
+    assert_eq!(
+        auth::route_credential_reference(data_dir, AuthProvider::Anthropic, route.as_str())
+            .unwrap(),
+        Some(newer)
+    );
     let error = ProviderConnectionError::MetadataSave {
         provider: AuthProvider::Anthropic,
         credential,
-        initial_default: Some(RouteId::from("openai_siwc")),
+        receipt,
         source: Box::new(auth::AuthError::MetadataIo),
     };
     assert!(!format!("{error:?}").contains("synthetic-private-reference"));
     assert!(!error.to_string().contains("synthetic-private-reference"));
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn saved_reconnect_refresh_failure_and_replay_never_clear_a_newer_refusal() {
+    use std::sync::atomic::Ordering;
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path();
+    initialize_host_provider_routes(data_dir).unwrap();
+    let runtime = Runtime::open_local(data_dir).await.unwrap();
+    runtime.refresh_host_provider_routes(data_dir).unwrap();
+    let route = RouteId::from("anthropic_subscription_oauth");
+    let key = crate::seat_model::catalog_key(&runtime.route_registry_snapshot().unwrap(), &route)
+        .unwrap();
+    let gate = Arc::new(crate::seat_model::CatalogGate {
+        admission: Arc::new(tokio::sync::Semaphore::new(1)),
+        refused: std::sync::atomic::AtomicBool::new(true),
+    });
+    runtime
+        .inner
+        .catalog_refusals
+        .lock()
+        .unwrap()
+        .push((key, gate.clone()));
+    let profile = find_profile(data_dir, &route).unwrap();
+    let pending = runtime
+        .begin_reconnect(data_dir, route.clone(), &profile)
+        .await
+        .unwrap();
+    let credential = hull_providers::CredentialRef::from("synthetic-saved-reconnect");
+    auth::set_credential_async(
+        data_dir,
+        profile.provider,
+        &profile.route_id,
+        &credential,
+        &pending.auth,
+    )
+    .await
+    .unwrap();
+    let receipt = pending.saved(credential);
+    let path = host_provider_routes_path(data_dir);
+    let original = fs::read(&path).unwrap();
+    fs::write(&path, b"invalid").unwrap();
+    assert!(
+        runtime
+            .retry_saved_reconnect(data_dir, &receipt)
+            .await
+            .is_err()
+    );
+    assert!(gate.refused.load(Ordering::Acquire));
+    fs::write(&path, original).unwrap();
+    runtime
+        .retry_saved_reconnect(data_dir, &receipt)
+        .await
+        .unwrap();
+    assert!(!gate.refused.load(Ordering::Acquire));
+    gate.refused.store(true, Ordering::Release);
+    assert!(
+        runtime
+            .retry_saved_reconnect(data_dir, &receipt)
+            .await
+            .is_err()
+    );
+    assert!(gate.refused.load(Ordering::Acquire));
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn reconnect_to_new_identity_does_not_clear_a_denied_new_catalog() {
+    use std::sync::atomic::Ordering;
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path();
+    initialize_host_provider_routes(data_dir).unwrap();
+    let runtime = Runtime::open_local(data_dir).await.unwrap();
+    runtime.refresh_host_provider_routes(data_dir).unwrap();
+    let route = RouteId::from("anthropic_subscription_oauth");
+    let profile = find_profile(data_dir, &route).unwrap();
+    let pending = runtime
+        .begin_reconnect(data_dir, route.clone(), &profile)
+        .await
+        .unwrap();
+    let credential = hull_providers::CredentialRef::from("synthetic-new-identity");
+    auth::set_credential_async(
+        data_dir,
+        profile.provider,
+        &profile.route_id,
+        &credential,
+        &pending.auth,
+    )
+    .await
+    .unwrap();
+    let receipt = pending.saved(credential);
+    let loaded = load_host_provider_routes(data_dir).unwrap();
+    let identity = loaded
+        .catalog_identities
+        .iter()
+        .find(|(id, _)| id == &route)
+        .unwrap()
+        .1
+        .clone();
+    let denied = Arc::new(crate::seat_model::CatalogGate {
+        admission: Arc::new(tokio::sync::Semaphore::new(1)),
+        refused: std::sync::atomic::AtomicBool::new(true),
+    });
+    runtime.inner.catalog_refusals.lock().unwrap().push((
+        crate::seat_model::CatalogKey::Host(identity),
+        denied.clone(),
+    ));
+    assert!(
+        !runtime
+            .retry_saved_reconnect(data_dir, &receipt)
+            .await
+            .unwrap()
+    );
+    assert!(denied.refused.load(Ordering::Acquire));
+    let result = runtime
+        .discover_route_models(route, tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(matches!(
+        result,
+        crate::RouteModelDiscovery::Failed {
+            retryable: false,
+            ..
+        }
+    ));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
@@ -229,12 +320,25 @@ async fn concurrent_fixture(
 async fn completed_save_does_not_replace_a_newer_unavailable_default() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, data_dir, _, _, _) = concurrent_fixture(directory.path()).await;
+    let route = RouteId::from("anthropic");
+    let profile = find_profile(&data_dir, &route).unwrap();
+    let mut pending = runtime
+        .begin_reconnect(&data_dir, route, &profile)
+        .await
+        .unwrap();
+    pending.initial_default = Some(RouteId::from("base"));
+    let credential = hull_providers::CredentialRef::from("opaque-ref");
+    auth::set_credential_async(
+        &data_dir,
+        profile.provider,
+        &profile.route_id,
+        &credential,
+        &pending.auth,
+    )
+    .await
+    .unwrap();
     let outcome = runtime
-        .finish_provider_connection(
-            &data_dir,
-            RouteId::from("anthropic"),
-            Some(RouteId::from("base")),
-        )
+        .finish_provider_connection(&data_dir, pending.saved(credential))
         .await;
     assert!(matches!(
         outcome,
@@ -249,12 +353,11 @@ async fn completed_save_does_not_replace_a_newer_unavailable_default() {
         Some(RouteId::from("unusable"))
     );
     let refreshed = runtime
-        .retry_provider_routes(
+        .retry_provider_routes_locked(
             &data_dir,
             &RouteId::from("anthropic"),
             Some(RouteId::from("base")),
         )
-        .await
         .unwrap();
     assert_eq!(refreshed.default_route, Some(RouteId::from("unusable")));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
@@ -298,14 +401,13 @@ async fn concurrent_catalog_and_retry_default_writes_preserve_both_changes() {
     tokio::task::yield_now().await;
     let default_runtime = runtime.clone();
     let default_dir = data_dir.clone();
-    let change_default = tokio::spawn(async move {
-        default_runtime
-            .retry_provider_routes(
-                &default_dir,
-                &RouteId::from("anthropic"),
-                Some(RouteId::from("unusable")),
-            )
-            .await
+    let change_default = tokio::task::spawn_blocking(move || {
+        let _guard = default_runtime.inner.provider_config_writes.lock().unwrap();
+        default_runtime.retry_provider_routes_locked(
+            &default_dir,
+            &RouteId::from("anthropic"),
+            Some(RouteId::from("unusable")),
+        )
     });
     release_tx.send(()).unwrap();
     guard_thread.join().unwrap();

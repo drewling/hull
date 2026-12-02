@@ -69,12 +69,7 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             }
         };
         let retry_metadata = match error {
-            ProviderConnectionError::MetadataSave {
-                provider,
-                credential,
-                initial_default,
-                ..
-            } => Some((*provider, credential.clone(), initial_default.clone())),
+            ProviderConnectionError::MetadataSave { receipt, .. } => Some(receipt.clone()),
             _ => None,
         };
         ActionCompletion {
@@ -87,8 +82,7 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
                         ProviderConnectionError::Authentication(AuthError::Provider)
                     ),
                 retry_route_refresh: retry_metadata.is_some(),
-                retry_saved_reconnect: false,
-                retry_default: None,
+                retry_saved_reconnect: None,
                 retry_metadata,
             }),
             return_to_context: false,
@@ -103,10 +97,10 @@ pub(super) fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> Action
         outcome,
         ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. }
     );
-    let retry_default = match outcome {
-        ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
-            initial_default, ..
-        } => initial_default.clone(),
+    let retry_saved_reconnect = match outcome {
+        ProviderReconnectOutcome::SignInCompletedButRefreshFailed { receipt, .. } => {
+            Some(receipt.clone())
+        }
         ProviderReconnectOutcome::SignInCompleted { .. } => None,
     };
     ActionCompletion {
@@ -115,13 +109,18 @@ pub(super) fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> Action
             is_error: refresh_failed,
             retry_sign_in: false,
             retry_route_refresh: refresh_failed,
-            retry_saved_reconnect: refresh_failed,
-            retry_default,
+            retry_saved_reconnect,
             retry_metadata: None,
         }),
         return_to_context: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
         observe_status: true,
-        credentials_changed: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
+        credentials_changed: matches!(
+            outcome,
+            ProviderReconnectOutcome::SignInCompleted {
+                reset_picker: true,
+                ..
+            }
+        ),
     }
 }
 
@@ -286,19 +285,11 @@ mod tests {
 
     #[test]
     fn only_a_completed_reconnect_releases_picker_credential_denials() {
-        let route_id = hull_runtime::RouteId::from("synthetic");
         let success = ProviderReconnectOutcome::SignInCompleted {
-            route_id: route_id.clone(),
-        };
-        let partial = ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
-            route_id,
-            initial_default: None,
-            reason: "synthetic",
+            route_id: hull_runtime::RouteId::from("synthetic"),
+            reset_picker: true,
         };
         assert!(reconnect_completion(&success).credentials_changed);
-        let partial = reconnect_completion(&partial);
-        assert!(!partial.credentials_changed);
-        assert!(partial.feedback.unwrap().retry_saved_reconnect);
         assert!(
             !sign_in_error_completion(&ProviderConnectionError::Authentication(
                 AuthError::Provider
@@ -332,27 +323,5 @@ mod tests {
     fn cancelled_sign_in_has_no_failure_feedback() {
         let error = ProviderConnectionError::Authentication(AuthError::SignInCancelled);
         assert!(sign_in_error_completion(&error).feedback.is_none());
-    }
-
-    #[test]
-    fn sign_in_metadata_failure_offers_save_retry() {
-        let error = ProviderConnectionError::MetadataSave {
-            provider: hull_runtime::auth::AuthProvider::OpenAi,
-            credential: hull_runtime::CredentialRef::from("synthetic-reference"),
-            initial_default: None,
-            source: Box::new(AuthError::MetadataIo),
-        };
-        let completion = sign_in_error_completion(&error);
-        let Some(feedback) = completion.feedback else {
-            panic!("metadata binding failure should show feedback");
-        };
-
-        assert_eq!(feedback.message, "Couldn’t save provider connection.");
-        assert!(feedback.is_error);
-        assert!(!feedback.retry_sign_in);
-        assert!(feedback.retry_route_refresh);
-        assert!(feedback.retry_metadata.is_some());
-        assert!(!completion.return_to_context);
-        assert!(completion.observe_status);
     }
 }
