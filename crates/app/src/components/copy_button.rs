@@ -21,6 +21,7 @@ pub(crate) fn copy_button(
     )
     .small()
     .size(gpui::px(20.0))
+    .px(gpui::px(0.0))
     .debug_selector(move || selector.clone())
     .child(
         Icon::new(if copied {
