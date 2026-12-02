@@ -25,6 +25,7 @@ Use `1280x1000` for the checked page scenarios below. Each waits for a button sp
 | Away continuation Retry | `away-page-retry-success.scn` | `HULL_AWAY_CAPTURE=long HULL_CAPTURE_AWAY_PAGE_ERROR=once` |
 | Routine result | Open the single Routine's Result menu | `HULL_CAPTURE_ROUTINE_RESULT=1` |
 | Open Work Plan | `work-plan.scn` | `HULL_CAPTURE_WORK_PLAN=working` |
+| Voice Cancelling | `voice-cancelling.scn` | `HULL_CAPTURE_VOICE_PROGRESS=cancelling` |
 | Seat draft save failure (760×800) | `draft-save-error.scn` | `HULL_CAPTURE_DRAFT_SAVE_ERROR=1` |
 | Markdown preview and project tree | `file-viewer-browser.scn` | `HULL_CAPTURE_VIEWER=1` |
 

@@ -1,0 +1,7 @@
+# 760x800; HULL_CAPTURE_VOICE_PROGRESS=cancelling. No install is started.
+cmd+,
+wait-for-button Add provider
+click:65,262
+wait-for-visible Cancelling…
+wait-for-visible Stopping safely…
+shot voice-cancelling

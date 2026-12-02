@@ -94,12 +94,15 @@ impl VoiceInstall {
             })
             .and_then(|root| {
                 match std::fs::read(root.join(".hull-capture-voice-progress")).as_deref() {
-                    Ok(b"") => Some(InstallPhase::Downloading { bytes: 212_000_000 }),
-                    Ok(b"verifying") => Some(InstallPhase::Verifying),
+                    Ok(b"") => Some(InstallState::Installing(InstallPhase::Downloading {
+                        bytes: 212_000_000,
+                    })),
+                    Ok(b"verifying") => Some(InstallState::Installing(InstallPhase::Verifying)),
+                    Ok(b"cancelling") => Some(InstallState::Cancelling),
                     _ => None,
                 }
             })
-            .map_or(state, InstallState::Installing);
+            .unwrap_or(state);
         Self {
             artifact_root,
             executor,
