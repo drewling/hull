@@ -258,6 +258,56 @@ impl RoutinesView {
             .child(self.render_instruction(cx))
             .child(self.render_target_picker(target_name, cx))
             .child(self.render_editor_schedule(cx))
+            .when(self.editing.is_none(), |fields| {
+                let weak = cx.weak_entity();
+                let intent = self
+                    .editor_dialog
+                    .as_ref()
+                    .map(|(_, intent)| intent.clone());
+                let enabled = self.create_enabled;
+                fields.child(
+                    crate::components::focus_reveal_region(
+                        self.editor_scroll.clone(),
+                        &self.create_enabled_focus,
+                        &self.create_enabled_was_focused,
+                    )
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child("Enabled")
+                    .child(
+                        crate::components::toggle(
+                            "routine-create-enabled",
+                            enabled,
+                            self.mutation_busy,
+                            cx,
+                        )
+                        .track_focus(&self.create_enabled_focus)
+                        .accessibility_label("Enable routine when created")
+                        .on_change(move |checked, _, window, cx| {
+                            drop(weak.update(cx, |view, cx| {
+                                if view.editor_open
+                                    && view.editing.is_none()
+                                    && !view.mutation_busy
+                                    && view.create_enabled == enabled
+                                    && view
+                                        .editor_dialog
+                                        .as_ref()
+                                        .zip(intent.as_ref())
+                                        .is_some_and(|((_, current), rendered)| {
+                                            Rc::ptr_eq(current, rendered)
+                                        })
+                                {
+                                    view.discard_failed_save(window, cx);
+                                    view.create_enabled = checked;
+                                    cx.notify();
+                                }
+                            }));
+                        }),
+                    ),
+                )
+            })
     }
 
     fn render_target_picker(&self, target_name: &str, cx: &mut Context<Self>) -> gpui::Div {
