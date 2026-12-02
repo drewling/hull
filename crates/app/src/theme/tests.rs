@@ -68,6 +68,16 @@ fn primary_hover_changes_toward_its_surface_without_losing_label_contrast(
 }
 
 #[test]
+fn pressed_selected_action_remains_distinct_and_readable_in_both_themes() {
+    for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+        let theme = Theme::for_appearance(appearance, false);
+        assert_ne!(theme.pressed, theme.selected);
+        assert_ne!(theme.pressed, theme.hover);
+        assert!(contrast_ratio(theme.text, theme.pressed) >= 4.5);
+    }
+}
+
+#[test]
 fn dark_text_tokens_meet_minimum_contrast_on_all_surfaces() {
     let dark = Theme::for_appearance(WindowAppearance::Dark, false);
     let text_tokens = [
