@@ -112,6 +112,11 @@ impl DecisionsView {
             .flex_1()
             .h(px(CONTROL_HEIGHT))
             .rounded(px(CONTROL_HEIGHT / 2.))
+            .focus_ring(false)
+            .focus_visible({
+                let ring = crate::theme::inset_focus_shadow(cx, px(spacing::XXXS));
+                move |style| style.shadow(vec![ring])
+            })
             .text_color(if selected {
                 theme.text
             } else {
