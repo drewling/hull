@@ -79,7 +79,7 @@ pub(in crate::sidebar) struct SwitcherMenu {
     focus: FocusHandle,
     return_focus: FocusHandle,
     highlighted: Option<Choice>,
-    pending_page: Option<usize>,
+    pending_page: Option<(usize, bool, usize)>,
     scroll: gpui::ScrollHandle,
     pub(super) fallback_scroll: (gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
     fallback_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
@@ -129,11 +129,20 @@ impl SwitcherMenu {
         if self.data == data {
             return;
         }
-        if self.pending_page.is_some() && !self.focus.contains_focused(window, cx) {
+        if self.pending_page.is_some()
+            && (!self
+                .data
+                .host
+                .as_ref()
+                .zip(data.host.as_ref())
+                .is_some_and(|(old, new)| old.same_host(new))
+                || (self.pending_page.is_some_and(|(_, keyboard, _)| keyboard)
+                    && !self.focus.contains_focused(window, cx)))
+        {
             self.pending_page = None;
         }
         self.data = data;
-        if let Some(previous_count) = self.pending_page {
+        if let Some((previous_count, keyboard, requested_offset)) = self.pending_page {
             match self.data.status {
                 ProjectStatus::LoadingMore => {
                     cx.notify();
@@ -141,28 +150,32 @@ impl SwitcherMenu {
                 }
                 ProjectStatus::Ready => {
                     self.pending_page = None;
-                    let index = if previous_count < self.data.projects.len() {
-                        Some(previous_count)
-                    } else if self.data.next_offset.is_some() {
-                        None
-                    } else {
-                        self.data.projects.len().checked_sub(1)
-                    };
-                    self.highlighted = index
-                        .and_then(|index| self.data.projects.get(index))
-                        .map(|(id, _)| Choice::Project(*id))
-                        .or_else(|| self.data.next_offset.map(Choice::LoadMore));
-                    if let Some(index) = index {
-                        self.scroll.scroll_to_item(index + LIST_PREFIX_CHILDREN);
+                    if keyboard {
+                        let index = if previous_count < self.data.projects.len() {
+                            Some(previous_count)
+                        } else if self.data.next_offset.is_some() {
+                            None
+                        } else {
+                            self.data.projects.len().checked_sub(1)
+                        };
+                        self.highlighted = index
+                            .and_then(|index| self.data.projects.get(index))
+                            .map(|(id, _)| Choice::Project(*id))
+                            .or_else(|| self.data.next_offset.map(Choice::LoadMore));
+                        if let Some(index) = index {
+                            self.scroll.scroll_to_item(index + LIST_PREFIX_CHILDREN);
+                        }
+                        self.fallback_reveal_pending.set(true);
                     }
-                    self.fallback_reveal_pending.set(true);
                 }
                 ProjectStatus::Failed(_) => {
                     self.pending_page = None;
-                    self.highlighted = self.data.failed_offset.map(Choice::Retry);
-                    self.scroll
-                        .scroll_to_item(self.data.projects.len() + LIST_PREFIX_CHILDREN);
-                    self.fallback_reveal_pending.set(true);
+                    if self.data.failed_offset == Some(requested_offset) {
+                        self.highlighted = self.data.failed_offset.map(Choice::Retry);
+                        self.scroll
+                            .scroll_to_item(self.data.projects.len() + LIST_PREFIX_CHILDREN);
+                        self.fallback_reveal_pending.set(true);
+                    }
                 }
                 ProjectStatus::Loading => self.pending_page = None,
             }
@@ -298,7 +311,7 @@ impl SwitcherMenu {
             return;
         }
         match choice {
-            Choice::LoadMore(_) | Choice::Retry(_) => {
+            Choice::LoadMore(offset) | Choice::Retry(offset) => {
                 if !self.host_matches(self.data.host.as_ref(), cx) {
                     return;
                 }
@@ -324,8 +337,8 @@ impl SwitcherMenu {
                         !was_loading && sidebar.loading_offset.is_some_and(|offset| offset > 0)
                     })
                     .unwrap_or(false);
-                if keyboard_owned && started {
-                    self.pending_page = Some(count);
+                if started {
+                    self.pending_page = Some((count, keyboard_owned, offset));
                 } else if !keyboard_owned {
                     self.pending_page = None;
                 }
@@ -828,7 +841,7 @@ mod tests {
             focus.dispatch_action(&Activate, window, cx);
             assert_eq!(
                 menu.read(cx).pending_page,
-                Some(30),
+                Some((30, true, 30)),
                 "keyboard paging started"
             );
             let offset = menu.read(cx).scroll.offset();
@@ -848,7 +861,7 @@ mod tests {
             );
             assert_eq!(
                 menu.read(cx).pending_page,
-                Some(30),
+                Some((30, true, 30)),
                 "footer wheel must not cancel keyboard page reveal"
             );
             let scroll = &menu.read(cx).scroll;
@@ -877,9 +890,21 @@ mod tests {
 
     #[gpui::test]
     fn continuation_failure_replaces_load_more_without_hiding_retry(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
         cx.update(crate::theme::init_test_app);
-        let (menu, window) = cx.add_window_view(|_, cx| {
-            let sidebar = cx.new(|_| Sidebar::new(Vec::new()));
+        let (_root, _runtime, _executor, data) =
+            crate::runtime_data::test_support::local_project_fixture();
+        let host = data.host_data();
+        let holder = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let capture = holder.clone();
+        let (menu, window) = cx.add_window_view(move |_, cx| {
+            let sidebar = cx.new(|_| {
+                let mut sidebar = Sidebar::new(Vec::new());
+                sidebar.data = Some(host.clone());
+                sidebar.next_offset = Some(30);
+                sidebar
+            });
+            *capture.borrow_mut() = Some(sidebar.clone());
             SwitcherMenu::new(
                 SwitcherData {
                     projects: (0..30)
@@ -889,7 +914,7 @@ mod tests {
                     status: ProjectStatus::Ready,
                     next_offset: Some(30),
                     failed_offset: None,
-                    host: None,
+                    host: Some(host),
                     add: AddState::Ready,
                 },
                 sidebar.downgrade(),
@@ -898,7 +923,8 @@ mod tests {
                 cx,
             )
         });
-        window.simulate_resize(gpui::size(gpui::px(200.), gpui::px(240.)));
+        let _sidebar = holder.borrow().clone().unwrap();
+        window.simulate_resize(gpui::size(gpui::px(120.), gpui::px(240.)));
         window.update(|window, cx| {
             menu.read(cx)
                 .scroll
@@ -912,6 +938,10 @@ mod tests {
                 .expect("Load more")
                 .bounds();
             assert!(menu.read(cx).scroll.bounds().contains(&load.center()));
+            menu.update(cx, |menu, cx| {
+                menu.activate(Choice::LoadMore(30), false, window, cx);
+            });
+            assert_eq!(menu.read(cx).pending_page, Some((30, false, 30)));
             let mut data = menu.read(cx).data.clone();
             data.status = ProjectStatus::Failed("Couldn't load projects.");
             data.next_offset = None;
@@ -935,7 +965,10 @@ mod tests {
                     item.label() == Some("Couldn't load projects.") && item.visible()
                 })
             );
-            assert_eq!(retry.top(), load.top());
+            assert!(
+                retry.bottom() <= menu.read(cx).scroll.bounds().bottom(),
+                "Retry must be fully visible after the explicit request"
+            );
         });
     }
 
