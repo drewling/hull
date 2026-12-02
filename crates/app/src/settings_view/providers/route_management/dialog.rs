@@ -4,7 +4,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, ElementExt as _, Sizable, StyledExt as _,
+    Disableable, ElementExt as _, FocusableExt as _, Sizable, StyledExt as _,
     button::Button,
     dialog::{Confirm, Dialog, DialogContent, DialogFooter},
     h_flex,
@@ -313,7 +313,7 @@ fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) 
                     title,
                     description,
                     weak.clone(),
-                    theme,
+                    cx,
                 ))
                 .when(index > 0, |row| {
                     row.child(
@@ -346,13 +346,19 @@ fn render_provider_choice(
     title: &'static str,
     description: &'static str,
     weak: gpui::WeakEntity<SettingsView>,
-    theme: crate::theme::Theme,
+    cx: &App,
 ) -> AnyElement {
     use crate::components::{ActionVariant, apply_action_variant};
 
+    let theme = cx.hull_theme();
     let keyboard_weak = weak.clone();
     let button = Button::new(format!("provider-choice-{}", provider_key(provider)));
     let button = apply_action_variant(button, ActionVariant::Ghost)
+        .focus_ring(false)
+        .focus_visible({
+            let ring = crate::theme::inset_focus_shadow(cx, px(spacing::XXXS));
+            move |style| style.shadow(vec![ring])
+        })
         .w_full()
         .h_auto()
         .min_h(px(PROVIDER_CHOICE_MIN_HEIGHT))
