@@ -5,7 +5,7 @@ use crate::{
         CHAT_COLUMN_MAX_WIDTH, empty_state, empty_state_note, focus_reveal_region, loading_state,
         page_title,
     },
-    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
+    theme::{ActiveHullTheme as _, BODY_SIZE, META_LINE_HEIGHT, META_SIZE, spacing},
     toast_stack::ToastWindowExt as _,
 };
 use gpui::{Entity, FontWeight, IntoElement, Render, StatefulInteractiveElement, Window, div, px};
@@ -118,7 +118,7 @@ impl AwayView {
         });
         let (focus, was_focused) = focus.read(cx).clone();
         self.focus_done_when_pending(&focus, window, cx);
-        let mut content = div().flex().flex_col().w_full().gap(px(spacing::SM)).child(
+        let mut header = div().flex().flex_col().w_full().gap(px(spacing::MD)).child(
             div()
                 .flex()
                 .items_center()
@@ -146,9 +146,10 @@ impl AwayView {
                 ),
                 None => format!("Away since {away_since}"),
             };
-            content = content.child(
+            header = header.child(
                 div()
                     .text_size(px(META_SIZE))
+                    .line_height(px(META_LINE_HEIGHT))
                     .text_color(theme.text_muted)
                     .child(label),
             );
@@ -159,7 +160,7 @@ impl AwayView {
                 .when(self.policy.is_some() || self.data.is_none(), |status| {
                     status.role(gpui::Role::Status).aria_label(error.clone())
                 });
-            content = content.child(if self.policy.is_none() && self.data.is_some() {
+            header = header.child(if self.policy.is_none() && self.data.is_some() {
                 status.child(crate::components::error_state(
                     "away-policy-content-retry",
                     error.clone(),
@@ -171,7 +172,12 @@ impl AwayView {
                 status.text_color(theme.status_waiting).child(error.clone())
             });
         }
-        content
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(spacing::MD + spacing::XXS))
+            .child(header)
     }
 
     fn render_loaded(
