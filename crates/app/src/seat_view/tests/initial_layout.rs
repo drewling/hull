@@ -18,10 +18,10 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![]));
-    let (runtime, data, target, seat, _) =
+    let (runtime, data, _target, seat, _) =
         super::catalog::scripted_model_fixture(root.path(), &executor, provider);
-    let (view, window) = super::catalog::mount_catalog_view(cx, data, target, seat);
-    window.simulate_resize(size(px(760.), px(480.)));
+    let (view, window, _shell_root) =
+        crate::shell::chrome_tests::mount_compact_seat_shell(cx, data, seat).await;
     window.update(|window, _| window.activate_window());
     let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
     window
@@ -36,7 +36,13 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
             view.editor
                 .update(cx, |editor, cx| editor.replace_all(&draft, window, cx));
         });
-        window.push_toast(Notice::default().message("Saved notice").persistent(), cx);
+        window.push_toast(
+            Notice::default()
+                .message("Saved notice")
+                .with_dismiss("compact-model-test-dismiss")
+                .persistent(),
+            cx,
+        );
         window.draw(cx).clear(cx);
     });
     let shelf = window.debug_bounds("compact-chat-notice-shelf").unwrap();
@@ -51,6 +57,22 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let notices: Vec<_> = snapshots
+            .iter()
+            .filter(|item| item.visible() && item.label() == Some("Saved notice"))
+            .collect();
+        assert_eq!(notices.len(), 1, "the AppShell renders one notice");
+        assert!(notices[0].bounds().top() >= shelf.top());
+        assert!(notices[0].bounds().bottom() <= shelf.bottom());
+        let dismiss = snapshots
+            .iter()
+            .find(|item| item.visible() && item.label() == Some("Dismiss"))
+            .expect("the notice action stays reachable");
+        assert!(dismiss.bounds().top() >= shelf.top());
+        assert!(dismiss.bounds().bottom() <= shelf.bottom());
     });
     let old_menu = window.update(|_, cx| picker.read(cx).menu.borrow().as_ref().unwrap().clone());
     let menu_id = old_menu.entity_id();
