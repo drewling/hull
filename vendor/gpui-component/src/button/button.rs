@@ -6,7 +6,7 @@ use crate::{
     button::ButtonIcon,
     h_flex,
     select::Caret,
-    styled::{FocusLine, focus_style},
+    styled::{FocusLine, focus_ring_outline, focus_style},
     tooltip::{ManagedTooltipExt as _, Tooltip},
 };
 use gpui::{
@@ -774,6 +774,18 @@ impl RenderOnce for Button {
                         })
                     })
             })
+            .when(self.open && !self.selected && interactive && !keyboard_focus, |this| {
+                if let Some((_, pressed, surface)) = pointer_border {
+                    this.active(move |style| {
+                        style.bg(surface).shadow(vec![
+                            gpui::BoxShadow::new(px(0.), px(0.), pressed.into())
+                                .spread_radius(px(1.)),
+                        ])
+                    })
+                } else {
+                    this
+                }
+            })
             .hover(|this| {
                 // Always register the hover style: GPUI only refreshes the cached
                 // hover state while one is present. If a selected button skipped it,
@@ -816,6 +828,11 @@ impl RenderOnce for Button {
             .items_center()
             .justify_center()
             .button_text_size(self.size)
+            .when(
+                (self.outline && matches!(style, ButtonVariant::Default))
+                    || matches!(style, ButtonVariant::Danger),
+                |content| content.text_size(cx.theme().font_size),
+            )
             .map(|this| match self.size {
                 Size::XSmall => this.gap_1(),
                 Size::Small => this.gap_1(),
@@ -951,7 +968,32 @@ impl RenderOnce for Button {
             }
         })
         .when(is_focused && self.focus_ring_enabled, |this| {
-            focus_style(this, focus_line, window, cx)
+            if matches!(style, ButtonVariant::Primary) && !self.outline {
+                if !keyboard_focus || disabled {
+                    return this;
+                }
+                let theme = cx.theme();
+                this.child(focus_ring_outline(
+                    Edges::all(-px(3.)),
+                    Corners::all(rounding + px(3.)),
+                    px(3.),
+                    theme.foreground,
+                ))
+                .child(focus_ring_outline(
+                    Edges::all(-px(2.)),
+                    Corners::all(rounding + px(2.)),
+                    px(2.),
+                    theme.primary_foreground,
+                ))
+                .child(focus_ring_outline(
+                    Edges::all(px(2.)),
+                    Corners::all((rounding - px(2.)).max(Pixels::ZERO)),
+                    px(2.),
+                    theme.foreground,
+                ))
+            } else {
+                focus_style(this, focus_line, window, cx)
+            }
         })
     }
 }

@@ -1,6 +1,162 @@
 use super::*;
 
+type SaveFailureContext = (
+    Option<Rc<()>>,
+    Option<PendingCommand>,
+    Option<CommandId>,
+    Option<Rc<()>>,
+);
+
+pub(super) fn show_save_error(
+    view: gpui::WeakEntity<RoutinesView>,
+    selection: ProjectSelection,
+    (failure, command, author, stale): SaveFailureContext,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    use crate::toast_stack::ToastWindowExt as _;
+    let local = view
+        .update(cx, |view, cx| {
+            stale.as_ref().is_some_and(|stale| {
+                view.selection == selection
+                    && view.editor_open
+                    && view
+                        .editor_dialog
+                        .as_ref()
+                        .is_some_and(|(owner, _)| owner.is_some())
+                    && view
+                        .stale_save_failure
+                        .as_ref()
+                        .is_some_and(|live| Rc::ptr_eq(live, stale))
+            }) || failure.as_ref().is_some_and(|failure| {
+                view.selection == selection
+                    && view.editor_open
+                    && view
+                        .editor_dialog
+                        .as_ref()
+                        .is_some_and(|(owner, _)| owner.is_some())
+                    && !view.mutation_busy
+                    && view
+                        .save_failure
+                        .as_ref()
+                        .is_some_and(|current| Rc::ptr_eq(current, failure))
+                    && view.pending_command == command
+                    && view.pending_author.as_ref().map(|author| author.request) == author
+                    && view.editor_retry_matches(cx)
+            })
+        })
+        .unwrap_or(false);
+    if local {
+        window.remove_toast::<RoutinesView>(cx);
+        return;
+    }
+    let notification = crate::toast_stack::Notice::error()
+        .id::<RoutinesView>()
+        .message("Couldn’t save routine.");
+    let notification = if let Some(failure) = failure {
+        notification.action(move |_, cx| {
+            let view = view.clone();
+            let notification = cx.weak_entity();
+            let command = command.clone();
+            let failure = failure.clone();
+            crate::theme::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
+                let admitted = view
+                    .update(cx, |view, cx| {
+                        view.retry_save(selection, (&failure, &command, author), cx)
+                    })
+                    .unwrap_or(false);
+                if admitted {
+                    notification
+                        .update(cx, |notice, cx| notice.dismiss(window, cx))
+                        .ok();
+                }
+            })
+        })
+    } else {
+        notification
+    };
+    window.push_toast(notification, cx);
+}
+
 impl RoutinesView {
+    fn owns_editor_dialog(&self, intent: &Rc<()>, owner: &FocusHandle) -> bool {
+        self.editor_dialog
+            .as_ref()
+            .is_some_and(|(current_owner, current)| {
+                current_owner.as_ref() == Some(owner) && Rc::ptr_eq(current, intent)
+            })
+    }
+
+    fn editor_failure_notice(
+        &self,
+        (intent, owner, failure, retryable): (&Rc<()>, &FocusHandle, &Rc<()>, bool),
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::toast_stack::Notice> {
+        let selection = self.selection;
+        let command = self.pending_command.clone();
+        let author = self.pending_author.as_ref().map(|author| author.request);
+        let retry_view = cx.weak_entity();
+        let dismiss_view = retry_view.clone();
+        let retry_intent = intent.clone();
+        let dismiss_intent = intent.clone();
+        let retry_owner = owner.clone();
+        let dismiss_owner = owner.clone();
+        let retry_failure = failure.clone();
+        let dismiss_failure = failure.clone();
+        cx.new(|_| {
+            let notice = crate::toast_stack::Notice::error()
+                .message(if retryable {
+                    "Couldn’t save routine."
+                } else {
+                    "Couldn’t save the previous draft."
+                })
+                .standalone()
+                .with_dismiss("dismiss-routine-save")
+                .on_dismiss(move |window, cx| {
+                    drop(dismiss_view.update(cx, |view, cx| {
+                        if !view.owns_editor_dialog(&dismiss_intent, &dismiss_owner) {
+                            return;
+                        }
+                        let failure = if retryable {
+                            &mut view.save_failure
+                        } else {
+                            &mut view.stale_save_failure
+                        };
+                        if failure
+                            .as_ref()
+                            .is_some_and(|live| Rc::ptr_eq(live, &dismiss_failure))
+                        {
+                            *failure = None;
+                            view.outcome_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                            cx.notify();
+                        }
+                    }));
+                });
+            if !retryable {
+                return notice;
+            }
+            notice.action(move |_, _| {
+                let view = retry_view.clone();
+                let intent = retry_intent.clone();
+                let owner = retry_owner.clone();
+                let failure = retry_failure.clone();
+                let command = command.clone();
+                crate::theme::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
+                    drop(view.update(cx, |view, cx| {
+                        if view.owns_editor_dialog(&intent, &owner)
+                            && view.retry_save(selection, (&failure, &command, author), cx)
+                        {
+                            owner.focus(window, cx);
+                        }
+                    }));
+                })
+            })
+        })
+    }
+
     pub(super) fn open_editor(
         &mut self,
         routine: Option<&RoutineDefinition>,
@@ -15,6 +171,7 @@ impl RoutinesView {
         self.editing.clone_from(&routine.cloned());
         self.editor_error = None;
         self.save_failure = None;
+        self.stale_save_failure = None;
         self.time_edited = false;
         self.time_error_visible = false;
         self.frequency = routine
@@ -90,6 +247,9 @@ impl RoutinesView {
         let rendered_intent = intent.clone();
         let mounted_owner = Rc::new(std::cell::RefCell::new(None::<FocusHandle>));
         let owner_slot = mounted_owner.clone();
+        let notice_slot = Rc::new(std::cell::RefCell::new(
+            None::<(Rc<()>, Entity<crate::toast_stack::Notice>)>,
+        ));
         let weak = cx.weak_entity();
         let owner = window.open_owned_dialog(cx, move |dialog, _, app| {
             let Some(rendered_owner) = owner_slot.borrow().clone() else {
@@ -111,6 +271,38 @@ impl RoutinesView {
                 let cancel_intent = rendered_intent.clone();
                 let cancel_owner = rendered_owner.clone();
                 let footer = view.render_editor_footer(&rendered_intent, &rendered_owner, cx);
+                let failure = view
+                    .save_failure
+                    .clone()
+                    .filter(|_| view.editor_retry_matches(cx))
+                    .map(|failure| (failure, true))
+                    .or_else(|| {
+                        view.stale_save_failure
+                            .clone()
+                            .map(|failure| (failure, false))
+                    })
+                    .filter(|_| {
+                        view.editor_open
+                            && !view.mutation_busy
+                            && view.owns_editor_dialog(&rendered_intent, &rendered_owner)
+                    });
+                let notice = failure.and_then(|(failure, retryable)| {
+                    let mut slot = notice_slot.borrow_mut();
+                    if !slot
+                        .as_ref()
+                        .is_some_and(|(live, _)| Rc::ptr_eq(live, &failure))
+                    {
+                        let notice = view.editor_failure_notice(
+                            (&rendered_intent, &rendered_owner, &failure, retryable),
+                            cx,
+                        );
+                        *slot = Some((failure, notice));
+                    }
+                    slot.as_ref().map(|(_, notice)| notice.clone())
+                });
+                if view.save_failure.is_none() && view.stale_save_failure.is_none() {
+                    notice_slot.borrow_mut().take();
+                }
                 dialog
                     .title(title)
                     .px(px(24.0))
@@ -137,18 +329,13 @@ impl RoutinesView {
                         }));
                         false
                     })
-                    .content(move |content, window, app| {
+                    .content(move |content, _window, app| {
                         match content_view.update(app, |view, cx| {
                             if view.editor_dialog.as_ref().is_some_and(|(owner, current)| {
                                 owner.as_ref() == Some(&content_owner)
                                     && Rc::ptr_eq(current, &content_intent)
                             }) {
-                                view.render_editor_content(
-                                    &content_intent,
-                                    &content_owner,
-                                    window,
-                                    cx,
-                                )
+                                view.render_editor_content(&content_intent, &content_owner, cx)
                             } else {
                                 div().into_any_element()
                             }
@@ -158,6 +345,7 @@ impl RoutinesView {
                         }
                     })
                     .footer(footer)
+                    .when_some(notice, |dialog, notice| dialog.below_surface(notice))
             })
         });
         *mounted_owner.borrow_mut() = Some(owner.clone());
@@ -235,6 +423,7 @@ impl RoutinesView {
         self.instruction_load_task = None;
         self.instruction_failure = None;
         self.discard_failed_save(window, cx);
+        self.stale_save_failure = None;
         if let Some(draft) = self.conflict_draft.as_mut()
             && self
                 .editing

@@ -131,24 +131,14 @@ fn render_plan_continuation(
         this.load_more(window, cx);
     }));
     if plan.continuation_error.is_some() {
-        let message = "Couldn't load more steps. Loaded steps are still shown.";
-        let theme = cx.hull_theme();
+        if view.feedback_visible {
+            return None;
+        }
         return Some(
-            crate::components::error_row(
-                div()
-                    .id("seat-todo-plan-continuation-error")
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .role(gpui::Role::Status)
-                    .aria_label(message)
-                    .child(message),
-                action
-                    .label("Retry")
-                    .accessibility_label("Retry loading more saved steps"),
-            )
-            .w_full()
-            .justify_between()
-            .into_any_element(),
+            action
+                .label("Retry loading more saved steps")
+                .accessibility_label("Retry loading more saved steps")
+                .into_any_element(),
         );
     }
     Some(

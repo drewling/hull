@@ -2,9 +2,9 @@
 use crate::input::Copy;
 use crate::{StyledExt, TextSelectionLayer};
 use gpui::{
-    AnyElement, AnyView, App, AppContext, ClipboardItem, Context, Div, Entity, Global,
-    InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, Stateful, StyleRefinement,
-    Styled, Window, actions, div,
+    AnyElement, AnyView, App, AppContext, Bounds, ClipboardItem, Context, Div, Entity, Global,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, Pixels, Render, Stateful,
+    StyleRefinement, Styled, Window, actions, div,
 };
 use std::{any::TypeId, rc::Rc};
 
@@ -115,6 +115,10 @@ struct Plugin {
 pub struct Root {
     view: AnyView,
     style: StyleRefinement,
+    content_bounds: Option<Bounds<Pixels>>,
+    content_obstruction: Option<(Bounds<Pixels>, bool)>,
+    pending_obstruction: Option<(Bounds<Pixels>, bool)>,
+    collecting_obstruction: bool,
     plugins: Vec<Plugin>,
 }
 
@@ -177,6 +181,10 @@ impl Root {
         Self {
             view: view.into(),
             style: StyleRefinement::default(),
+            content_bounds: None,
+            content_obstruction: None,
+            pending_obstruction: None,
+            collecting_obstruction: false,
             plugins: factories
                 .into_iter()
                 .map(|(_, build)| build(window, cx))
@@ -187,6 +195,62 @@ impl Root {
     /// The original application content entity.
     pub fn view(&self) -> &AnyView {
         &self.view
+    }
+
+    /// The application content region, excluding persistent navigation.
+    pub fn content_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.content_bounds
+    }
+
+    /// Update the measured content region when its layout changes.
+    pub fn set_content_bounds(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        if self.content_bounds != Some(bounds) {
+            self.content_bounds = Some(bounds);
+            cx.notify();
+        }
+    }
+
+    /// Begin measuring owner-supplied content that overlays must not cover.
+    pub fn begin_content_obstruction(&mut self) {
+        self.pending_obstruction = None;
+        self.collecting_obstruction = true;
+    }
+
+    /// Observe a visible owner-supplied obstruction during content prepaint.
+    pub fn observe_content_obstruction(
+        bounds: Bounds<Pixels>,
+        anchor_above: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let visible = bounds.intersect(&window.content_mask().bounds);
+        if visible.size.width <= gpui::px(0.) || visible.size.height <= gpui::px(0.) {
+            return;
+        }
+        if let Some(root) = window.root::<Self>().flatten() {
+            root.update(cx, |root, _| {
+                if root.collecting_obstruction {
+                    root.pending_obstruction = Some(root.pending_obstruction.map_or(
+                        (visible, anchor_above),
+                        |(old, above)| (old.union(&visible), above || anchor_above),
+                    ));
+                }
+            });
+        }
+    }
+
+    /// Publish the measured obstruction after content prepaint.
+    pub fn finish_content_obstruction(&mut self, cx: &mut Context<Self>) {
+        self.collecting_obstruction = false;
+        if self.content_obstruction != self.pending_obstruction {
+            self.content_obstruction = self.pending_obstruction;
+            cx.notify();
+        }
+    }
+
+    /// Visible owner-supplied obstruction from the last completed content frame.
+    pub fn content_obstruction(&self) -> Option<(Bounds<Pixels>, bool)> {
+        self.content_obstruction
     }
 
     /// Find a presentation plugin owned by this window.

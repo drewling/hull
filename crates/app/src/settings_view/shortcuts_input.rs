@@ -1,8 +1,47 @@
 use gpui::{AppContext as _, Context, Focusable, Keystroke, Window};
+use std::{cell::Cell, rc::Rc};
 
 use crate::keymap::{self, ActionId, KeymapState};
 
 use super::{SettingsPage, SettingsView};
+use crate::toast_stack::{Notice, ToastWindowExt as _};
+
+struct ShortcutSaveToast;
+
+#[derive(Clone)]
+pub(super) enum ShortcutSaveIntent {
+    Set(ActionId, Option<String>),
+    Reset(ActionId),
+    RestoreDefaults,
+}
+
+#[derive(PartialEq, Eq)]
+enum KeymapDiskSnapshot {
+    Missing,
+    Present(Vec<u8>),
+}
+
+pub(super) struct ShortcutSaveFailure {
+    intent: ShortcutSaveIntent,
+    base: KeymapState,
+    disk: Option<KeymapDiskSnapshot>,
+    pub(super) dismissed: Cell<bool>,
+}
+
+fn keymap_disk_snapshot(path: &std::path::Path) -> Option<KeymapDiskSnapshot> {
+    match std::fs::read(path) {
+        Ok(bytes) => Some(KeymapDiskSnapshot::Present(bytes)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Some(KeymapDiskSnapshot::Missing)
+        }
+        Err(_) => None,
+    }
+}
 
 #[cfg(test)]
 mod tests;
@@ -17,6 +56,7 @@ impl SettingsView {
         if self.page != SettingsPage::Shortcuts {
             return;
         }
+        self.clear_shortcut_save_failure(window, cx);
         self.recording = Some(id);
         self.selected = Some(id);
         self.notice = None;
@@ -165,7 +205,7 @@ impl SettingsView {
             return;
         }
         if matches!(key.to_ascii_lowercase().as_str(), "backspace" | "delete") {
-            self.set_shortcut(recording, None, cx);
+            self.set_shortcut(recording, None, window, cx);
             return;
         }
         if matches!(
@@ -188,7 +228,7 @@ impl SettingsView {
             parts.push("shift".to_owned());
         }
         parts.push(key.to_ascii_lowercase());
-        self.set_shortcut(recording, Some(parts.join("-")), cx);
+        self.set_shortcut(recording, Some(parts.join("-")), window, cx);
     }
 
     /// Save a new chord (or clear it). A chord another action already uses is
@@ -197,22 +237,157 @@ impl SettingsView {
         &mut self,
         id: ActionId,
         chord: Option<String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.clear_shortcut_save_failure(window, cx);
         let taken = chord
             .as_deref()
             .and_then(|chord| Keystroke::parse(chord).ok())
             .and_then(|parsed| cx.global::<KeymapState>().conflicting_action(id, &parsed));
-        let result = match taken {
+        let validation = match taken {
             Some(other) => Err(format!(
                 "Already used by {}",
                 keymap::binding(other).map_or("another action", |item| item.label)
             )),
-            None => cx.global_mut::<KeymapState>().set(id, chord),
+            None => cx.global::<KeymapState>().validate(id, chord.as_deref()),
         };
-        self.notice = result.err().map(|error| (Some(id), error));
         self.recording = None;
+        if let Err(error) = validation {
+            self.notice = Some((Some(id), error));
+            cx.notify();
+            return;
+        }
+        self.save_shortcut(ShortcutSaveIntent::Set(id, chord), window, cx);
+    }
+
+    fn clear_shortcut_save_failure(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.shortcut_save_failure.take().is_some() {
+            window.remove_toast::<ShortcutSaveToast>(cx);
+        }
+    }
+
+    pub(super) fn save_shortcut(
+        &mut self,
+        intent: ShortcutSaveIntent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_shortcut_save_failure(window, cx);
+        self.notice = None;
+        let base = cx.global::<KeymapState>().clone();
+        let disk = keymap_disk_snapshot(&base.file_path).filter(|disk| {
+            base.matches_disk(match disk {
+                KeymapDiskSnapshot::Missing => None,
+                KeymapDiskSnapshot::Present(bytes) => Some(bytes),
+            })
+        });
+        let result = match &intent {
+            ShortcutSaveIntent::Set(id, chord) => {
+                cx.global_mut::<KeymapState>().set(*id, chord.clone())
+            }
+            ShortcutSaveIntent::Reset(id) => cx.global_mut::<KeymapState>().reset(*id),
+            ShortcutSaveIntent::RestoreDefaults => {
+                cx.global_mut::<KeymapState>().restore_defaults()
+            }
+        };
+        if result.is_err() {
+            let failure = Rc::new(ShortcutSaveFailure {
+                intent,
+                base,
+                disk,
+                dismissed: Cell::new(false),
+            });
+            self.shortcut_save_failure = Some(failure.clone());
+            self.show_shortcut_save_failure(failure, window, cx);
+        }
         cx.notify();
+    }
+
+    fn show_shortcut_save_failure(
+        &self,
+        failure: Rc<ShortcutSaveFailure>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.weak_entity();
+        let dismiss_view = view.clone();
+        let dismiss_failure = failure.clone();
+        window.push_toast(
+            Notice::error()
+                .id::<ShortcutSaveToast>()
+                .message("Couldn’t save shortcut settings.")
+                .persistent()
+                .with_dismiss("dismiss-shortcut-save")
+                .on_dismiss(move |_, cx| {
+                    drop(dismiss_view.update(cx, |view, cx| {
+                        if view
+                            .shortcut_save_failure
+                            .as_ref()
+                            .is_some_and(|live| Rc::ptr_eq(live, &dismiss_failure))
+                        {
+                            dismiss_failure.dismissed.set(true);
+                            cx.notify();
+                        }
+                    }));
+                })
+                .action(move |_, cx| {
+                    let view = view.clone();
+                    let failure = failure.clone();
+                    let notice = cx.weak_entity();
+                    crate::theme::toast_retry("retry-shortcut-save").on_click(
+                        move |_, window, cx| {
+                            drop(view.update(cx, |view, cx| {
+                                if failure.dismissed.get()
+                                    || !view
+                                        .shortcut_save_failure
+                                        .as_ref()
+                                        .is_some_and(|live| Rc::ptr_eq(live, &failure))
+                                {
+                                    return;
+                                }
+                                if window.last_input_was_keyboard() {
+                                    view.focus.focus(window, cx);
+                                }
+                                notice
+                                    .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                    .ok();
+                                view.retry_shortcut_save(&failure, window, cx);
+                            }));
+                        },
+                    )
+                }),
+            cx,
+        );
+    }
+
+    pub(super) fn retry_shortcut_save(
+        &mut self,
+        failure: &Rc<ShortcutSaveFailure>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .shortcut_save_failure
+            .as_ref()
+            .is_some_and(|live| Rc::ptr_eq(live, failure))
+        {
+            return;
+        }
+        let current = cx.global::<KeymapState>();
+        if current != &failure.base
+            || failure.disk.is_none()
+            || keymap_disk_snapshot(&current.file_path) != failure.disk
+        {
+            self.clear_shortcut_save_failure(window, cx);
+            self.notice = Some((
+                None,
+                "Couldn’t verify the keymap. Review it before trying again.".to_owned(),
+            ));
+            cx.notify();
+            return;
+        }
+        self.save_shortcut(failure.intent.clone(), window, cx);
     }
 
     pub(super) fn navigate_shortcuts_key(
@@ -267,7 +442,7 @@ impl SettingsView {
         if matches!(key.as_str(), "backspace" | "delete")
             && let Some(id) = self.focused_chip(window).or(focus_target)
         {
-            self.set_shortcut(id, None, cx);
+            self.set_shortcut(id, None, window, cx);
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -278,13 +453,10 @@ impl SettingsView {
         }
     }
 
-    pub(super) fn reset(&mut self, id: ActionId, cx: &mut Context<Self>) {
-        if self.page != SettingsPage::Shortcuts {
-            return;
+    pub(super) fn reset(&mut self, id: ActionId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == SettingsPage::Shortcuts {
+            self.save_shortcut(ShortcutSaveIntent::Reset(id), window, cx);
         }
-        let result = cx.global_mut::<KeymapState>().reset(id);
-        self.set_save_error(Some(id), result);
-        cx.notify();
     }
 
     pub(super) fn reveal_keymap_file(&mut self, cx: &mut Context<Self>) {
@@ -317,12 +489,6 @@ impl SettingsView {
             }
         })
         .detach();
-    }
-
-    pub(super) fn set_save_error(&mut self, action: Option<ActionId>, result: Result<(), String>) {
-        self.notice = result
-            .err()
-            .map(|error| (action, format!("Could not save keymap: {error}")));
     }
 
     pub(super) fn visible_actions(&self, cx: &Context<Self>) -> Vec<ActionId> {

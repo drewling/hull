@@ -103,6 +103,7 @@ pub(crate) struct SettingsView {
     selected: Option<ActionId>,
     /// A message and the shortcut row it is about; `None` means it concerns the page, not a row.
     notice: Option<(Option<ActionId>, String)>,
+    shortcut_save_failure: Option<std::rc::Rc<shortcuts_input::ShortcutSaveFailure>>,
     provider_profiles: providers::ProviderProfiles,
     window_handle: gpui::AnyWindowHandle,
     runtime_starting: bool,
@@ -120,6 +121,7 @@ pub(crate) struct SettingsView {
     page: SettingsPage,
     visible: bool,
     appearance: Option<gpui::WindowAppearance>,
+    appearance_failure: Option<std::rc::Rc<()>>,
     inline_nav: bool,
     nav_focus: Vec<FocusHandle>,
     back_focus: FocusHandle,
@@ -168,6 +170,7 @@ impl SettingsView {
             recording: None,
             selected: None,
             notice: None,
+            shortcut_save_failure: None,
             provider_profiles,
             window_handle,
             runtime_starting: false,
@@ -189,6 +192,7 @@ impl SettingsView {
             page: SettingsPage::Providers,
             visible: false,
             appearance: None,
+            appearance_failure: None,
             inline_nav: false,
             nav_focus,
             back_focus: cx.focus_handle().tab_stop(true),
@@ -234,8 +238,13 @@ impl SettingsView {
             && let Some(dir) = data.data_dir()
         {
             let (root, executor) = (dir.join("artifacts"), data.executor());
-            self.voice_install =
-                Some(cx.new(|cx| voice_install::VoiceInstall::new(root, executor, cx)));
+            let window = self.window_handle;
+            let active = self.visible && self.page == SettingsPage::Voice;
+            self.voice_install = Some(cx.new(|cx| {
+                let mut card = voice_install::VoiceInstall::new(root, executor, window, cx);
+                card.set_active(active, cx);
+                card
+            }));
         }
         if let Some(data) = data.clone() {
             if let Some(view) = &self.skills {

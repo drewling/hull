@@ -29,6 +29,7 @@ pub(super) struct RouteManagement {
     load_task: Option<Task<()>>,
     flow: Option<AddFlow>,
     dialog_scroll: gpui::ScrollHandle,
+    model_scroll: gpui::ScrollHandle,
     preview_cancellation: Option<CancellationToken>,
     preview_task: Option<Task<()>>,
     operation: RouteOperation,
@@ -49,12 +50,18 @@ enum RouteOperation {
     Adding,
 }
 
+type ModelFocus = (
+    gpui::FocusHandle,
+    std::rc::Rc<std::cell::Cell<bool>>,
+    std::rc::Rc<std::cell::Cell<bool>>,
+);
+
 struct AddFlow {
     provider: ProviderRouteSetupKind,
     server_url: Entity<InputState>,
     api_key: Entity<InputState>,
     preview: Option<ProviderRouteModelPreview>,
-    model_focus: Vec<(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>)>,
+    model_focus: Vec<ModelFocus>,
     selected_model_id: Option<String>,
     previewing: bool,
     message: Option<&'static str>,
@@ -69,8 +76,9 @@ struct AddDialogDisplay {
     server_url: Option<Entity<InputState>>,
     api_key: Option<Entity<InputState>>,
     models: Vec<String>,
-    model_focus: Vec<(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>)>,
+    model_focus: Vec<ModelFocus>,
     scroll: gpui::ScrollHandle,
+    model_scroll: gpui::ScrollHandle,
     selected_model_id: Option<String>,
     preview_message: Option<&'static str>,
     preview_message_is_error: bool,
@@ -133,6 +141,7 @@ impl RouteManagement {
                 models: Vec::new(),
                 model_focus: Vec::new(),
                 scroll: self.dialog_scroll.clone(),
+                model_scroll: self.model_scroll.clone(),
                 selected_model_id: None,
                 preview_message: None,
                 preview_message_is_error: false,
@@ -149,6 +158,7 @@ impl RouteManagement {
                 .map_or_else(Vec::new, |preview| preview.model_ids.clone()),
             model_focus: flow.model_focus.clone(),
             scroll: self.dialog_scroll.clone(),
+            model_scroll: self.model_scroll.clone(),
             selected_model_id: flow.selected_model_id.clone(),
             preview_message: flow.message,
             preview_message_is_error: flow.message_is_error,
@@ -366,7 +376,13 @@ impl RouteManagement {
                 flow.model_focus = preview
                     .model_ids
                     .iter()
-                    .map(|_| (cx.focus_handle(), std::rc::Rc::default()))
+                    .map(|_| {
+                        (
+                            cx.focus_handle(),
+                            std::rc::Rc::default(),
+                            std::rc::Rc::default(),
+                        )
+                    })
                     .collect();
                 flow.preview = Some(preview);
             }

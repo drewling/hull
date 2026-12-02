@@ -256,7 +256,9 @@ async fn back_to_hull_asks_the_shell_to_leave_settings(test_cx: &mut gpui::TestA
     struct Host(gpui::Entity<SettingsView>);
     impl Render for Host {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let sidebar = self.0.update(cx, |view, cx| view.render_sidebar(248., cx));
+            let sidebar = self
+                .0
+                .update(cx, |view, cx| view.render_sidebar(248., false, cx));
             div().size_full().child(sidebar)
         }
     }
@@ -672,9 +674,14 @@ async fn leaving_settings_drops_a_pending_voice_focus_restore(test_cx: &mut gpui
     let model_root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let handle = executor.handle().clone();
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         let card = cx.new(|cx| {
-            voice_install::VoiceInstall::new(model_root.path().to_path_buf(), handle, cx)
+            voice_install::VoiceInstall::new(
+                model_root.path().to_path_buf(),
+                handle,
+                window.window_handle(),
+                cx,
+            )
         });
         settings.update(cx, |view, _| view.voice_install = Some(card.clone()));
         card.update(cx, |card, _| card.restore_focus = true);
