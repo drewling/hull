@@ -117,9 +117,13 @@ fn provider_row_reveal(
         |_, cx| (cx.focus_handle(), Rc::<std::cell::Cell<bool>>::default()),
     );
     let (focus, was_focused) = state.read(cx).clone();
-    crate::components::focus_reveal_region(scroll.clone(), &focus, &was_focused)
-        .child(header)
-        .into_any_element()
+    crate::components::focus_reveal_region(
+        crate::components::RevealScroll::BelowToast(scroll.clone()),
+        &focus,
+        &was_focused,
+    )
+    .child(header)
+    .into_any_element()
 }
 
 fn render_provider_card(
