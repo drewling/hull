@@ -693,7 +693,13 @@ fn render_inline_activity(description: Option<String>, cx: &gpui::App) -> impl I
             true,
             cx,
         ))
-        .child(description.unwrap_or_else(|| "Working".into()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .child(description.unwrap_or_else(|| "Working".into())),
+        )
         .test_support()
 }
 
