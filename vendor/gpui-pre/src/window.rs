@@ -849,7 +849,6 @@ pub struct Hitbox {
     pub content_mask: ContentMask<Pixels>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
-    popup_occlusion: bool,
 }
 
 impl Hitbox {
@@ -952,6 +951,9 @@ pub enum HitboxBehavior {
     /// inconsistent UI where clicks and moves interact with elements that are not considered to
     /// be hovered.
     BlockMouseExceptScroll,
+
+    /// Same input behavior as `BlockMouse`, and publishes the clipped popup bounds.
+    BlockMousePopup,
 }
 
 /// An identifier for a tooltip.
@@ -1175,7 +1177,7 @@ impl Frame {
     fn popup_obstructions(&self) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
         self.hitboxes
             .iter()
-            .filter(|hitbox| hitbox.popup_occlusion)
+            .filter(|hitbox| hitbox.behavior == HitboxBehavior::BlockMousePopup)
             .map(|hitbox| hitbox.bounds.intersect(&hitbox.content_mask.bounds))
             .filter(|bounds| bounds.size.width > px(0.) && bounds.size.height > px(0.))
     }
@@ -1193,7 +1195,10 @@ impl Frame {
                     hit_test.hover_hitbox_count = hit_test.ids.len();
                     set_hover_hitbox_count = true;
                 }
-                if hitbox.behavior == HitboxBehavior::BlockMouse {
+                if matches!(
+                    hitbox.behavior,
+                    HitboxBehavior::BlockMouse | HitboxBehavior::BlockMousePopup
+                ) {
                     break;
                 }
             }
@@ -5320,25 +5325,6 @@ impl Window {
     ///
     /// This method should only be called as part of the prepaint phase of element drawing.
     pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
-        self.record_hitbox(bounds, behavior, false)
-    }
-
-    /// Block mouse input behind a popup and expose its clipped bounds to overlays.
-    pub fn insert_popup_hitbox(&mut self, bounds: Bounds<Pixels>) {
-        self.record_hitbox(bounds, HitboxBehavior::BlockMouse, true);
-    }
-
-    /// Settled popup rectangles from the last completed frame, in window coordinates.
-    pub fn popup_obstructions(&self) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
-        self.rendered_frame.popup_obstructions()
-    }
-
-    fn record_hitbox(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        behavior: HitboxBehavior,
-        popup_occlusion: bool,
-    ) -> Hitbox {
         self.invalidator.debug_assert_prepaint();
 
         let content_mask = self.content_mask();
@@ -5349,10 +5335,14 @@ impl Window {
             bounds,
             content_mask,
             behavior,
-            popup_occlusion,
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
+    }
+
+    /// Settled popup rectangles from the last completed frame, in window coordinates.
+    pub fn popup_obstructions(&self) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
+        self.rendered_frame.popup_obstructions()
     }
 
     /// Set a hitbox which will act as a control area of the platform window.
