@@ -505,10 +505,40 @@ async fn reopening_during_and_after_retry_keeps_the_denial(test_cx: &mut TestApp
                 "opening must not cancel the retry"
             );
             assert_eq!(picker.discovery_cancellation.as_ref(), Some(&cancellation));
-            picker.discovery_cancellation = None;
+            let request = super::ReloadRequest {
+                data: picker.data.clone(),
+                seat: picker.seat.expect("seat set"),
+                discover_models: true,
+                discovery_routes: vec![route("temporary")],
+                retry_only: true,
+                request_cancellation: cancellation.child_token(),
+                discovery_cancellation: cancellation.clone(),
+                window: None,
+            };
+            picker.discovered_models = vec![(route("healthy"), "cached".to_owned())];
+            super::update_discovered_models(
+                picker,
+                &request,
+                (
+                    vec![(route("temporary"), "new".to_owned())],
+                    Ok(DiscoveryStatus::Complete),
+                    vec![],
+                    vec![route("temporary")],
+                    vec![],
+                ),
+                None,
+                cx,
+            );
             picker.open = false;
             picker.set_open(true, window, cx);
             assert_eq!(picker.discovery_denied_routes, vec![route("denied")]);
+            assert_eq!(
+                picker.discovered_models,
+                vec![
+                    (route("healthy"), "cached".to_owned()),
+                    (route("temporary"), "new".to_owned())
+                ]
+            );
         });
     });
     drop(picker);
