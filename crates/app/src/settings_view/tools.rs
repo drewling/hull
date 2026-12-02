@@ -13,7 +13,6 @@ const LINE_HEIGHT: f32 = 20.0;
 const COLUMN_WIDTH: f32 = 248.0;
 const FILES_COLUMN_WIDTH: f32 = 240.0;
 const CONTENT_WIDTH: f32 = 496.0;
-const CONTENT_SHIFT_Y: f32 = -9.0;
 
 impl SettingsView {
     pub(super) fn load_builtin_tools(&mut self, cx: &mut Context<Self>) {
@@ -127,8 +126,6 @@ impl SettingsView {
                 )
         };
         let content = div()
-            .relative()
-            .top(px(CONTENT_SHIFT_Y))
             .flex()
             .flex_col()
             .gap(px(spacing::XS - spacing::XXXS))
