@@ -2003,10 +2003,28 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
         !created.definition.enabled,
         "Retry retains the paused draft"
     );
-    assert!(
-        created.definition.next_due.is_none(),
-        "a newly paused routine is not scheduled"
-    );
+    assert_eq!(created.definition.paused_ranges.len(), 1);
+    assert!(created.definition.paused_ranges[0].resumed_at.is_none());
+    executor
+        .block_on(
+            runtime.set_routine_paused(hull_core::SetRoutinePausedInput {
+                routine: created.definition.id,
+                expected_revision: created.definition.revision,
+                paused_at: Timestamp::now(),
+                paused: false,
+            }),
+        )
+        .unwrap();
+    let resumed = executor
+        .block_on(runtime.list_routines(project, 0, 20))
+        .unwrap()
+        .routines;
+    let resumed = resumed
+        .iter()
+        .find(|routine| routine.definition.id == created.definition.id)
+        .unwrap();
+    assert!(resumed.definition.enabled);
+    assert!(resumed.definition.paused_ranges[0].resumed_at.is_some());
     window.executor().advance_clock(Duration::from_secs(1));
     window.run_until_parked();
     connection.execute_batch("CREATE TRIGGER edit_fail BEFORE UPDATE ON routines BEGIN SELECT RAISE(ABORT, 'scratch edit failure'); END").unwrap();
