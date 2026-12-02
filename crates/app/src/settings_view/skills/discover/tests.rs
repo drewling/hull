@@ -79,12 +79,12 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
         window.draw(cx).clear(cx);
         assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
         let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            items.iter().any(|item| {
-                item.label() == Some("Add and scan") && item.disabled() == Some(true)
-            }),
-            "empty repository input must keep Add and scan disabled"
-        );
+        let add = items
+            .iter()
+            .find(|item| item.label() == Some("Add and scan"))
+            .expect("repository action");
+        assert_eq!(add.disabled(), Some(true));
+        assert!(add.bounds().size.width <= gpui::px(130.0));
     });
     window.update(|window, cx| {
         use gpui::Focusable as _;
@@ -370,6 +370,7 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
             })
             .expect("dialog offers an enabled Check destination")
             .bounds();
+        assert!(check.size.width <= gpui::px(160.0));
 
         // Keep measurement and both hit tests on the same entrance frame.
         window.dispatch_event(

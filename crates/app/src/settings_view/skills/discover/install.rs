@@ -118,7 +118,7 @@ fn open_install_dialog(
         };
         let dialog = dialog
             .title("Add skill")
-            .width(px(crate::components::DIALOG_WIDTH));
+            .width(px(crate::components::STANDARD_DIALOG_WIDTH));
         let footer =
             DialogFooter::new().child(crate::components::dialog_close_action("Cancel", false));
         if context.is_cancelled() {
