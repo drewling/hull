@@ -390,22 +390,26 @@ impl Composer {
     }
 
     fn sync_recovery_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let count = usize::from(
-            self.status
-                .recovery_notice
-                .as_ref()
-                .is_some_and(|notice| !notice.busy && !notice.actions.is_empty()),
-        );
         let prefix = self.config.id_prefix;
-        self.focus.recovery_actions = (0..count)
-            .map(|index| {
+        self.focus.recovery_actions = self
+            .status
+            .recovery_notice
+            .as_ref()
+            .filter(|notice| !notice.busy && !notice.actions.is_empty())
+            .map(|notice| {
                 window
-                    .use_keyed_state(format!("{prefix}.recovery-action-{index}"), cx, |_, cx| {
-                        cx.focus_handle()
-                    })
+                    .use_keyed_state(
+                        format!(
+                            "{prefix}.recovery-action-{:p}",
+                            Rc::as_ptr(&notice.identity)
+                        ),
+                        cx,
+                        |_, cx| cx.focus_handle(),
+                    )
                     .read(cx)
                     .clone()
             })
+            .into_iter()
             .collect();
     }
 
