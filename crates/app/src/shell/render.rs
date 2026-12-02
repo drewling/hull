@@ -890,7 +890,8 @@ impl AppShell {
                 composer
             })
         });
-        let content = welcome_column(true, false, cx)
+        let compact_height = crate::toast_stack::compact_shelf_viewport_height(window, cx);
+        let content = welcome_column(true, false, compact_height.is_some(), cx)
             .child(composer.clone())
             .when(self.runtime_bootstrap_task.is_some(), |column| {
                 column.child(
@@ -901,7 +902,7 @@ impl AppShell {
                         .test_support(),
                 )
             });
-        welcome_scroll(content, &self.startup_welcome_scroll).into_any_element()
+        welcome_scroll(content, &self.startup_welcome_scroll, compact_height).into_any_element()
     }
 
     fn render_inbox_main_content(
