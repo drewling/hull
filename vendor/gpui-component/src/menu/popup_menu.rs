@@ -1528,13 +1528,13 @@ impl Render for PopupMenu {
         let view = cx.entity().clone();
         let items_count = self.menu_items.len();
 
-        let max_height = if cx.theme().popup_menu_radius.is_some() {
-            let available = gpui_base::Positioner::available_size(window, px(8.)).height;
-            self.max_height.unwrap_or(px(204.)).min(px(204.)).min(available)
-        } else if self.viewport_bounded {
+        let max_height = if self.viewport_bounded {
             let available = gpui_base::Positioner::available_size(window, px(8.)).height;
             self.max_height
                 .map_or(available, |height| height.min(available))
+        } else if cx.theme().popup_menu_radius.is_some() {
+            let available = gpui_base::Positioner::available_size(window, px(8.)).height;
+            self.max_height.unwrap_or(px(204.)).min(px(204.)).min(available)
         } else {
             self.max_height.unwrap_or_else(|| {
                 let window_half_height = window.window_bounds().get_bounds().size.height * 0.5;
