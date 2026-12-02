@@ -317,15 +317,19 @@ fn render_fields(
             true,
         ),
     ] {
-        let applicable = !editor.direct_new
-            || match editor.transport {
-                HostMcpTransport::Stdio => matches!(
-                    field,
-                    Field::Command | Field::Args | Field::Cwd | Field::Env
-                ),
-                HostMcpTransport::Http => matches!(field, Field::Endpoint | Field::Headers),
-                HostMcpTransport::Unknown => false,
-            };
+        let applicable = match editor.transport {
+            HostMcpTransport::Stdio => matches!(
+                field,
+                Field::Command | Field::Args | Field::Cwd | Field::Env
+            ),
+            HostMcpTransport::Http => matches!(field, Field::Endpoint | Field::Headers),
+            HostMcpTransport::Unknown => false,
+        };
+        if !applicable
+            && (editor.direct_new || (!value.configured && value.mode == FieldMode::Preserve))
+        {
+            continue;
+        }
         if editor.direct_new {
             if applicable {
                 body = body.child(
