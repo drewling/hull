@@ -1473,6 +1473,10 @@ fn assert_first_run_welcome(window: &mut gpui::VisualTestContext) -> gpui::Bound
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The shared compact shelf must preserve both first-run actions and a growing draft across notice changes."
+)]
 async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisses(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -1568,6 +1572,49 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
         window.update(|_, cx| chat.read(cx).welcome_scroll.offset()),
         offset
     );
+    window.update(|window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.set_open_folder_prompt(false, Some(1), cx);
+            chat.focus_composer(window, cx);
+        });
+    });
+    window.simulate_input("one\ntwo\nthree\nfour\nfive\nsix\nseven");
+    window.update(|window, cx| {
+        for _ in 0..3 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let grown = window.debug_bounds("composer-surface").unwrap();
+    assert!(
+        grown.size.height > px(122.),
+        "the connected draft grows naturally"
+    );
+    let scroll = window.update(|_, cx| chat.read(cx).welcome_scroll.offset());
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::default()
+                .message("Another notice")
+                .persistent()
+                .with_dismiss("welcome-draft-dismiss"),
+            cx,
+        );
+        for _ in 0..3 {
+            window.draw(cx).clear(cx);
+        }
+        assert_eq!(chat.read(cx).welcome_scroll.offset(), scroll);
+        assert!(
+            chat.read(cx)
+                .editor
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+        assert_eq!(
+            chat.read(cx).editor.read(cx).value(),
+            "one\ntwo\nthree\nfour\nfive\nsix\nseven"
+        );
+    });
+    assert_eq!(window.debug_bounds("composer-surface"), Some(grown));
 }
 
 #[gpui::test]
