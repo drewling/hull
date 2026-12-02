@@ -1544,6 +1544,11 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
     assert_eq!(window.debug_bounds("hull-welcome-scroll"), Some(before));
     assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
     assert_eq!(window.debug_bounds("hull-welcome-title"), Some(title));
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(
+        shelf.top() >= before.bottom() + px(12.),
+        "compact notice must clear the whole scroll viewport"
+    );
     window.update(|window, _| {
         assert!(
             gpui_kit::base::test_support::snapshots(window)
@@ -1633,6 +1638,11 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
     });
     assert_eq!(window.debug_bounds("composer-surface"), Some(grown));
     assert_eq!(window.debug_bounds("hull-welcome-title"), Some(title));
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(
+        shelf.top() >= viewport.bottom() + px(12.),
+        "notice clears manually scrolled Welcome"
+    );
 }
 
 #[gpui::test]

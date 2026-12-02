@@ -123,7 +123,11 @@ pub(crate) fn welcome_scroll(
         .flex_1()
         .min_h_0()
         .w_full()
-        .when_some(compact_height, |view, height| view.max_h(height))
+        .when_some(compact_height, |view, height| {
+            view.max_h(height).on_prepaint(|bounds, window, cx| {
+                gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+            })
+        })
         .overflow_y_scroll()
         .child(
             div()
