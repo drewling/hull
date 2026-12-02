@@ -429,7 +429,11 @@ impl Render for VoiceInstall {
                         row.child(
                             crate::components::action_button(
                                 ACTION_ID,
-                                crate::components::ActionVariant::Outline,
+                                if matches!(rendered_state, InstallState::Failed(..)) {
+                                    crate::components::ActionVariant::Primary
+                                } else {
+                                    crate::components::ActionVariant::Outline
+                                },
                                 crate::components::ActionSize::Small,
                             )
                             .mt(px((ICON_TILE - crate::theme::CONTROL_HEIGHT_SM) / 2.0))
