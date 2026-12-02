@@ -127,6 +127,7 @@ pub(crate) struct CaptureScenario {
     pub project_picker_error: bool,
     pub failed_image: bool,
     pub attachment_read_error: bool,
+    pub attachment_picker_error: bool,
     pub attachment_basename: Option<&'static str>,
     pub away: Option<away::Scenario>,
     pub voice: Option<crate::voice_controls::VoiceControlState>,
@@ -204,6 +205,8 @@ impl OffscreenCapture {
         };
         let voice_capture = std::env::var("HULL_VOICE_CAPTURE");
         let attachment_capture = std::env::var("HULL_CAPTURE_ATTACHMENT_READ_ERROR");
+        let attachment_picker_error =
+            std::env::var("HULL_CAPTURE_ATTACHMENT_PICKER_ERROR").is_ok_and(|value| value == "1");
         let scenario = CaptureScenario {
             project_home,
             project_open_busy: std::env::var("HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE")
@@ -213,7 +216,9 @@ impl OffscreenCapture {
             failed_image: std::env::var("HULL_CAPTURE_FAILED_IMAGE")
                 .is_ok_and(|value| value == "1"),
             attachment_read_error: matches!(attachment_capture.as_deref(), Ok("1")),
+            attachment_picker_error,
             attachment_basename: match attachment_capture.as_deref() {
+                _ if attachment_picker_error => Some("notes.md"),
                 Ok("1") => Some("notes.md"),
                 Ok("long-name") => Some("architecture-review-and-release-notes.md"),
                 _ => None,
