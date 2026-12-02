@@ -426,24 +426,24 @@ impl Render for VoiceInstall {
                     )
                     .child(self.render_text(status, detail, cx))
                     .when_some(action, |row, label| {
+                        use crate::components::{ActionSize, ActionVariant};
+                        use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, WIDE_RETRY_WIDTH};
+                        let retry = matches!(rendered_state, InstallState::Failed(..));
+                        let (variant, size, height) = if retry {
+                            (ActionVariant::Primary, ActionSize::Default, CONTROL_HEIGHT)
+                        } else {
+                            (ActionVariant::Outline, ActionSize::Small, CONTROL_HEIGHT_SM)
+                        };
                         row.child(
-                            crate::components::action_button(
-                                ACTION_ID,
-                                if matches!(rendered_state, InstallState::Failed(..)) {
-                                    crate::components::ActionVariant::Primary
-                                } else {
-                                    crate::components::ActionVariant::Outline
-                                },
-                                crate::components::ActionSize::Small,
-                            )
-                            .mt(px((ICON_TILE - crate::theme::CONTROL_HEIGHT_SM) / 2.0))
-                            .when(label == "Download voice model", |button| {
-                                button.w(px(162.0)).max_w_full()
-                            })
-                            .when(label == "Cancel", |button| button.w(px(100.0)).max_w_full())
-                            .label(label)
-                            .on_click(cx.listener(
-                                move |this, event, window, cx| {
+                            crate::components::action_button(ACTION_ID, variant, size)
+                                .mt(px((ICON_TILE - height) / 2.0))
+                                .when(retry, |button| button.w(px(WIDE_RETRY_WIDTH)).max_w_full())
+                                .when(label == "Download voice model", |button| {
+                                    button.w(px(162.0)).max_w_full()
+                                })
+                                .when(label == "Cancel", |button| button.w(px(100.0)).max_w_full())
+                                .label(label)
+                                .on_click(cx.listener(move |this, event, window, cx| {
                                     this.activate(
                                         (&rendered_state, rendered_visit.as_ref()),
                                         cancellation.as_ref(),
@@ -451,8 +451,7 @@ impl Render for VoiceInstall {
                                         window,
                                         cx,
                                     )
-                                },
-                            )),
+                                })),
                         )
                     }),
             )
