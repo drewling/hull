@@ -11,11 +11,12 @@ use gpui_component::{
     input::{Input, InputContentType},
     scroll::ScrollableElement,
 };
+use gpui_kit::TestSupportExt as _;
 use hull_runtime::ProviderRouteSetupKind;
 
 use crate::{
     settings_view::SettingsView,
-    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
+    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, RELAXED_LINE_HEIGHT, spacing},
 };
 
 use super::{AddDialogDisplay, RouteManagement};
@@ -465,7 +466,13 @@ fn render_server_fields(
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .child(div().text_size(px(META_SIZE)).child("Server URL"))
+            .child(
+                div()
+                    .debug_selector(|| "provider-server-label".into())
+                    .text_size(px(BODY_SIZE))
+                    .line_height(px(RELAXED_LINE_HEIGHT))
+                    .child("Server URL"),
+            )
             .child(
                 crate::components::text_input_state(
                     Input::new(server)
@@ -502,11 +509,17 @@ fn render_api_key_fields(
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .child(div().text_size(px(META_SIZE)).child(if required {
-                "API key"
-            } else {
-                "API key (optional)"
-            }))
+            .child(
+                div()
+                    .debug_selector(|| "provider-key-label".into())
+                    .text_size(px(BODY_SIZE))
+                    .line_height(px(RELAXED_LINE_HEIGHT))
+                    .child(if required {
+                        "API key"
+                    } else {
+                        "API key (optional)"
+                    }),
+            )
             .child(
                 crate::components::text_input_state(
                     Input::new(key)
