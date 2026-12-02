@@ -1417,6 +1417,30 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window.update(|window, cx| window.draw(cx).clear(cx));
     wait_for_routine_view_idle(window, &view).await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.open_editor(None, window, cx));
+        window.draw(cx).clear(cx);
+    });
+    let seat = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Seat"))
+            .expect("seat selector")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(seat, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let menu = snapshots
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Menu))
+            .expect("seat menu");
+        assert!(menu.bounds().size.height < gpui::px(204.));
+        assert!(snapshots.iter().any(|item| item.label() == Some("Worker")));
+    });
+    window.simulate_keystrokes("escape escape");
     for (frequency, field, selected) in [
         (
             Frequency::Weekly(jiff::civil::Weekday::Sunday),
