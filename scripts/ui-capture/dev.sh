@@ -173,6 +173,13 @@ shot|recording)
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
     unset HULL_CAPTURE_MARKDOWN_QUOTE
+    if [[ ${HULL_CAPTURE_LEARNED_REFRESH_FAILURE:-} == 1 ]]; then
+      python3 - "$DATA/hull.sqlite" <<'PYTHON'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE user_profile SET text=?, revision=1 WHERE singleton=1", ("Prefer a short plan before starting work.",))
+PYTHON
+    fi
     if [[ ${HULL_CAPTURE_MCP_ROWS:-} == 1 ]]; then
       printf '%s\n' '{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/mcp","enabled":false}}}' > "$DATA/mcp.json"
     fi
@@ -369,6 +376,10 @@ PYTHON
     set -- --data-dir "$DATA"
   fi
   ENV_ARGS=("HOME=$HOME_DIR")
+  if [[ $MODE == shot && ${HULL_CAPTURE_LEARNED_REFRESH_FAILURE:-} == 1 ]]; then
+    ENV_ARGS+=("HULL_CAPTURE_LEARNED_REFRESH_FAILURE=1")
+  fi
+  unset HULL_CAPTURE_LEARNED_REFRESH_FAILURE
   if [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == ready ]]; then
     ENV_ARGS+=("OPENAI_API_KEY=capture-only-dummy")
   fi
