@@ -374,9 +374,10 @@ PYTHON
       printf '{"default_route":"capture","routes":[{"id":"capture","provider_id":"capture","provider":"chat_completions","preset":"lmstudio","endpoint":"http://127.0.0.1:%s/v1","model":"claude-haiku-4-5"}]}\n' "$port" > "$DATA/provider-routes.json"
     fi
     : > "$DATA/.hull-capture-scratch"
-    if [[ ${HULL_CAPTURE_VOICE_PROGRESS:-} == 1 ]]; then
-      : > "$DATA/.hull-capture-voice-progress"
-    fi
+    case ${HULL_CAPTURE_VOICE_PROGRESS:-} in
+      1) : > "$DATA/.hull-capture-voice-progress" ;;
+      verifying) printf %s verifying > "$DATA/.hull-capture-voice-progress" ;;
+    esac
     set -- --data-dir "$DATA" "${APP_ARGS[@]}"
   fi
   if [[ $MODE == recording ]]; then
