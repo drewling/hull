@@ -43,6 +43,7 @@ const TOAST_HEIGHT: f32 = 48.;
 const TOAST_RADIUS: f32 = 24.;
 
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
+type SecondaryActionBuilder = Rc<dyn Fn(Option<gpui::Bounds<gpui::Pixels>>, &App) -> AnyElement>;
 
 #[derive(Clone)]
 pub(crate) struct ToastScope {
@@ -83,7 +84,7 @@ pub(crate) struct Notice {
     message: Option<SharedString>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
-    secondary_action: Option<Rc<dyn Fn(Option<gpui::Bounds<gpui::Pixels>>, &App) -> AnyElement>>,
+    secondary_action: Option<SecondaryActionBuilder>,
     pill_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     dismiss_id: Option<&'static str>,
     on_dismiss: Option<Builder<()>>,
