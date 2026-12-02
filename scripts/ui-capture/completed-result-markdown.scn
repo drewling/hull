@@ -1,0 +1,6 @@
+# Use 1280x1200 with HULL_CAPTURE_COMPLETED_RESULTS=markdown.
+wait-for-button Load full outcome
+shot outcome-preview
+click-button Load full outcome
+wait-for-button Conversation evidence
+shot outcome-full
