@@ -431,9 +431,10 @@ async fn open_skill_folders_shows_sources_loaded_after_opening(cx: &mut gpui::Te
         window,
         std::time::Duration::from_secs(5),
         |items| {
-            items
-                .iter()
-                .any(|item| item.label() == Some("Remove Project skill folder"))
+            items.iter().any(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Remove Project skill folder:"))
+            })
         },
     )
     .await;
@@ -543,11 +544,11 @@ async fn check_skill_folder_focus_wrap(cx: &mut gpui::TestAppContext, failed: bo
     });
     let fixture = skills_test_fixture();
     for index in 0..8 {
-        let path = fixture
-            ._root
-            .path()
-            .join("project-a")
-            .join(format!("extra-skills-{index}"));
+        let path = fixture._root.path().join("project-a").join(if index == 0 {
+            "extra-\u{202e}skills-0".to_owned()
+        } else {
+            format!("extra-skills-{index}")
+        });
         std::fs::create_dir(&path).unwrap();
         fixture
             .executor
@@ -696,7 +697,15 @@ async fn check_skill_folder_focus_wrap(cx: &mut gpui::TestAppContext, failed: bo
             (focused, footer, skills.read(cx).folder_scroll.bounds())
         });
         if let Some((label, bounds)) = focused {
-            if label == "Remove Project skill folder" {
+            if label.starts_with("Remove Project skill folder:") {
+                assert!(
+                    label.contains(fixture._root.path().to_string_lossy().as_ref()),
+                    "full folder path must be accessible: {label}"
+                );
+                assert!(
+                    !label.contains('\u{202e}'),
+                    "bidi controls must not appear in accessible path"
+                );
                 let ring_right = bounds.right() + gpui::px(crate::theme::spacing::XXS);
                 let overlay = window.debug_bounds("scrollbar-overlay").unwrap();
                 let track_left = overlay.right() - gpui_component::scroll::Scrollbar::width();
@@ -792,7 +801,9 @@ async fn check_skill_folder_focus_wrap(cx: &mut gpui::TestAppContext, failed: bo
                 .into_iter()
                 .find(|item| {
                     item.focused() == Some(true)
-                        && item.label() == Some("Remove Project skill folder")
+                        && item
+                            .label()
+                            .is_some_and(|label| label.starts_with("Remove Project skill folder:"))
                 })
                 .map(|item| (item.bounds(), viewport))
         });
