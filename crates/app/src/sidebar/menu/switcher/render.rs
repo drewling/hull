@@ -12,7 +12,6 @@ use gpui_kit::TestSupportExt;
 use super::{Activate, AddState, Choice, Next, Previous, ProjectStatus, ROW_HEIGHT, SwitcherMenu};
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
-const MENU_WIDTH: f32 = 259.0;
 const CHECK_WIDTH: f32 = 22.0;
 
 fn navigation(
@@ -275,7 +274,7 @@ impl SwitcherMenu {
             .role(gpui::Role::Menu)
             .aria_label("Switch project")
             .track_focus(&self.focus)
-            .w(px(MENU_WIDTH))
+            .w(px(crate::sidebar::SWITCHER_WIDTH))
             .max_w_full()
             .map(|panel| crate::components::popup_fallback_scroll(panel, &self.fallback_scroll))
             .map(|panel| navigation(panel, cx.entity()))

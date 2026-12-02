@@ -2935,10 +2935,11 @@ async fn switcher_outside_dismiss_preserves_trigger_and_newer_focus(cx: &mut gpu
             window.simulate_next_frame(cx);
             window.draw(cx).clear(cx);
         });
-        assert!(
-            window.debug_bounds("project-switcher-menu").is_some(),
-            "menu opened"
-        );
+        let menu = window
+            .debug_bounds("project-switcher-menu")
+            .expect("menu opened");
+        assert_eq!(menu.left(), trigger.left());
+        assert_eq!(menu.size.width, trigger.size.width);
         trigger
     };
     let trigger = open(window);
