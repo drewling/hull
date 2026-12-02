@@ -250,11 +250,18 @@ impl RoutinesView {
             .gap(px(spacing::SM))
             .child(
                 div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Name"),
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::ICON_GAP))
+                    .child(
+                        div()
+                            .text_size(px(BODY_SIZE))
+                            .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
+                            .text_color(theme.text_muted)
+                            .child("Name"),
+                    )
+                    .child(Input::new(&self.outcome_input).aria_label("Name").w_full()),
             )
-            .child(Input::new(&self.outcome_input).aria_label("Name").w_full())
             .child(self.render_instruction(cx))
             .child(self.render_target_picker(target_name, cx))
             .child(self.render_editor_schedule(cx))
@@ -362,10 +369,11 @@ impl RoutinesView {
             .flex()
             .flex_col()
             .items_start()
-            .gap(px(spacing::XS))
+            .gap(px(spacing::ICON_GAP))
             .child(
                 div()
-                    .text_size(px(META_SIZE))
+                    .text_size(px(BODY_SIZE))
+                    .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                     .text_color(theme.text_muted)
                     .child("Seat"),
             )
@@ -405,9 +413,10 @@ impl RoutinesView {
     fn render_instruction(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let failed = self.instruction_failure.as_ref();
-        let mut field = div().flex().flex_col().gap(px(spacing::XS)).child(
+        let mut field = div().flex().flex_col().gap(px(spacing::ICON_GAP)).child(
             div()
-                .text_size(px(META_SIZE))
+                .text_size(px(BODY_SIZE))
+                .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                 .text_color(theme.text_muted)
                 .child("Work instruction"),
         );
@@ -481,6 +490,7 @@ impl RoutinesView {
                     cx,
                 )
                 .w_full()
+                .mt(px(spacing::XXXS))
                 .justify_between(),
             );
         }
