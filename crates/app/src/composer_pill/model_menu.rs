@@ -120,6 +120,9 @@ impl ModelMenu {
             .and_then(|choice| choice.target.clone());
         self.choices = choices;
         self.status = status;
+        if !self.has_settings_footer() {
+            self.settings_highlighted = false;
+        }
         self.selected = if self.settings_highlighted {
             self.choices.len()
         } else {
@@ -170,6 +173,10 @@ impl ModelMenu {
             })
     }
 
+    fn has_settings_footer(&self) -> bool {
+        self.show_settings && !self.no_provider_state()
+    }
+
     fn no_search_state(&self) -> bool {
         self.no_provider_state()
             || matches!(
@@ -209,7 +216,7 @@ impl ModelMenu {
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let settings_index = self.show_settings.then_some(self.choices.len());
+        let settings_index = self.has_settings_footer().then_some(self.choices.len());
         let query = self.search.read(cx).value().to_lowercase();
         let indices: Vec<_> = self
             .choices
@@ -270,7 +277,7 @@ impl ModelMenu {
             .get(index)
             .filter(|choice| enabled(choice))
             .and_then(|choice| choice.target.as_ref());
-        if (self.show_settings && index == self.choices.len())
+        if (self.has_settings_footer() && index == self.choices.len())
             || matches!(target, Some(super::ModelChoiceTarget::OpenSettings))
         {
             self.dismiss_to_return_focus(window, cx);
