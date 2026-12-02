@@ -876,6 +876,68 @@ mod tests {
     }
 
     #[gpui::test]
+    fn continuation_failure_replaces_load_more_without_hiding_retry(cx: &mut TestAppContext) {
+        cx.update(crate::theme::init_test_app);
+        let (menu, window) = cx.add_window_view(|_, cx| {
+            let sidebar = cx.new(|_| Sidebar::new(Vec::new()));
+            SwitcherMenu::new(
+                SwitcherData {
+                    projects: (0..30)
+                        .map(|index| (ProjectId::new(), format!("Project {index}")))
+                        .collect(),
+                    selected: None,
+                    status: ProjectStatus::Ready,
+                    next_offset: Some(30),
+                    failed_offset: None,
+                    host: None,
+                    add: AddState::Ready,
+                },
+                sidebar.downgrade(),
+                cx.focus_handle(),
+                (gpui::ScrollHandle::new(), std::rc::Rc::default()),
+                cx,
+            )
+        });
+        window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(240.)));
+        window.update(|window, cx| {
+            menu.read(cx)
+                .scroll
+                .scroll_to_item(30 + LIST_PREFIX_CHILDREN);
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            let load = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Load more projects"))
+                .expect("Load more")
+                .bounds();
+            assert!(menu.read(cx).scroll.bounds().contains(&load.center()));
+            let mut data = menu.read(cx).data.clone();
+            data.status = ProjectStatus::Failed("Couldn't load more projects");
+            data.next_offset = None;
+            data.failed_offset = Some(30);
+            menu.update(cx, |menu, cx| menu.update_data(data, window, cx));
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            let retry = snapshots
+                .iter()
+                .find(|item| item.label() == Some("Retry loading projects"))
+                .expect("Retry")
+                .bounds();
+            assert!(
+                menu.read(cx).scroll.bounds().contains(&retry.center()),
+                "Retry stays visible where Load more was"
+            );
+            assert!(snapshots.iter().any(|item| {
+                item.label() == Some("Couldn't load more projects") && item.visible()
+            }));
+            assert_eq!(retry.top(), load.top());
+        });
+    }
+
+    #[gpui::test]
     fn stale_switcher_page_rows_do_not_target_a_new_offset_or_host(cx: &mut TestAppContext) {
         cx.update(crate::theme::init_test_app);
         let (_root_a, _runtime_a, _executor_a, data_a) =
