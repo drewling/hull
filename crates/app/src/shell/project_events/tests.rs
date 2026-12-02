@@ -1027,7 +1027,13 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
         }
     }
     assert!(retry_focused, "folder Retry is keyboard reachable");
-    window.simulate_keystrokes("enter");
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
     window
         .condition(&shell, |shell, _| {
             shell.project_home.as_ref().is_some_and(|home| {
