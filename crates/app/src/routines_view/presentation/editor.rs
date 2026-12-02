@@ -277,6 +277,7 @@ impl RoutinesView {
                     .justify_between()
                     .child(
                         div()
+                            .id("routine-enabled-label")
                             .role(gpui::Role::Label)
                             .child(if enabled {
                                 "Enabled"
