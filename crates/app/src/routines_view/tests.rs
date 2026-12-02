@@ -1443,7 +1443,7 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
         assert!(menu.bounds().size.height < gpui::px(204.));
         assert!(snapshots.iter().any(|item| item.label() == Some("Worker")));
     });
-    window.simulate_keystrokes("escape escape");
+    window.simulate_keystrokes("escape");
     for (frequency, field, selected) in [
         (
             Frequency::Weekly(jiff::civil::Weekday::Sunday),
@@ -1454,7 +1454,6 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
     ] {
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.open_editor(None, window, cx);
                 view.select_frequency(frequency, window, cx);
             });
             window.draw(cx).clear(cx);
