@@ -7,7 +7,7 @@ use gpui::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
-use gpui_component::{Disableable, Icon, IconName, button::Button, h_flex};
+use gpui_component::{Disableable, Icon, button::Button, h_flex};
 use gpui_kit::TestSupportExt;
 
 use crate::theme::{BODY_SIZE, ICON_SIZE, META_SIZE, spacing};
@@ -51,11 +51,11 @@ pub(crate) fn empty_state_note(label: impl Into<gpui::SharedString>, cx: &gpui::
 
 /// An icon, a short title and one sentence on what to do next.
 pub(crate) fn empty_state(
-    icon: IconName,
+    icon: impl Into<Icon>,
     title: &'static str,
     body: &'static str,
     cx: &gpui::App,
-) -> impl IntoElement + use<> {
+) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
         .flex()
