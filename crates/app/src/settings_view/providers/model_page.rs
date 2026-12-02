@@ -7,6 +7,7 @@ use gpui::{
 use gpui_component::{
     Disableable, ElementExt as _, Sizable, h_flex,
     input::{Input, InputEvent, InputState},
+    tooltip::{ManagedTooltipExt as _, Tooltip},
 };
 use hull_runtime::{RouteId, RouteModelDiscovery};
 use tokio_util::sync::CancellationToken;
@@ -377,7 +378,9 @@ impl ModelPage {
             .map(|model| {
                 let selected = self.selected.contains(model);
                 let is_default = self.default_model.as_ref() == Some(model);
-                let name = crate::model_display::name(model);
+                let name =
+                    crate::transcript::without_control_and_bidi(&crate::model_display::name(model));
+                let tooltip = name.clone();
                 let id = model.clone();
                 let route = self.route.clone();
                 let weak = cx.weak_entity();
@@ -386,10 +389,22 @@ impl ModelPage {
                     .min_h(px(PROVIDER_MODEL_ROW_HEIGHT))
                     .px(px(spacing::MD))
                     .gap(px(spacing::XXXL))
-                    .child(div().flex_1().text_size(px(BODY_SIZE)).child(name.clone()))
+                    .child(
+                        div()
+                            .id(format!("provider-model-label-{id}"))
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(BODY_SIZE))
+                            .child(name.clone())
+                            .managed_tooltip(move |window, cx| {
+                                Tooltip::new(tooltip.clone()).build(window, cx)
+                            }),
+                    )
                     .when(is_default, |row| {
                         row.child(
                             div()
+                                .flex_shrink_0()
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.text_muted)
                                 .child("Default"),
@@ -406,6 +421,7 @@ impl ModelPage {
                             is_default,
                             cx,
                         )
+                        .flex_shrink_0()
                         .accessibility_label(name)
                         .on_change(move |state, _, _, cx| {
                             weak.update(cx, |view, cx| {
