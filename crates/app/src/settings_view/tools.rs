@@ -346,7 +346,8 @@ mod tests {
 
     #[gpui::test]
     async fn tools_error_toast_dismiss_leaves_a_manual_retry(test_cx: &mut gpui::TestAppContext) {
-        test_cx.executor().allow_parking();
+        let clock = test_cx.executor();
+        clock.allow_parking();
         test_cx.update(crate::theme::init_test_app);
         let (_root, runtime, executor, data) =
             crate::runtime_data::test_support::routed_question_runtime_fixture();
@@ -386,9 +387,7 @@ mod tests {
                     .center()
             });
             window.simulate_click(button, gpui::Modifiers::default());
-            test_cx
-                .executor()
-                .advance_clock(std::time::Duration::from_secs(1));
+            clock.advance_clock(std::time::Duration::from_secs(1));
             window.run_until_parked();
             crate::notification_test_support::wait_for_rendered_view(
                 window,
