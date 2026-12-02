@@ -21,9 +21,9 @@ pub(super) enum AttachmentError {
 impl AttachmentError {
     pub(super) fn message(self) -> &'static str {
         match self {
-            Self::ImageTooLarge => "Image exceeds 5 MiB. Choose a smaller image.",
-            Self::FileTooLarge => "File exceeds 5 MiB. Choose a smaller file.",
-            Self::ReadFailed => "Couldn’t read file. Try again.",
+            Self::ImageTooLarge => "Image exceeds 5 MiB.",
+            Self::FileTooLarge => "File exceeds 5 MiB.",
+            Self::ReadFailed => "Couldn’t read the file.",
         }
     }
 }

@@ -17,29 +17,18 @@ fn profile_change_error_copy(error: ProfileChangeError, change: ProfileChange) -
     let forgotten = matches!(change, ProfileChange::Forget { .. });
     let update = matches!(change, ProfileChange::Rewrite);
     match error {
-        ProfileChangeError::Closing => "Hull is closing. Reopen it to retry.".to_owned(),
-        ProfileChangeError::Runtime => "Couldn’t change the profile. Try again.".to_owned(),
-        ProfileChangeError::RebuildRoute if forgotten => {
-            "Evidence forgotten. Connect a provider or check provider settings, then update the profile.".to_owned()
+        ProfileChangeError::Closing => "Hull is closing.".to_owned(),
+        ProfileChangeError::Runtime => "Couldn’t change the profile.".to_owned(),
+        ProfileChangeError::RebuildRoute | ProfileChangeError::Rebuild if forgotten => {
+            "Evidence forgotten; profile not updated.".to_owned()
         }
-        ProfileChangeError::Rebuild if forgotten => {
-            "Evidence forgotten. The profile could not be updated. Check it before trying Update now.".to_owned()
+        ProfileChangeError::RebuildRoute | ProfileChangeError::Rebuild if update => {
+            "Couldn’t update the profile.".to_owned()
         }
-        ProfileChangeError::RebuildRoute if update => {
-            "Couldn’t update the profile. Check provider settings.".to_owned()
+        ProfileChangeError::RebuildRoute | ProfileChangeError::Rebuild => {
+            "Learning resumed; profile not updated.".to_owned()
         }
-        ProfileChangeError::Rebuild if update => {
-            "Couldn’t update the profile. Try again.".to_owned()
-        }
-        ProfileChangeError::RebuildRoute => {
-            "Learning resumed. Couldn’t update the profile. Check provider settings.".to_owned()
-        }
-        ProfileChangeError::Rebuild => {
-            "Learning resumed. Couldn’t update the profile.".to_owned()
-        }
-        ProfileChangeError::ExecutorStopped => {
-            "Hull stopped before the profile change finished.".to_owned()
-        }
+        ProfileChangeError::ExecutorStopped => "Hull stopped during the profile change.".to_owned(),
     }
 }
 
@@ -176,17 +165,14 @@ impl UserModelView {
         if !self.active || self.dismissed || self.loading {
             return;
         }
-        let message = match (&self.notice, &self.reload_error) {
-            (Some(notice), Some(reload)) => format!("{notice} {reload}"),
-            (Some(notice), None) => notice.clone(),
-            (None, Some(reload)) => reload.to_string(),
-            (None, None) => return,
+        let Some(message) = self.notice.as_deref().or(self.reload_error.as_deref()) else {
+            return;
         };
         let failure = self.failure.clone();
         let view = cx.weak_entity();
         let mut toast = crate::toast_stack::Notice::error()
             .id1::<Self>(key)
-            .message(message)
+            .message(message.to_owned())
             .persistent()
             .with_dismiss("profile-toast-dismiss")
             .on_dismiss(move |_, cx| {

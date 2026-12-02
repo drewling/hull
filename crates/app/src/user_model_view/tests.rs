@@ -45,7 +45,7 @@ async fn resuming_learning_reports_failed_profile_update_when_rebuild_has_no_rou
     window.update(|_, cx| {
         assert_eq!(
             view.read(cx).notice.as_deref(),
-            Some("Learning resumed. Couldn’t update the profile. Check provider settings.")
+            Some("Learning resumed; profile not updated.")
         );
     });
     assert!(
@@ -57,7 +57,7 @@ async fn resuming_learning_reports_failed_profile_update_when_rebuild_has_no_rou
 }
 
 #[gpui::test]
-async fn forgetting_without_a_provider_confirms_the_effect_and_next_step(
+async fn forgetting_without_a_provider_reports_the_partial_success(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -94,7 +94,10 @@ async fn forgetting_without_a_provider_confirms_the_effect_and_next_step(
         .condition(&view, |view, _| !view.busy && view.notice.is_some())
         .await;
     window.update(|_, cx| {
-        assert_eq!(view.read(cx).notice.as_deref(), Some("Evidence forgotten. Connect a provider or check provider settings, then update the profile."));
+        assert_eq!(
+            view.read(cx).notice.as_deref(),
+            Some("Evidence forgotten; profile not updated.")
+        );
     });
     assert_eq!(
         executor
@@ -382,10 +385,7 @@ async fn update_now_without_a_default_keeps_evidence_without_claiming_a_save(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let view = view.read(cx);
-        assert_eq!(
-            view.notice.as_deref(),
-            Some("Couldn’t update the profile. Check provider settings.")
-        );
+        assert_eq!(view.notice.as_deref(), Some("Couldn’t update the profile."));
         let after = view.profile.as_ref().unwrap();
         assert_eq!(after.text, before.text);
         assert_eq!(after.evidence.len(), before.evidence.len());
