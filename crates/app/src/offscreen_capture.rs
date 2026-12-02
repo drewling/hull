@@ -130,6 +130,7 @@ pub(crate) struct CaptureScenario {
     pub away: Option<away::Scenario>,
     pub voice: Option<crate::voice_controls::VoiceControlState>,
     pub voice_elapsed_seconds: u64,
+    pub voice_recording_draft: bool,
     pub appearance: crate::theme::AppearanceOverrides,
 }
 
@@ -200,6 +201,7 @@ impl OffscreenCapture {
             Ok("missing-without-saved-path") => Some(ProjectHomeState::MissingWithoutSavedPath),
             _ => None,
         };
+        let voice_capture = std::env::var("HULL_VOICE_CAPTURE");
         let scenario = CaptureScenario {
             project_home,
             project_open_busy: std::env::var("HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE")
@@ -216,12 +218,15 @@ impl OffscreenCapture {
                 Ok("partial") => Some(away::Scenario::Partial),
                 _ => None,
             },
-            voice: match std::env::var("HULL_VOICE_CAPTURE").as_deref() {
+            voice: match voice_capture.as_deref() {
                 Ok("ready") => Some(crate::voice_controls::VoiceControlState::Ready),
-                Ok("recording") => Some(crate::voice_controls::VoiceControlState::Recording),
+                Ok("recording" | "recording-draft") => {
+                    Some(crate::voice_controls::VoiceControlState::Recording)
+                }
                 Ok("transcribing") => Some(crate::voice_controls::VoiceControlState::Transcribing),
                 _ => None,
             },
+            voice_recording_draft: voice_capture.as_deref() == Ok("recording-draft"),
             voice_elapsed_seconds: std::env::var("HULL_VOICE_CAPTURE_ELAPSED_SECONDS")
                 .ok()
                 .and_then(|value| value.parse().ok())
