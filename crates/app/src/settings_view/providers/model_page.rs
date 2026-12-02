@@ -236,6 +236,10 @@ impl ProviderProfiles {
         }
         if let Some(page) = self.model_drafts.get_mut(&base) {
             page.model_visit = Rc::new(());
+            if page.loading {
+                page.cancellation.cancel();
+                page.loading = false;
+            }
             let refresh = !page.loading
                 && !page.has_save_failure()
                 && page.load_error.is_none()

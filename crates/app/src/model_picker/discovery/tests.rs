@@ -598,6 +598,57 @@ async fn reopening_during_and_after_retry_keeps_the_denial(test_cx: &mut TestApp
 }
 
 #[gpui::test]
+async fn generic_auth_failure_is_not_retained_as_a_refusal(test_cx: &mut TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let picker = test_cx.update(|cx| {
+        let data = RuntimeModelData::new(data.host_data(), Some(data.project()));
+        cx.new(|_| ModelPicker::new(data))
+    });
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    picker.update(test_cx, |picker, cx| {
+        let request = super::ReloadRequest {
+            data: picker.data.clone(),
+            seat: hull_core::SeatId::new(),
+            discover_models: true,
+            discovery_routes: vec![route("auth")],
+            route_cancellations: vec![(route("auth"), cancellation.child_token())],
+            retry_only: false,
+            request_cancellation: cancellation.child_token(),
+            discovery_cancellation: cancellation.clone(),
+            window: None,
+        };
+        super::update_discovered_models(
+            picker,
+            &request,
+            (
+                vec![],
+                Ok(DiscoveryStatus::Failed),
+                vec![],
+                vec![],
+                vec![route("auth")],
+            ),
+            vec![],
+            None,
+            cx,
+        );
+        assert!(
+            picker.discovery_denied_routes.is_empty(),
+            "non-refusal must not persist"
+        );
+        assert!(
+            picker.discovery_retry_routes.is_empty(),
+            "the failed attempt is not retryable"
+        );
+    });
+    drop(picker);
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestAppContext) {
     crate::theme::prepare_test_app_context(test_cx);
     let root = tempfile::tempdir().unwrap();
@@ -737,7 +788,7 @@ async fn reconnect_discards_only_stale_route_results(test_cx: &mut TestAppContex
                 vec![route("healthy")],
                 vec![route("denied")],
             ),
-            vec![],
+            vec![(route("denied"), identity("denied"), true)],
             None,
             cx,
         );
