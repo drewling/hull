@@ -142,7 +142,6 @@ impl ModelPicker {
         }
         if open
             && !self.saving
-            && !self.loading
             && self.discovery_cancellation.is_none()
             && self.discovery_error.is_none()
         {
