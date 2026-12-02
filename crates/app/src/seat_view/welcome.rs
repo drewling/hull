@@ -322,6 +322,11 @@ impl Render for SeatView {
         self.sync_composer(welcome, window, cx);
         let viewer_open = self.file_viewer.is_some();
         let narrow = window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW);
+        let chat_visible = !narrow || !viewer_open;
+        let compact_shelf = chat_visible
+            && !welcome
+            && window.viewport_size().height
+                <= px(crate::shell::TITLEBAR_HEIGHT + crate::toast_stack::COMPACT_SHELF_MAX_HEIGHT);
         let chat = div()
             .key_context("SeatChat")
             .on_action(
@@ -352,6 +357,11 @@ impl Render for SeatView {
             .when(welcome, |view| view.child(self.render_welcome(window, cx)))
             .when(!welcome, |view| {
                 view.child(self.render_header(window, cx))
+                    .when(compact_shelf, |view| {
+                        view.child(crate::toast_stack::ToastLayer::compact_chat_shelf(
+                            window, cx,
+                        ))
+                    })
                     .child(self.transcript.clone())
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
@@ -403,7 +413,7 @@ impl Render for SeatView {
                     cx.stop_propagation();
                 }
             }))
-            .when(!narrow || !viewer_open, |view| view.child(chat))
+            .when(chat_visible, |view| view.child(chat))
             .when(narrow && viewer_open, |view| {
                 view.child(self.render_file_viewer(true, window, cx))
             })
@@ -455,7 +465,9 @@ impl Render for SeatView {
                     })
                 })
             })
-            .children(crate::toast_stack::ToastLayer::overlay(window, cx))
+            .when(!compact_shelf, |view| {
+                view.children(crate::toast_stack::ToastLayer::overlay(window, cx))
+            })
     }
 }
 
