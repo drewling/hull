@@ -697,7 +697,12 @@ async fn check_skill_folder_focus_wrap(cx: &mut gpui::TestAppContext, failed: bo
             (focused, footer, skills.read(cx).folder_scroll.bounds())
         });
         if let Some((label, bounds)) = focused {
-            if label.starts_with("Remove Project skill folder:") {
+            if label == "Add folder" {
+                assert!(
+                    bounds.top() >= viewport.top() + gpui::px(3.),
+                    "focused Add folder has no room for its top ring: {bounds:?}, {viewport:?}"
+                );
+            } else if label.starts_with("Remove Project skill folder:") {
                 assert!(
                     label.contains(fixture._root.path().to_string_lossy().as_ref()),
                     "full folder path must be accessible: {label}"
