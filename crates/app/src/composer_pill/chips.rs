@@ -59,7 +59,7 @@ impl Composer {
             let click_handler = handler.clone();
             let button = action_button(id("schedule"), ActionVariant::Outline, ActionSize::Default)
                 .accessibility_label(label)
-                .label(label)
+                .child(div().text_size(px(META_SIZE)).child(label))
                 .toggled(available && selected)
                 .icon(
                     if available && selected {
