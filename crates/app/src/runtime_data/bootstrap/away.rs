@@ -45,13 +45,18 @@ impl RuntimeHostData {
         cursor: Option<String>,
     ) -> Result<AwayBriefingPage, ProjectLoadError> {
         #[cfg(feature = "offscreen-capture")]
+        static FAILED_ONCE: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        #[cfg(feature = "offscreen-capture")]
         if cursor.is_some()
             && std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
-            && std::env::var("HULL_CAPTURE_AWAY_PAGE_ERROR").as_deref() == Ok("1")
+            && let Ok(mode) = std::env::var("HULL_CAPTURE_AWAY_PAGE_ERROR")
+            && matches!(mode.as_str(), "1" | "once")
             && self
                 .project_contexts
                 .data_dir()
                 .is_some_and(crate::offscreen_capture::is_marked_scratch)
+            && (mode == "1" || !FAILED_ONCE.swap(true, std::sync::atomic::Ordering::Relaxed))
         {
             return Err(ProjectLoadError::Busy);
         }
