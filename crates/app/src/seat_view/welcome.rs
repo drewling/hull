@@ -493,25 +493,24 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let picker = self.model_picker.as_ref()?;
-        let choice = picker.read(cx).expired_save_choice(window, cx)?;
+        let choice = picker.read(cx).dismissed_save_choice(window, cx)?;
         let picker = picker.downgrade();
         Some(
-            div()
-                .w_full()
-                .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-                .child(crate::components::error_state(
+            div().w_full().max_w(px(CHAT_COLUMN_MAX_WIDTH)).child(
+                crate::components::action_button(
                     "composer-model-save-content-retry",
-                    "Couldn’t change model.",
-                    false,
-                    move |_, window, cx| {
-                        picker
-                            .update(cx, |picker, cx| {
-                                picker.retry_saved_choice(choice.clone(), window, cx)
-                            })
-                            .ok();
-                    },
-                    cx,
-                )),
+                    crate::components::ActionVariant::Outline,
+                    crate::components::ActionSize::Small,
+                )
+                .label("Retry changing model")
+                .on_click(move |_, window, cx| {
+                    picker
+                        .update(cx, |picker, cx| {
+                            picker.retry_saved_choice(choice.clone(), window, cx)
+                        })
+                        .ok();
+                }),
+            ),
         )
     }
 
