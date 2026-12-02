@@ -270,6 +270,14 @@ async fn failed_refresh_keeps_rows_and_offers_read_retry(cx: &mut gpui::TestAppC
     window
         .condition(&view, |view, _| has_row(view, decision))
         .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.select(decision, true, window, cx);
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("Keep this draft", window, cx);
+            });
+        });
+    });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("stop Runtime");
@@ -295,6 +303,23 @@ async fn failed_refresh_keeps_rows_and_offers_read_retry(cx: &mut gpui::TestAppC
             .is_some()
     );
     assert!(window.debug_bounds("retry-inbox-load").is_none());
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.state.error = Some("Couldn’t refresh the Inbox.".into());
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let editor = window
+        .debug_bounds("inbox-answer-editor")
+        .expect("retained editor");
+    window.simulate_click(editor.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("x");
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.state.draft, "Keep this draft");
+        assert!(!view.state.can_answer());
+    });
     let previous = window.update(|_, cx| view.read(cx).failed_load.expect("failed read").0);
     let retry = window
         .debug_bounds("retry-inbox-refresh")
