@@ -1,0 +1,11 @@
+# 1280x800, HULL_CAPTURE_CONFIGURED_MODEL=ready and HULL_CAPTURE_MODEL_RESPONSE=slow-refresh.
+tab tab
+wait-for-focused-button Model: No model selected
+enter
+sleep:600
+click:590,420
+wait-for-button Model: fixture · GPT-5.1
+click-button Model: fixture · GPT-5.1
+sleep:1000
+shot refreshing
+# No Send or provider turn is performed.
