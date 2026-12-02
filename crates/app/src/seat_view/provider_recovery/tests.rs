@@ -133,6 +133,39 @@ async fn displayed_retry_does_not_follow_equal_failure_or_reactivated_seat(
             "stale inline recovery must not open settings"
         );
     });
+    let position = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Connect") && item.visible())
+            .expect("inline provider recovery")
+            .bounds()
+            .center()
+    });
+    window.simulate_mouse_down(
+        position,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.provider_recovery_id = std::rc::Rc::new(());
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_mouse_up(
+        position,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    window.update(|_, cx| {
+        assert!(
+            !harness.read(cx).opened,
+            "release from an old failure must not activate the new one"
+        );
+        view.update(cx, |view, cx| view.provider_recovery_id = second.clone());
+    });
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.set_active(false, cx);
