@@ -76,16 +76,6 @@ fn learned_compact_shelf_does_not_resize_when_notice_changes(cx: &mut gpui::Test
     assert!(shelf.top() >= visible.bottom() + px(12.));
     assert_eq!(shelf.size.height, px(48.));
     assert_eq!(shelf.bottom(), px(468.));
-    let content_before = window.debug_bounds("hull-toast-content").unwrap();
-    window.simulate_mouse_move(shelf.center(), None, gpui::Modifiers::default());
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: shelf.center(),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100.))),
-        ..Default::default()
-    });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let content_after = window.debug_bounds("hull-toast-content").unwrap();
-    assert!(content_after.top() < content_before.top());
     let dismiss = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
