@@ -1204,6 +1204,97 @@ async fn compact_chat_notice_shelf_keeps_transcript_and_composer_stable(
 }
 
 #[gpui::test]
+async fn compact_chat_notice_shelf_keeps_multiple_actions_reachable(cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use std::time::Duration;
+
+    let clock = cx.executor();
+    clock.allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.set_destination(AppDestination::Seats, cx);
+            shell.selected_index = Some(0);
+            shell.sync_seat_view(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let transcript = window.debug_bounds("transcript-view").unwrap();
+    let composer = window.debug_bounds("composer-surface").unwrap();
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::default()
+                .message("First notice")
+                .persistent()
+                .action(|_, _| {
+                    gpui_component::button::Button::new("compact-chat-retry")
+                        .label("Retry")
+                        .on_click(|_, _, _| {})
+                }),
+            cx,
+        );
+        window.push_toast(
+            Notice::default()
+                .message("Second notice")
+                .persistent()
+                .with_dismiss("compact-chat-dismiss"),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert_eq!(shelf.size.height, px(48.));
+    assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
+    assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
+    let before = window.debug_bounds("hull-toast-content").unwrap();
+    window.simulate_mouse_move(shelf.center(), None, Modifiers::default());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: shelf.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(100.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let after = window.debug_bounds("hull-toast-content").unwrap();
+    assert!(
+        after.top() > before.top(),
+        "before {before:?}, after {after:?}"
+    );
+    for label in ["Retry", "Dismiss"] {
+        assert!(
+            (0..40).any(|_| {
+                window.simulate_keystrokes("tab");
+                window.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    gpui_kit::base::test_support::snapshots(window)
+                        .into_iter()
+                        .any(|item| {
+                            item.label() == Some(label)
+                                && item.focused() == Some(true)
+                                && item.bounds().top() >= shelf.top()
+                                && item.bounds().bottom() <= shelf.bottom()
+                        })
+                })
+            }),
+            "{label} must be keyboard reachable inside the shelf"
+        );
+    }
+}
+
+#[gpui::test]
 async fn failed_seat_mount_does_not_relabel_the_previous_view(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
