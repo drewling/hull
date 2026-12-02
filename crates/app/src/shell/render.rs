@@ -281,7 +281,10 @@ impl AppShell {
                     .flex_shrink_0()
                     .track_focus(&self.sidebar_region_focus)
                     .tab_stop(false)
-                    .child(settings.update(cx, |view, cx| view.render_sidebar(width, cx))),
+                    .child(
+                        settings
+                            .update(cx, |view, cx| view.render_sidebar(width, layout.narrow, cx)),
+                    ),
             );
         } else if layout.sidebar_visible {
             if layout.narrow || layout.sidebar_collapsed {
