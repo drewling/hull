@@ -242,11 +242,7 @@ fn missing_credentials_for_removed_profile_offers_settings_refresh() {
     )
     .expect("stale route needs a refresh path");
 
-    assert!(
-        feedback
-            .message
-            .contains("connection profile is no longer available")
-    );
+    assert_eq!(feedback.message, "Anthropic profile is unavailable.");
     assert_eq!(feedback.action_label, "Refresh settings");
     assert_eq!(feedback.actions, vec![Action::Refresh]);
     assert!(feedback.blocks_send);
@@ -309,15 +305,11 @@ fn unavailable_route_with_options_error_offers_refresh() {
             reason: "The selected model is unavailable.",
         },
         &[],
-        Some("Provider settings could not be read."),
+        Some("private provider configuration detail"),
     )
     .expect("unavailable route has recovery guidance");
 
-    assert!(
-        feedback
-            .message
-            .contains("Provider settings could not be read.")
-    );
+    assert_eq!(feedback.message, "Couldn’t read provider settings.");
     assert_eq!(feedback.action_label, "Refresh settings");
     assert_eq!(feedback.actions, vec![Action::Refresh]);
     assert!(feedback.blocks_send);
