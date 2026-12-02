@@ -251,8 +251,7 @@ impl ProviderProfiles {
                 page.cancellation.cancel();
                 page.loading = false;
             }
-            let refresh = !page.loading
-                && !page.has_save_failure()
+            let refresh = !page.has_save_failure()
                 && (page.load_error.is_none()
                     || (page.discovery_refusal.is_none() && !page.discovery_retryable))
                 && !page.discovery_unsupported;
