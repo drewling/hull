@@ -444,6 +444,32 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
         .borrow()
         .clone()
         .expect("Runtime preview target path");
+    window.update(|window, cx| {
+        gpui_component::WindowExt::close_dialog(window, cx);
+        view.update(cx, |view, cx| {
+            view.install = None;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let add = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Add"))
+            .expect("candidate offers Add")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(add, gpui::Modifiers::default());
+    window.simulate_keystrokes("enter");
+    window
+        .real_condition(&view, "keyboard destination preview", |view, _| {
+            !view.busy
+                && view.install.as_ref().is_some_and(|install| {
+                    matches!(install.state, CandidateInstallState::Ready { .. })
+                })
+        })
+        .await;
     let (ready, data) = window.update(|window, cx| {
         gpui_component::WindowExt::close_dialog(window, cx);
         view.update(cx, |view, cx| {
