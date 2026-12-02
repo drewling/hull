@@ -32,6 +32,7 @@ enum CaptureFixture {
     InboxHandling,
     ProjectHome,
     CompletedResults,
+    CompletedResultMarkdown,
     RoutineInstructionError,
     RoutineInstructionComplex,
     RoutinePageFailure,
@@ -232,6 +233,10 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
         CaptureFixture::CompletedResults,
     ),
     (
+        "--completed-result-markdown-fixture",
+        CaptureFixture::CompletedResultMarkdown,
+    ),
+    (
         "--routine-instruction-error-fixture",
         CaptureFixture::RoutineInstructionError,
     ),
@@ -274,7 +279,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -317,8 +322,30 @@ async fn seed(
     };
     fs::write(root.join("project-id"), project.as_uuid().to_string())?;
 
-    if fixture == CaptureFixture::CompletedResults {
-        seed_completed_result(&runtime, root, project).await?;
+    if matches!(
+        fixture,
+        CaptureFixture::CompletedResults | CaptureFixture::CompletedResultMarkdown
+    ) {
+        let outcome = if fixture == CaptureFixture::CompletedResultMarkdown {
+            let mut body = String::from(concat!(
+                "## Release review notes\n\n",
+                "- **Checks passed** for the synthetic release.\n",
+                "- Recorded the `release-notes.md` checklist.\n\n",
+                "See the [example checklist](https://example.invalid/checklist).\n\n",
+            ));
+            let tail = "\n\nEnd of the Markdown release review.";
+            body.push_str(
+                &"The reviewer checked the build and saved the synthetic release notes. "
+                    .repeat(32),
+            );
+            // The fixture is ASCII, so byte and character lengths agree.
+            body.truncate(2140 - tail.len());
+            body.push_str(tail);
+            body
+        } else {
+            "Both evidence references are ready.".to_owned()
+        };
+        seed_completed_result(&runtime, root, project, outcome).await?;
         return Ok(format!(
             "seeded completed-result evidence in {}",
             root.display()
@@ -469,6 +496,7 @@ async fn seed_completed_result(
     runtime: &Runtime,
     root: &std::path::Path,
     project: ProjectId,
+    outcome: String,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let seat = SeatId::new();
     runtime
@@ -524,7 +552,7 @@ async fn seed_completed_result(
         run,
         AttemptId::FIRST,
         seat,
-        "Both evidence references are ready.".into(),
+        outcome,
         vec![conversation, archive],
     )?;
     store.finish_run(run, RunState::Completed, seat, None)?;
