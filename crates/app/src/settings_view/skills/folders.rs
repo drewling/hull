@@ -133,7 +133,7 @@ fn folder_dialog_content(
         .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(spacing::SM))
+        .gap(px(spacing::XXS))
         .child(
             div()
                 .debug_selector(|| "skill-folder-description".into())
