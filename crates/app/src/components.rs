@@ -943,7 +943,8 @@ mod tests {
         });
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            root.read(cx).focus.focus(window, cx);
+            let focus = root.read(cx).focus.clone();
+            focus.focus(window, cx);
             window.draw(cx).clear(cx);
             root.update(cx, |root, cx| {
                 root.height = 80.;
