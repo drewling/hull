@@ -528,15 +528,9 @@ impl RoutinesView {
         let weak = cx.weak_entity();
         let selected = self.frequency;
 
-        h_flex()
+        let schedule = h_flex()
             .w_full()
             .min_w_0()
-            .track_focus(&self.schedule_focus)
-            .on_prepaint(crate::components::reveal_focused(
-                self.editor_scroll.clone(),
-                self.schedule_focus.clone(),
-                self.schedule_was_focused.clone(),
-            ))
             .flex_wrap()
             .items_end()
             .gap(px(spacing::SM))
@@ -581,9 +575,6 @@ impl RoutinesView {
                         }),
                     ),
             )
-            .when(self.frequency == Frequency::Once, |row| {
-                row.child(DatePicker::new(&self.date_picker).placeholder("Choose date"))
-            })
             .when(
                 matches!(self.frequency, Frequency::Weekly(_) | Frequency::Monthly(_)),
                 |row| row.child(self.render_recurrence_day(cx)),
@@ -622,7 +613,44 @@ impl RoutinesView {
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(zone_label),
-            )
+            );
+
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(spacing::SM))
+            .track_focus(&self.schedule_focus)
+            .on_prepaint(crate::components::reveal_focused(
+                self.editor_scroll.clone(),
+                self.schedule_focus.clone(),
+                self.schedule_was_focused.clone(),
+            ))
+            .child(schedule)
+            .when(self.frequency == Frequency::Once, |fields| {
+                fields.child(
+                    div()
+                        .max_w_full()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(spacing::XS))
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Date"),
+                        )
+                        .child(
+                            DatePicker::new(&self.date_picker)
+                                .placeholder("Choose date")
+                                .w_auto()
+                                .max_w_full(),
+                        ),
+                )
+            })
     }
 
     fn render_recurrence_day(&self, cx: &mut Context<Self>) -> impl IntoElement {
