@@ -28,18 +28,34 @@ impl AppShell {
         }
         self.project_notice = None;
         self.project_picker_failure = None;
-        let response = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Add project".into()),
+        #[cfg(not(feature = "offscreen-capture"))]
+        let picker_error = false;
+        #[cfg(feature = "offscreen-capture")]
+        let picker_error = self.runtime_data.is_none()
+            && cx
+                .try_global::<crate::offscreen_capture::CaptureScenario>()
+                .is_some_and(|scenario| scenario.project_picker_error)
+            && self
+                .runtime_data_dir
+                .as_deref()
+                .is_some_and(crate::offscreen_capture::is_marked_scratch);
+        let response = (!picker_error).then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Add project".into()),
+            })
         });
         let window_handle = self.window_handle;
         self.project_picker_task = Some(cx.spawn(async move |this, cx| {
-            let response = response.await;
+            let response = match response {
+                Some(response) => response.await.ok().and_then(Result::ok),
+                None => None,
+            };
             // The picker can outlive the window or a navigation away from Hull.
             cx.update_window(window_handle, |_, window, cx| {
-                let failure = (!matches!(&response, Ok(Ok(_)))).then(|| Rc::new(()));
+                let failure = response.is_none().then(|| Rc::new(()));
                 if let Some(displayed) = failure.clone() {
                     use crate::toast_stack::ToastWindowExt as _;
                     let retry = this.clone();
@@ -74,7 +90,7 @@ impl AppShell {
                 this.update(cx, |shell, cx| {
                     shell.project_picker_task = None;
                     shell.project_picker_failure = failure;
-                    if let Ok(Ok(Some(paths))) = response
+                    if let Some(Some(paths)) = response
                         && let Some(root) = paths.into_iter().next()
                     {
                         shell.create_project_from_root(root, cx);

@@ -124,6 +124,7 @@ pub(crate) enum ProjectHomeState {
 pub(crate) struct CaptureScenario {
     pub project_home: Option<ProjectHomeState>,
     pub project_open_busy: bool,
+    pub project_picker_error: bool,
     pub failed_image: bool,
     pub attachment_read_error: bool,
     pub away: Option<away::Scenario>,
@@ -202,6 +203,8 @@ impl OffscreenCapture {
         let scenario = CaptureScenario {
             project_home,
             project_open_busy: std::env::var("HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE")
+                .is_ok_and(|value| value == "1"),
+            project_picker_error: std::env::var("HULL_CAPTURE_PROJECT_PICKER_ERROR")
                 .is_ok_and(|value| value == "1"),
             failed_image: std::env::var("HULL_CAPTURE_FAILED_IMAGE")
                 .is_ok_and(|value| value == "1"),
