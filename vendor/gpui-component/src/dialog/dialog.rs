@@ -691,7 +691,6 @@ impl RenderOnce for Dialog {
         if let Some(pr) = self.style.padding.right {
             paddings.right = pr.to_pixels(base_size, rem_size);
         }
-        let close_right_padding = paddings.right;
         if self.style.padding.left.is_none() {
             paddings.left = px(24.);
         }
@@ -822,7 +821,7 @@ impl RenderOnce for Dialog {
                                                     this.child(
                                                         DialogTitle::new()
                                                             .pl(paddings.left)
-                                                            .pr(paddings.right)
+                                                            .pr(paddings.right + if self.props.close_button { px(36.) } else { px(0.) })
                                                             .child(title),
                                                     )
                                                 })
@@ -856,8 +855,8 @@ impl RenderOnce for Dialog {
                                         )
                                         .children(self.footer)
                                         .children(self.props.close_button.then(|| {
-                                            let top = (paddings.top - px(10.)).max(px(8.));
-                                            let right = (close_right_padding - px(10.)).max(px(8.));
+                                            let top = (paddings.top - px(4.)).max(px(8.));
+                                            let right = paddings.right.max(px(8.));
 
                                             gpui_base::DialogClose::new()
                                                 .absolute()
@@ -867,6 +866,7 @@ impl RenderOnce for Dialog {
                                                     Button::new("close")
                                                         .with_base(button)
                                                         .small()
+                                                        .size(px(28.))
                                                         .ghost()
                                                         .icon(IconName::Close)
                                                         .tooltip("Close")
