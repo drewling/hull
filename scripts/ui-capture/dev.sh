@@ -260,6 +260,23 @@ with sqlite3.connect(sys.argv[1]) as db:
 PYTHON
     fi
     unset HULL_CAPTURE_RENAME_FAILURE
+    if [[ ${HULL_CAPTURE_MODEL_SAVE_FAILURE:-} == 1 ]]; then
+      if [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} != duplicate ]]; then
+        echo 'model save failure requires the duplicate scratch catalog' >&2
+        exit 2
+      fi
+      python3 - "$DATA/hull.sqlite" <<'PYTHON'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE seats SET model_route_current_json = ? WHERE name = 'Builder'",
+               ('{"route_id":"fixture-1"}',))
+    db.execute("""CREATE TRIGGER capture_model_save_failure
+        BEFORE UPDATE OF model_route_current_json ON seats
+        WHEN OLD.name = 'Builder'
+        BEGIN SELECT RAISE(ABORT, 'scratch model save failure'); END""")
+PYTHON
+    fi
+    unset HULL_CAPTURE_MODEL_SAVE_FAILURE
     if [[ ${HULL_CAPTURE_SKILLS_DISCOVERY:-} == 1 ]]; then
       mkdir -p "$DATA/capture-skill-repository/available"
       printf '%s\n' '---' 'name: available' 'description: Synthetic local skill for capture' '---' 'Use only in scratch.' > "$DATA/capture-skill-repository/available/SKILL.md"

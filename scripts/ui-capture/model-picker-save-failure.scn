@@ -1,0 +1,11 @@
+# 760x480, HULL_CAPTURE_CONFIGURED_MODEL=duplicate and HULL_CAPTURE_MODEL_SAVE_FAILURE=1.
+# Only the seeded Builder's model-selection write fails; no model turn or Retry.
+sleep:1200
+click:23,133
+sleep:800
+click:200,440
+sleep:1000
+down down
+enter
+wait-for-visible Couldn’t change model.
+shot model-save-failure
