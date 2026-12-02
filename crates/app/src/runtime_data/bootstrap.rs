@@ -227,6 +227,15 @@ impl RuntimeHostData {
     }
 
     pub(crate) async fn builtin_tool_names(&self) -> Result<Vec<String>, String> {
+        #[cfg(feature = "offscreen-capture")]
+        if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+            && std::env::var("HULL_CAPTURE_TOOLS_CATALOG_ERROR").as_deref() == Ok("1")
+            && self
+                .data_dir()
+                .is_some_and(crate::offscreen_capture::is_marked_scratch)
+        {
+            return Err("Could not read built-in tools: scratch catalog fault".to_owned());
+        }
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move { runtime.builtin_tool_names().await })
