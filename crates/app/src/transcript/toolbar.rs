@@ -70,6 +70,7 @@ impl TranscriptView {
         #[cfg(not(target_os = "macos"))]
         let glass: Option<gpui::AnyElement> = None;
         let button = BaseButton::new("transcript-follow-latest")
+            .track_focus(&self.follow_latest_focus)
             .accessibility_label("Follow latest")
             .managed_tooltip(|window, cx| Tooltip::new("Follow latest").build(window, cx))
             .w(px(FOLLOW_LATEST_WIDTH))
@@ -89,14 +90,19 @@ impl TranscriptView {
                 shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.raised));
                 style.shadow(shadows)
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, event, window, cx| {
                 if this.target == target
                     && this.run == run
                     && this.navigator.selection == selection
                     && !this.rows.is_empty()
                     && !this.list.is_following_tail()
                 {
+                    let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
+                        && this.follow_latest_focus.is_focused(window);
                     this.follow_latest(cx);
+                    if keyboard_owned {
+                        this.reading_focus.focus(window, cx);
+                    }
                 }
             }))
             .child(
