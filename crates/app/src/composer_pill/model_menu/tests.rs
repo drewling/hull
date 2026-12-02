@@ -254,6 +254,32 @@ fn failed_send_recovery_is_keyboard_reachable(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn model_search_is_centered_in_its_row(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let chip = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let row = window.debug_bounds("model-search-row").unwrap();
+    let input = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Search models."))
+            })
+            .unwrap()
+            .bounds()
+    });
+    assert!((row.center().y - input.center().y).abs() <= px(1.));
+}
+
+#[gpui::test]
 fn inline_selection_retry_dispatches_a_read_only_refresh(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);

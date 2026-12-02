@@ -112,8 +112,12 @@ impl Render for ModelMenu {
             .when(!no_search, |menu| {
                 menu.child(
                     div()
+                        .id("model-search-row")
+                        .debug_selector(|| "model-search-row".to_owned())
                         .h(px(CONTROL_HEIGHT + MODEL_DIVIDER_HEIGHT))
                         .flex_shrink_0()
+                        .flex()
+                        .items_center()
                         .border_b_1()
                         .border_color(cx.hull_theme().border)
                         .child(
