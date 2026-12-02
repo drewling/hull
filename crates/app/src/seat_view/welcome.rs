@@ -641,15 +641,31 @@ impl SeatView {
                             .flex()
                             .flex_col()
                             .on_mouse_down_out(cx.listener(move |this, _, window, cx| {
-                                if let Some(picker) = &this.model_picker {
-                                    picker.update(cx, |picker, cx| {
-                                        let current = picker
-                                            .menu
-                                            .borrow()
-                                            .as_ref()
-                                            .is_some_and(|menu| menu.entity_id() == menu_id);
-                                        if current {
-                                            picker.set_open(false, window, cx);
+                                let Some(picker) = &this.model_picker else {
+                                    return;
+                                };
+                                let current = picker.read(cx).menu.borrow().clone();
+                                let Some(menu) = current.filter(|menu| menu.entity_id() == menu_id)
+                                else {
+                                    return;
+                                };
+                                let focused = window.focused(cx);
+                                let restore = menu.focus_handle(cx).contains_focused(window, cx);
+                                picker.update(cx, |picker, cx| picker.set_open(false, window, cx));
+                                if restore {
+                                    let composer = this.composer.downgrade();
+                                    let picker = picker.downgrade();
+                                    window.on_next_frame(move |window, cx| {
+                                        if window.is_window_active()
+                                            && window.focused(cx) == focused
+                                            && picker
+                                                .upgrade()
+                                                .is_some_and(|picker| !picker.read(cx).open)
+                                            && let Some(composer) = composer.upgrade()
+                                        {
+                                            composer.update(cx, |composer, cx| {
+                                                composer.restore_model_focus(window, cx)
+                                            });
                                         }
                                     });
                                 }

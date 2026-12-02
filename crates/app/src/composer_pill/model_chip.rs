@@ -204,6 +204,18 @@ fn restore_model_chip_focus(
 }
 
 impl Composer {
+    pub(crate) fn restore_model_focus(&self, window: &mut Window, cx: &mut gpui::App) {
+        restore_model_chip_focus(
+            &self.focus.model_chip_state,
+            self.model_chip_focus_actions(),
+            &self.focus.model,
+            &self.focus.provider_settings,
+            &self.editor,
+            window,
+            cx,
+        );
+    }
+
     fn model_chip_presentation(&self) -> ModelChipPresentation {
         let state = self.status.model_chip_state;
         self.focus.model_chip_state.set(state);
