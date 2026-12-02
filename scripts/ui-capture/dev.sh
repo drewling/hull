@@ -148,7 +148,10 @@ shot|recording)
     # Each fixture switch selects one seed; two at once would silently override each other.
     FIXTURES=()
     [[ ${HULL_CAPTURE_TOOL_ROWS:-} == 1 ]] && FIXTURES+=(--tool-row-fixture)
-    [[ ${HULL_CAPTURE_CODE_BLOCK:-} == 1 ]] && FIXTURES+=(--code-block-fixture)
+    case "${HULL_CAPTURE_CODE_BLOCK:-}" in
+      1) FIXTURES+=(--code-block-fixture) ;;
+      large) FIXTURES+=(--large-code-block-fixture) ;;
+    esac
     [[ ${HULL_CAPTURE_MARKDOWN_QUOTE:-} == 1 ]] && FIXTURES+=(--markdown-quote-fixture)
     [[ ${HULL_CAPTURE_HOST_DELEGATION:-} == 1 ]] && FIXTURES+=(--host-delegation-fixture)
     [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]] && FIXTURES+=(--delegation-fixture)
