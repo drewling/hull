@@ -30,12 +30,33 @@ impl SecretField {
         new_entry: bool,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).masked(true));
-        cx.subscribe(&input, move |view, _, event, cx| {
+        cx.subscribe(&input, move |view, input, event, cx| {
             if context.is_cancelled() {
                 return;
             }
             if matches!(event, InputEvent::Change) {
                 if let Some(editor) = &mut view.editor {
+                    if !editor.direct_new {
+                        for field in [
+                            &mut editor.command,
+                            &mut editor.args,
+                            &mut editor.cwd,
+                            &mut editor.endpoint,
+                            &mut editor.env,
+                            &mut editor.headers,
+                        ] {
+                            if field.input.entity_id() == input.entity_id()
+                                && !field.configured
+                                && field.mode != FieldMode::Clear
+                            {
+                                field.mode = if input.read(cx).value().is_empty() {
+                                    FieldMode::Preserve
+                                } else {
+                                    FieldMode::Replace
+                                };
+                            }
+                        }
+                    }
                     editor.intent = Rc::new(());
                 }
                 view.error = None;
