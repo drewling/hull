@@ -645,7 +645,8 @@ fn notices_share_the_bottom_shelf_as_it_resizes(test_cx: &mut gpui::TestAppConte
     window.simulate_resize(size(px(800.), px(480.)));
     for index in 0..2 {
         window.update(|window, cx| {
-            window.push_toast(Notice::default().message("Durable"), cx);
+            let label = if index == 0 { "Older" } else { "Newest" };
+            window.push_toast(Notice::default().message(label), cx);
             if index == 0 {
                 window.push_toast(Notice::default().message("Transient"), cx);
             }
@@ -659,16 +660,17 @@ fn notices_share_the_bottom_shelf_as_it_resizes(test_cx: &mut gpui::TestAppConte
             window.draw(cx).clear(cx);
         });
         let viewport = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-        let transient = window.update(|window, _| {
+        let newest = window.update(|window, _| {
+            let label = if index == 0 { "Transient" } else { "Newest" };
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
-                .find(|item| item.label() == Some("Transient"))
-                .expect("transient toast")
+                .find(|item| item.label() == Some(label))
+                .expect("newest toast")
                 .bounds()
         });
         assert!(
-            transient.top() >= viewport.top() && transient.bottom() <= viewport.bottom(),
-            "{transient:?} is outside {viewport:?}"
+            newest.top() >= viewport.top() && newest.bottom() <= viewport.bottom(),
+            "newest toast {newest:?} is outside {viewport:?}"
         );
         window.simulate_resize(size(px(800.), px(320.)));
     }
@@ -2206,6 +2208,62 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
             );
         });
     }
+}
+
+#[gpui::test]
+async fn startup_toast_clears_the_welcome_hero_and_composer(test_cx: &mut gpui::TestAppContext) {
+    use gpui::{px, size};
+
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell = controlled_shell(root.path(), "printf private-shell-output >&2; exit 7");
+    let launch = failed_login_launch(test_cx, root.path(), &shell);
+    let (view, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t start agents."))
+                && items
+                    .iter()
+                    .any(|item| item.label() == Some("Welcome to Hull"))
+        },
+    )
+    .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let toast = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    window.update(|window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let (obstruction, _) = root.read(cx).content_obstruction().unwrap();
+        assert!(
+            toast.bottom() + px(12.) <= obstruction.top(),
+            "toast {toast:?} must clear the hero and composer {obstruction:?}"
+        );
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
+        assert!(snapshots.iter().any(|item| item.label() == Some("Dismiss")));
+    });
+    window.update(|window, cx| {
+        view.update(cx, |shell, cx| shell.open_settings(window, cx));
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        assert!(
+            root.read(cx).content_obstruction().is_none(),
+            "navigation clears Welcome geometry"
+        );
+    });
 }
 
 #[gpui::test]
