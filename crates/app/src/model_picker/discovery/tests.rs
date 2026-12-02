@@ -151,7 +151,7 @@ fn retry_lists_only_retryable_routes_after_a_mixed_failure() {
     assert_eq!(completed, vec![route("healthy")]);
     assert_eq!(denied, vec![route("denied")]);
     let calls = std::cell::RefCell::new(Vec::new());
-    let _ = list_routes_until(
+    let (_, status, _, _, _) = list_routes_until(
         &retry,
         |id| {
             calls.borrow_mut().push(id);
@@ -162,6 +162,7 @@ fn retry_lists_only_retryable_routes_after_a_mixed_failure() {
     )
     .now_or_never()
     .expect("synthetic retry completes");
+    assert_eq!(status, Ok(DiscoveryStatus::Complete));
     assert_eq!(*calls.borrow(), vec![route("temporary")]);
 }
 
