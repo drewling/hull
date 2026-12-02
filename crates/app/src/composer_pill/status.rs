@@ -310,37 +310,41 @@ impl Composer {
                             theme,
                             focus.is_focused(window) && window.last_input_was_keyboard(),
                         );
-                        button.child(
-                            div()
-                                .flex()
-                                .items_start()
-                                .gap(px(spacing::COMPACT))
-                                .child(
-                                    gpui_component::Icon::new(gpui_kit::assets::IconName::Sparkles)
+                        button
+                            .on_prepaint(gpui_kit::base::Root::observe_actionable_bounds)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_start()
+                                    .gap(px(spacing::COMPACT))
+                                    .child(
+                                        gpui_component::Icon::new(
+                                            gpui_kit::assets::IconName::Sparkles,
+                                        )
                                         .with_size(px(crate::theme::ICON_SIZE))
                                         .text_color(theme.text_muted),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .items_start()
-                                        .gap(px(spacing::ICON_GAP))
-                                        .child(
-                                            div()
-                                                .line_height(px(spacing::MD))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .child("Connect a provider"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(META_SIZE))
-                                                .line_height(px(spacing::MD))
-                                                .text_color(theme.text_muted)
-                                                .child("Set up a provider to start chatting."),
-                                        ),
-                                ),
-                        )
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .items_start()
+                                            .gap(px(spacing::ICON_GAP))
+                                            .child(
+                                                div()
+                                                    .line_height(px(spacing::MD))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .child("Connect a provider"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(META_SIZE))
+                                                    .line_height(px(spacing::MD))
+                                                    .text_color(theme.text_muted)
+                                                    .child("Set up a provider to start chatting."),
+                                            ),
+                                    ),
+                            )
                     })
                     .when(!(notice.inline && self.status.show_open_folder), |button| {
                         button

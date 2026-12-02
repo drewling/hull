@@ -24,10 +24,27 @@ fn same_startup_failure(left: Option<&Rc<str>>, right: Option<&Rc<str>>) -> bool
     }
 }
 
+fn startup_details_band(
+    anchor: gpui::Bounds<gpui::Pixels>,
+    window: &Window,
+    cx: &App,
+) -> Option<gpui::Bounds<gpui::Pixels>> {
+    let root = window.root::<gpui_kit::base::Root>().flatten()?;
+    let root = root.read(cx);
+    gpui_kit::base::available_panel_above(
+        root.content_bounds()?.inset(px(spacing::MD)),
+        anchor,
+        root.actionable_bounds(),
+        (px(STARTUP_DETAILS_WIDTH), px(300.)),
+        (px(spacing::SM), px(90.)),
+    )
+}
+
 fn startup_details_disclosure(
     trigger: Button,
     failure: &Rc<str>,
     bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    band: Option<gpui::Bounds<gpui::Pixels>>,
     open_guard: impl Fn(&Window, &App) -> bool + 'static,
 ) -> gpui::AnyElement {
     let key = Rc::as_ptr(failure).cast::<()>() as usize;
@@ -45,15 +62,39 @@ fn startup_details_disclosure(
         .when_some(bounds, gpui_kit::base::Popover::positioning_bounds)
         .trigger(trigger)
         .open_guard(open_guard)
+        .when_some(bounds.zip(band), |popover, (anchor, band)| {
+            popover.horizontal_offset(band.center().x - anchor.center().x)
+        })
+        .when(bounds.is_some() && band.is_none(), |popover| {
+            let guidance = guidance.clone();
+            popover.open_fallback(move |window, cx| {
+                use gpui_component::WindowExt as _;
+                if !window.has_active_dialog(cx) {
+                    let guidance = guidance.clone();
+                    window.open_dialog(cx, move |dialog, _, _| {
+                        dialog
+                            .title("Startup details")
+                            .width(px(STARTUP_DETAILS_WIDTH))
+                            .child(guidance.clone())
+                            .footer(
+                                gpui_component::dialog::DialogFooter::new()
+                                    .child(crate::components::dialog_close_action("Close", false)),
+                            )
+                    });
+                }
+            })
+        })
         .content(move |_, _, cx| {
             let theme = cx.hull_theme();
             let popover = cx.weak_entity();
             crate::components::outlined_surface(div(), theme)
                 .id("startup-details-disclosure")
-                .w(px(STARTUP_DETAILS_WIDTH))
+                .debug_selector(|| "startup-details-disclosure".to_owned())
+                .w(band.map_or(px(STARTUP_DETAILS_WIDTH), |band| band.size.width))
                 .max_w_full()
                 .min_h_0()
                 .max_h_full()
+                .when_some(band, |panel, band| panel.max_h(band.size.height))
                 .rounded(px(crate::theme::MENU_RADIUS))
                 .bg(theme.bg)
                 .p(px(spacing::MD))
@@ -1013,7 +1054,7 @@ impl AppShell {
                             },
                         )
                     })
-                    .secondary_action(move |bounds, cx| {
+                    .secondary_action(move |bounds, window, cx| {
                         let rendered_destination = details_view
                             .upgrade()
                             .map(|shell| shell.read(cx).destination);
@@ -1042,7 +1083,9 @@ impl AppShell {
                         )
                         .label("Details")
                         .text_size(px(crate::theme::META_SIZE));
-                        startup_details_disclosure(trigger, &details_failure, bounds, current)
+                        let band =
+                            bounds.and_then(|anchor| startup_details_band(anchor, window, cx));
+                        startup_details_disclosure(trigger, &details_failure, bounds, band, current)
                     }),
                 cx,
             );
@@ -1118,6 +1161,7 @@ impl AppShell {
                             )
                             .label("Details"),
                             &error,
+                            None,
                             None,
                             {
                                 let view = cx.weak_entity();
