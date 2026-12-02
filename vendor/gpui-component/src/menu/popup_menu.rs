@@ -1574,6 +1574,14 @@ impl Render for PopupMenu {
             check_side: self.check_side,
         };
 
+        let glass = cx.try_global::<super::MenuSurfaceGlass>().and_then(|surface| {
+            (surface.0)(
+                window,
+                format!("popup-menu-glass-{:?}", cx.entity_id()),
+                cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius),
+            )
+        });
+
         v_flex()
             .id("popup-menu")
             .when(self.scrollable, |this| this.min_h_0())
@@ -1590,6 +1598,8 @@ impl Render for PopupMenu {
             .on_action(cx.listener(Self::dismiss))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
             .menu_surface_style(cx)
+            .when(glass.is_some(), |this| this.bg(gpui::transparent_black()))
+            .children(glass)
             .text_color(cx.theme().popover_foreground)
             .relative()
             .occlude()
