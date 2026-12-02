@@ -63,7 +63,7 @@ impl SettingsView {
                         .test_support(),
                 )
             })
-            .child(crate::components::settings_search_input(Input::new(&self.filter), cx).w_full())
+            .child(crate::components::settings_search_input(Input::new(&self.filter), cx))
             .when_some(
                 self.shortcut_save_failure
                     .clone()
