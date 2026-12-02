@@ -2,6 +2,118 @@ use super::*;
 use gpui::px;
 use std::time::Duration;
 
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises one compact menu through resizing and dismissal."
+)]
+async fn compact_model_menu_preserves_draft_and_identity_across_resize(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use gpui::{Modifiers, point, size};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) =
+        super::catalog::scripted_model_fixture(root.path(), &executor, provider);
+    let (view, window) = super::catalog::mount_catalog_view(cx, data, target, seat);
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| window.activate_window());
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let draft = (0..10)
+        .map(|_| "Retained draft line")
+        .collect::<Vec<_>>()
+        .join("\n");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor
+                .update(cx, |editor, cx| editor.replace_all(&draft, window, cx));
+        });
+        window.push_toast(Notice::default().message("Saved notice").persistent(), cx);
+        window.draw(cx).clear(cx);
+    });
+    let shelf = window.debug_bounds("compact-chat-notice-shelf").unwrap();
+    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| {
+            picker.open && picker.menu.borrow().is_some()
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let menu_id =
+        window.update(|_, cx| picker.read(cx).menu.borrow().as_ref().unwrap().entity_id());
+    let search = window
+        .debug_bounds("model-search-row")
+        .expect("search is visible");
+    let composer = window.debug_bounds("composer-surface").unwrap();
+    assert!(
+        search.top() >= shelf.bottom(),
+        "menu search overlaps shelf: {search:?}, {shelf:?}"
+    );
+    assert!(
+        search.bottom() <= composer.top(),
+        "menu search overlaps composer: {search:?}, {composer:?}"
+    );
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(picker.read(cx).open);
+        assert_eq!(
+            picker.read(cx).menu.borrow().as_ref().unwrap().entity_id(),
+            menu_id
+        );
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(picker.read(cx).open);
+        assert_eq!(
+            picker.read(cx).menu.borrow().as_ref().unwrap().entity_id(),
+            menu_id
+        );
+        assert_eq!(view.read(cx).editor.read(cx).value(), draft);
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(!picker.read(cx).open);
+        assert_eq!(view.read(cx).editor.read(cx).value(), draft);
+    });
+    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| {
+            picker.open && picker.menu.borrow().is_some()
+        })
+        .await;
+    window.simulate_click(point(px(5.), px(5.)), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !picker.read(cx).open,
+            "outside click dismisses the current menu"
+        );
+        assert_eq!(view.read(cx).editor.read(cx).value(), draft);
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
 struct DeferredChat {
     view: Option<Entity<SeatView>>,
     settings_opened: bool,
