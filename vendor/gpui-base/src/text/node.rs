@@ -4183,7 +4183,7 @@ impl BlockNode {
                     .w_full()
                     .text_color(node_cx.style.muted_foreground())
                     .border_l_2()
-                    .border_color(node_cx.style.border())
+                    .border_color(node_cx.style.strong_border())
                     .pl(body_font_size(node_cx, window) * 0.9)
                     .children({
                         let children_len = children.len();

@@ -18,6 +18,7 @@ pub struct TextViewStyle {
     selection: Hsla,
     code_background: Hsla,
     border: Hsla,
+    strong_border: Hsla,
     paragraph_gap: Rems,
     heading: Arc<dyn Fn(u8) -> StyleRefinement + Send + Sync + 'static>,
     code_block: StyleRefinement,
@@ -42,6 +43,7 @@ impl PartialEq for TextViewStyle {
             && self.selection == other.selection
             && self.code_background == other.code_background
             && self.border == other.border
+            && self.strong_border == other.strong_border
             && (Arc::ptr_eq(&self.heading, &other.heading)
                 || (1..=6).all(|level| (self.heading)(level) == (other.heading)(level)))
             && self.code_block == other.code_block
@@ -83,6 +85,7 @@ impl TextViewStyle {
             selection: colors.selection,
             code_background: colors.accent,
             border: colors.border,
+            strong_border: colors.border,
             paragraph_gap: rems(0.75),
             heading: Arc::new(|_| StyleRefinement::default()),
             code_block: StyleRefinement::default(),
@@ -135,6 +138,13 @@ impl TextViewStyle {
     /// Sets the color of borders and horizontal rules.
     pub fn with_border(mut self, color: Hsla) -> Self {
         self.border = color;
+        self.strong_border = color;
+        self
+    }
+
+    /// Sets the stronger border used for quoted text.
+    pub fn with_strong_border(mut self, color: Hsla) -> Self {
+        self.strong_border = color;
         self
     }
 
@@ -248,6 +258,11 @@ impl TextViewStyle {
         self.border
     }
 
+    /// The stronger border used for quoted text.
+    pub fn strong_border(&self) -> Hsla {
+        self.strong_border
+    }
+
     /// The gap between paragraphs.
     pub fn paragraph_gap(&self) -> Rems {
         self.paragraph_gap
@@ -328,6 +343,7 @@ impl TextViewStyle {
             .with_selection(color.opacity(0.25))
             .with_code_background(code_background)
             .with_border(color.opacity(0.2))
+            .with_strong_border(color.opacity(0.5))
             .with_inline_code(HighlightStyle {
                 background_color: Some(code_background),
                 ..self.inline_code
