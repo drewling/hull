@@ -258,9 +258,10 @@ async fn reconnect_to_new_identity_does_not_clear_a_denied_new_catalog() {
     );
     assert!(denied.refused.load(Ordering::Acquire));
     let result = runtime
-        .discover_route_models(route, tokio_util::sync::CancellationToken::new())
+        .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
         .await
-        .unwrap();
+        .unwrap()
+        .outcome;
     assert!(matches!(
         result,
         crate::RouteModelDiscovery::Failed {
