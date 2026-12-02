@@ -177,6 +177,38 @@ impl ModelPicker {
         }
     }
 
+    pub(crate) fn provider_credentials_changed(
+        &mut self,
+        base_route: &hull_runtime::RouteId,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = self.data.current_route_settings().ok();
+        let settings = settings.as_ref().or(self.settings.as_ref());
+        let mut cleared = Vec::new();
+        self.discovery_denied_routes.retain(|route| {
+            let matches = route == base_route
+                || settings.is_some_and(|settings| {
+                    settings.route_summaries.iter().any(|summary| {
+                        &summary.id == route
+                            && summary.credential_route.as_ref() == Some(base_route)
+                    })
+                });
+            if matches {
+                cleared.push(route.clone());
+            }
+            !matches
+        });
+        if self.discovery_error.is_some() {
+            for route in cleared {
+                if !self.discovery_retry_routes.contains(&route) {
+                    self.discovery_retry_routes.push(route);
+                }
+            }
+        }
+        self.sync_open_menu(cx);
+        cx.notify();
+    }
+
     pub(crate) fn set_discovery_focus(&mut self, focus: FocusHandle) {
         self.discovery_focus = Some(focus);
     }
