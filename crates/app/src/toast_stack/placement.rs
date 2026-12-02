@@ -23,9 +23,10 @@ impl ToastLayer {
         let height =
             px(TOAST_HEIGHT * count as f32 + spacing::XS * count.saturating_sub(1) as f32).min(cap);
         let mut bottom = px(TOAST_BOTTOM_MARGIN);
+        let left = content.origin.x + (content.size.width - width) / 2.;
+        let right = left + width;
+        let minimum = px(TOAST_HEIGHT).min(content.size.height);
         if let Some((obstruction, anchor_above)) = root.content_obstruction() {
-            let left = content.origin.x + (content.size.width - width) / 2.;
-            let right = left + width;
             let shelf_bottom = content.bottom() - bottom;
             let shelf_top = shelf_bottom - height;
             let overlaps_horizontal = obstruction.left() < right && obstruction.right() > left;
@@ -34,7 +35,6 @@ impl ToastLayer {
             if overlaps_horizontal && (anchor_above || overlaps_vertical) {
                 let above = obstruction.top() - px(TOAST_OBSTRUCTION_GAP) - content.top();
                 let below = content.bottom() - obstruction.bottom() - px(TOAST_OBSTRUCTION_GAP);
-                let minimum = px(TOAST_HEIGHT).min(content.size.height);
                 if above >= minimum {
                     bottom = bottom.max(content.size.height - above);
                 } else if below >= minimum {
@@ -46,15 +46,12 @@ impl ToastLayer {
             }
         }
         bottom = bottom.min((content.size.height - px(TOAST_HEIGHT)).max(px(0.)));
-        let popups = window.popup_obstructions().collect::<Vec<_>>();
-        if !popups.is_empty() {
-            let left = content.origin.x + (content.size.width - width) / 2.;
-            let right = left + width;
+        let mut popups = window.popup_obstructions().peekable();
+        if popups.peek().is_some() {
             let mut gaps = vec![(content.top(), content.bottom())];
             for obstruction in popups
-                .iter()
-                .chain(root.actionable_bounds())
-                .chain(root.content_obstruction().iter().map(|(bounds, _)| bounds))
+                .chain(root.actionable_bounds().iter().copied())
+                .chain(root.content_obstruction().map(|(bounds, _)| bounds))
             {
                 if obstruction.left() >= right || obstruction.right() <= left {
                     continue;
@@ -71,7 +68,6 @@ impl ToastLayer {
                     .collect();
             }
             let preferred = content.bottom() - bottom;
-            let minimum = px(TOAST_HEIGHT).min(content.size.height);
             let mut choice = None;
             for (start, end) in gaps {
                 let available = end - start;
@@ -80,11 +76,7 @@ impl ToastLayer {
                 }
                 let shelf_height = height.min(available);
                 let shelf_bottom = preferred.max(start + shelf_height).min(end);
-                let distance = if shelf_bottom > preferred {
-                    shelf_bottom - preferred
-                } else {
-                    preferred - shelf_bottom
-                };
+                let distance = (shelf_bottom - preferred).abs();
                 if choice.is_none_or(|(best, _, _)| distance < best) {
                     choice = Some((distance, shelf_bottom, available));
                 }
