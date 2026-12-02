@@ -1994,6 +1994,13 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
     });
     window.simulate_click(enabled, gpui::Modifiers::default());
     window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Enabled · starts paused")),
+            "the Off switch explains that the routine starts paused"
+        );
         view.update(cx, |view, cx| {
             assert!(!view.create_enabled, "switch turns creation off");
             view.begin_save(window, cx);

@@ -275,7 +275,16 @@ impl RoutinesView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child("Enabled")
+                    .child(
+                        div()
+                            .role(gpui::Role::Label)
+                            .child(if enabled {
+                                "Enabled"
+                            } else {
+                                "Enabled · starts paused"
+                            })
+                            .test_support(),
+                    )
                     .child(
                         crate::components::toggle(
                             "routine-create-enabled",
