@@ -161,7 +161,7 @@ async fn retrying_a_stale_learned_profile_reads_newer_changes_without_replay(
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.notice = Some("Learning paused.".into());
-            view.reload_error = Some("Couldn’t refresh. Showing last loaded.".into());
+            view.reload_error = Some("Couldn’t refresh profile.".into());
             view.show_failure(window, cx);
         });
         assert!(
@@ -227,8 +227,9 @@ async fn retrying_a_stale_learned_profile_reads_newer_changes_without_replay(
                 .any(|item| item.visible() && item.label() == Some("Retry loading profile"))
         );
         assert!(
-            !snapshots.iter().any(|item| item.visible()
-                && item.label() == Some("Couldn’t refresh. Showing last loaded."))
+            !snapshots
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Couldn’t refresh profile."))
         );
     });
     let retry = window.update(|window, _| {

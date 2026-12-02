@@ -19,7 +19,6 @@ const BODY_TOP_SHIFT: f32 = 19.0;
 const EVIDENCE_ROW_HEIGHT: f32 = 60.0;
 const EVIDENCE_TEXT_INSET: f32 = 20.0;
 const FORGET_BUTTON_WIDTH: f32 = 70.0;
-const RESET_BUTTON_WIDTH: f32 = 100.0;
 const RESET_BUTTON_Y_SHIFT: f32 = 6.0;
 
 /// Section headings in the approved Learned frames: 16px semibold, with 13px muted explanations.
@@ -343,7 +342,6 @@ impl UserModelView {
             crate::components::ActionSize::Small,
         )
         .label("Reset profile")
-        .w(px(RESET_BUTTON_WIDTH))
         .tab_stop(false)
         .disabled(reset_disabled)
         .on_click(move |_, window, cx| {
