@@ -56,7 +56,7 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
             tool_calls_turn(&[(
                 "complete-review",
                 "project.complete_work",
-                serde_json::json!({"result": "Done", "evidence": evidence}),
+                serde_json::json!({"result": "**Done** with [review](https://example.invalid/review)", "evidence": evidence}),
             )]),
             text_turn("Result recorded"),
         ]);
@@ -160,7 +160,16 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     });
     let results = slot.borrow().clone().unwrap();
     window.simulate_resize(gpui::size(px(848.), px(1000.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label() == Some("**Done** with [review](https://example.invalid/review)")
+                })
+        );
+    });
     let outcome = window
         .debug_bounds("completed-result-outcome-more")
         .unwrap();
@@ -197,6 +206,9 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let labels = gpui_kit::base::test_support::snapshots(window);
+        assert!(labels.iter().any(|item| {
+            item.label() == Some("**Done** with [review](https://example.invalid/review)")
+        }));
         assert!(
             labels
                 .iter()
