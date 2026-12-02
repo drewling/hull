@@ -317,6 +317,13 @@ impl DecisionsView {
                         this.state.select(None);
                         this.sync_answer_editor(window, cx);
                     }
+                    let seat_names = if !load_succeeded || handling_failed {
+                        let mut retained = this.state.seat_names.clone();
+                        retained.extend(seat_names);
+                        retained
+                    } else {
+                        seat_names
+                    };
                     this.state.apply_load_metadata(
                         result.request,
                         (!append).then_some(project_names),
