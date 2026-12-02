@@ -50,6 +50,7 @@ pub(crate) struct ModelPicker {
     discovery_cancellation: Option<CancellationToken>,
     discovery_error: Option<(&'static str, CancellationToken)>,
     discovery_retry_routes: Vec<hull_runtime::RouteId>,
+    discovery_denied_routes: Vec<hull_runtime::RouteId>,
     discovery_active: bool,
     discovery_focus: Option<FocusHandle>,
     reload_task: Option<Task<()>>,
@@ -76,6 +77,7 @@ impl ModelPicker {
             discovery_cancellation: None,
             discovery_error: None,
             discovery_retry_routes: Vec::new(),
+            discovery_denied_routes: Vec::new(),
             discovery_active: true,
             discovery_focus: None,
             reload_task: None,
@@ -112,6 +114,9 @@ impl ModelPicker {
         }
         self.save_cancellation.cancel();
         self.save_cancellation = CancellationToken::new();
+        if !self.data.same_host(&data) {
+            self.discovery_denied_routes.clear();
+        }
         self.data = data;
         self.seat = seat;
         self.selection = None;
@@ -135,7 +140,12 @@ impl ModelPicker {
             self.cancel_discovery();
             *self.menu.borrow_mut() = None;
         }
-        if open && !self.saving && self.discovery_error.is_none() {
+        if open
+            && !self.saving
+            && !self.loading
+            && self.discovery_cancellation.is_none()
+            && self.discovery_error.is_none()
+        {
             self.reload_selection(true, None, Some(window.window_handle()), cx);
         }
         cx.notify();
