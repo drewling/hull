@@ -179,7 +179,7 @@ pub(super) struct ModelPage {
 }
 
 impl ProviderProfiles {
-    pub(super) fn open_models(
+    pub(in crate::settings_view) fn open_models(
         &mut self,
         route: RouteId,
         window: &mut Window,
