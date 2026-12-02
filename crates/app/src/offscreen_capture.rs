@@ -307,7 +307,7 @@ impl OffscreenCapture {
                     wait_for_control(window, cx, label, *focused, value.as_deref()).await?;
                 }
                 Step::ClickControl(label) => {
-                    wait_for_control(window, cx, label, false, None).await?;
+                    wait_for_control(window, cx, label, Some(false), None).await?;
                     cx.update_window(window, |_, window, cx| {
                         next_frame(window, cx);
                         let snapshots = gpui_kit::base::test_support::snapshots(window);
