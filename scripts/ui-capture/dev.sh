@@ -149,6 +149,7 @@ shot|recording)
     FIXTURES=()
     [[ ${HULL_CAPTURE_TOOL_ROWS:-} == 1 ]] && FIXTURES+=(--tool-row-fixture)
     [[ ${HULL_CAPTURE_CODE_BLOCK:-} == 1 ]] && FIXTURES+=(--code-block-fixture)
+    [[ ${HULL_CAPTURE_MARKDOWN_QUOTE:-} == 1 ]] && FIXTURES+=(--markdown-quote-fixture)
     [[ ${HULL_CAPTURE_HOST_DELEGATION:-} == 1 ]] && FIXTURES+=(--host-delegation-fixture)
     [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]] && FIXTURES+=(--delegation-fixture)
     [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] && FIXTURES+=(--empty-hull-fixture)
@@ -171,6 +172,7 @@ shot|recording)
     fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
+    unset HULL_CAPTURE_MARKDOWN_QUOTE
     if [[ ${HULL_CAPTURE_MCP_ROWS:-} == 1 ]]; then
       printf '%s\n' '{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/mcp","enabled":false}}}' > "$DATA/mcp.json"
     fi
