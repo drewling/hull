@@ -3,4 +3,5 @@ wait-for-button Add provider
 click-button Tools
 wait-for-visible Couldn’t load built-in tools.
 wait-for-button Retry
+wait-for-button Dismiss
 shot tools-catalog-error

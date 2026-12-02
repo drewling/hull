@@ -116,7 +116,7 @@ pub(crate) struct SettingsView {
     mcp: gpui::Entity<mcp::McpSettingsView>,
     selected_project: Option<hull_core::ProjectId>,
     builtin_tools: Option<Vec<String>>,
-    builtin_tools_failed: Option<std::rc::Rc<()>>,
+    builtin_tools_failed: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     builtin_tools_task: Option<gpui::Task<()>>,
     #[cfg(feature = "voice")]
     voice_install: Option<gpui::Entity<voice_install::VoiceInstall>>,
