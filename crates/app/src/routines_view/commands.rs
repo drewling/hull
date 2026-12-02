@@ -458,7 +458,9 @@ impl RoutinesView {
 
     pub(super) fn retry_command(&mut self, cx: &mut Context<Self>) {
         if let Some(mut command) = self.pending_command.clone() {
-            if let PendingCommand::Create(input) = &mut command {
+            if let PendingCommand::Create(input) = &mut command
+                && !input.definition.enabled
+            {
                 let now = Timestamp::now();
                 if expired_paused_one_off(
                     &input.definition.recurrence,
