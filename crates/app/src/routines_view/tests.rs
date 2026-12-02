@@ -1867,6 +1867,14 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
     });
     let view = slot.borrow().clone().unwrap();
     wait_for_routine_rows(window, &view, 1, Duration::from_secs(5)).await;
+    for width in [760., 1280.] {
+        window.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let card = window
+            .debug_bounds("routine-card")
+            .expect("visible routine card");
+        assert_eq!(card.size.height, gpui::px(126.));
+    }
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.open_editor(None, window, cx);
