@@ -1620,6 +1620,12 @@ async fn effort_save_failure_stays_until_dismissed_and_retries_only_current_valu
     clock.advance_clock(std::time::Duration::from_secs(1));
     window.run_until_parked();
     std::fs::write(&path, serde_json::to_vec(&valid_routes).unwrap()).unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.retry_dismissed_effort(&std::rc::Rc::new(()), window, cx);
+            assert!(view.effort_task.is_none(), "stale recovery must not retry");
+        });
+    });
     let retry = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert_eq!(view.read(cx).editor.read(cx).value(), "retain draft");

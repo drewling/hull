@@ -133,6 +133,9 @@ impl Composer {
         }
         if status.effort.is_some() && !status.effort_saving && !status.sending {
             order.push(handles.effort.clone());
+            if let Some(focus) = &handles.effort_recovery {
+                order.push(focus.clone());
+            }
         }
         if config.show_routine {
             order.push(handles.routine.clone());
@@ -188,6 +191,8 @@ impl Composer {
         let folder_focus = self.focus.open_folder.clone();
         let attachment_focus = self.focus.attachment_recovery.clone();
         let attachment_identity = self.status.attachment_recovery.clone();
+        let effort_focus = self.focus.effort_recovery.clone();
+        let effort_identity = self.status.effort_recovery.clone();
         let recovery_focus = self.focus.recovery_actions.first().cloned();
         let recovery_identity = self
             .status
@@ -223,7 +228,10 @@ impl Composer {
                     let attachment = attachment_focus
                         .as_ref()
                         .is_some_and(|focus| focus.is_focused(window));
-                    if folder || recovery || attachment {
+                    let effort = effort_focus
+                        .as_ref()
+                        .is_some_and(|focus| focus.is_focused(window));
+                    if folder || recovery || attachment || effort {
                         window.prevent_default();
                         cx.stop_propagation();
                         // The composer may have closed before the key was delivered.
@@ -234,6 +242,8 @@ impl Composer {
                                 cx.emit(ComposerEvent::RecoveryAction(0, identity.clone()));
                             } else if attachment && let Some(identity) = &attachment_identity {
                                 cx.emit(ComposerEvent::RetryAttachment(identity.clone()));
+                            } else if effort && let Some(identity) = &effort_identity {
+                                cx.emit(ComposerEvent::RetryEffort(identity.clone()));
                             }
                         })
                         .ok();

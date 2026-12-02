@@ -126,6 +126,7 @@ pub(crate) struct ComposerPillFocusHandles {
     pub routine: FocusHandle,
     pub recovery_actions: Vec<FocusHandle>,
     pub attachment_recovery: Option<FocusHandle>,
+    pub effort_recovery: Option<FocusHandle>,
 }
 
 /// Recovery actions are labels only: the composer emits the clicked index.
@@ -173,6 +174,7 @@ pub(crate) enum ComposerEvent {
     EffortChanged(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>),
     RecoveryAction(usize, Rc<()>),
     RetryAttachment(Rc<()>),
+    RetryEffort(Rc<()>),
 }
 
 /// Fixed for the life of one composer.
@@ -219,6 +221,7 @@ pub(crate) struct ComposerStatus {
     pub attachment_disclosure: Option<&'static str>,
     pub attachment_busy: bool,
     pub attachment_recovery: Option<Rc<()>>,
+    pub effort_recovery: Option<Rc<()>>,
     pub routine_selected: bool,
     pub model: String,
     pub model_provider: Option<&'static str>,
@@ -330,6 +333,7 @@ impl Composer {
             routine: cx.focus_handle(),
             recovery_actions: Vec::new(),
             attachment_recovery: None,
+            effort_recovery: None,
         };
         Self {
             config,
@@ -415,16 +419,29 @@ impl Composer {
             })
             .into_iter()
             .collect();
-        self.focus.attachment_recovery = self.status.attachment_recovery.as_ref().map(|identity| {
-            window
-                .use_keyed_state(
-                    format!("{prefix}.attachment-recovery-{:p}", Rc::as_ptr(identity)),
-                    cx,
-                    |_, cx| cx.focus_handle(),
-                )
-                .read(cx)
-                .clone()
-        });
+        for (identity, focus, kind) in [
+            (
+                &self.status.attachment_recovery,
+                &mut self.focus.attachment_recovery,
+                "attachment",
+            ),
+            (
+                &self.status.effort_recovery,
+                &mut self.focus.effort_recovery,
+                "effort",
+            ),
+        ] {
+            *focus = identity.as_ref().map(|identity| {
+                window
+                    .use_keyed_state(
+                        format!("{prefix}.{kind}-recovery-{:p}", Rc::as_ptr(identity)),
+                        cx,
+                        |_, cx| cx.focus_handle(),
+                    )
+                    .read(cx)
+                    .clone()
+            });
+        }
     }
 
     fn configure_send_accessibility_label(
@@ -488,45 +505,8 @@ impl Render for Composer {
         {
             status_messages.push(error.into_any_element());
         }
-        if !status.initial_history_pending
-            && let Some(identity) = status.attachment_recovery.clone()
-        {
-            let retry = crate::components::action_button(
-                format!(
-                    "composer-attachment-content-retry-{:p}",
-                    Rc::as_ptr(&identity)
-                ),
-                crate::components::ActionVariant::Outline,
-                crate::components::ActionSize::Small,
-            )
-            .accessibility_id("composer-attachment-content-retry")
-            .label("Retry")
-            .disabled(self.status.attachment_busy || self.status.sending)
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(ComposerEvent::RetryAttachment(identity.clone()));
-            }));
-            if let Some(focus) = &self.focus.attachment_recovery {
-                let retry = crate::components::inset_focus_control(
-                    retry,
-                    focus,
-                    window,
-                    cx,
-                    (crate::theme::CONTROL_RADIUS, true),
-                );
-                status_messages.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(crate::theme::spacing::SM))
-                        .child(crate::components::error_message(
-                            "composer-attachment-content-retry.message".into(),
-                            "Couldn’t open the file picker.".into(),
-                            cx,
-                        ))
-                        .child(retry)
-                        .into_any_element(),
-                );
-            }
+        if !status.initial_history_pending {
+            status_messages.extend(self.inline_recoveries(window, cx));
         }
         let attachment_tray = self.attachment_tray(window, cx);
         let pill = self
