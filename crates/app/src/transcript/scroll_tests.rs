@@ -301,6 +301,7 @@ async fn turn_navigator_keyboard_jump_pauses_tail_and_uses_loaded_turns(
     test_cx.executor().allow_parking();
     test_cx.update(|cx| {
         crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
         cx.bind_keys(super::navigator_bindings());
     });
     let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
@@ -416,6 +417,7 @@ async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
     test_cx.executor().allow_parking();
     test_cx.update(|cx| {
         crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
         cx.bind_keys(super::navigator_bindings());
     });
     let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
