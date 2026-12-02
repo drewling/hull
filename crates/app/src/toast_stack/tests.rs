@@ -277,7 +277,19 @@ fn notice_shelf_avoids_an_opted_in_popup_without_moving_it(cx: &mut gpui::TestAp
         assert_eq!(window.popup_obstructions().next(), Some(popup));
     });
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    assert!(shelf.bottom() + px(12.) <= popup.top() || shelf.top() >= popup.bottom() + px(12.));
+    assert!(
+        shelf.bottom() + px(12.) <= popup.top() || shelf.top() >= popup.bottom() + px(12.),
+        "shelf {shelf:?}, popup {popup:?}"
+    );
+    window.simulate_click(trigger, Default::default());
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+        assert!(window.popup_obstructions().next().is_none());
+    });
+    let restored = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert_eq!(restored.bottom(), px(444.));
 }
 
 struct OverlappingPopover {
