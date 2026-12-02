@@ -383,8 +383,14 @@ async fn superseded_sign_out_cannot_clear_tokens_or_advance_profile() {
         Url::parse("http://127.0.0.1:1/discovery").unwrap(),
     );
     let before = *profile_lock(&reference).lock().await;
-    let reject: super::super::super::CredentialCommit = Arc::new(|_| Err(OAuthError::Other));
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = calls.clone();
+    let reject: super::super::super::CredentialCommit = Arc::new(move |_| {
+        observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(OAuthError::Other)
+    });
     assert!(sessions.sign_out(&reference, Some(reject)).await.is_err());
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(*profile_lock(&reference).lock().await, before);
     assert_eq!(
         store
