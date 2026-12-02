@@ -306,9 +306,16 @@ impl RoutinesView {
                         .accessibility_label("Enable routine when created")
                         .map(|switch| {
                             #[cfg(test)]
-                            let switch = switch
-                                .on_mouse_down(gpui::MouseButton::Left, |event, _, _| {
-                                    eprintln!("routine switch mouse down: {:?}", event.position);
+                            let switch = {
+                                let frame_scroll = self.editor_scroll.clone();
+                                let down_scroll = self.editor_scroll.clone();
+                                let up_scroll = self.editor_scroll.clone();
+                                switch
+                                .on_prepaint(move |bounds, _, _| {
+                                    eprintln!("routine switch frame: bounds={bounds:?}, viewport={:?}, offset={:?}", frame_scroll.bounds(), frame_scroll.offset());
+                                })
+                                .on_mouse_down(gpui::MouseButton::Left, move |event, _, _| {
+                                    eprintln!("routine switch mouse down: {:?}, viewport={:?}, offset={:?}", event.position, down_scroll.bounds(), down_scroll.offset());
                                 })
                                 .capture_any_mouse_up(|event, _, _| {
                                     eprintln!("routine switch mouse up capture: {:?}", event.position);
@@ -316,12 +323,13 @@ impl RoutinesView {
                                 .on_mouse_up(gpui::MouseButton::Left, |event, _, _| {
                                     eprintln!("routine switch mouse up bubble: {:?}", event.position);
                                 })
-                                .on_mouse_up_out(gpui::MouseButton::Left, |event, window, _| {
+                                .on_mouse_up_out(gpui::MouseButton::Left, move |event, window, _| {
                                     let switch = gpui_kit::base::test_support::snapshots(window)
                                         .into_iter()
                                         .find(|item| item.label() == Some("Enable routine when created"));
-                                    eprintln!("routine switch mouse up outside: {:?}, switch={switch:?}", event.position);
-                                });
+                                    eprintln!("routine switch mouse up outside: {:?}, switch={switch:?}, viewport={:?}, offset={:?}", event.position, up_scroll.bounds(), up_scroll.offset());
+                                })
+                            };
                             switch
                         })
                         .on_change(move |checked, _, window, cx| {
