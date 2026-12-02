@@ -5,7 +5,7 @@ use gpui::{
     App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, Window, div,
     prelude::*, px,
 };
-use gpui_component::input::TextareaState;
+use gpui_component::{Disableable, input::TextareaState};
 use gpui_kit::base::ElementExt as _;
 use hull_core::SeatModelRoute;
 

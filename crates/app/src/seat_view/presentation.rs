@@ -182,6 +182,7 @@ impl SeatView {
             self.provider_recovery.is_some() && self.provider_feedback_visible(cx);
         let provider_recovery_primary = self.provider_recovery_blocks_send_now(cx);
         self.sync_send_blocked_placeholder(window, cx);
+        let attachment_recovery = self.attachment_recovery_identity(window, cx);
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
         let error = self
             .failed_sent_drafts
@@ -231,7 +232,7 @@ impl SeatView {
                 .then_some("Images up to 5 MiB are sent to your provider when you send.")
             }),
             attachment_busy: self.attachment_task.is_some(),
-            attachment_recovery: self.attachment_recovery_identity(window, cx),
+            attachment_recovery,
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_provider: picker.and_then(crate::model_picker::ModelPicker::configured_provider),
             model_chip_state: if provider_recovery_primary && show_open_folder {
