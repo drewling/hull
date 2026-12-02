@@ -27,17 +27,17 @@ impl AppShell {
                 id,
                 archived,
                 expected,
-                keyboard,
-                owner,
+                context_focus,
             } => {
                 let intent = std::rc::Rc::new(crate::sidebar::ArchiveRetry {
                     project: *id,
                     archived: *archived,
                     expected: *expected,
                 });
-                let focus = (*keyboard && owner.contains_focused(window, cx))
-                    .then(|| window.focused(cx))
-                    .flatten();
+                let focus = context_focus
+                    .as_ref()
+                    .filter(|owner| owner.contains_focused(window, cx))
+                    .and_then(|_| window.focused(cx));
                 self.submit_archive_project(intent, focus, window, cx);
             }
             SidebarEvent::OpenRoutines(id) => {

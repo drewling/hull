@@ -3346,6 +3346,105 @@ async fn project_archive_menu_focus_survives_row_reorder(cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
+async fn restore_from_pointer_open_menu_respects_activation_modality(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let (shell, window, root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(1280.), px(800.)));
+    let (runtime, sidebar) = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        (
+            shell.runtime_host.as_ref().unwrap().data().runtime,
+            shell.sidebar.clone(),
+        )
+    });
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let project = hull_core::ProjectId::new();
+    let path = root.path().join("restore-focus-project");
+    std::fs::create_dir(&path).unwrap();
+    executor
+        .block_on(runtime.create_project(project, "Restore focus".to_owned(), path))
+        .unwrap();
+    for keyboard in [false, true] {
+        executor
+            .block_on(runtime.archive_project(project, true))
+            .unwrap();
+        window
+            .real_condition(&sidebar, "project archived", |sidebar, _| {
+                sidebar
+                    .projects()
+                    .iter()
+                    .any(|item| item.id == project && item.archived_at.is_some())
+            })
+            .await;
+        window.update(|window, cx| {
+            let prior_focus = shell.read(cx).sidebar_toggle_focus.clone();
+            prior_focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        let row = window
+            .debug_bounds("project-context-Restore focus")
+            .unwrap();
+        let trigger = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| {
+                    item.label() == Some("Project actions") && row.contains(&item.bounds().center())
+                })
+                .expect("archived project actions")
+                .bounds()
+                .center()
+        });
+        window.simulate_click(trigger, Modifiers::default());
+        let restore = window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.label() == Some("Restore"))
+                .expect("Restore menu item")
+                .bounds()
+                .center()
+        });
+        if keyboard {
+            window.simulate_keystrokes("down down down down enter");
+        } else {
+            window.simulate_click(restore, Modifiers::default());
+        }
+        window
+            .real_condition(&sidebar, "project restored", |sidebar, _| {
+                sidebar
+                    .projects()
+                    .iter()
+                    .any(|item| item.id == project && item.archived_at.is_none())
+            })
+            .await;
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            if keyboard {
+                assert!(
+                    gpui_kit::base::test_support::snapshots(window)
+                        .iter()
+                        .any(|item| {
+                            item.label() == Some("Project actions")
+                                && item.visible()
+                                && item.focused() == Some(true)
+                        }),
+                    "keyboard Restore returns focus to the live opener"
+                );
+            } else {
+                assert!(
+                    shell.read(cx).sidebar_toggle_focus.is_focused(window),
+                    "pointer-only Restore preserves the prior focus"
+                );
+            }
+        });
+    }
+}
+
+#[gpui::test]
 async fn project_switcher_reveals_selected_project_on_open(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
