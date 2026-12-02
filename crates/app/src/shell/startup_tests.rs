@@ -203,6 +203,7 @@ fn owned_dialog_centers_in_shell_content_at_wide_and_narrow_widths(
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    test_cx.update(|cx| cx.set_reduce_motion(true));
     let (shell, window) = mount_shell_with_toasts(test_cx, launch);
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
     window.update(|window, cx| {
@@ -218,7 +219,10 @@ fn owned_dialog_centers_in_shell_content_at_wide_and_narrow_widths(
         let content = window.debug_bounds("shell-main-content").unwrap();
         let dialog = window.debug_bounds("dialog-0").unwrap();
         assert!((f32::from(content.center().x - dialog.center().x)).abs() < 1.);
-        assert!((f32::from(dialog.center().y - gpui::px(400.))).abs() < 1.);
+        assert!(
+            (f32::from(dialog.center().y - gpui::px(400.))).abs() < 1.,
+            "dialog {dialog:?}"
+        );
         assert!(dialog.origin.x >= content.origin.x);
         assert!(dialog.origin.x + dialog.size.width <= content.origin.x + content.size.width);
     }
@@ -235,6 +239,7 @@ fn owned_dialog_stays_centered_with_below_surface_and_compact_window(
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    test_cx.update(|cx| cx.set_reduce_motion(true));
     let (_, window) = mount_shell_with_toasts(test_cx, launch);
     window.simulate_resize(size(px(640.), px(800.)));
     window.update(|window, cx| {
@@ -257,7 +262,10 @@ fn owned_dialog_stays_centered_with_below_surface_and_compact_window(
         });
         let dialog = window.debug_bounds("dialog-0").unwrap();
         let below = window.debug_bounds("dialog-below-probe").unwrap();
-        assert!((f32::from(dialog.center().y - px(height / 2.))).abs() < 1.);
+        assert!(
+            (f32::from(dialog.center().y - px(height / 2.))).abs() < 1.,
+            "dialog {dialog:?}, below {below:?}, height {height}"
+        );
         assert_eq!(below.top() - dialog.bottom(), px(16.));
         assert!(dialog.top() >= px(super::TITLEBAR_HEIGHT));
         assert!(below.bottom() <= px(height - 16.));
