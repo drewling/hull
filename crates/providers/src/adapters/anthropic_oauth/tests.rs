@@ -455,7 +455,12 @@ async fn superseded_sign_in_and_sign_out_cannot_mutate_saved_tokens() {
     let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
     let port = Url::parse(&attempt.redirect_uri).unwrap().port().unwrap();
     let state = attempt.state.clone();
-    let reject: super::super::CredentialCommit = Arc::new(|_| Err(OAuthError::Other));
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = calls.clone();
+    let reject: super::super::CredentialCommit = Arc::new(move |_| {
+        observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(OAuthError::Other)
+    });
     let completion = tokio::spawn({
         let sessions = sessions.clone();
         let reject = reject.clone();
@@ -472,12 +477,14 @@ async fn superseded_sign_in_and_sign_out_cannot_mutate_saved_tokens() {
     callback.read_to_end(&mut response).await.unwrap();
     server.await.unwrap();
     assert!(completion.await.unwrap().is_err());
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(
         store.load(&reference).unwrap().unwrap().access_token,
         existing.access_token
     );
     let before = *profile_lock(&reference).lock().await;
     assert!(sessions.sign_out(&reference, Some(reject)).await.is_err());
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     assert_eq!(*profile_lock(&reference).lock().await, before);
     assert_eq!(
         store.load(&reference).unwrap().unwrap().refresh_token,
