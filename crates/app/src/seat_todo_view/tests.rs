@@ -876,7 +876,7 @@ fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
                 .any(|item| item.label() == Some("Retry loading the work plan"))
         );
     });
-    let stale_retry = window.update(|window, _| {
+    let (dismiss, stale_retry) = window.update(|window, _| {
         let items = gpui_kit::base::test_support::snapshots(window);
         let position = |label| {
             items
@@ -886,7 +886,7 @@ fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
                 .bounds()
                 .center()
         };
-        position("Retry")
+        (position("Dismiss"), position("Retry"))
     });
     window.update(|window, cx| {
         window.focus_next(cx);
@@ -898,7 +898,7 @@ fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
                 .any(|item| item.label() == Some("Dismiss") && item.focused() == Some(true))
         );
     });
-    window.simulate_keystrokes("enter");
+    window.simulate_click(dismiss, gpui::Modifiers::default());
     window.update(|window, cx| {
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
