@@ -291,11 +291,15 @@ impl Composer {
                 .into_any_element(),
             )
         } else if let (Some(focus), [_]) = (focus, notice.actions.as_slice()) {
-            let listener = Self::emit(cx, ComposerEvent::RecoveryAction(0));
+            let listener = Self::emit(
+                cx,
+                ComposerEvent::RecoveryAction(0, notice.identity.clone()),
+            );
+            let welcome_card = notice.inline && notice.welcome && self.status.show_open_folder;
             Some(
                 gpui_kit::base::Button::new(format!("{id_prefix}.recovery-action"))
                     .track_focus(focus)
-                    .accessibility_label(if notice.inline {
+                    .accessibility_label(if welcome_card {
                         "Connect a provider".to_owned()
                     } else {
                         notice.actions[0].clone()
@@ -304,7 +308,7 @@ impl Composer {
                     .on_click(move |event, window, cx| listener(event, window, cx))
                     .rounded(px(CONTROL_RADIUS))
                     .border_1()
-                    .when(notice.inline && self.status.show_open_folder, |button| {
+                    .when(welcome_card, |button| {
                         let button = crate::components::welcome_card(
                             button,
                             theme,
@@ -346,7 +350,7 @@ impl Composer {
                                     ),
                             )
                     })
-                    .when(!(notice.inline && self.status.show_open_folder), |button| {
+                    .when(!welcome_card, |button| {
                         button
                             .px(px(spacing::SM))
                             .py(px(spacing::XS))
@@ -360,7 +364,7 @@ impl Composer {
                             .hover(|style| style.bg(shade(theme.accent, 0.93)))
                             .child(notice.action_label.clone())
                     })
-                    .when(notice.inline && !self.status.show_open_folder, |button| {
+                    .when(notice.inline && !welcome_card, |button| {
                         button.h(px(crate::theme::CONTROL_HEIGHT)).py_0()
                     })
                     .into_any_element(),

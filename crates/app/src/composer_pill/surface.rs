@@ -78,7 +78,7 @@ impl Composer {
             .status
             .recovery_notice
             .as_ref()
-            .filter(|notice| notice.inline)
+            .filter(|notice| notice.inline && notice.welcome)
             .and_then(|notice| self.recovery_action(notice, window, cx));
         Some(
             div()
@@ -314,7 +314,9 @@ impl Composer {
                 self.status
                     .recovery_notice
                     .as_ref()
-                    .filter(|notice| notice.inline && !self.status.show_open_folder)
+                    .filter(|notice| {
+                        notice.inline && !(notice.welcome && self.status.show_open_folder)
+                    })
                     .map(|notice| {
                         div()
                             .id(format!("{}.recovery-status", self.config.id_prefix))

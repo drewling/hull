@@ -217,13 +217,11 @@ impl Composer {
                             if folder && this.status.show_open_folder {
                                 cx.emit(ComposerEvent::OpenFolder);
                             } else if recovery
-                                && this
-                                    .status
-                                    .recovery_notice
-                                    .as_ref()
-                                    .is_some_and(|notice| !notice.busy && notice.actions.len() == 1)
+                                && let Some(notice) = this.status.recovery_notice.as_ref()
+                                && !notice.busy
+                                && notice.actions.len() == 1
                             {
-                                cx.emit(ComposerEvent::RecoveryAction(0));
+                                cx.emit(ComposerEvent::RecoveryAction(0, notice.identity.clone()));
                             }
                         })
                         .ok();

@@ -367,8 +367,11 @@ async fn externally_configured_non_oauth_route_recovery_opens_settings(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let composer = view.read(cx).composer.clone();
+        let identity = view.read(cx).provider_recovery_id.clone();
         composer.update(cx, |_, cx| {
-            cx.emit(crate::composer_pill::ComposerEvent::RecoveryAction(0))
+            cx.emit(crate::composer_pill::ComposerEvent::RecoveryAction(
+                0, identity,
+            ))
         });
     });
     window.run_until_parked();

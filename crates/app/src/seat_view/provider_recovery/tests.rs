@@ -116,6 +116,25 @@ async fn displayed_retry_does_not_follow_equal_failure_or_reactivated_seat(
     });
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
+            let stale = view.provider_recovery_id.clone();
+            assert!(view.expired_provider_recovery(window, cx).is_some());
+            view.provider_recovery_id = std::rc::Rc::new(());
+            let composer = view.composer.clone();
+            view.on_composer_event(
+                &composer,
+                &crate::composer_pill::ComposerEvent::RecoveryAction(0, stale),
+                window,
+                cx,
+            );
+            view.provider_recovery_id = second.clone();
+        });
+        assert!(
+            !harness.read(cx).opened,
+            "stale inline recovery must not open settings"
+        );
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
             view.set_active(false, cx);
             view.set_active(true, cx);
             view.sync_provider_recovery_toast(window, cx);
