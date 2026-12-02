@@ -1494,7 +1494,10 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
                 expected.iter().map(String::as_str).collect::<Vec<_>>()
             );
             assert_eq!(menu.size.width, gpui::px(200.));
-            assert!(menu.size.height <= gpui::px(212.));
+            assert!(
+                menu.size.height <= gpui::px(212.),
+                "{field} menu exceeds the viewport cap: {menu:?}"
+            );
             assert!(
                 rows.iter()
                     .all(|item| item.bounds().size.height == gpui::px(28.))
