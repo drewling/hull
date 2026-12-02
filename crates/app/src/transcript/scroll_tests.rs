@@ -469,6 +469,46 @@ async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
 }
 
 #[gpui::test]
+async fn follow_latest_moves_toward_the_tail_before_resuming_following(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
+    let (start, target) = window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.list.set_follow_mode(gpui::FollowMode::Normal);
+            view.list.scroll_to_reveal_item(0);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| {
+            let start = view.list.scroll_px_offset_for_scrollbar().y;
+            let target = -view.list.max_offset_for_scrollbar().y;
+            assert!(start > target);
+            view.follow_latest(cx);
+            assert!(!view.list.is_following_tail());
+            assert_eq!(view.list.scroll_px_offset_for_scrollbar().y, start);
+            (start, target)
+        })
+    });
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let current = view.read(cx).list.scroll_px_offset_for_scrollbar().y;
+        assert!(
+            current < start && current > target,
+            "first frame must move without jumping to the tail"
+        );
+        for _ in 0..120 {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        }
+        assert!(view.read(cx).list.is_following_tail());
+    });
+}
+
+#[gpui::test]
 async fn reduced_motion_follow_latest_reaches_tail_without_animation(
     test_cx: &mut gpui::TestAppContext,
 ) {

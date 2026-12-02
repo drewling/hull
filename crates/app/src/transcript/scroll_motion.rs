@@ -42,9 +42,8 @@ impl ScrollMotion {
     ) {
         let list = view.list.clone();
         let start = list.scroll_px_offset_for_scrollbar().y;
-        list.scroll_to_end();
-        let target = list.scroll_px_offset_for_scrollbar().y;
-        list.set_offset_from_scrollbar(point(Pixels::ZERO, start));
+        let target = -list.max_offset_for_scrollbar().y;
+        list.set_follow_mode(FollowMode::Normal);
         self.animate(view, start, target, None, cx);
     }
 
