@@ -12,6 +12,8 @@ use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
 
+pub(super) type CommandRowFocus = (gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>);
+
 const COMMAND_MENU_WIDTH: f32 = 360.0;
 const COMMAND_MENU_MAX_HEIGHT: f32 = 398.0;
 const COMMAND_MENU_NAME_WIDTH: f32 = 96.0;
@@ -116,9 +118,14 @@ impl SeatView {
         let registry = self.command_registry.as_ref()?;
         let fallback = self.command_fallback.1.get();
         let was_fallback = self.command_fallback_was_active.replace(fallback);
-        if fallback && !was_fallback {
-            self.command_reveal_pending.set(true);
-            self.command_footer_was_focused.set(false);
+        if fallback != was_fallback {
+            for (_, was_focused) in self.command_row_focus.borrow().values() {
+                was_focused.set(false);
+            }
+            if fallback {
+                self.command_reveal_pending.set(true);
+                self.command_footer_was_focused.set(false);
+            }
         }
         let height_limit = px(COMMAND_MENU_MAX_HEIGHT);
         let mut panel = div()
@@ -211,9 +218,27 @@ impl SeatView {
                             && self.editor.read(cx).focus_handle(cx).is_focused(window);
                         let (scroll, active) = self.command_fallback.clone();
                         let pending = self.command_reveal_pending.clone();
+                        let (focus, was_focused) = self
+                            .command_row_focus
+                            .borrow_mut()
+                            .entry(index)
+                            .or_insert_with(|| (cx.focus_handle(), Default::default()))
+                            .clone();
+                        let focus_scroll = if fallback {
+                            scroll.clone()
+                        } else {
+                            self.command_scroll.clone()
+                        };
                         panel = panel.child(
                             div()
                                 .id(("command-reveal", index))
+                                .track_focus(&focus)
+                                .tab_stop(false)
+                                .on_prepaint(crate::components::reveal_focused(
+                                    focus_scroll,
+                                    focus,
+                                    was_focused,
+                                ))
                                 .on_prepaint(crate::components::reveal_keyboard_highlight(
                                     scroll,
                                     active,

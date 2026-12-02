@@ -144,6 +144,8 @@ pub(crate) struct SeatView {
     command_fallback: (gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
     command_fallback_was_active: std::cell::Cell<bool>,
     command_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
+    command_row_focus:
+        std::cell::RefCell<std::collections::HashMap<usize, command_suggestions::CommandRowFocus>>,
     command_footer_focus: FocusHandle,
     command_footer_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     welcome_scroll: gpui::ScrollHandle,
@@ -527,6 +529,7 @@ impl SeatView {
             command_fallback: Default::default(),
             command_fallback_was_active: std::cell::Cell::new(false),
             command_reveal_pending: Default::default(),
+            command_row_focus: std::cell::RefCell::default(),
             command_footer_focus: cx.focus_handle(),
             command_footer_was_focused: Default::default(),
             welcome_scroll: gpui::ScrollHandle::new(),
