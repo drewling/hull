@@ -1,0 +1,7 @@
+# Open the synthetic Builder transcript containing one large plain-text Rust block.
+cmd+k
+text:Builder
+enter
+enter
+wait-for-button Copy code block 1 from Builder
+shot large-code
