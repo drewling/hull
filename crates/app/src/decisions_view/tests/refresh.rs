@@ -341,6 +341,64 @@ async fn failed_refresh_keeps_rows_and_offers_read_retry(cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
+async fn busy_next_page_keeps_loaded_question_answerable_but_full_refresh_does_not(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::runtime_data::test_support;
+    use hull_runtime::{DecisionInboxFilter, ShutdownMode};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (_root, runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let decision = test_support::ask_routed_question(&data).answer.decision;
+    let view_data = data.clone();
+    let (view, window) = cx.add_window_view(move |window, cx| {
+        DecisionsView::new(&view_data, DecisionInboxFilter::WaitingOnYou, window, cx)
+    });
+    window
+        .condition(&view, |view, _| has_row(view, decision))
+        .await;
+    let cursor = DecisionId::new();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.select(decision, true, window, cx);
+            view.state.next = Some(cursor);
+            assert!(view.state.can_answer());
+        });
+    });
+    let held = test_support::occupy_read_slots(&data, window).await;
+    window.update(|_, cx| view.update(cx, |view, cx| view.reload(true, cx)));
+    window
+        .condition(&view, |view, _| view.failed_load.is_some())
+        .await;
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        let view = view.read(cx);
+        assert!(has_row(view, decision));
+        assert_eq!(view.state.selected, Some(decision));
+        assert_eq!(view.state.next, Some(cursor));
+        assert!(view.state.can_answer());
+        assert!(window.has_toast1::<DecisionsView>("Couldn’t load more questions.", cx));
+    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.reload(false, cx)));
+    window
+        .condition(&view, |view, _| {
+            view.failed_load.is_some_and(|(_, append)| !append)
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(has_row(view, decision));
+        assert!(!view.state.can_answer());
+    });
+    drop(held);
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .expect("stop Runtime");
+}
+
+#[gpui::test]
 async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::test_support;
     use hull_runtime::{DecisionInboxFilter, ShutdownMode};
