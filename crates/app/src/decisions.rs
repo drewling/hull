@@ -228,6 +228,7 @@ impl InboxState {
         request: CommandId,
         result: Result<DecisionInboxPage, String>,
         append: bool,
+        keep_ready: bool,
     ) -> bool {
         if request != self.request {
             return false;
@@ -285,8 +286,13 @@ impl InboxState {
                 self.error = None;
             }
             Err(error) => {
-                self.status = InboxStatus::Failed;
-                self.error = Some(error);
+                if append && keep_ready {
+                    self.status = InboxStatus::Ready;
+                    self.error = None;
+                } else {
+                    self.status = InboxStatus::Failed;
+                    self.error = Some(error);
+                }
             }
         }
         true

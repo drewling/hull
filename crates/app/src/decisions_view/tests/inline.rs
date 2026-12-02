@@ -319,6 +319,7 @@ fn refresh_removing_failed_answer_unblocks_next_question() {
             decisions: vec![other],
             next_after_id: None,
         }),
+        false,
         false
     ));
     assert_eq!(state.selected, Some(other_id));
