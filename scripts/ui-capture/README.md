@@ -69,6 +69,8 @@ For failed-image Edit, set `HULL_CAPTURE_FAILED_IMAGE=1` with `failed-image-edit
 
 For a ready Hull draft, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` with the default successful catalog and use `composer-ready-draft.scn` at 1280×800. The scenario selects the fixture model, types a scratch draft and waits for enabled Send before capturing; it never sends. A successful offscreen run does not establish native focus or a model response.
 
+For the picker with retained models during a later refresh, set `HULL_CAPTURE_CONFIGURED_MODEL=ready HULL_CAPTURE_MODEL_RESPONSE=slow-refresh` and use `model-picker-cached-refresh.scn` at 1280×800. The loopback server answers the first catalog request, then holds later catalog requests; the scene selects a fixture model and reopens the picker without sending a turn.
+
 For Settings provider models, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` and use `providers-catalog-search.scn` at 1280×800 for the populated loopback catalog filtered to `mini`. It waits for the catalog to finish and for a matching row without saving. Set `HULL_CAPTURE_MODEL_RESPONSE=500` and use `providers-catalog-error.scn` for the failure and Retry; the scenario does not activate Retry. Both use only scratch data and the loopback provider.
 
 For an Inbox read failure, set `HULL_CAPTURE_INBOX_READ_ERROR=1` and use `inbox-read-error.scn` at 760×480. The runner preserves one seeded user-held decision's original route in its scratch data, then substitutes an invalid route shape. The scenario waits for Retry but does not activate it; a successful capture must still be inspected to distinguish the Inbox error from another notice.
