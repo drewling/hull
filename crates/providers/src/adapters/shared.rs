@@ -298,8 +298,7 @@ pub(crate) async fn response_json_bounded(
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes)
-        .map_err(|source| ProviderError::with_source(FailureKind::Other, source))
+    serde_json::from_slice(&bytes).map_err(|_| ProviderError::Protocol)
 }
 
 pub(crate) fn map_transport_error(error: reqwest::Error) -> ProviderError {
