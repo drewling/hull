@@ -1048,7 +1048,7 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
         |snapshots| {
             snapshots
                 .iter()
-                .any(|snapshot| snapshot.label() == Some("Couldn’t load this provider’s models."))
+                .any(|snapshot| snapshot.label() == Some("Couldn’t load models."))
         },
     )
     .await;
@@ -1065,11 +1065,7 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
     clock.advance_clock(Duration::from_secs(1));
     window.run_until_parked();
     let shown = rendered_labels(&mut window);
-    assert!(
-        !shown
-            .iter()
-            .any(|label| label == "Couldn’t load this provider’s models.")
-    );
+    assert!(!shown.iter().any(|label| label == "Couldn’t load models."));
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     assert!(
@@ -1100,7 +1096,7 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
                 .any(|row| row.label() == Some("Model Haiku 5.5"))
                 && !snapshots
                     .iter()
-                    .any(|row| row.label() == Some("Couldn’t load this provider’s models."))
+                    .any(|row| row.label() == Some("Couldn’t load models."))
         },
     )
     .await;

@@ -141,7 +141,7 @@ impl Runtime {
             Err(error) => Ok(RouteModelDiscovery::Failed {
                 reason: match error.failure_kind() {
                     FailureKind::Authentication => "Couldn’t verify this provider sign-in.",
-                    _ => "Couldn’t load this provider’s models.",
+                    _ => "Couldn’t load models.",
                 }
                 .to_owned(),
             }),
