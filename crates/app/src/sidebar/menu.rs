@@ -182,7 +182,6 @@ pub(super) fn project_actions_button(
     menu: ProjectMenu,
     row_group: &str,
     weak: &WeakEntity<Sidebar>,
-    owner: &gpui::FocusHandle,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let ProjectMenu {
@@ -193,7 +192,6 @@ pub(super) fn project_actions_button(
         ..
     } = menu;
     let (menu_weak, open_weak) = (weak.clone(), weak.clone());
-    let owner = owner.clone();
     crate::components::apply_action_variant(
         Button::new(format!("project-menu-{id:?}")),
         crate::components::ActionVariant::Ghost,
@@ -217,7 +215,7 @@ pub(super) fn project_actions_button(
     .focus(|style| style.opacity(1.))
     .opacity(if open || selected { 1. } else { 0. })
     .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-        project_actions_menu(popup, menu.clone(), &menu_weak, &owner)
+        project_actions_menu(popup, menu.clone(), &menu_weak, None)
     })
     .on_open_change(move |open, _, cx| {
         let open = *open;
@@ -239,7 +237,7 @@ pub(super) fn project_actions_menu(
     popup: PopupMenu,
     menu: ProjectMenu,
     weak: &WeakEntity<Sidebar>,
-    owner: &gpui::FocusHandle,
+    context_focus: Option<&gpui::FocusHandle>,
 ) -> PopupMenu {
     let ProjectMenu {
         id,
@@ -253,12 +251,11 @@ pub(super) fn project_actions_menu(
                 event: fn(
         ProjectId,
         bool,
-        bool,
-        gpui::FocusHandle,
+        Option<gpui::FocusHandle>,
         Option<hull_core::Timestamp>,
     ) -> SidebarEvent| {
         let weak = weak.clone();
-        let owner = owner.clone();
+        let context_focus = context_focus.cloned();
         let host = host.clone();
         PopupMenuItem::new(label)
             .disabled(busy)
@@ -278,28 +275,32 @@ pub(super) fn project_actions_menu(
                     if !current_host || !current_project || !ready {
                         return;
                     }
-                    cx.emit(event(id, active, keyboard, owner.clone(), expected));
+                    let focus = if keyboard {
+                        context_focus.clone()
+                    } else {
+                        None
+                    };
+                    cx.emit(event(id, active, focus, expected));
                 })
                 .ok();
             })
     };
     popup
         .item(
-            item("Routines", |id, _, _, _, _| SidebarEvent::OpenRoutines(id))
+            item("Routines", |id, _, _, _| SidebarEvent::OpenRoutines(id))
                 .disabled(busy || !active),
         )
-        .item(item("Rename", |id, _, _, _, _| {
+        .item(item("Rename", |id, _, _, _| {
             SidebarEvent::RenameProject(id)
         }))
         .item(PopupMenuItem::separator())
         .item(item(
             if active { "Archive" } else { "Restore" },
-            |id, active, keyboard, owner, expected| SidebarEvent::ArchiveProject {
+            |id, active, context_focus, expected| SidebarEvent::ArchiveProject {
                 id,
                 archived: active,
                 expected,
-                keyboard,
-                owner,
+                context_focus,
             },
         ))
 }
