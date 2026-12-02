@@ -17,7 +17,7 @@ fn discovery_notice(
         .persistent()
         .with_dismiss("dismiss-provider-model-discovery")
         .on_dismiss(move |_, cx| {
-            let _ = dismiss_view.update(cx, |view, cx| {
+            drop(dismiss_view.update(cx, |view, cx| {
                 let profiles = &mut view.provider_profiles;
                 if view.visible
                     && view.page == crate::settings_view::SettingsPage::Providers
@@ -32,14 +32,14 @@ fn discovery_notice(
                     page.discovery_dismissed = true;
                     cx.notify();
                 }
-            });
+            }));
         })
         .action(move |_, _| {
             let (view, route, error, visit) =
                 (view.clone(), route.clone(), error.clone(), visit.clone());
             crate::theme::toast_retry("retry-provider-model-discovery").on_click(
                 move |_, window, cx| {
-                    let _ = view.update(cx, |view, cx| {
+                    drop(view.update(cx, |view, cx| {
                         if view.visible
                             && view.page == crate::settings_view::SettingsPage::Providers
                             && view
@@ -48,7 +48,7 @@ fn discovery_notice(
                         {
                             view.provider_profiles.find_models(window, cx);
                         }
-                    });
+                    }));
                 },
             )
         })
