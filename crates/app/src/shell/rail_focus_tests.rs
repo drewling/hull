@@ -31,8 +31,7 @@ fn archive_failure_toast_retries_current_intent_and_dismisses(test_cx: &mut gpui
                 id: project,
                 archived: true,
                 expected: None,
-                keyboard: false,
-                owner: shell.sidebar_toggle_focus.clone(),
+                context_focus: None,
             };
             shell.on_sidebar_event(&sidebar, &event, window, cx);
             shell.archive_retry.clone().unwrap()
