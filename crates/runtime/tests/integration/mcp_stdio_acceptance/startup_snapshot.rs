@@ -63,7 +63,8 @@ async fn project_configuration_starts_only_after_explicit_import() {
         "selected": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_START_MARKER":start}},
         "unselected": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_START_MARKER":start}},
         "invalid": 42,
-        "invalid_type": {"type":42, "command":"python3"}
+        "invalid_type": {"type":42, "command":"python3"},
+        "null_type": {"type":null, "command":"python3", "cwd":project_root}
     }});
     let original = serde_json::to_vec(&config).unwrap();
     fs::write(&path, &original).unwrap();
@@ -88,9 +89,11 @@ async fn project_configuration_starts_only_after_explicit_import() {
             && entry.classification == HostMcpImportClassification::Invalid
             && entry.transport == HostMcpTransport::Unknown));
     }
-    assert!(preview.entries.iter().any(|entry| entry.name == "selected"
-        && entry.classification == HostMcpImportClassification::New
-        && entry.transport == HostMcpTransport::Stdio));
+    for name in ["selected", "null_type"] {
+        assert!(preview.entries.iter().any(|entry| entry.name == name
+            && entry.classification == HostMcpImportClassification::New
+            && entry.transport == HostMcpTransport::Stdio));
+    }
     assert!(!start.exists());
     runtime
         .confirm_project_mcp_import(
