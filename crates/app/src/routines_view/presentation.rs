@@ -609,6 +609,7 @@ impl Render for RoutinesView {
         self.schedule_title_focus(window, cx);
         let theme = cx.hull_theme();
         let content_max_width = px(ROUTINES_MAX_WIDTH);
+        let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let header = self.render_page_header(cx);
         let content = self.render_content(window, cx);
 
@@ -624,7 +625,7 @@ impl Render for RoutinesView {
                     div()
                         .w_full()
                         .max_w(content_max_width)
-                        .px(px(spacing::MD))
+                        .px(px(if narrow { spacing::MD } else { spacing::LG }))
                         .pt(px(spacing::XXXL))
                         .pb(px(spacing::XL))
                         .flex()
