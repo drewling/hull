@@ -230,7 +230,7 @@ fn owned_toast_action_receives_pointer_over_its_popover(cx: &mut gpui::TestAppCo
     use std::{cell::Cell, rc::Rc};
     cx.update(crate::theme::init_test_app);
     let calls = Rc::new(Cell::new(0));
-    let scope = cx.update(|cx| super::ToastScope::new(cx));
+    let scope = cx.update(super::ToastScope::new);
     let (_, window) = cx.add_window_view({
         let scope = scope.clone();
         move |window, cx| {
