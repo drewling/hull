@@ -54,7 +54,7 @@ For other Away briefing states, `HULL_AWAY_CAPTURE` also accepts `long`, `empty`
 
 For a populated MCP registry, set `HULL_CAPTURE_MCP_ROWS=1` and use `mcp-managed-rows.scn`. It seeds one disabled synthetic HTTP server in the new scratch data directory; no server is contacted. Set `HULL_CAPTURE_MCP_ROWS=on` instead for an enabled server whose reserved loopback port has no listener. This never contacts an external service and does not establish a successful MCP connection.
 
-For a read-only Work Plan with more steps than fit in the compact panel, set `HULL_CAPTURE_WORK_PLAN=long` and use `work-plan-overflow.scn` at 760×480. It scrolls the first page without loading more steps. This scratch fixture does not hold or demonstrate the transient Loading state.
+For a read-only Work Plan with more steps than fit in the compact panel, set `HULL_CAPTURE_WORK_PLAN=long` and use `work-plan-overflow.scn` at 760×480. It scrolls the first page without loading more steps. This scratch fixture does not hold or demonstrate the transient Loading state. Use `HULL_CAPTURE_WORK_PLAN=continuation-error` with `work-plan-continuation-error.scn` at 760×480 to retain the first page after a failed continuation and reveal manual Retry by dismissing the notice. Only continuation reads fail in this marked offscreen fixture; the scene does not activate Retry.
 
 For a retained Learned profile after a refresh failure, set `HULL_CAPTURE_LEARNED_REFRESH_FAILURE=1` and use `learned-retained-refresh.scn` at 1280×800. After a successful load of the synthetic profile, the capture substitutes a read error for the next result. The scene dismisses the toast and uses the normal read-only Retry; it does not change the profile or call a provider.
 
