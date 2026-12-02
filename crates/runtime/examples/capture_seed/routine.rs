@@ -1,6 +1,7 @@
 use hull_core::{
-    CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence,
-    RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
+    AttemptId, ContentBlock, CreateRoutineInput, Message, MessageId, MissedRunPolicy,
+    PinnedRoutineWork, ProjectId, Recurrence, Role, RoutineDefinition, RoutineId, RoutineRevision,
+    RunId, RunState, Scope, SeatId, Timestamp, ValidatedZone,
 };
 use hull_runtime::Runtime;
 use std::{fs, path::Path};
@@ -35,13 +36,69 @@ pub(super) async fn seed_instruction_error(
         })
         .await?;
     fs::write(path, b"corrupt scratch instruction")?;
-    fs::write(
-        root.join("last-destination.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "destination": "Routines", "project": project, "seat": null
-        }))?,
+    set_destination(root, project)
+}
+
+pub(super) async fn seed_result(
+    runtime: &Runtime,
+    root: &Path,
+    project: ProjectId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let target = SeatId::new();
+    runtime
+        .create_seat(project, target, "Builder".into(), "worker".into())
+        .await?;
+    let payload = runtime
+        .author_routine_input(project, "Review the release checklist.".into())
+        .await?;
+    let mut definition = definition(project, target, payload, "Daily release review".into())?;
+    let routine = definition.id;
+    let now = Timestamp::now();
+    definition.recurrence = Recurrence::OneOff { at: now };
+    let input = CreateRoutineInput {
+        scheduled_at: now,
+        definition,
+    };
+    runtime.create_routine(input).await?;
+    let candidate = runtime
+        .prepare_scheduled_occurrence(project, routine, now)
+        .await?
+        .ok_or("routine was not due")?;
+    let task = runtime
+        .admit_scheduled_occurrence(project, candidate)
+        .await?
+        .task
+        .ok_or("routine was not admitted")?;
+    let run = RunId::new();
+    let text = "The release checklist is reviewed and the summary is ready.".into();
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::Text { text }],
+    );
+    let evidence = runtime
+        .write_work_evidence_artifact(project, run, &message)
+        .await?;
+    runtime.shutdown(hull_runtime::ShutdownMode::Drain).await?;
+    let store = hull_store::Store::open(root.join("hull.sqlite"))?;
+    store.begin_run(&hull_store::NewRun {
+        id: run,
+        target: hull_core::RunTarget::Project { project, task },
+        seat: target,
+        route_id: "capture".into(),
+        model: "capture".into(),
+    })?;
+    store.declare_work_completed(
+        task,
+        run,
+        AttemptId::FIRST,
+        target,
+        "Checklist reviewed.".into(),
+        vec![evidence],
     )?;
-    Ok(())
+    store
+        .finish_run(run, RunState::Completed, target, None)
+        .map_err(Into::into)
 }
 
 pub(super) async fn seed_page_failure(
@@ -71,6 +128,13 @@ pub(super) async fn seed_page_failure(
             })
             .await?;
     }
+    set_destination(root, project)
+}
+
+pub(super) fn set_destination(
+    root: &Path,
+    project: ProjectId,
+) -> Result<(), Box<dyn std::error::Error>> {
     fs::write(
         root.join("last-destination.json"),
         serde_json::to_vec(&serde_json::json!({

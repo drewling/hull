@@ -34,6 +34,7 @@ enum CaptureFixture {
     CompletedResults,
     RoutineInstructionError,
     RoutinePageFailure,
+    RoutineResult,
     SkillFolders,
     BusySeatSend,
     Sidebar,
@@ -237,6 +238,7 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
         "--routine-page-failure-fixture",
         CaptureFixture::RoutinePageFailure,
     ),
+    ("--routine-result-fixture", CaptureFixture::RoutineResult),
     ("--skill-folders-fixture", CaptureFixture::SkillFolders),
     ("--sidebar-fixture", CaptureFixture::Sidebar),
     ("--busy-seat-send-fixture", CaptureFixture::BusySeatSend),
@@ -267,7 +269,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--routine-instruction-error-fixture|--routine-page-failure-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--routine-instruction-error-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -325,6 +327,12 @@ async fn seed(
             "seeded a routine instruction read failure in {}",
             root.display()
         ));
+    }
+
+    if fixture == CaptureFixture::RoutineResult {
+        routine::seed_result(&runtime, root, project).await?;
+        routine::set_destination(root, project)?;
+        return Ok(format!("seeded a routine result in {}", root.display()));
     }
 
     if fixture == CaptureFixture::RoutinePageFailure {
