@@ -143,9 +143,9 @@ fn assert_narrow_scroll(window: &mut gpui::VisualTestContext) {
         editor_after.bottom() < warning_after.top(),
         "answer is not covered by the retry warning"
     );
-    assert_eq!(
-        warning_after, warning_before,
-        "retry warning remains anchored while scrolling"
+    assert!(
+        warning_after.top() < warning_before.top(),
+        "retry warning scrolls with the compact detail"
     );
 }
 
