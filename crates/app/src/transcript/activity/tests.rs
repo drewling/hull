@@ -244,6 +244,15 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
         );
         assert!(transcript.list.is_following_tail());
     });
+    let pending_status = window
+        .debug_bounds("transcript-inline-activity-status")
+        .unwrap();
+    let destination = format!(
+        "Installing skill to /scratch/{}/.agents/skills/web-artifacts-builder",
+        "release-review-with-long-project-directory/"
+            .repeat(12)
+            .trim_end_matches('/')
+    );
     let position = window.update(|window, _| window.bounds().center());
     window.update(|window, cx| {
         window.dispatch_event(
@@ -270,7 +279,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
                     attempt: AttemptId::FIRST,
                     sequence: 2,
                     active_call_count: 1,
-                    description: Some("Reading a file".into()),
+                    description: Some(destination.clone()),
                     phase: ToolActivityPhase::Active,
                 },
                 cx,
@@ -286,16 +295,19 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
         view.update(cx, |view, cx| view.follow_latest(cx));
         window.draw(cx).clear(cx);
     });
+    let active_status = window
+        .debug_bounds("transcript-inline-activity-status")
+        .unwrap();
     assert!(
-        window
-            .debug_bounds("transcript-inline-activity-status")
-            .is_some()
+        active_status.size.height > pending_status.size.height,
+        "long destinations wrap"
     );
     window.update(|window, _| {
+        let expected = format!("Hull: {destination}");
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Hull: Reading a file")
+                .any(|item| item.label() == Some(expected.as_str())
                     && item.role() == Some(gpui::Role::Status))
         );
     });
