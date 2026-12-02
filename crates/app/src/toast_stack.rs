@@ -43,7 +43,8 @@ const TOAST_HEIGHT: f32 = 48.;
 const TOAST_RADIUS: f32 = 24.;
 
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
-type SecondaryActionBuilder = Rc<dyn Fn(Option<gpui::Bounds<gpui::Pixels>>, &App) -> AnyElement>;
+type SecondaryActionBuilder =
+    Rc<dyn Fn(Option<gpui::Bounds<gpui::Pixels>>, &Window, &App) -> AnyElement>;
 
 #[derive(Clone)]
 pub(crate) struct ToastScope {
@@ -140,7 +141,7 @@ impl Notice {
 
     pub(crate) fn secondary_action(
         mut self,
-        build: impl Fn(Option<gpui::Bounds<gpui::Pixels>>, &App) -> AnyElement + 'static,
+        build: impl Fn(Option<gpui::Bounds<gpui::Pixels>>, &Window, &App) -> AnyElement + 'static,
     ) -> Self {
         self.secondary_action = Some(Rc::new(build));
         self
@@ -221,7 +222,7 @@ impl Render for Notice {
         let secondary_action = self
             .secondary_action
             .as_ref()
-            .map(|build| build(self.pill_bounds.get(), cx));
+            .map(|build| build(self.pill_bounds.get(), window, cx));
         let pill_bounds = self
             .secondary_action
             .as_ref()

@@ -31,6 +31,7 @@ pub(crate) fn init(cx: &mut App) {
 
 type OpenChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 type OpenGuard = Rc<dyn Fn(&Window, &App) -> bool>;
+type OpenFallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// State and focus lifecycle for an unstyled popover.
 ///
@@ -207,6 +208,7 @@ pub struct Popover {
     overlay_closable: bool,
     outside_interaction: Option<Box<dyn Fn(&gpui::MouseDownEvent, &Window, &App) -> bool>>,
     open_guard: Option<OpenGuard>,
+    open_fallback: Option<OpenFallback>,
     on_open_change: Option<OpenChangeHandler>,
 }
 
@@ -234,6 +236,7 @@ impl Popover {
             overlay_closable: true,
             outside_interaction: None,
             open_guard: None,
+            open_fallback: None,
             on_open_change: None,
         }
     }
@@ -319,6 +322,12 @@ impl Popover {
     /// Recheck the owning surface before a trigger opens and takes focus.
     pub fn open_guard(mut self, guard: impl Fn(&Window, &App) -> bool + 'static) -> Self {
         self.open_guard = Some(Rc::new(guard));
+        self
+    }
+
+    /// Use an owned fallback on guarded activation when the anchored surface cannot fit.
+    pub fn open_fallback(mut self, fallback: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.open_fallback = Some(Rc::new(fallback));
         self
     }
 
@@ -433,21 +442,34 @@ impl RenderOnce for Popover {
             .on_action({
                 let state = state.clone();
                 let guard = self.open_guard.clone();
+                let fallback = self.open_fallback.clone();
                 move |_: &Confirm, window, cx| {
-                    if state.read(cx).is_open() || guard.as_ref().is_none_or(|guard| guard(window, cx)) {
-                        state.update(cx, |state, cx| state.toggle_open(window, cx));
-                        cx.notify(parent_view_id);
+                    if !state.read(cx).is_open() {
+                        if guard.as_ref().is_some_and(|guard| !guard(window, cx)) {
+                            return;
+                        }
+                        if let Some(fallback) = &fallback {
+                            fallback(window, cx);
+                            return;
+                        }
                     }
+                    state.update(cx, |state, cx| state.toggle_open(window, cx));
+                    cx.notify(parent_view_id);
                 }
             })
             .on_mouse_down(self.mouse_button, {
                 let state = state.clone();
                 let guard = self.open_guard;
+                let fallback = self.open_fallback;
                 move |_, window, cx| {
                     cx.stop_propagation();
                     if state.read(cx).is_open() == open
                         && (open || guard.as_ref().is_none_or(|guard| guard(window, cx)))
                     {
+                        if !open && let Some(fallback) = &fallback {
+                            fallback(window, cx);
+                            return;
+                        }
                         state.update(cx, |state, cx| state.toggle_open(window, cx));
                         cx.notify(parent_view_id);
                     }

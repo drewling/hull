@@ -474,7 +474,10 @@ impl Render for Composer {
                 cx,
             )
             // Status above the editor keeps both the editor and toolbar fixed as it changes.
-            .when(!status.initial_history_pending, |pill| pill.child(toolbar));
+            .when(!status.initial_history_pending, |pill| pill.child(toolbar))
+            .when(status.show_open_folder, |pill| {
+                pill.on_prepaint(gpui_kit::base::Root::observe_actionable_bounds)
+            });
         let open_folder = (!status.initial_history_pending)
             .then(|| self.open_folder_element(window, cx))
             .flatten();

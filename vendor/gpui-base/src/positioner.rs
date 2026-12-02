@@ -280,6 +280,59 @@ fn resolve(
     }
 }
 
+/// Find a readable above-anchor panel band without covering measured controls.
+/// Bounds returned here constrain the existing popup; `None` leaves the caller
+/// free to use its owned dialog instead.
+pub fn available_panel_above(
+    viewport: Bounds<Pixels>,
+    anchor: Bounds<Pixels>,
+    obstacles: &[Bounds<Pixels>],
+    widths: (Pixels, Pixels),
+    clearance: (Pixels, Pixels),
+) -> Option<Bounds<Pixels>> {
+    let (preferred_width, minimum_width) = widths;
+    let (gap, minimum_height) = clearance;
+    let bottom = anchor.top() - gap;
+    let mut edges = vec![viewport.left(), viewport.right()];
+    for obstacle in obstacles {
+        if obstacle.top() - gap < bottom && obstacle.bottom() + gap > viewport.top() {
+            edges.push((obstacle.left() - gap).clamp(viewport.left(), viewport.right()));
+            edges.push((obstacle.right() + gap).clamp(viewport.left(), viewport.right()));
+        }
+    }
+    edges.sort_unstable();
+    edges.dedup();
+    let center = anchor.center().x;
+    let mut best = None;
+    for (index, &left) in edges.iter().enumerate() {
+        for &right in edges.iter().skip(index + 1) {
+            let width = preferred_width.min(right - left);
+            if width < minimum_width {
+                continue;
+            }
+            let x = (center - width.half()).clamp(left, right - width);
+            let top = obstacles.iter().fold(viewport.top(), |top, obstacle| {
+                if obstacle.top() - gap < bottom
+                    && obstacle.left() - gap < x + width
+                    && obstacle.right() + gap > x
+                {
+                    top.max(obstacle.bottom() + gap)
+                } else {
+                    top
+                }
+            });
+            if bottom - top < minimum_height {
+                continue;
+            }
+            let rank = ((x + width.half() - center).abs(), preferred_width - width);
+            if best.as_ref().is_none_or(|(previous, _)| rank < *previous) {
+                best = Some((rank, Bounds::new(point(x, top), Size::new(width, bottom - top))));
+            }
+        }
+    }
+    best.map(|(_, bounds)| bounds)
+}
+
 fn resolve_placement(
     trigger_bounds: Bounds<Pixels>,
     popup_size: Size<Pixels>,
@@ -548,6 +601,24 @@ mod tests {
             viewport(),
             Edges::all(MARGIN),
         )
+    }
+
+    #[test]
+    fn owned_panel_uses_a_readable_band_or_leaves_room_for_dialog_fallback() {
+        let viewport = trigger(64., 54., 680., 730.);
+        let anchor = trigger(212., 716., 384., 48.);
+        let composer = trigger(64., 385., 680., 123.);
+        let folder = trigger(64., 556., 334., 60.);
+        let connect = trigger(410., 556., 334., 60.);
+        let widths = (px(382.), px(300.));
+        let clearance = (px(12.), px(90.));
+        assert_eq!(
+            available_panel_above(viewport, anchor, &[composer, folder], widths, clearance),
+            Some(trigger(410., 520., 334., 184.)),
+        );
+        assert!(available_panel_above(
+            viewport, anchor, &[composer, folder, connect], widths, clearance,
+        ).is_none());
     }
 
     #[test]
