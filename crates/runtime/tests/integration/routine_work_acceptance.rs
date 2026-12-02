@@ -448,6 +448,74 @@ async fn initially_paused_routine_does_not_catch_up_on_resume()
             .await?
             .is_empty()
     );
+    let daily = RoutineId::new();
+    let payload = runtime
+        .author_routine_input(project, "Inspect the release plan".into())
+        .await?;
+    runtime
+        .create_routine(CreateRoutineInput {
+            scheduled_at: created,
+            definition: RoutineDefinition {
+                id: daily,
+                revision: RoutineRevision::FIRST,
+                scope: Scope::new(project, None, None)?,
+                target: seat,
+                work: PinnedRoutineWork {
+                    outcome: "Release plan reviewed".into(),
+                    done_condition: "The plan has been checked".into(),
+                    payload,
+                },
+                recurrence: Recurrence::Daily {
+                    at_local: jiff::civil::time(11, 0, 0, 0),
+                    zone: hull_core::ValidatedZone::parse("UTC")?,
+                },
+                enabled: false,
+                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                paused_ranges: Vec::new(),
+                next_due: None,
+            },
+        })
+        .await?;
+    assert!(
+        runtime
+            .prepare_scheduled_occurrence(project, daily, due)
+            .await?
+            .is_none()
+    );
+    runtime
+        .set_routine_paused(hull_core::SetRoutinePausedInput {
+            routine: daily,
+            expected_revision: RoutineRevision::FIRST,
+            paused_at: resumed,
+            paused: false,
+        })
+        .await?;
+    let candidate = runtime
+        .prepare_scheduled_occurrence(project, daily, resumed)
+        .await?
+        .expect("the paused daily occurrence must be recorded");
+    let occurrence = runtime
+        .admit_scheduled_occurrence(project, candidate)
+        .await?;
+    assert_eq!(
+        occurrence.disposition,
+        OccurrenceDisposition::Skipped {
+            reason: hull_core::SkipReason::RoutinePaused,
+        }
+    );
+    assert!(occurrence.task.is_none());
+    assert!(occurrence.wake.is_none());
+    let next_day = Timestamp::from_utc("2024-05-02T11:00:00Z".parse()?).unwrap();
+    let candidate = runtime
+        .prepare_scheduled_occurrence(project, daily, next_day)
+        .await?
+        .expect("the next eligible daily occurrence is due");
+    let occurrence = runtime
+        .admit_scheduled_occurrence(project, candidate)
+        .await?;
+    assert_eq!(occurrence.disposition, OccurrenceDisposition::Pending);
+    assert!(occurrence.task.is_some());
+    assert!(occurrence.wake.is_some());
     runtime.shutdown(ShutdownMode::Drain).await?;
     Ok(())
 }
