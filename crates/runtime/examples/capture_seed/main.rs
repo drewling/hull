@@ -27,6 +27,7 @@ enum CaptureFixture {
     Standard,
     EmptyHull,
     CodeBlock,
+    LargeCodeBlock,
     MarkdownQuote,
     ToolRows,
     InboxHandling,
@@ -224,6 +225,7 @@ fn main() -> ExitCode {
 const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ("--empty-hull-fixture", CaptureFixture::EmptyHull),
     ("--code-block-fixture", CaptureFixture::CodeBlock),
+    ("--large-code-block-fixture", CaptureFixture::LargeCodeBlock),
     ("--markdown-quote-fixture", CaptureFixture::MarkdownQuote),
     ("--tool-row-fixture", CaptureFixture::ToolRows),
     ("--inbox-handling-fixture", CaptureFixture::InboxHandling),
@@ -279,7 +281,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -443,7 +445,10 @@ async fn seed(
     let mut questions = if todo_fixture
         || matches!(
             fixture,
-            CaptureFixture::AwayEmpty | CaptureFixture::CodeBlock | CaptureFixture::MarkdownQuote
+            CaptureFixture::AwayEmpty
+                | CaptureFixture::CodeBlock
+                | CaptureFixture::LargeCodeBlock
+                | CaptureFixture::MarkdownQuote
         ) {
         Vec::new()
     } else {
@@ -590,7 +595,7 @@ fn format_seed_summary(
 ) -> String {
     let transcript_count = if matches!(
         fixture,
-        CaptureFixture::CodeBlock | CaptureFixture::MarkdownQuote
+        CaptureFixture::CodeBlock | CaptureFixture::LargeCodeBlock | CaptureFixture::MarkdownQuote
     ) {
         1
     } else {
@@ -609,7 +614,10 @@ fn format_seed_summary(
         SEATS.len(),
         transcript_count,
         question_count.saturating_add(usize::from(fixture == CaptureFixture::InboxHandling)),
-        if fixture == CaptureFixture::CodeBlock {
+        if matches!(
+            fixture,
+            CaptureFixture::CodeBlock | CaptureFixture::LargeCodeBlock
+        ) {
             ", transcript code-block capture data"
         } else if fixture == CaptureFixture::MarkdownQuote {
             ", transcript Markdown quote capture data"
@@ -773,7 +781,9 @@ fn seed_transcript(
         Ok(())
     };
     let mut last_message = None;
-    let transcript: Vec<(Role, &str)> = if fixture == CaptureFixture::CodeBlock {
+    let transcript: Vec<(Role, &str)> = if fixture == CaptureFixture::LargeCodeBlock {
+        Vec::new()
+    } else if fixture == CaptureFixture::CodeBlock {
         vec![(Role::Assistant, CODE_BLOCK_MESSAGE)]
     } else if fixture == CaptureFixture::MarkdownQuote {
         vec![(Role::Assistant, MARKDOWN_QUOTE_MESSAGE)]
@@ -794,6 +804,18 @@ fn seed_transcript(
         let message = Message::new(id, role, vec![ContentBlock::Text { text: text.into() }]);
         commit_message(message)?;
         last_message = Some(id);
+    }
+    if fixture == CaptureFixture::LargeCodeBlock {
+        let code = format!(
+            "```rust\nif item.is_focused() {{\n    show_focus_ring();\n    request_repaint();\n}}{}/* {} */\n```",
+            " ".repeat(160),
+            "x".repeat(16 * 1024)
+        );
+        commit_message(Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::Text { text: code }],
+        ))?;
     }
     if fixture == CaptureFixture::ToolRows {
         seed_tool_rows(store, run, attempt)?;
