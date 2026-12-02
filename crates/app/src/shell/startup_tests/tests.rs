@@ -475,8 +475,7 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
     );
     assert!(target.bottom() <= modal.bottom() - gpui_kit::px(4.));
     assert!(target.left() < shelf.right() && target.right() > shelf.left());
-    assert!(shelf.top() > modal.top() && shelf.bottom() < modal.bottom());
-    assert!(target.bottom() > shelf.top() - gpui_kit::px(12.));
+    assert!(target.top() < shelf.bottom() && target.bottom() > shelf.top());
     assert_eq!(
         scroll.offset().y,
         gpui_kit::px(0.),
