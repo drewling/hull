@@ -265,6 +265,11 @@ impl RoutinesView {
                     .as_ref()
                     .map(|(_, intent)| intent.clone());
                 let enabled = self.create_enabled;
+                let status = if enabled {
+                    "Enabled"
+                } else {
+                    "Enabled · starts paused"
+                };
                 fields.child(
                     crate::components::focus_reveal_region(
                         self.editor_scroll.clone(),
@@ -275,7 +280,14 @@ impl RoutinesView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child("Enabled")
+                    .child(
+                        div()
+                            .id("routine-enabled-label")
+                            .role(gpui::Role::Label)
+                            .aria_label(status)
+                            .child(status)
+                            .test_support(),
+                    )
                     .child(
                         crate::components::toggle(
                             "routine-create-enabled",
