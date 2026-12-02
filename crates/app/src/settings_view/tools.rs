@@ -329,7 +329,9 @@ mod tests {
             .unwrap();
         drop(executor);
         window.update(|_, cx| {
-            settings.update(cx, |view, cx| view.set_runtime_state(Some(host), false, cx));
+            settings.update(cx, |view, cx| {
+                view.set_runtime_state(Some(host.clone()), false, cx);
+            });
         });
         window
             .condition(&settings, |view, _| view.builtin_tools_failed.is_some())
@@ -337,6 +339,15 @@ mod tests {
         window.update(|_, cx| {
             settings.update(cx, |view, cx| {
                 assert_eq!(view.builtin_tools, loaded);
+                let failure = view.builtin_tools_failed.clone().unwrap();
+                view.leave(cx);
+                view.enter(cx);
+                view.set_runtime_state(Some(host), false, cx);
+                assert!(view.builtin_tools_task.is_none());
+                assert!(Rc::ptr_eq(
+                    &failure,
+                    view.builtin_tools_failed.as_ref().unwrap()
+                ));
                 view.set_runtime_state(None, false, cx);
                 assert!(view.builtin_tools.is_none());
                 assert!(view.builtin_tools_failed.is_none());
