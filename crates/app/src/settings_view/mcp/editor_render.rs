@@ -352,17 +352,20 @@ fn render_fields(
                 );
             }
         } else {
-            let row = render_field(
-                (field, label, value, optional),
-                busy,
-                (weak.clone(), context.clone(), editor.intent.clone()),
-                app,
-            );
             if applicable {
-                body = body.child(row);
+                body = body.child(render_field(
+                    (field, label, value, optional),
+                    busy,
+                    (weak.clone(), context.clone(), editor.intent.clone()),
+                    app,
+                ));
             } else {
                 has_incompatible = true;
-                incompatible = incompatible.child(row);
+                incompatible = incompatible.child(render_incompatible_field(
+                    (field, label, value),
+                    busy,
+                    (weak.clone(), context.clone(), editor.intent.clone()),
+                ));
             }
         }
         if applicable
@@ -505,6 +508,74 @@ fn render_stale(
     body.into_any_element()
 }
 
+fn render_incompatible_field(
+    (field, label, value): (Field, &'static str, &SecretField),
+    busy: bool,
+    (weak, context, intent): (
+        WeakEntity<McpSettingsView>,
+        tokio_util::sync::CancellationToken,
+        std::rc::Rc<()>,
+    ),
+) -> AnyElement {
+    let cleared = value.mode == FieldMode::Clear;
+    let status = if cleared {
+        "Marked for removal"
+    } else if value.mode == FieldMode::Replace {
+        "Edited"
+    } else {
+        "Configured"
+    };
+    let action = if cleared { "Undo clear" } else { "Clear" };
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .child(format!("{label} · {status}")),
+        )
+        .child(
+            action_button(
+                format!("mcp-{label}-{action}"),
+                ActionVariant::Outline,
+                ActionSize::Small,
+            )
+            .label(action)
+            .accessibility_label(format!("{action} {label}"))
+            .disabled(busy)
+            .on_click(move |_, _, app| {
+                if !context.is_cancelled() {
+                    drop(weak.update(app, |view, cx| {
+                        if view.busy {
+                            return;
+                        }
+                        if let Some(editor) = &mut view.editor {
+                            if !std::rc::Rc::ptr_eq(&editor.intent, &intent) {
+                                return;
+                            }
+                            editor.intent = std::rc::Rc::new(());
+                            let value = editor.field_mut(field);
+                            if cleared {
+                                value.mode = value
+                                    .mode_before_clear
+                                    .take()
+                                    .unwrap_or(FieldMode::Preserve);
+                            } else {
+                                value.mode_before_clear = Some(value.mode);
+                                value.mode = FieldMode::Clear;
+                            }
+                            view.error = None;
+                            cx.notify();
+                        }
+                    }));
+                }
+            }),
+        )
+        .into_any_element()
+}
+
 fn render_field(
     (field, label, value, optional): (Field, &'static str, &SecretField, bool),
     busy: bool,
@@ -558,7 +629,12 @@ fn render_field(
                                 return;
                             }
                             editor.intent = std::rc::Rc::new(());
-                            editor.field_mut(field).mode = mode;
+                            let value = editor.field_mut(field);
+                            if value.mode != mode {
+                                value.mode_before_clear =
+                                    (mode == FieldMode::Clear).then_some(value.mode);
+                                value.mode = mode;
+                            }
                             view.error = None;
                             cx.notify();
                         }

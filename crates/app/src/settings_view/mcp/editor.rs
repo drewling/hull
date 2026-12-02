@@ -18,6 +18,7 @@ pub(super) struct SecretField {
     pub input: Entity<InputState>,
     pub configured: bool,
     pub mode: FieldMode,
+    pub mode_before_clear: Option<FieldMode>,
 }
 
 impl SecretField {
@@ -50,6 +51,7 @@ impl SecretField {
         Self {
             input,
             configured,
+            mode_before_clear: None,
             mode: if new_entry {
                 FieldMode::Replace
             } else {
