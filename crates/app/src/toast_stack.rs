@@ -540,7 +540,7 @@ impl ToastLayer {
         window.root::<Root>().flatten()?.read(cx).plugin::<Self>()
     }
 
-    fn flow_host(window: &Window, cx: &App) -> bool {
+    pub(crate) fn flow_host(window: &Window, cx: &App) -> bool {
         window.root::<Root>().flatten().is_some_and(|root| {
             root.read(cx)
                 .view()

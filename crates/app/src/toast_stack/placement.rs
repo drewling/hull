@@ -109,11 +109,15 @@ impl ToastLayer {
     }
 
     pub(crate) fn compact_chat_shelf(window: &Window, cx: &App) -> impl gpui::IntoElement + use<> {
-        let content = Self::get(window, cx).and_then(|layer| {
-            let layer = layer.read(cx);
-            (!layer.top.notices.is_empty())
-                .then(|| layer.flow_content(px(WIDE_TOAST_WIDTH), px(TOAST_HEIGHT), cx))
-        });
+        let content = if Self::flow_host(window, cx) {
+            Self::get(window, cx).and_then(|layer| {
+                let layer = layer.read(cx);
+                (!layer.top.notices.is_empty())
+                    .then(|| layer.flow_content(px(WIDE_TOAST_WIDTH), px(TOAST_HEIGHT), cx))
+            })
+        } else {
+            None
+        };
         div()
             .id("compact-chat-notice-shelf")
             .debug_selector(|| "compact-chat-notice-shelf".to_owned())
