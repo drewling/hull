@@ -31,6 +31,7 @@ pub(crate) fn init(cx: &mut App) {
 
 type OpenChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 type OpenGuard = Rc<dyn Fn(&Window, &App) -> bool>;
+type OpenFallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// State and focus lifecycle for an unstyled popover.
 ///
@@ -207,6 +208,7 @@ pub struct Popover {
     overlay_closable: bool,
     outside_interaction: Option<Box<dyn Fn(&gpui::MouseDownEvent, &Window, &App) -> bool>>,
     open_guard: Option<OpenGuard>,
+    open_fallback: Option<OpenFallback>,
     on_open_change: Option<OpenChangeHandler>,
 }
 
@@ -234,6 +236,7 @@ impl Popover {
             overlay_closable: true,
             outside_interaction: None,
             open_guard: None,
+            open_fallback: None,
             on_open_change: None,
         }
     }
@@ -322,6 +325,12 @@ impl Popover {
         self
     }
 
+    /// Close an anchored surface that no longer fits and use the owned fallback on the next guarded activation.
+    pub fn open_fallback(mut self, fallback: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.open_fallback = Some(Rc::new(fallback));
+        self
+    }
+
     pub fn default_open(mut self, open: bool) -> Self {
         self.default_open = open;
         self
@@ -394,7 +403,9 @@ impl RenderOnce for Popover {
             state.track_focus(self.tracked_focus_handle);
             state.associated_focus_handle = self.associated_focus_handle;
             state.set_on_open_change(self.on_open_change);
-            if let Some(open) = self.open {
+            if self.open_fallback.is_some() {
+                state.sync_open(false, window, cx);
+            } else if let Some(open) = self.open {
                 state.sync_open(open, window, cx);
             }
         });
@@ -433,21 +444,34 @@ impl RenderOnce for Popover {
             .on_action({
                 let state = state.clone();
                 let guard = self.open_guard.clone();
+                let fallback = self.open_fallback.clone();
                 move |_: &Confirm, window, cx| {
-                    if state.read(cx).is_open() || guard.as_ref().is_none_or(|guard| guard(window, cx)) {
-                        state.update(cx, |state, cx| state.toggle_open(window, cx));
-                        cx.notify(parent_view_id);
+                    if !state.read(cx).is_open() {
+                        if guard.as_ref().is_some_and(|guard| !guard(window, cx)) {
+                            return;
+                        }
+                        if let Some(fallback) = &fallback {
+                            fallback(window, cx);
+                            return;
+                        }
                     }
+                    state.update(cx, |state, cx| state.toggle_open(window, cx));
+                    cx.notify(parent_view_id);
                 }
             })
             .on_mouse_down(self.mouse_button, {
                 let state = state.clone();
                 let guard = self.open_guard;
+                let fallback = self.open_fallback;
                 move |_, window, cx| {
                     cx.stop_propagation();
                     if state.read(cx).is_open() == open
                         && (open || guard.as_ref().is_none_or(|guard| guard(window, cx)))
                     {
+                        if !open && let Some(fallback) = &fallback {
+                            fallback(window, cx);
+                            return;
+                        }
                         state.update(cx, |state, cx| state.toggle_open(window, cx));
                         cx.notify(parent_view_id);
                     }
@@ -555,6 +579,62 @@ mod tests {
                         .size(px(40.))
                 })
         }
+    }
+
+    struct ResizingPopoverHarness {
+        trigger_focus: FocusHandle,
+        fallback_calls: Rc<Cell<usize>>,
+    }
+
+    impl Render for ResizingPopoverHarness {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let fallback_calls = self.fallback_calls.clone();
+            Popover::new("resizing-popover")
+                .trigger(
+                    crate::Button::new("resizing-trigger")
+                        .track_focus(&self.trigger_focus)
+                        .child("Details"),
+                )
+                .when(window.viewport_size().width < px(600.), |popover| {
+                    popover.open_fallback(move |_, _| fallback_calls.set(fallback_calls.get() + 1))
+                })
+                .content(|_, _, _| {
+                    div()
+                        .debug_selector(|| "resizing-popover-content".into())
+                        .size(px(40.))
+                })
+        }
+    }
+
+    #[gpui::test]
+    fn losing_the_placement_band_closes_and_restores_the_trigger(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let fallback_calls = Rc::new(Cell::new(0));
+        let (view, window) = cx.add_window_view({
+            let fallback_calls = fallback_calls.clone();
+            move |_, cx| ResizingPopoverHarness {
+                trigger_focus: cx.focus_handle(),
+                fallback_calls,
+            }
+        });
+        window.simulate_resize(gpui::size(px(800.), px(600.)));
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.read(cx).trigger_focus.clone().focus(window, cx);
+        });
+        window.simulate_keystrokes("enter");
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(window.debug_bounds("resizing-popover-content").is_some());
+
+        window.simulate_resize(gpui::size(px(500.), px(600.)));
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(view.read(cx).trigger_focus.is_focused(window));
+        });
+        assert!(window.debug_bounds("resizing-popover-content").is_none());
+        assert_eq!(fallback_calls.get(), 0, "resizing must not open the dialog");
+        window.simulate_keystrokes("enter");
+        assert_eq!(fallback_calls.get(), 1, "only activation opens the fallback");
     }
 
     impl Render for PopoverHarness {
