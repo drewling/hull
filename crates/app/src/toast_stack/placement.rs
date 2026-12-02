@@ -46,6 +46,13 @@ impl ToastLayer {
         }
         bottom = bottom.min((content.size.height - px(TOAST_HEIGHT)).max(px(0.)));
         let max_height = cap.min((content.size.height - bottom).max(px(0.)));
+        let scroll = &layer.top.flow_scroll;
+        if scroll.bounds().size.height > max_height
+            && scroll.offset().y <= -scroll.max_offset().y
+            && !layer.top.flow_focus.contains_focused(window, cx)
+        {
+            scroll.scroll_to_bottom();
+        }
         Some(
             div()
                 .id("hull-toasts-flow")
