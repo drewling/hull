@@ -622,7 +622,7 @@ impl OpenAiSiwcSessionManager {
     ) -> Result<(), OAuthError> {
         let store = self.inner.store.clone();
         tokio::task::spawn_blocking(move || {
-            let action = Box::new(move || {
+            let action: Box<dyn FnOnce() -> Result<(), OAuthError> + Send> = Box::new(move || {
                 if advance {
                     *guard = guard.saturating_add(1);
                 }

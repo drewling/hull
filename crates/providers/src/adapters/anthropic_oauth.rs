@@ -438,7 +438,7 @@ impl AnthropicOAuthSessionManager {
         let store = Arc::clone(&self.store);
         let reference = reference.clone();
         tokio::task::spawn_blocking(move || {
-            let action = Box::new(move || {
+            let action: Box<dyn FnOnce() -> Result<(), OAuthError> + Send> = Box::new(move || {
                 *guard = guard.checked_add(1).ok_or(OAuthError::Other)?;
                 store.remove(&reference)
             });
