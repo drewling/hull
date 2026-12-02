@@ -3,7 +3,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, Selectable as _,
+    Disableable as _,
     button::Button,
     dialog::DialogFooter,
     input::{Input, InputContentType},
@@ -617,7 +617,11 @@ fn render_field(
     let mut row = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
         div().text_size(px(META_SIZE)).child(format!(
             "{label} · {}",
-            if value.configured {
+            if value.mode == FieldMode::Clear {
+                "Marked for removal"
+            } else if value.mode == FieldMode::Replace {
+                "Edited"
+            } else if value.configured {
                 "Configured"
             } else {
                 "Not configured"
@@ -630,9 +634,26 @@ fn render_field(
         ("Replace", FieldMode::Replace),
         ("Clear", FieldMode::Clear),
     ] {
-        if mode == FieldMode::Clear && !optional {
+        if value.mode == mode
+            || (mode == FieldMode::Clear
+                && (!optional || (!value.configured && value.mode != FieldMode::Replace)))
+        {
             continue;
         }
+        let action_label = match (mode, value.mode) {
+            (FieldMode::Preserve, FieldMode::Clear) => "Undo clear",
+            (FieldMode::Preserve, FieldMode::Replace) => "Cancel replace",
+            _ => text,
+        };
+        let button_label = if mode == FieldMode::Replace && value.mode == FieldMode::Preserve {
+            match field {
+                Field::Endpoint => "Replace endpoint…",
+                Field::Headers => "Replace headers…",
+                _ => "Replace",
+            }
+        } else {
+            action_label
+        };
         let weak = weak.clone();
         let context = context.clone();
         let intent = intent.clone();
@@ -642,9 +663,8 @@ fn render_field(
                 ActionVariant::Outline,
                 ActionSize::Small,
             )
-            .label(text)
-            .accessibility_label(format!("{text} {label}"))
-            .selected(value.mode == mode)
+            .label(button_label)
+            .accessibility_label(format!("{action_label} {label}"))
             .disabled(busy)
             .on_click(move |_, _, app| {
                 if !context.is_cancelled() {
@@ -658,7 +678,12 @@ fn render_field(
                             }
                             editor.intent = std::rc::Rc::new(());
                             let value = editor.field_mut(field);
-                            if value.mode != mode {
+                            if mode == FieldMode::Preserve && value.mode == FieldMode::Clear {
+                                value.mode = value
+                                    .mode_before_clear
+                                    .take()
+                                    .unwrap_or(FieldMode::Preserve);
+                            } else if value.mode != mode {
                                 value.mode_before_clear =
                                     (mode == FieldMode::Clear).then_some(value.mode);
                                 value.mode = mode;
