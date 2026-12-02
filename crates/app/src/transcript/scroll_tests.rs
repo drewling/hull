@@ -301,6 +301,7 @@ async fn turn_navigator_keyboard_jump_pauses_tail_and_uses_loaded_turns(
     test_cx.executor().allow_parking();
     test_cx.update(|cx| {
         crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
         cx.bind_keys(super::navigator_bindings());
     });
     let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
@@ -416,6 +417,7 @@ async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
     test_cx.executor().allow_parking();
     test_cx.update(|cx| {
         crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
         cx.bind_keys(super::navigator_bindings());
     });
     let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
@@ -465,6 +467,81 @@ async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
         assert!(window.focused(cx).is_some());
         assert!(!view.read(cx).reading_focus.is_focused(window));
         assert!(view.read(cx).list.is_following_tail());
+    });
+}
+
+#[gpui::test]
+async fn follow_latest_moves_toward_the_tail_before_resuming_following(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
+    let (start, target) = window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.list.set_follow_mode(gpui::FollowMode::Normal);
+            view.list.scroll_to_reveal_item(0);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| {
+            let start = view.list.scroll_px_offset_for_scrollbar().y;
+            let target = -view.list.max_offset_for_scrollbar().y;
+            assert!(start > target);
+            view.follow_latest(cx);
+            assert!(!view.list.is_following_tail());
+            assert_eq!(view.list.scroll_px_offset_for_scrollbar().y, start);
+            (start, target)
+        })
+    });
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let current = view.read(cx).list.scroll_px_offset_for_scrollbar().y;
+        assert!(
+            current < start && current > target,
+            "first frame must move without jumping to the tail"
+        );
+        for _ in 0..120 {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        }
+        assert!(view.read(cx).list.is_following_tail());
+    });
+}
+
+#[gpui::test]
+async fn wheel_cancels_follow_latest_in_flight(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.list.set_follow_mode(gpui::FollowMode::Normal);
+            view.list.scroll_to_reveal_item(0);
+            view.follow_latest(cx);
+        });
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let position = window.update(|_, cx| view.read(cx).list.viewport_bounds().center());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 3.0)),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let after_wheel = view.read(cx).list.scroll_px_offset_for_scrollbar().y;
+        for _ in 0..120 {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        }
+        assert_eq!(
+            view.read(cx).list.scroll_px_offset_for_scrollbar().y,
+            after_wheel
+        );
+        assert!(!view.read(cx).list.is_following_tail());
     });
 }
 
