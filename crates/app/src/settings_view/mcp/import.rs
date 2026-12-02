@@ -27,6 +27,7 @@ pub(super) struct ImportDraft {
 
 pub(super) struct ImportChoice {
     pub action: HostMcpImportAction,
+    pub resolve_expanded: bool,
     pub rename: Entity<InputState>,
 }
 
@@ -87,6 +88,7 @@ impl ImportDraft {
                         | HostMcpImportClassification::Conflict
                         | HostMcpImportClassification::Invalid => HostMcpImportAction::Skip,
                     },
+                    resolve_expanded: false,
                     rename,
                 }
             })

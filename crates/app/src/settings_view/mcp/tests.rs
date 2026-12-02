@@ -135,6 +135,132 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises conflict choices and guarded replacement through the mounted import dialog."
+)]
+async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let data_dir = root.path().join("data");
+    let project_root = root.path().join("project");
+    std::fs::create_dir(&data_dir).unwrap();
+    std::fs::create_dir(&project_root).unwrap();
+    let host = br#"{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/host","enabled":false}}}"#;
+    let source = br#"{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/project","enabled":false}}}"#;
+    std::fs::write(data_dir.join("mcp.json"), host).unwrap();
+    std::fs::write(project_root.join(".mcp.json"), source).unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let environment = executor.block_on(crate::runtime_data::test_support::test_shell_environment(
+        root.path(),
+    ));
+    let runtime = executor
+        .block_on(open_project_free_host_runtime(&data_dir, environment))
+        .unwrap()
+        .runtime;
+    let project = ProjectId::new();
+    executor
+        .block_on(runtime.create_project(project, "Import fixture".into(), project_root.clone()))
+        .unwrap();
+    executor
+        .block_on(runtime.register_host_project_context(&data_dir, project))
+        .unwrap();
+    let data = RuntimeHostData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        HostProviderRouteSettings::default(),
+    );
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| McpSettingsView::new(Some(data), false, window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(1000.)));
+    let view = slot.borrow().clone().unwrap();
+    window
+        .real_condition(&view, "MCP settings load", |view, _| view.servers.is_some())
+        .await;
+    click(window, "Import from project");
+    window
+        .real_condition(&view, "import projects load", |view, _| {
+            view.import_draft
+                .as_ref()
+                .is_some_and(|draft| !draft.projects.is_empty() && !view.busy)
+        })
+        .await;
+    click(window, "Import fixture");
+    window
+        .real_condition(&view, "import preview loads", |view, _| {
+            view.import_draft
+                .as_ref()
+                .is_some_and(|draft| draft.preview.is_some() && !view.busy)
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Resolve conflict for Context7: Skip"))
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Replace existing"))
+        );
+        assert!(
+            items.iter().any(
+                |item| item.label() == Some("Import selected") && item.disabled() == Some(true)
+            )
+        );
+    });
+    click(window, "Resolve conflict for Context7: Skip");
+    click(window, "Import under new name");
+    click(window, "New server name");
+    window.simulate_input("Renamed fixture");
+    click(window, "Replace existing");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("New server name"))
+        );
+    });
+    click(window, "Import selected");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Replace existing servers: Context7?"))
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Confirm replacement"))
+        );
+    });
+    click(window, "Cancel");
+    assert_eq!(std::fs::read(data_dir.join("mcp.json")).unwrap(), host);
+    assert_eq!(
+        std::fs::read(project_root.join(".mcp.json")).unwrap(),
+        source
+    );
+}
+
+#[gpui::test]
 async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
     cx: &mut gpui::TestAppContext,
 ) {
