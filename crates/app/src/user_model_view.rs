@@ -332,7 +332,7 @@ impl UserModelView {
                         }
                         Err(_) => {
                             this.reload_error = Some(if this.profile.is_some() {
-                                "Couldn’t refresh. Showing last loaded.".into()
+                                "Couldn’t refresh profile.".into()
                             } else {
                                 "Couldn’t load the profile.".into()
                             });
