@@ -234,7 +234,18 @@ impl ProviderProfiles {
             cx.notify();
             return;
         }
+        let current_identity = self.data.as_ref().and_then(|data| {
+            crate::runtime_data::RuntimeModelData::new(data.clone(), None)
+                .catalog_request_identity(&base)
+                .ok()
+                .flatten()
+        });
         if let Some(page) = self.model_drafts.get_mut(&base) {
+            if let (Some(refused), Some(current)) = (&page.discovery_refusal, &current_identity)
+                && refused != current
+            {
+                page.discovery_refusal = None;
+            }
             page.model_visit = Rc::new(());
             if page.loading {
                 page.cancellation.cancel();
@@ -242,7 +253,8 @@ impl ProviderProfiles {
             }
             let refresh = !page.loading
                 && !page.has_save_failure()
-                && page.load_error.is_none()
+                && (page.load_error.is_none()
+                    || (page.discovery_refusal.is_none() && !page.discovery_retryable))
                 && !page.discovery_unsupported;
             self.model_page = Some(base);
             if !refresh {
@@ -320,9 +332,11 @@ impl ProviderProfiles {
             return;
         };
         let data = crate::runtime_data::RuntimeModelData::new(data, None);
+        let Some(current) = data.catalog_request_identity(&page.route).ok().flatten() else {
+            return;
+        };
         if let Some(refused) = &page.discovery_refusal {
-            let current = data.catalog_request_identity(&page.route).ok().flatten();
-            if current.as_ref().is_none_or(|identity| identity == refused) {
+            if current == *refused {
                 return;
             }
             page.discovery_refusal = None;
