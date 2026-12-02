@@ -304,7 +304,7 @@ pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> 
                     theme.border_strong,
                     theme.text_muted,
                     (theme.bg, theme.bg),
-                    gpui_component::button::PointerBorderPlacement::Outside,
+                    gpui_component::button::PointerBorderPlacement::Inside,
                 )
                 .focus_visible(move |style| {
                     style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
