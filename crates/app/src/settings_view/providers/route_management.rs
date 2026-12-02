@@ -50,16 +50,18 @@ enum RouteOperation {
     Adding,
 }
 
+type ModelFocus = (
+    gpui::FocusHandle,
+    std::rc::Rc<std::cell::Cell<bool>>,
+    std::rc::Rc<std::cell::Cell<bool>>,
+);
+
 struct AddFlow {
     provider: ProviderRouteSetupKind,
     server_url: Entity<InputState>,
     api_key: Entity<InputState>,
     preview: Option<ProviderRouteModelPreview>,
-    model_focus: Vec<(
-        gpui::FocusHandle,
-        std::rc::Rc<std::cell::Cell<bool>>,
-        std::rc::Rc<std::cell::Cell<bool>>,
-    )>,
+    model_focus: Vec<ModelFocus>,
     selected_model_id: Option<String>,
     previewing: bool,
     message: Option<&'static str>,
@@ -74,11 +76,7 @@ struct AddDialogDisplay {
     server_url: Option<Entity<InputState>>,
     api_key: Option<Entity<InputState>>,
     models: Vec<String>,
-    model_focus: Vec<(
-        gpui::FocusHandle,
-        std::rc::Rc<std::cell::Cell<bool>>,
-        std::rc::Rc<std::cell::Cell<bool>>,
-    )>,
+    model_focus: Vec<ModelFocus>,
     scroll: gpui::ScrollHandle,
     model_scroll: gpui::ScrollHandle,
     selected_model_id: Option<String>,
