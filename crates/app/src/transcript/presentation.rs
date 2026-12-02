@@ -667,11 +667,11 @@ impl Render for TranscriptView {
                     .child(
                         self.render_content(cx, &weak)
                             .id("transcript-reading-region")
-                            .track_focus(&self.reading_focus)
-                            .tab_stop(false)
                             .role(gpui::Role::Group)
                             .aria_label("Transcript")
-                            .test_support(),
+                            .test_support()
+                            .track_focus(&self.reading_focus)
+                            .tab_stop(false),
                     )
                     .children(navigator)
                     .children(follow_latest),
