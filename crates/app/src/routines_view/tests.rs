@@ -2024,7 +2024,7 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
         });
         window.draw(cx).clear(cx);
     });
-    let enabled = window.update(|window, cx| {
+    let (enabled, switch_bounds, viewport, scroll_offset) = window.update(|window, cx| {
         let focus = view.read(cx).create_enabled_focus.clone();
         focus.focus(window, cx);
         window.draw(cx).clear(cx);
@@ -2034,7 +2034,13 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
             .find(|item| item.label() == Some("Enable routine when created"))
             .unwrap();
         assert!(item.visible(), "focused switch must be revealed");
-        item.bounds().center()
+        let scroll = &view.read(cx).editor_scroll;
+        (
+            item.bounds().center(),
+            item.bounds(),
+            scroll.bounds(),
+            scroll.offset(),
+        )
     });
     window.simulate_click(enabled, gpui::Modifiers::default());
     window.update(|window, cx| {
@@ -2043,7 +2049,8 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
                 .any(|item| item.label() == Some("Enabled · starts paused")),
-            "the Off switch explains that the routine starts paused"
+            "the Off switch explains that the routine starts paused: click={enabled:?}, switch={switch_bounds:?}, viewport={viewport:?}, offset={scroll_offset:?}, enabled={}",
+            view.read(cx).create_enabled
         );
         view.update(cx, |view, cx| {
             assert!(!view.create_enabled, "switch turns creation off");
