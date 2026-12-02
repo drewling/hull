@@ -285,7 +285,7 @@ impl AppShell {
         }
         self.start_destination_restore(provider_data.clone(), cx);
         if let Some(backup) = host.data_reset() {
-            let notice = format!("Previous Hull data is preserved in the data folder as {backup}.");
+            let notice = format!("Backup in data folder: {backup}.");
             self.pending_data_reset_notice = Some(notice);
         }
         self.runtime_host = Some(host);
