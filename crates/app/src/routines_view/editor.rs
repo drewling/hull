@@ -169,6 +169,7 @@ impl RoutinesView {
         self.instruction_editable = routine.is_none();
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
+        self.create_enabled = true;
         self.editor_error = None;
         self.save_failure = None;
         self.stale_save_failure = None;
