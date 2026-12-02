@@ -775,6 +775,11 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
         label.size.height > px(18.),
         "long model name must wrap: {label:?}"
     );
+    let row = window
+        .debug_bounds("provider-model-row-model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .expect("long model row");
+    assert!(label.top() - row.top() >= px(crate::theme::spacing::XS));
+    assert!(row.bottom() - label.bottom() >= px(crate::theme::spacing::XS));
     let list = window.debug_bounds("provider-model-list").unwrap();
     click_label(&mut window, "Search models");
     let mut found = false;
