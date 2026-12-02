@@ -1,9 +1,7 @@
 use gpui::{AppContext as _, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_core::{ProjectId, ProjectListItem};
-use hull_runtime::{
-    HostMcpImportAction, HostMcpImportClassification, HostMcpImportDecision, HostMcpImportPreview,
-};
+use hull_runtime::{HostMcpImportAction, HostMcpImportDecision, HostMcpImportPreview};
 
 use super::McpSettingsView;
 
@@ -29,6 +27,35 @@ pub(super) struct ImportChoice {
     pub action: HostMcpImportAction,
     pub resolve_expanded: bool,
     pub rename: Entity<InputState>,
+}
+
+impl McpSettingsView {
+    pub(super) fn set_import_action(
+        &mut self,
+        index: usize,
+        token: &str,
+        action: HostMcpImportAction,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        if let Some(draft) = &mut self.import_draft
+            && draft
+                .preview
+                .as_ref()
+                .is_some_and(|preview| preview.token == token)
+            && let Some(choice) = draft.choices.get_mut(index)
+        {
+            choice.action = action;
+            draft.confirm_replace = false;
+            if !draft.preview_expired {
+                draft.retry = None;
+                self.error = None;
+            }
+            cx.notify();
+        }
+    }
 }
 
 impl ImportDraft {
@@ -57,7 +84,7 @@ impl ImportDraft {
         self.choices = preview
             .entries
             .iter()
-            .map(|entry| {
+            .map(|_| {
                 let rename =
                     cx.new(|cx| InputState::new(window, cx).placeholder("New server name"));
                 let context = context.clone();
@@ -82,12 +109,7 @@ impl ImportDraft {
                 })
                 .detach();
                 ImportChoice {
-                    action: match entry.classification {
-                        HostMcpImportClassification::New => HostMcpImportAction::Import,
-                        HostMcpImportClassification::Identical
-                        | HostMcpImportClassification::Conflict
-                        | HostMcpImportClassification::Invalid => HostMcpImportAction::Skip,
-                    },
+                    action: HostMcpImportAction::Skip,
                     resolve_expanded: false,
                     rename,
                 }
