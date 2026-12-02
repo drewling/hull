@@ -26,6 +26,7 @@ pub(super) fn render_connection_list(
     profiles: &ProviderProfiles,
     routes: &[hull_runtime::ProviderRouteSummary],
     glass: bool,
+    window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let settings = profiles
@@ -51,6 +52,8 @@ pub(super) fn render_connection_list(
             profiles.model_page.as_ref() == Some(&row.option.route_id),
             cx,
         );
+        let header =
+            provider_row_reveal(&row.option.route_id, header, &profiles.scroll, window, cx);
         render_provider_card(profiles, &row.option.route_id, header, glass, cx)
     })
     .collect::<Vec<_>>();
@@ -79,6 +82,8 @@ pub(super) fn render_connection_list(
                         profiles.model_page.as_ref() == Some(&route.route_id),
                         cx,
                     );
+                    let header =
+                        provider_row_reveal(&route.route_id, header, &profiles.scroll, window, cx);
                     render_provider_card(profiles, &route.route_id, header, glass, cx)
                 }),
         )
@@ -96,6 +101,24 @@ pub(super) fn render_connection_list(
                 .when(index > 0, |row| row.border_t_1().border_color(theme.border))
                 .child(row)
         }))
+        .into_any_element()
+}
+
+fn provider_row_reveal(
+    route: &RouteId,
+    header: gpui::AnyElement,
+    scroll: &gpui::ScrollHandle,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> gpui::AnyElement {
+    let state = window.use_keyed_state(
+        format!("provider-row-reveal-{}", route.as_str()),
+        cx,
+        |_, cx| (cx.focus_handle(), Rc::<std::cell::Cell<bool>>::default()),
+    );
+    let (focus, was_focused) = state.read(cx).clone();
+    crate::components::focus_reveal_region(scroll.clone(), &focus, &was_focused)
+        .child(header)
         .into_any_element()
 }
 
