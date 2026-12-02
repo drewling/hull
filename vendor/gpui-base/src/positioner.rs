@@ -337,10 +337,7 @@ pub fn available_panel_above(
             }
             let rank = ((x + width.half() - center).abs(), preferred_width - width);
             if best.as_ref().is_none_or(|(previous, _)| rank < *previous) {
-                best = Some((
-                    rank,
-                    Bounds::new(point(x, top), Size::new(width, bottom - top)),
-                ));
+                best = Some((rank, Bounds::new(point(x, top), Size::new(width, bottom - top))));
             }
         }
     }
@@ -634,16 +631,9 @@ mod tests {
             available_panel_above(viewport, anchor, &[composer, folder], widths, clearance),
             Some(trigger(410., 520., 334., 184.)),
         );
-        assert!(
-            available_panel_above(
-                viewport,
-                anchor,
-                &[composer, folder, connect],
-                widths,
-                clearance,
-            )
-            .is_none()
-        );
+        assert!(available_panel_above(
+            viewport, anchor, &[composer, folder, connect], widths, clearance,
+        ).is_none());
     }
 
     #[test]
