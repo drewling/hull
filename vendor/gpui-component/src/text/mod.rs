@@ -57,6 +57,7 @@ pub(crate) fn base_text_view_style(theme: &crate::Theme) -> gpui_base::TextViewS
         .with_selection(theme.selection)
         .with_code_background(theme.muted)
         .with_border(theme.border)
+        .with_strong_border(theme.strong_border.unwrap_or(theme.border))
         .with_code_block(code_block)
         .with_table(table)
         .with_table_head(table_head)

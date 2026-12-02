@@ -341,6 +341,7 @@ impl Theme {
                 danger.mix_oklab(self.text.into(), BUTTON_HOVER_BASE_WEIGHT);
             colors.button_danger_active =
                 danger.mix_oklab(self.text.into(), BUTTON_ACTIVE_BASE_WEIGHT);
+            kit.strong_border = Some(self.border_strong.into());
             kit.disabled_primary_surface = Some(self.disabled_surface.into());
             kit.disabled_primary_foreground = Some(self.disabled_text.into());
             let gutter = Some(self.surface.into());
