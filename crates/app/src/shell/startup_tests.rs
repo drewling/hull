@@ -149,6 +149,7 @@ fn rename_failure_notice_is_reachable_and_dismiss_preserves_draft(
             .bounds()
     });
     let scroll_bounds = window.debug_bounds("dialog-scroll-body").unwrap();
+    assert!(input_bounds.top() - scroll_bounds.top() >= gpui::px(4.));
     assert!(scroll_bounds.bottom() - input_bounds.bottom() >= gpui::px(4.));
     let retry_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
