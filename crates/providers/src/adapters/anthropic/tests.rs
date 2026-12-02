@@ -200,6 +200,7 @@ async fn model_discovery_rejects_incomplete_pages_and_cursor_cycles() {
                 "get /v1/models?limit=1000 http/1.1",
                 r#"{"data":[{}],"has_more":false}"#,
             ),
+            ("get /v1/models?limit=1000 http/1.1", "not json"),
         ],
         &["x-api-key: fixture-key"],
     );
@@ -211,6 +212,8 @@ async fn model_discovery_rejects_incomplete_pages_and_cursor_cycles() {
     assert!(matches!(repeated, Err(ProviderError::Protocol)));
     let malformed = adapter.list_models(&route, CancellationToken::new()).await;
     assert!(matches!(malformed, Err(ProviderError::Protocol)));
+    let unreadable = adapter.list_models(&route, CancellationToken::new()).await;
+    assert!(matches!(unreadable, Err(ProviderError::Protocol)));
     server.join().expect("fixture joins");
 }
 
