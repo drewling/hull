@@ -211,7 +211,7 @@ pub struct Button {
     dropdown_caret: bool,
     hover_group: Option<SharedString>,
     hover_group_held: bool,
-    pointer_border: Option<(Hsla, Hsla, Hsla)>,
+    pointer_border: Option<(Hsla, Hsla, Hsla, Hsla)>,
     size: Size,
     content_style: StyleRefinement,
     icon_size: Option<Size>,
@@ -292,9 +292,15 @@ impl Button {
         mut self,
         hover: impl Into<Hsla>,
         pressed: impl Into<Hsla>,
-        surface: impl Into<Hsla>,
+        hover_surface: impl Into<Hsla>,
+        pressed_surface: impl Into<Hsla>,
     ) -> Self {
-        self.pointer_border = Some((hover.into(), pressed.into(), surface.into()));
+        self.pointer_border = Some((
+            hover.into(),
+            pressed.into(),
+            hover_surface.into(),
+            pressed_surface.into(),
+        ));
         self
     }
 
@@ -756,7 +762,7 @@ impl RenderOnce for Button {
                                 .bg(active_style.bg)
                                 .border_color(active_style.border)
                                 .text_color(active_style.fg);
-                            if let Some((_, pressed, surface)) =
+                            if let Some((_, pressed, _, surface)) =
                                 pointer_border.filter(|_| !keyboard_focus)
                             {
                                 this.bg(surface).shadow(vec![
@@ -775,7 +781,7 @@ impl RenderOnce for Button {
                     })
             })
             .when(self.open && !self.selected && interactive && !keyboard_focus, |this| {
-                if let Some((_, pressed, surface)) = pointer_border {
+                if let Some((_, pressed, _, surface)) = pointer_border {
                     this.active(move |style| {
                         style.bg(surface).shadow(vec![
                             gpui::BoxShadow::new(px(0.), px(0.), pressed.into())
@@ -802,7 +808,7 @@ impl RenderOnce for Button {
                     .bg(hover_style.bg)
                     .border_color(hover_style.border)
                     .text_color(hover_style.fg);
-                if let Some((hover, _, surface)) = pointer_border.filter(|_| !keyboard_focus) {
+                if let Some((hover, _, surface, _)) = pointer_border.filter(|_| !keyboard_focus) {
                     this.bg(surface).shadow(vec![
                         gpui::BoxShadow::new(px(0.), px(0.), hover.into()).spread_radius(px(1.)),
                     ])
@@ -1106,6 +1112,7 @@ impl ButtonVariant {
 
     fn text_color(&self, outline: bool, cx: &mut App) -> Hsla {
         match self {
+            Self::Default if outline => cx.theme().foreground,
             Self::Default => cx.theme().button_foreground,
             Self::Primary => {
                 if outline {
@@ -1590,6 +1597,7 @@ mod tests {
                         .pointer_border(
                             gpui::rgb(0xff0000),
                             gpui::rgb(0xff0000),
+                            gpui::rgb(0xffffff),
                             gpui::rgb(0xffffff),
                         )
                         .on_click(move |event, _, _| {
