@@ -37,7 +37,7 @@ fn is_model_status_trigger(state: ModelChipState, label: &str) -> bool {
 }
 
 fn model_trigger_radius(state: ModelChipState, label: &str) -> f32 {
-    if is_model_status_trigger(state, label) {
+    if is_model_status_trigger(state, label) && label != "Model unavailable" {
         CONTROL_RADIUS
     } else {
         CONTROL_HEIGHT_SM / 2.
@@ -57,6 +57,7 @@ fn model_trigger(
     let configured = !no_model
         && (composer.status.model_chip_state == ModelChipState::Ready || provider.is_some());
     let state = composer.status.model_chip_state;
+    let unavailable = state == ModelChipState::Unavailable && label == "Model unavailable";
     let radius = model_trigger_radius(state, label);
     let transparent = quiet || glass || is_model_status_trigger(state, label);
     picker_trigger(id.clone(), transparent)
@@ -65,14 +66,16 @@ fn model_trigger(
         .debug_selector(|| "model-menu-trigger-button".to_owned())
         .accessibility_label(format!("Model: {label}"))
         .tooltip("Change model")
-        .icon(if no_model {
-            Icon::new(gpui_kit::assets::IconName::Box)
-        } else if let Some((path, ink)) =
-            provider.and_then(|name| model_menu::provider_mark(name, theme))
-        {
-            Icon::empty().path(path).text_color(ink)
-        } else {
-            Icon::new(IconName::Cpu)
+        .when(!unavailable, |button| {
+            button.icon(if no_model {
+                Icon::new(gpui_kit::assets::IconName::Box)
+            } else if let Some((path, ink)) =
+                provider.and_then(|name| model_menu::provider_mark(name, theme))
+            {
+                Icon::empty().path(path).text_color(ink)
+            } else {
+                Icon::new(IconName::Cpu)
+            })
         })
         .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
         .max_w(px(CHIP_MAX_WIDTH))
@@ -81,7 +84,7 @@ fn model_trigger(
         })
         .min_w_0()
         .flex_shrink_1()
-        .text_color(if no_model || configured {
+        .text_color(if no_model || configured || unavailable {
             theme.text
         } else {
             theme.text_muted
@@ -89,7 +92,7 @@ fn model_trigger(
         .when(transparent, |button| {
             button.border_1().border_color(if quiet {
                 theme.border.opacity(0.)
-            } else if !no_model && state == ModelChipState::Unavailable {
+            } else if !no_model && state == ModelChipState::Unavailable && !unavailable {
                 theme.status_waiting
             } else {
                 theme.border
