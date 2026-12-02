@@ -4,6 +4,46 @@ use super::{
 };
 use hull_core::{Recurrence, Timestamp};
 
+#[test]
+fn new_recurring_schedule_uses_detected_zone_without_changing_saved_zone() {
+    const CHILD: &str = "HULL_ROUTINE_ZONE_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "routines_view::tests::new_recurring_schedule_uses_detected_zone_without_changing_saved_zone",
+            ])
+            .env(CHILD, "1")
+            .env("TZ", "America/Los_Angeles")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    assert_eq!(
+        jiff::tz::TimeZone::system().iana_name(),
+        Some("America/Los_Angeles")
+    );
+    let created =
+        recurring_schedule(None, Frequency::Daily, FrequencyChange::Unchanged, 9, 0).unwrap();
+    assert!(
+        matches!(created, Recurrence::Daily { ref zone, .. } if zone.name() == "America/Los_Angeles")
+    );
+    let saved = Recurrence::Daily {
+        at_local: jiff::civil::time(9, 0, 0, 0),
+        zone: hull_core::ValidatedZone::parse("Etc/UTC").unwrap(),
+    };
+    let edited = recurring_schedule(
+        Some(&saved),
+        Frequency::Daily,
+        FrequencyChange::Unchanged,
+        9,
+        0,
+    )
+    .unwrap();
+    assert!(matches!(edited, Recurrence::Daily { ref zone, .. } if zone.name() == "Etc/UTC"));
+}
+
 #[gpui::test]
 async fn long_routine_delete_confirmation_keeps_actions_in_short_window(
     test_cx: &mut gpui::TestAppContext,
