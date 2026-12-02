@@ -869,6 +869,7 @@ impl RenderOnce for Dialog {
                                                         .small()
                                                         .ghost()
                                                         .icon(IconName::Close)
+                                                        .tooltip("Close")
                                                 })
                                         }))
                                         .map(|surface| {
