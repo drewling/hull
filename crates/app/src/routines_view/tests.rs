@@ -1906,7 +1906,10 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
     use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
     test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -2034,6 +2037,16 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
             .find(|item| item.label() == Some("Enable routine when created"))
             .unwrap();
         assert!(item.visible(), "focused switch must be revealed");
+        window.draw(cx).clear(cx);
+        let settled = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Enable routine when created"))
+            .unwrap();
+        assert_eq!(
+            item.bounds(),
+            settled.bounds(),
+            "switch must be settled before clicking"
+        );
         let scroll = &view.read(cx).editor_scroll;
         (
             item.bounds().center(),
