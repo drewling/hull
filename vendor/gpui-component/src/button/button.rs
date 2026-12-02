@@ -185,6 +185,13 @@ impl ButtonVariant {
     }
 }
 
+/// Placement of the pointer-state border.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PointerBorderPlacement {
+    Inside,
+    Outside,
+}
+
 /// A Button element.
 #[derive(IntoElement)]
 pub struct Button {
@@ -211,7 +218,7 @@ pub struct Button {
     dropdown_caret: bool,
     hover_group: Option<SharedString>,
     hover_group_held: bool,
-    pointer_border: Option<(Hsla, Hsla, Hsla, Hsla)>,
+    pointer_border: Option<(Hsla, Hsla, Hsla, Hsla, PointerBorderPlacement)>,
     size: Size,
     content_style: StyleRefinement,
     icon_size: Option<Size>,
@@ -287,19 +294,20 @@ impl Button {
         }
     }
 
-    /// Set outer border colors for the hover and pressed states.
+    /// Set border colors and surfaces for the hover and pressed states.
     pub fn pointer_border(
         mut self,
         hover: impl Into<Hsla>,
         pressed: impl Into<Hsla>,
-        hover_surface: impl Into<Hsla>,
-        pressed_surface: impl Into<Hsla>,
+        surfaces: (impl Into<Hsla>, impl Into<Hsla>),
+        placement: PointerBorderPlacement,
     ) -> Self {
         self.pointer_border = Some((
             hover.into(),
             pressed.into(),
-            hover_surface.into(),
-            pressed_surface.into(),
+            surfaces.0.into(),
+            surfaces.1.into(),
+            placement,
         ));
         self
     }
@@ -762,13 +770,18 @@ impl RenderOnce for Button {
                                 .bg(active_style.bg)
                                 .border_color(active_style.border)
                                 .text_color(active_style.fg);
-                            if let Some((_, pressed, _, surface)) =
+                            if let Some((_, pressed, _, surface, placement)) =
                                 pointer_border.filter(|_| !keyboard_focus)
                             {
-                                this.bg(surface).shadow(vec![
-                                    gpui::BoxShadow::new(px(0.), px(0.), pressed.into())
-                                        .spread_radius(px(1.)),
-                                ])
+                                let this = this.bg(surface);
+                                if placement == PointerBorderPlacement::Inside {
+                                    this.border_color(pressed)
+                                } else {
+                                    this.shadow(vec![
+                                        gpui::BoxShadow::new(px(0.), px(0.), pressed.into())
+                                            .spread_radius(px(1.)),
+                                    ])
+                                }
                             } else {
                                 this
                             }
@@ -781,12 +794,17 @@ impl RenderOnce for Button {
                     })
             })
             .when(self.open && !self.selected && interactive && !keyboard_focus, |this| {
-                if let Some((_, pressed, _, surface)) = pointer_border {
+                if let Some((_, pressed, _, surface, placement)) = pointer_border {
                     this.active(move |style| {
-                        style.bg(surface).shadow(vec![
-                            gpui::BoxShadow::new(px(0.), px(0.), pressed.into())
-                                .spread_radius(px(1.)),
-                        ])
+                        let style = style.bg(surface);
+                        if placement == PointerBorderPlacement::Inside {
+                            style.border_color(pressed)
+                        } else {
+                            style.shadow(vec![
+                                gpui::BoxShadow::new(px(0.), px(0.), pressed.into())
+                                    .spread_radius(px(1.)),
+                            ])
+                        }
                     })
                 } else {
                     this
@@ -808,10 +826,17 @@ impl RenderOnce for Button {
                     .bg(hover_style.bg)
                     .border_color(hover_style.border)
                     .text_color(hover_style.fg);
-                if let Some((hover, _, surface, _)) = pointer_border.filter(|_| !keyboard_focus) {
-                    this.bg(surface).shadow(vec![
-                        gpui::BoxShadow::new(px(0.), px(0.), hover.into()).spread_radius(px(1.)),
-                    ])
+                if let Some((hover, _, surface, _, placement)) =
+                    pointer_border.filter(|_| !keyboard_focus)
+                {
+                    let this = this.bg(surface);
+                    if placement == PointerBorderPlacement::Inside {
+                        this.border_color(hover)
+                    } else {
+                        this.shadow(vec![
+                            gpui::BoxShadow::new(px(0.), px(0.), hover.into()).spread_radius(px(1.)),
+                        ])
+                    }
                 } else {
                     this
                 }
@@ -1600,8 +1625,8 @@ mod tests {
                         .pointer_border(
                             gpui::rgb(0xff0000),
                             gpui::rgb(0xff0000),
-                            gpui::rgb(0xffffff),
-                            gpui::rgb(0xffffff),
+                            (gpui::rgb(0xffffff), gpui::rgb(0xffffff)),
+                            PointerBorderPlacement::Outside,
                         )
                         .on_click(move |event, _, _| {
                             clicks.set(clicks.get() + 1);

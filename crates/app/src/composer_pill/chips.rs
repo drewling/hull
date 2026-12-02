@@ -73,7 +73,12 @@ impl Composer {
                     button
                         .border_color(theme.accent)
                         .bg(theme.selected)
-                        .pointer_border(theme.accent, theme.accent, theme.hover, theme.selected)
+                        .pointer_border(
+                            theme.accent,
+                            theme.accent,
+                            (theme.hover, theme.pressed),
+                            gpui_component::button::PointerBorderPlacement::Inside,
+                        )
                 })
                 .tooltip(if available {
                     "Schedule this message"
