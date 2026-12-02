@@ -6,18 +6,35 @@ use hull_core::{
 use hull_runtime::Runtime;
 use std::{fs, path::Path};
 
-pub(super) async fn seed_instruction_error(
+pub(super) async fn seed_instruction(
     runtime: &Runtime,
     root: &Path,
     project: ProjectId,
+    complex: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let target = SeatId::new();
     runtime
         .create_seat(project, target, "Builder".into(), "implementer".into())
         .await?;
-    let payload = runtime
-        .author_routine_input(project, "Review the release checklist.".into())
-        .await?;
+    let payload = if complex {
+        let messages = ["Review the release checklist.", "Summarize the result."]
+            .into_iter()
+            .map(|text| {
+                Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text: text.into() }],
+                )
+            })
+            .collect();
+        runtime
+            .write_task_execution_input_artifact(project, hull_core::TaskId::new(), messages)
+            .await?
+    } else {
+        runtime
+            .author_routine_input(project, "Review the release checklist.".into())
+            .await?
+    };
     let path = root.join("artifacts").join(payload.path.as_str());
     let definition = definition(project, target, payload, "Daily release review".into())?;
     let routine = definition.id;
@@ -35,7 +52,9 @@ pub(super) async fn seed_instruction_error(
             paused: true,
         })
         .await?;
-    fs::write(path, b"corrupt scratch instruction")?;
+    if !complex {
+        fs::write(path, b"corrupt scratch instruction")?;
+    }
     set_destination(root, project)
 }
 
