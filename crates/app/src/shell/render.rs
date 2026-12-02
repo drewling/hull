@@ -5,6 +5,7 @@ use super::*;
 use crate::components::{loading_state, loading_status};
 use crate::settings_view::SettingsView;
 use crate::theme::ActiveHullTheme as _;
+use gpui::App;
 use gpui_kit::{TestSupportExt, base::ElementExt as _};
 
 const STARTUP_DETAILS_WIDTH: f32 = 382.0;
