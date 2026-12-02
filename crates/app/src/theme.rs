@@ -116,8 +116,6 @@ pub struct Theme {
     pub accent: Rgba,
     pub focus: Rgba,
     pub on_accent: Rgba,
-    pub send_fallback: Rgba,
-    pub send_foreground: Rgba,
     pub status_running: Rgba,
     pub status_waiting: Rgba,
     pub status_error: Rgba,
@@ -191,8 +189,6 @@ impl Theme {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         );
 
-        let send_fallback = rgb(0x002e_45b4);
-        let send_foreground = rgb(0x00ff_ffff);
         if dark {
             Self {
                 dark,
@@ -219,8 +215,6 @@ impl Theme {
                 accent: rgb(0x008a_a0ff),
                 focus: rgb(0x007c_93ff),
                 on_accent: rgb(0x000f_0f10),
-                send_fallback,
-                send_foreground,
                 status_running: rgb(0x004a_de80),
                 status_waiting: rgb(0x00fb_bf24),
                 status_error: rgb(0x00f8_7171),
@@ -263,8 +257,6 @@ impl Theme {
                 accent: rgb(0x0036_51d4),
                 focus: rgb(0x0036_51d4),
                 on_accent: rgb(0x00ff_ffff),
-                send_fallback,
-                send_foreground,
                 status_running: rgb(0x0011_6932),
                 status_waiting: rgb(0x008a_4d00),
                 status_error: rgb(0x00b4_2318),
