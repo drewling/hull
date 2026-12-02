@@ -238,7 +238,7 @@ fn render_tool_result_block(
     message: bool,
     cx: &gpui::App,
 ) -> gpui::Div {
-    let failed_or_denied = is_failure_or_denied(result);
+    let prose = message || is_failure_or_denied(result);
     let theme = cx.hull_theme();
     let mut content = div()
         .w_full()
@@ -251,10 +251,14 @@ fn render_tool_result_block(
         } else {
             crate::theme::META_SIZE
         }))
-        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
+        .line_height(px(if prose {
+            crate::theme::BODY_LINE_HEIGHT
+        } else {
+            crate::theme::META_LINE_HEIGHT
+        }))
         .font_weight(gpui::FontWeight::NORMAL)
         .text_color(theme.text);
-    if failed_or_denied || message {
+    if prose {
         content = content.font_family(".AppleSystemUIFont");
     } else {
         content = content.font_family(cx.theme().mono_font_family.clone());
