@@ -133,6 +133,25 @@ async fn displayed_retry_does_not_follow_equal_failure_or_reactivated_seat(
             "stale inline recovery must not open settings"
         );
     });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let composer = view.read(cx).composer.clone();
+        let focus = composer.read(cx).focus.recovery_actions[0].clone();
+        focus.focus(window, cx);
+        view.update(cx, |view, cx| {
+            view.provider_recovery_id = std::rc::Rc::new(());
+            cx.notify();
+        });
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        assert!(
+            !harness.read(cx).opened,
+            "stale keyboard recovery must not open settings"
+        );
+        view.update(cx, |view, _| view.provider_recovery_id = second.clone());
+        presentation.replace(second.clone());
+    });
     let position = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
@@ -164,7 +183,8 @@ async fn displayed_retry_does_not_follow_equal_failure_or_reactivated_seat(
             !harness.read(cx).opened,
             "release from an old failure must not activate the new one"
         );
-        view.update(cx, |view, cx| view.provider_recovery_id = second.clone());
+        view.update(cx, |view, _| view.provider_recovery_id = second.clone());
+        presentation.replace(second.clone());
     });
     window.update(|window, cx| {
         view.update(cx, |view, cx| {

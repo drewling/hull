@@ -195,7 +195,7 @@ impl SeatView {
             .or_else(|| self.composer_notice.clone())
             .or_else(|| {
                 (error.is_none() && !has_recovery_notice)
-                    .then(|| picker.and_then(|picker| picker.notice(Some(self.seat_name()))))
+                    .then(|| picker.and_then(|picker| picker.notice()))
                     .flatten()
             });
         let error_action_identity = if let Some((draft, _)) = self.failed_sent_drafts.first() {
