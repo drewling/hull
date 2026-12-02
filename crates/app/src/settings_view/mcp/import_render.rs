@@ -289,6 +289,7 @@ fn render_preview(draft: &ImportDraft, busy: bool, owner: Owner, app: &App) -> A
         body = body.child(
             div()
                 .id("mcp-import-replace-confirmation")
+                .debug_selector(|| "mcp-import-replace-confirmation".into())
                 .role(gpui::Role::Status)
                 .aria_label(message.clone())
                 .child(message),
