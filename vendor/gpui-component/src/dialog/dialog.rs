@@ -633,7 +633,7 @@ impl RenderOnce for Dialog {
         let margin = cx.theme().spacing_tokens().lg;
         let layer_offset = px(layer_ix as f32 * 16.);
         let entrance = self.props.entrance;
-        let motion = cx.theme().motion_tokens();
+        let motion = cx.theme().motion_tokens().clone();
         let animated = entrance != DialogEntrance::None
             && !cx.reduce_motion()
             && !motion.duration_normal.is_zero();
