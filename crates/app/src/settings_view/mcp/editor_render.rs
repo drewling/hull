@@ -373,6 +373,12 @@ fn render_fields(
         }
         if editor.direct_new || (applicable && !value.configured && value.mode != FieldMode::Clear)
         {
+            let (input_label, help) = match field {
+                Field::Args => ("Arguments (optional)", Some("JSON array of strings.")),
+                Field::Env => ("Environment (optional)", Some("JSON object of strings.")),
+                Field::Cwd => (label, Some("Absolute path to an existing folder.")),
+                _ => (label, None),
+            };
             body = body.child(
                 div()
                     .w_full()
@@ -383,23 +389,23 @@ fn render_fields(
                         div()
                             .text_size(px(BODY_SIZE))
                             .line_height(px(RELAXED_LINE_HEIGHT))
-                            .child(label),
+                            .child(input_label),
                     )
                     .child(crate::components::text_input_state(
                         Input::new(&value.input)
-                            .aria_label(label)
+                            .aria_label(input_label)
                             .content_type(InputContentType::Password),
                         busy,
                         false,
                         app,
                     ))
-                    .when(matches!(field, Field::Cwd), |row| {
+                    .when_some(help, |row, help| {
                         row.child(
                             div()
                                 .text_size(px(META_SIZE))
                                 .line_height(px(BODY_LINE_HEIGHT))
                                 .text_color(app.hull_theme().text_muted)
-                                .child("Absolute path to an existing folder."),
+                                .child(help),
                         )
                     }),
             );
