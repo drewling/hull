@@ -1,6 +1,62 @@
 use super::*;
 
 #[gpui::test]
+fn long_answer_choice_grows_without_changing_short_choice_height(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_path_buf()).unwrap();
+    let data = crate::runtime_data::test_support::create_host_project(&host);
+    let project = data.project();
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let target = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            DecisionsView::new(
+                &data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                window,
+                cx,
+            )
+        });
+        *target.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, _| {
+            view.load_task = None;
+            let (mut snapshot, _) = crate::decisions::test_support::fixture();
+            snapshot.request.scope = hull_core::DecisionScope::Project(hull_core::Scope::of_project(project));
+            snapshot.request.response_options[0].label = "Wait for the final cost estimate and ask the team to review the rollout impact before merging the release.".into();
+            let mut short = snapshot.request.response_options[0].clone();
+            short.id = hull_core::DecisionOptionId::new();
+            short.label = "Short".into();
+            snapshot.request.response_options.push(short);
+            let decision = snapshot.request.id;
+            view.state.rows = vec![snapshot];
+            view.state.authorized_projects = vec![project];
+            view.state.status = crate::decisions::InboxStatus::Ready;
+            assert!(view.state.select(Some(decision)));
+        });
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let height = |label| {
+            items.iter().find(|item| item.label() == Some(label)).unwrap().bounds().size.height
+        };
+        assert_eq!(height("Wait for the final cost estimate and ask the team to review the rollout impact before merging the release."), gpui::px(68.));
+        assert_eq!(height("Short"), gpui::px(52.));
+        assert!(view.read(cx).choice_selection.is_none());
+    });
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn action_approval_submits_without_a_second_gate(test_cx: &mut gpui::TestAppContext) {
     use hull_core::{DecisionQuestionKind, DecisionResponseKind};
 
