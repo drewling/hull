@@ -112,9 +112,8 @@ impl Render for ModelMenu {
             .when(!no_search, |menu| {
                 menu.child(
                     div()
-                        .h(px(CONTROL_HEIGHT + MODEL_ROW_GAP + MODEL_DIVIDER_HEIGHT))
+                        .h(px(CONTROL_HEIGHT + MODEL_DIVIDER_HEIGHT))
                         .flex_shrink_0()
-                        .pb(px(MODEL_ROW_GAP))
                         .border_b_1()
                         .border_color(cx.hull_theme().border)
                         .child(
@@ -290,7 +289,6 @@ impl Render for ModelMenu {
                                             .child(heading),
                                     )
                                 })
-                                .pb(px(MODEL_ROW_GAP))
                                 .child(
                                     div()
                                         .id(("model-reveal", index))
@@ -322,7 +320,6 @@ impl Render for ModelMenu {
                         .flex_shrink_0()
                         .h(px(MODEL_DIVIDER_HEIGHT))
                         .w_full()
-                        .mb(px(MODEL_ROW_GAP))
                         .bg(cx.hull_theme().border),
                 )
                 .child(
