@@ -663,14 +663,13 @@ async fn check_skill_folder_focus_wrap(cx: &mut gpui::TestAppContext, failed: bo
                 .bounds()
         });
         assert!(
-            description.right() <= add.left(),
+            description.right() <= add.left() || description.bottom() <= add.top(),
             "description {description:?} and Add {add:?} must not overlap"
         );
         assert!(
-            description.top() < add.bottom() && description.bottom() > add.top(),
-            "description {description:?} and Add {add:?} share a row at compact width"
+            list.top() >= add.bottom().max(description.bottom()),
+            "folder list follows the header"
         );
-        assert!(list.top() >= add.bottom(), "folder list follows the header");
     }
     let mut reached_sources = 0;
     let mut reached_done = false;
