@@ -2024,7 +2024,7 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
         });
         window.draw(cx).clear(cx);
     });
-    let enabled = window.update(|window, cx| {
+    window.update(|window, cx| {
         let focus = view.read(cx).create_enabled_focus.clone();
         focus.focus(window, cx);
         window.draw(cx).clear(cx);
@@ -2034,9 +2034,15 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
             .find(|item| item.label() == Some("Enable routine when created"))
             .unwrap();
         assert!(item.visible(), "focused switch must be revealed");
-        item.bounds().center()
+        assert_eq!(item.focused(), Some(true), "switch has keyboard focus");
     });
-    window.simulate_click(enabled, gpui::Modifiers::default());
+    let keystroke = gpui::Keystroke::parse("space").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(
