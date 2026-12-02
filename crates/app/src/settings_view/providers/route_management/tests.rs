@@ -1685,7 +1685,10 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     test_cx: &mut TestAppContext,
 ) {
     test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
     let root = tempfile::tempdir().expect("temporary host data directory");
     let route_path = hull_runtime::host_provider_routes_path(root.path());
     assert!(
