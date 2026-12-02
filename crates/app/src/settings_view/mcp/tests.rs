@@ -164,6 +164,27 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
                 .any(|item| item.visible() && item.label() == Some("Replace Command"))
         );
     });
+    click(window, "Replace Command");
+    click(window, "Command");
+    window.simulate_input("/bin/echo");
+    click(window, "Streamable HTTP");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Clear Command"))
+        );
+    });
+    click(window, "Stdio");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            assert_eq!(editor.command.input.read(cx).value(), "/bin/echo");
+        });
+        window.draw(cx).clear(cx);
+    });
 }
 
 #[gpui::test]
