@@ -171,23 +171,8 @@ impl Runtime {
         Ok(catalog_key(&self.route_registry_snapshot()?, route_id).map(CatalogRequestIdentity))
     }
 
-    /// Lists model identifiers and reports only provider-guaranteed pagination completeness.
-    /// Provider failures become sanitized `Failed` results; cancellation remains an error.
-    ///
-    /// # Errors
-    /// Returns an error when cancelled or when the route snapshot is unavailable.
-    pub async fn discover_route_models(
-        &self,
-        route_id: RouteId,
-        cancellation: CancellationToken,
-    ) -> Result<RouteModelDiscovery, RuntimeError> {
-        Ok(self
-            .discover_route_models_identified(route_id, cancellation)
-            .await?
-            .outcome)
-    }
-
     /// Lists models with the exact nonsecret identity and explicit-refusal classification.
+    /// Reports provider-guaranteed pagination completeness and sanitizes failures.
     ///
     /// # Errors
     /// Returns an error when cancelled or when the route snapshot is unavailable.
