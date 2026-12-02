@@ -240,7 +240,7 @@ async fn cancelling_logout_waiter_does_not_skip_metadata_cleanup() {
         directory.path().to_owned(),
         AuthProvider::Anthropic,
         "route-a".to_owned(),
-        move |actual_reference| async move {
+        move |actual_reference, _commit| async move {
             assert_eq!(actual_reference, reference);
             let _test_result = started_tx.send(());
             let _test_result = finish_rx.await;
@@ -285,7 +285,7 @@ async fn logout_provider_error_preserves_mapping_for_retry() {
         directory.path().to_owned(),
         AuthProvider::Anthropic,
         "route-a".to_owned(),
-        |_| async { Err(AuthError::Provider) },
+        |_, _| async { Err(AuthError::Provider) },
     )
     .await
     .unwrap();
@@ -314,7 +314,7 @@ async fn unconfirmed_openai_revocation_clears_route_and_reports_uncertainty() {
         directory.path().to_owned(),
         AuthProvider::OpenAi,
         "route-a".to_owned(),
-        |_| async { Err(AuthError::RevocationUnconfirmed) },
+        |_, _| async { Err(AuthError::RevocationUnconfirmed) },
     )
     .await
     .unwrap();

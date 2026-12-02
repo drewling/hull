@@ -406,7 +406,7 @@ async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthen
     );
 
     assert_eq!(
-        sessions.sign_out(&reference).await.expect("sign out"),
+        sessions.sign_out(&reference, None).await.expect("sign out"),
         RevocationOutcome::NotConfirmed
     );
     server.await.expect("discovery fixture task");
@@ -542,13 +542,13 @@ async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
     });
     let complete = {
         let sessions = sessions.clone();
-        tokio::spawn(async move { sessions.complete_sign_in(attempt).await })
+        tokio::spawn(async move { sessions.complete_sign_in(attempt, None).await })
     };
     send_callback(callback_address, &state, Some("oaiapp_signout-race-test")).await;
     exchange_started_rx.await.expect("code exchange started");
 
     assert_eq!(
-        sessions.sign_out(&reference).await.expect("sign out"),
+        sessions.sign_out(&reference, None).await.expect("sign out"),
         RevocationOutcome::NotConfirmed
     );
     discovery_server.await.expect("discovery fixture task");

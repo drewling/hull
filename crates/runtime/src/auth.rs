@@ -71,6 +71,17 @@ pub(crate) fn begin_auth_receipt(data_dir: &Path, profile: &str) -> Result<AuthR
     })
 }
 
+fn guarded_commit(receipt: &AuthReceipt) -> hull_providers::adapters::CredentialCommit {
+    let receipt = receipt.clone();
+    Arc::new(move |mutation| {
+        let state = METADATA_WRITE_LOCK.lock().map_err(|_| OAuthError::Other)?;
+        if !state.is_current(&receipt) {
+            return Err(OAuthError::Other);
+        }
+        mutation()
+    })
+}
+
 impl MetadataState {
     fn is_current(&self, receipt: &AuthReceipt) -> bool {
         self.operations.iter().any(|(dir, key, operation)| {
@@ -463,19 +474,28 @@ pub(crate) async fn login_with_receipt(
                 .await
                 .map_err(|error| provider_auth_failure("begin", &error))?;
             open_browser(attempt.authorization_url().as_str()).await?;
-            sessions.complete_sign_in(attempt).await.map_err(|error| {
-                if error.is_user_cancelled() {
-                    AuthError::SignInCancelled
-                } else {
-                    provider_auth_failure("complete", &error)
-                }
-            })?
+            sessions
+                .complete_sign_in(attempt, Some(guarded_commit(receipt)))
+                .await
+                .map_err(|error| {
+                    if error.is_user_cancelled() {
+                        AuthError::SignInCancelled
+                    } else {
+                        provider_auth_failure("complete", &error)
+                    }
+                })?
         }
         AuthProvider::Anthropic => {
             let reference = existing
                 .clone()
                 .unwrap_or_else(|| CredentialRef::from(route_profile));
-            login_anthropic(data_dir, &reference, import_claude_code).await?;
+            login_anthropic(
+                data_dir,
+                &reference,
+                import_claude_code,
+                guarded_commit(receipt),
+            )
+            .await?;
             reference
         }
     };
@@ -496,6 +516,7 @@ async fn login_anthropic(
     data_dir: &Path,
     reference: &CredentialRef,
     import_claude_code: bool,
+    commit: hull_providers::adapters::CredentialCommit,
 ) -> Result<(), AuthError> {
     let sessions = Arc::new(
         AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
@@ -503,7 +524,7 @@ async fn login_anthropic(
     );
     if import_claude_code {
         sessions
-            .import_claude_code_login(reference)
+            .import_claude_code_login(reference, Some(commit))
             .await
             .map_err(|error| match error {
                 OAuthError::NoClaudeCodeLogin => AuthError::NoClaudeCodeLogin,
@@ -515,13 +536,16 @@ async fn login_anthropic(
             .await
             .map_err(|error| provider_auth_failure("begin", &error))?;
         open_browser(attempt.authorization_url().as_str()).await?;
-        sessions.complete_sign_in(attempt).await.map_err(|error| {
-            if error.is_user_cancelled() {
-                AuthError::SignInCancelled
-            } else {
-                provider_auth_failure("complete", &error)
-            }
-        })?;
+        sessions
+            .complete_sign_in(attempt, Some(commit))
+            .await
+            .map_err(|error| {
+                if error.is_user_cancelled() {
+                    AuthError::SignInCancelled
+                } else {
+                    provider_auth_failure("complete", &error)
+                }
+            })?;
     }
     Ok(())
 }
@@ -641,14 +665,14 @@ pub async fn logout(
         data_dir,
         provider,
         route_profile,
-        move |reference| async move {
+        move |reference, commit| async move {
             match provider {
                 AuthProvider::OpenAi => {
                     let outcome = OpenAiSiwcSessionManager::new_with_lock_root(
                         sign_out_data_dir.join("oauth-refresh-locks"),
                     )
                     .map_err(|_| AuthError::Provider)?
-                    .sign_out(&reference)
+                    .sign_out(&reference, Some(commit))
                     .await
                     .map_err(|_| AuthError::Provider)?;
                     if outcome == RevocationOutcome::NotConfirmed {
@@ -660,7 +684,7 @@ pub async fn logout(
                         sign_out_data_dir.join("oauth-refresh-locks"),
                     )
                     .map_err(|_| AuthError::Provider)?
-                    .sign_out(&reference)
+                    .sign_out(&reference, Some(commit))
                     .await
                     .map_err(|_| AuthError::Provider)?;
                 }
@@ -678,7 +702,7 @@ fn spawn_logout_operation<F, Fut>(
     sign_out: F,
 ) -> tokio::task::JoinHandle<Result<(), AuthError>>
 where
-    F: FnOnce(CredentialRef) -> Fut + Send + 'static,
+    F: FnOnce(CredentialRef, hull_providers::adapters::CredentialCommit) -> Fut + Send + 'static,
     Fut: Future<Output = Result<(), AuthError>> + Send + 'static,
 {
     let receipt = begin_auth_receipt(&data_dir, &route_profile);
@@ -695,13 +719,13 @@ async fn logout_operation<F, Fut>(
     sign_out: F,
 ) -> Result<(), AuthError>
 where
-    F: FnOnce(CredentialRef) -> Fut,
+    F: FnOnce(CredentialRef, hull_providers::adapters::CredentialCommit) -> Fut,
     Fut: Future<Output = Result<(), AuthError>>,
 {
     let Some(reference) = credential_for_async(&data_dir, provider, &route_profile).await? else {
         return Ok(());
     };
-    let outcome = sign_out(reference).await;
+    let outcome = sign_out(reference, guarded_commit(&receipt)).await;
     if matches!(outcome, Err(AuthError::RevocationUnconfirmed) | Ok(())) {
         metadata_worker(move || remove_credential(&data_dir, &route_profile, &receipt)).await?;
     }

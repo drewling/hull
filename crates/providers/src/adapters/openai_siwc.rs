@@ -252,6 +252,7 @@ impl OpenAiSiwcSessionManager {
     pub async fn complete_sign_in(
         &self,
         attempt: OpenAiSiwcSignInAttempt,
+        commit: Option<super::CredentialCommit>,
     ) -> Result<CredentialRef, OAuthError> {
         if let Some(saved) = attempt.saved.as_ref() {
             let reference = CredentialRef::from(saved.client_id.as_str());
@@ -323,12 +324,11 @@ impl OpenAiSiwcSessionManager {
             scopes: grants.into_iter().collect(),
             host_id: attempt.host_id,
         };
-        let mut guard = profile_lock(&reference).lock_owned().await;
+        let guard = profile_lock(&reference).lock_owned().await;
         if attempt.saved.is_some() && *guard != attempt.epoch {
             return Err(OAuthError::Other);
         }
-        *guard = guard.saturating_add(1);
-        self.save_profile_locked(reference.clone(), profile, guard)
+        self.save_profile_locked(reference.clone(), profile, guard, commit, true)
             .await?;
         Ok(reference)
     }
@@ -429,7 +429,8 @@ impl OpenAiSiwcSessionManager {
         }
         profile.expires_at = token_expiry(response.expires_in)?;
         let access_token = profile.access_token.clone();
-        self.save_profile_locked(reference, profile, guard).await?;
+        self.save_profile_locked(reference, profile, guard, None, false)
+            .await?;
         Ok(Secret::new(access_token))
     }
 
@@ -441,10 +442,10 @@ impl OpenAiSiwcSessionManager {
     pub async fn sign_out(
         &self,
         reference: &CredentialRef,
+        commit: Option<super::CredentialCommit>,
     ) -> Result<RevocationOutcome, OAuthError> {
         let lock = profile_lock(reference);
-        let mut guard = lock.lock_owned().await;
-        *guard = guard.saturating_add(1);
+        let guard = lock.lock_owned().await;
         let _file_lock =
             OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
                 .await
@@ -456,7 +457,7 @@ impl OpenAiSiwcSessionManager {
         let client_id = profile.client_id.clone();
         profile.access_token.clear();
         profile.id_token.clear();
-        self.save_profile_locked(reference.clone(), profile, guard)
+        self.save_profile_locked(reference.clone(), profile, guard, commit, true)
             .await?;
         let endpoint = self.revocation_endpoint().await.ok();
         let revoked = if let Some(endpoint) = endpoint {
@@ -615,13 +616,23 @@ impl OpenAiSiwcSessionManager {
         &self,
         reference: CredentialRef,
         profile: StoredProfile,
-        guard: tokio::sync::OwnedMutexGuard<u64>,
+        mut guard: tokio::sync::OwnedMutexGuard<u64>,
+        commit: Option<super::CredentialCommit>,
+        advance: bool,
     ) -> Result<(), OAuthError> {
         let store = self.inner.store.clone();
         tokio::task::spawn_blocking(move || {
-            let result = store.save_profile(&reference, &profile);
-            drop(guard);
-            result
+            let action = Box::new(move || {
+                if advance {
+                    *guard = guard.saturating_add(1);
+                }
+                store.save_profile(&reference, &profile)
+            });
+            if let Some(commit) = commit {
+                commit(action)
+            } else {
+                action()
+            }
         })
         .await
         .map_err(OAuthError::with_source)?
