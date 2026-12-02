@@ -1761,11 +1761,7 @@ async fn hull_chat_shift_enter_keeps_a_draft_until_send_is_clicked(
 }
 
 #[gpui::test]
-async fn dismissed_attachment_picker_failure_keeps_retry_inside_composer(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    use crate::toast_stack::ToastWindowExt as _;
-
+async fn attachment_picker_failure_keeps_retry_inside_composer(test_cx: &mut gpui::TestAppContext) {
     crate::theme::prepare_test_app_context(test_cx);
     let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
     let (target, view, window) = fixture.mount(test_cx);
@@ -1778,12 +1774,21 @@ async fn dismissed_attachment_picker_failure_keeps_retry_inside_composer(
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.attachment_error_toast("Couldn’t open the file picker.", true, window, cx);
-            window.remove_toast1::<super::super::SeatView>(("attachment", cx.entity_id()), cx);
             view.focus_composer(window, cx);
         });
     });
     window.simulate_input("Keep this draft");
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus
+                .attachment_recovery
+                .is_some()
+        );
+    });
     window.simulate_keystrokes("tab tab");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);

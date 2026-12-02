@@ -226,11 +226,10 @@ impl SeatView {
     ) {
         let failure = retry.then(|| Rc::new(()));
         self.attachment_retry = failure.clone();
-        if retry && !self.active {
+        if retry {
+            cx.notify();
             return;
         }
-        let target = self.target;
-        let weak = cx.weak_entity();
         let note = crate::toast_stack::Notice::error()
             .id1::<Self>(("attachment", cx.entity_id()))
             .content(move || {
@@ -243,55 +242,7 @@ impl SeatView {
                     .test_support()
                     .into_any_element()
             });
-        let note = if let Some(failure) = failure {
-            note.action(move |_, _| {
-                let weak = weak.clone();
-                let failure = failure.clone();
-                crate::theme::toast_retry("attachment-error-retry").on_click(
-                    move |_, window, cx| {
-                        weak.update(cx, |view, cx| {
-                            view.retry_attachment(target, &failure, window, cx);
-                        })
-                        .ok();
-                    },
-                )
-            })
-        } else {
-            note
-        };
         window.push_toast(note, cx);
-    }
-
-    pub(super) fn dismiss_attachment_retry_toast(&self, cx: &mut Context<Self>) {
-        if self.attachment_retry.is_none() {
-            return;
-        }
-        let window = self.window_handle;
-        let seat = cx.weak_entity();
-        let key = ("attachment", cx.entity_id());
-        cx.defer(move |cx| {
-            if seat
-                .read_with(cx, |view, _| view.active || view.attachment_retry.is_none())
-                .is_ok_and(|keep_toast| keep_toast)
-            {
-                return;
-            }
-            // The window or seat may already be closed.
-            drop(window.update(cx, |_, window, cx| {
-                window.remove_toast1::<Self>(key, cx);
-            }));
-        });
-    }
-
-    pub(super) fn attachment_recovery_identity(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Rc<()>> {
-        if !self.active || window.has_toast1::<Self>(("attachment", cx.entity_id()), cx) {
-            return None;
-        }
-        self.attachment_retry.clone()
     }
 
     pub(super) fn retry_attachment(
