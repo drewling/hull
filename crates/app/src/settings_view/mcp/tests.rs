@@ -54,9 +54,11 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
     window.simulate_input("scratch-example");
     click(window, "Command");
     window.simulate_input("/bin/echo");
+    click(window, "Transport");
     click(window, "Streamable HTTP");
     click(window, "Endpoint URL");
     window.simulate_input("https://example.invalid/mcp");
+    click(window, "Transport");
     click(window, "Stdio");
     click(window, "Working directory (absolute path)");
     window.simulate_input(root.path().to_str().unwrap());
@@ -189,6 +191,7 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
                 .any(|item| item.label() == Some("Save server") && item.disabled() == Some(true))
         );
     });
+    click(window, "Transport");
     click(window, "Stdio");
     window
         .real_condition(&view, "stdio transport selected", |view, _| {
@@ -218,6 +221,7 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
     click(window, "Replace Command");
     click(window, "Command");
     window.simulate_input("/bin/echo");
+    click(window, "Transport");
     click(window, "Streamable HTTP");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -236,6 +240,7 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
         });
     });
     click(window, "Undo clear Command");
+    click(window, "Transport");
     click(window, "Stdio");
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
