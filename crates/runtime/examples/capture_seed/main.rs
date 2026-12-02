@@ -27,6 +27,7 @@ enum CaptureFixture {
     Standard,
     EmptyHull,
     CodeBlock,
+    MarkdownQuote,
     ToolRows,
     InboxHandling,
     ProjectHome,
@@ -71,6 +72,7 @@ const TRANSCRIPT: &[(Role, &str)] = &[
     (Role::User, "Good. Add a test for the retention gap."),
 ];
 
+const MARKDOWN_QUOTE_MESSAGE: &str = "> The original files stay in the project folder.";
 const BUSY_SEAT_SEND_MESSAGE: &str = "After this run finishes, review the current retry behavior.";
 
 const DELEGATION_REQUEST: &str = "Check the release notes for the alpha build and report any gaps.";
@@ -218,6 +220,7 @@ fn main() -> ExitCode {
 const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ("--empty-hull-fixture", CaptureFixture::EmptyHull),
     ("--code-block-fixture", CaptureFixture::CodeBlock),
+    ("--markdown-quote-fixture", CaptureFixture::MarkdownQuote),
     ("--tool-row-fixture", CaptureFixture::ToolRows),
     ("--inbox-handling-fixture", CaptureFixture::InboxHandling),
     ("--project-home-fixture", CaptureFixture::ProjectHome),
@@ -262,7 +265,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--routine-instruction-error-fixture|--routine-page-failure-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--routine-instruction-error-fixture|--routine-page-failure-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -380,7 +383,7 @@ async fn seed(
     let mut questions = if todo_fixture
         || matches!(
             fixture,
-            CaptureFixture::AwayEmpty | CaptureFixture::CodeBlock
+            CaptureFixture::AwayEmpty | CaptureFixture::CodeBlock | CaptureFixture::MarkdownQuote
         ) {
         Vec::new()
     } else {
@@ -524,7 +527,10 @@ fn format_seed_summary(
     fixture: CaptureFixture,
     question_count: usize,
 ) -> String {
-    let transcript_count = if fixture == CaptureFixture::CodeBlock {
+    let transcript_count = if matches!(
+        fixture,
+        CaptureFixture::CodeBlock | CaptureFixture::MarkdownQuote
+    ) {
         1
     } else {
         TRANSCRIPT.len()
@@ -544,6 +550,8 @@ fn format_seed_summary(
         question_count.saturating_add(usize::from(fixture == CaptureFixture::InboxHandling)),
         if fixture == CaptureFixture::CodeBlock {
             ", transcript code-block capture data"
+        } else if fixture == CaptureFixture::MarkdownQuote {
+            ", transcript Markdown quote capture data"
         } else if matches!(fixture, CaptureFixture::ProjectHome) {
             ", synthetic Project Home capture data"
         } else if matches!(fixture, CaptureFixture::AskUserResult) {
@@ -706,6 +714,8 @@ fn seed_transcript(
     let mut last_message = None;
     let transcript: Vec<(Role, &str)> = if fixture == CaptureFixture::CodeBlock {
         vec![(Role::Assistant, CODE_BLOCK_MESSAGE)]
+    } else if fixture == CaptureFixture::MarkdownQuote {
+        vec![(Role::Assistant, MARKDOWN_QUOTE_MESSAGE)]
     } else if fixture == CaptureFixture::Delegation {
         Vec::new()
     } else {
