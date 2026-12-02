@@ -550,7 +550,7 @@ impl SettingsView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::XL + spacing::XS))
+            .gap(px(spacing::XL + spacing::SM + spacing::XXXS))
             .child(render_voice_preference(cx));
         #[cfg(feature = "voice")]
         let content = content.when_some(self.voice_install.clone(), |content, card| {
@@ -562,16 +562,19 @@ impl SettingsView {
                     .child(
                         div()
                             .text_size(px(crate::theme::TITLE_SIZE))
+                            .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child("Voice model"),
                     )
                     .child(
                         div()
+                            .mt(px(spacing::XXXS))
                             .text_size(px(META_SIZE))
+                            .line_height(px(crate::theme::SETTINGS_ROW_META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .child("Audio stays on this Mac. Download only when you choose."),
                     )
-                    .child(card)
+                    .child(div().mt(px(spacing::SM)).child(card))
                     .child(
                         div()
                             .text_size(px(META_SIZE))
