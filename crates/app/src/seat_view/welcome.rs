@@ -458,6 +458,7 @@ impl Render for SeatView {
                     })
                 })
             })
+            .children(crate::toast_stack::ToastLayer::overlay(window, cx))
     }
 }
 

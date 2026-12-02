@@ -429,6 +429,11 @@ impl AppShell {
         }
 
         let content = self.render_main_content(window, cx);
+        let conversation_hosts_notices = match self.destination {
+            AppDestination::HullConversation => self.hull_conversation.is_some(),
+            AppDestination::Seats => self.active_seat_view(cx).is_some(),
+            _ => false,
+        };
         let mut main_panel = div()
             .debug_selector(|| "shell-main-content".to_owned())
             .relative()
@@ -651,7 +656,9 @@ impl AppShell {
                     root.update(cx, |root, cx| root.finish_content_obstruction(cx));
                 }
             })
-            .children(crate::toast_stack::ToastLayer::overlay(window, cx));
+            .when(!conversation_hosts_notices, |panel| {
+                panel.children(crate::toast_stack::ToastLayer::overlay(window, cx))
+            });
         body = body.child(main_panel);
         if layout.narrow && self.ui.roster.sidebar_overlay {
             body = body.child(sidebar_overlay(
