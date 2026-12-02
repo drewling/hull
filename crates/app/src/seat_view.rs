@@ -144,9 +144,8 @@ pub(crate) struct SeatView {
     command_fallback: (gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
     command_fallback_was_active: std::cell::Cell<bool>,
     command_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
-    command_row_focus: std::cell::RefCell<
-        std::collections::HashMap<usize, (FocusHandle, std::rc::Rc<std::cell::Cell<bool>>)>,
-    >,
+    command_row_focus:
+        std::cell::RefCell<std::collections::HashMap<usize, command_suggestions::CommandRowFocus>>,
     command_footer_focus: FocusHandle,
     command_footer_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     welcome_scroll: gpui::ScrollHandle,
