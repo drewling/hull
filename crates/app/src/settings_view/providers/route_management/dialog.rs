@@ -435,7 +435,7 @@ fn render_setup(
     cx: &mut App,
 ) -> AnyElement {
     let busy = display.previewing;
-    let mut form = div().w_full().flex().flex_col().gap(px(spacing::SM)).when(
+    let mut basic_fields = div().w_full().flex().flex_col().gap(px(spacing::LG)).when(
         matches!(provider, ProviderRouteSetupKind::OpenAiCompatible) && display.models.is_empty(),
         |form| {
             form.child(
@@ -447,11 +447,17 @@ fn render_setup(
         },
     );
     if let Some(server_fields) = render_server_fields(*provider, display, busy, cx) {
-        form = form.child(server_fields);
+        basic_fields = basic_fields.child(server_fields);
     }
     if let Some(key_fields) = render_api_key_fields(*provider, display, busy, cx) {
-        form = form.child(key_fields);
+        basic_fields = basic_fields.child(key_fields);
     }
+    let mut form = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::SM))
+        .child(basic_fields);
     if let Some(model_list) = render_model_list(display, weak) {
         form = form.child(model_list);
     }
