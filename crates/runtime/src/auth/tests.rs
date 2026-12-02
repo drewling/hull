@@ -186,6 +186,28 @@ fn unsupported_provider_names_the_supported_choices() {
 }
 
 #[test]
+fn superseded_auth_receipt_cannot_commit_credential_mutation() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let directory = tempfile::tempdir().unwrap();
+    let stale = super::begin_auth_receipt(directory.path(), "route-a").unwrap();
+    let current = super::begin_auth_receipt(directory.path(), "route-a").unwrap();
+    let mutations = std::sync::Arc::new(AtomicUsize::new(0));
+    let stale_counter = mutations.clone();
+    let rejected = super::guarded_commit(&stale)(Box::new(move || {
+        stale_counter.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }));
+    assert!(rejected.is_err());
+    let current_counter = mutations.clone();
+    super::guarded_commit(&current)(Box::new(move || {
+        current_counter.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }))
+    .unwrap();
+    assert_eq!(mutations.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn stale_logout_cannot_remove_a_newer_saved_binding() {
     let directory = tempfile::tempdir().unwrap();
     let old = super::begin_auth_receipt(directory.path(), "route-a").unwrap();
