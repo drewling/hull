@@ -4,6 +4,15 @@ sleep:600
 click:165,100
 wait-for-button Stop and transcribe
 shot recording-draft
+# Move focus from the transcript back to the composer before sending Escape.
+tab
+tab
+tab
+tab
+tab
+tab
+log-focus
 esc
+wait-for-visible Dictation discarded
 wait-for-input-value Message Builder = Keep this unsent draft
 shot after-escape
