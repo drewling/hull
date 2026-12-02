@@ -171,6 +171,8 @@ async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
     executor
         .block_on(runtime.register_host_project_context(&data_dir, project))
         .unwrap();
+    let preview = executor.block_on(runtime.preview_project_mcp_import(project));
+    assert!(preview.is_ok(), "direct preview: {preview:?}");
     let data = RuntimeHostData::for_test(
         runtime.clone(),
         executor.handle().clone(),
@@ -198,13 +200,36 @@ async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
         })
         .await;
     click(window, "Import fixture");
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.busy
+                || view
+                    .import_draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.preview.is_some())
+                || view.error.is_some(),
+            "source click did not start preview; dialog canceled: {}",
+            view.dialog_context.is_cancelled()
+        );
+    });
     window
-        .real_condition(&view, "import preview loads", |view, _| {
-            view.import_draft
-                .as_ref()
-                .is_some_and(|draft| draft.preview.is_some() && !view.busy)
+        .real_condition(&view, "import preview settles", |view, _| {
+            !view.busy
+                && (view.error.is_some()
+                    || view
+                        .import_draft
+                        .as_ref()
+                        .is_some_and(|draft| draft.preview.is_some()))
         })
         .await;
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).error.is_none(),
+            "preview error: {:?}",
+            view.read(cx).error
+        )
+    });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
@@ -239,19 +264,22 @@ async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
     });
     click(window, "Import selected");
     window.update(|window, cx| {
+        let draft = view.read(cx).import_draft.as_ref().unwrap();
+        assert!(draft.confirm_replace);
+        assert_eq!(draft.preview.as_ref().unwrap().entries[0].name, "Context7");
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            items
-                .iter()
-                .any(|item| item.label() == Some("Replace existing servers: Context7?"))
-        );
         assert!(
             items
                 .iter()
                 .any(|item| item.label() == Some("Confirm replacement"))
         );
     });
+    assert!(
+        window
+            .debug_bounds("mcp-import-replace-confirmation")
+            .is_some()
+    );
     click(window, "Cancel");
     assert_eq!(std::fs::read(data_dir.join("mcp.json")).unwrap(), host);
     assert_eq!(
