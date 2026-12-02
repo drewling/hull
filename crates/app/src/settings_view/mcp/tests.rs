@@ -103,7 +103,7 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_reduce_motion(true));
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("mcp.json"), br#"{"mcpServers":{"scratch":{"type":"http","url":"https://example.invalid/mcp","enabled":false}}}"#).unwrap();
+    std::fs::write(root.path().join("mcp.json"), br#"{"mcpServers":{"scratch":{"type":"http","url":"https://example.invalid/mcp","headers":{"Fixture":"synthetic"},"enabled":false}}}"#).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -144,12 +144,12 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
         assert!(
             items
                 .iter()
-                .any(|item| item.visible() && item.label() == Some("Keep Endpoint URL"))
+                .any(|item| item.visible() && item.label() == Some("Replace Endpoint URL"))
         );
         assert!(
             !items
                 .iter()
-                .any(|item| item.visible() && item.label() == Some("Keep Command"))
+                .any(|item| item.visible() && item.label() == Some("Replace Command"))
         );
         assert!(!items.iter().any(|item| {
             item.visible() && item.label() == Some("Clear before changing transport")
@@ -159,6 +159,19 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
                 .iter()
                 .any(|item| item.label() == Some("Save server") && item.disabled() == Some(true))
         );
+    });
+    click(window, "Clear Headers (JSON object)");
+    click(window, "Undo clear Headers (JSON object)");
+    click(window, "Replace Endpoint URL");
+    click(window, "Endpoint URL");
+    window.simulate_input("https://draft.invalid/mcp");
+    click(window, "Cancel replace Endpoint URL");
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let endpoint = &view.editor.as_ref().unwrap().endpoint;
+            assert!(endpoint.mode == super::editor::FieldMode::Preserve);
+            assert_eq!(endpoint.input.read(cx).value(), "https://draft.invalid/mcp");
+        });
     });
     click(window, "Enable server for all seats");
     window.update(|_, cx| {
