@@ -2924,6 +2924,36 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         );
         assert!(!snapshots.iter().any(|item| item.label() == Some("Close")));
     });
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    assert!(
+        (0..16).any(|_| {
+            window.simulate_keystrokes("tab");
+            window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() == Some("Close") && item.focused() == Some(true))
+            })
+        }),
+        "Close must be keyboard reachable"
+    );
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| { item.label() == Some("Details") && item.focused() == Some(true) })
+        );
+        assert!(!snapshots.iter().any(|item| item.label() == Some("Close")));
+    });
 }
 
 #[gpui::test]
