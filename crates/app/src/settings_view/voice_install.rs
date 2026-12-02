@@ -260,9 +260,9 @@ impl VoiceInstall {
         let view = cx.weak_entity();
         let handle = self.window;
         cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, cx| {
-                let _ = view.update(cx, |view, cx| view.show_failure_toast(window, cx));
-            });
+            drop(handle.update(cx, |_, window, cx| {
+                drop(view.update(cx, |view, cx| view.show_failure_toast(window, cx)));
+            }));
         });
     }
 
@@ -294,22 +294,22 @@ impl VoiceInstall {
                 .persistent()
                 .with_dismiss("dismiss-voice-install-failure")
                 .on_dismiss(move |_, cx| {
-                    let _ = dismiss_view.update(cx, |view, cx| {
+                    drop(dismiss_view.update(cx, |view, cx| {
                         if view.is_displayed_failure(&dismiss_page, &dismiss_failure) {
                             view.failure_dismissed = true;
                             cx.notify();
                         }
-                    });
+                    }));
                 })
                 .action(move |_, _| {
                     let (view, page, failure) = (view.clone(), page.clone(), failure.clone());
                     crate::theme::toast_retry("retry-voice-install-failure").on_click(
                         move |_, _, cx| {
-                            let _ = view.update(cx, |view, cx| {
+                            drop(view.update(cx, |view, cx| {
                                 if view.is_displayed_failure(&page, &failure) {
                                     view.start(cx);
                                 }
-                            });
+                            }));
                         },
                     )
                 }),
