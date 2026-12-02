@@ -279,9 +279,7 @@ impl Composer {
                 (!keyboard_ring).then_some(theme.border),
                 theme.raised,
             ))
-            .when(!self.status.initial_history_pending, |surface| {
-                surface.children(status_messages)
-            })
+            .children(status_messages)
             .child(
                 Textarea::new(&self.editor)
                     .token(|token, _, cx| {

@@ -458,12 +458,17 @@ impl Render for Composer {
         } else {
             self.focus_order(&presentation, cx)
         };
-        let status_messages = self.status_messages(window, cx);
+        let mut status_messages = if status.initial_history_pending {
+            Vec::new()
+        } else {
+            self.status_messages(window, cx)
+        };
+        if self.status.error_action.is_some()
+            && let Some(error) = self.error_view(cx)
+        {
+            status_messages.push(error.into_any_element());
+        }
         let attachment_tray = self.attachment_tray(window, cx);
-        let turn_failure = self
-            .status
-            .error_action
-            .and_then(|_| self.error_view(cx).map(IntoElement::into_any_element));
         let pill = self
             .surface(
                 editor_height,
@@ -481,7 +486,7 @@ impl Render for Composer {
         let open_folder = (!status.initial_history_pending)
             .then(|| self.open_folder_element(window, cx))
             .flatten();
-        let composer = self.container(open_folder, pill).children(turn_failure);
+        let composer = self.container(open_folder, pill);
         // First-run controls sit in the Welcome column, not at the window bottom.
         let anchor_above = !status.show_open_folder;
         self.attach_focus_handlers(composer, focus_order, cx).when(
