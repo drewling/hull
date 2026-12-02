@@ -12,6 +12,11 @@ pub use dropdown_menu::DropdownMenu;
 pub(crate) use menu_item::MenuItemElement;
 pub use popup_menu::{PopupMenu, PopupMenuItem};
 
+/// Supplies a native backdrop for shared menu surfaces when available.
+pub struct MenuSurfaceGlass(pub fn(&gpui::Window, String, gpui::Pixels) -> Option<gpui::AnyElement>);
+
+impl gpui::Global for MenuSurfaceGlass {}
+
 pub(crate) fn init(cx: &mut App) {
     app_menu_bar::init(cx);
     popup_menu::init(cx);
