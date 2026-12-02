@@ -220,18 +220,20 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.runtime_starting = runtime_starting;
-        self.builtin_tools_task.take();
         let same_host = self
             .runtime_data
             .as_ref()
             .zip(data.as_ref())
             .is_some_and(|(current, next)| current.same_host(next));
         if !same_host {
+            self.builtin_tools_task.take();
             self.builtin_tools = None;
             self.builtin_tools_failed = None;
         }
         self.runtime_data = data.clone();
-        self.load_builtin_tools(cx);
+        if self.builtin_tools_failed.is_none() {
+            self.load_builtin_tools(cx);
+        }
         let mcp_data = data.clone();
         self.mcp.update(cx, |view, cx| {
             view.set_context(mcp_data, runtime_starting, cx)
