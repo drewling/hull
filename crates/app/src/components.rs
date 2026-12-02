@@ -252,6 +252,10 @@ pub(crate) fn search_input(input: Input, cx: &gpui::App) -> Input {
     )
 }
 
+pub(crate) fn settings_search_input(input: Input, cx: &gpui::App) -> Input {
+    gpui::Styled::h(search_input(input, cx), px(crate::theme::CONTROL_HEIGHT))
+}
+
 pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> Button {
     let theme = cx.hull_theme();
     apply_action_variant(button.dropdown_caret(true).small(), ActionVariant::Outline)
