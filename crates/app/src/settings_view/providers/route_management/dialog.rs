@@ -15,7 +15,10 @@ use hull_runtime::ProviderRouteSetupKind;
 
 use crate::{
     settings_view::SettingsView,
-    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, RELAXED_LINE_HEIGHT, spacing},
+    theme::{
+        ActiveHullTheme as _, BODY_SIZE, META_SIZE, RELAXED_LINE_HEIGHT,
+        SETTINGS_ROW_META_LINE_HEIGHT, spacing,
+    },
 };
 
 use super::{AddDialogDisplay, RouteManagement};
@@ -527,6 +530,7 @@ fn render_server_fields(
             .child(
                 div()
                     .text_size(px(META_SIZE))
+                    .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                     .text_color(theme.text_muted)
                     .child("Use HTTPS, or HTTP on localhost or 127.0.0.1 with a port. No credentials, query, or fragment."),
             )
@@ -580,6 +584,7 @@ fn render_api_key_fields(
             .child(
                 div()
                     .text_size(px(META_SIZE))
+                    .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                     .text_color(theme.text_muted)
                     .child(if required {
                         "Finding models sends the key to the provider API. The key is not saved until you add a model."
