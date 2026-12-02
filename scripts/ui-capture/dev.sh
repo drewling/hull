@@ -183,6 +183,10 @@ shot|recording)
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
     unset HULL_CAPTURE_MARKDOWN_QUOTE
+    if [[ ${HULL_CAPTURE_DRAFT_SAVE_ERROR:-} == 1 ]]; then
+      printf '%s' '{}trailing corruption' > "$DATA/preferences.json"
+    fi
+    unset HULL_CAPTURE_DRAFT_SAVE_ERROR
     if [[ ${HULL_CAPTURE_LEARNED_REFRESH_FAILURE:-} == 1 ]]; then
       python3 - "$DATA/hull.sqlite" <<'PYTHON'
 import sqlite3, sys
