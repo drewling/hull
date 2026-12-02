@@ -271,6 +271,71 @@ async fn reconnect_to_new_identity_does_not_clear_a_denied_new_catalog() {
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn builtin_catalog_survives_list_failures_without_repeating_refusals() {
+    use hull_providers::{FailureKind, ProviderError};
+    for status in [Some(401), Some(403), Some(404), None] {
+        let directory = tempfile::tempdir().unwrap();
+        initialize_host_provider_routes(directory.path()).unwrap();
+        let runtime = Runtime::open_local(directory.path()).await.unwrap();
+        runtime
+            .refresh_host_provider_routes(directory.path())
+            .unwrap();
+        let route = RouteId::from("anthropic_subscription_oauth");
+        let error = status.map_or(ProviderError::Protocol, |status| {
+            ProviderError::HttpResponse {
+                status,
+                message: None,
+                source: Box::new(ProviderError::with_source(
+                    FailureKind::Other,
+                    std::io::Error::other("fixture"),
+                )),
+            }
+        });
+        let provider =
+            Arc::new(crate::testing::ScriptedProvider::new(vec![]).with_model_list_error(error));
+        {
+            let mut registry = runtime.inner.route_registry.write().unwrap();
+            let provider_id = registry.routes.get(&route).unwrap().provider.clone();
+            registry.providers.get_mut(&provider_id).unwrap().adapter = provider;
+        }
+        let result = runtime
+            .discover_route_models_identified(
+                route.clone(),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.refused, matches!(status, Some(401 | 403)));
+        assert!(
+            matches!(result.outcome, crate::RouteModelDiscovery::Incomplete { model_ids }
+            if model_ids.iter().any(|id| id == hull_providers::DEFAULT_ANTHROPIC_MODEL))
+        );
+        if result.refused {
+            {
+                let mut registry = runtime.inner.route_registry.write().unwrap();
+                let provider_id = registry.routes.get(&route).unwrap().provider.clone();
+                registry.providers.get_mut(&provider_id).unwrap().adapter = Arc::new(
+                    crate::testing::ScriptedProvider::new(vec![]).with_model_list(
+                        vec!["unexpected".into()],
+                        hull_providers::ModelListCompleteness::Complete,
+                    ),
+                );
+            }
+            let again = runtime
+                .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
+                .await
+                .unwrap();
+            assert!(again.refused);
+            assert!(
+                matches!(again.outcome, crate::RouteModelDiscovery::Incomplete { model_ids }
+                if model_ids.iter().any(|id| id == hull_providers::DEFAULT_ANTHROPIC_MODEL))
+            );
+        }
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+}
+
 async fn concurrent_fixture(
     directory: &std::path::Path,
 ) -> (
