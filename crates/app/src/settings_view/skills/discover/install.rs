@@ -314,10 +314,6 @@ fn render_install_content(
                     )),
             )
             .when_some(display.target.clone(), |content, path| {
-                let (parent, target) = match path.rsplit_once('/') {
-                    Some((parent, target)) => (Some(format!("{parent}/")), target.to_owned()),
-                    None => (None, path.clone()),
-                };
                 let tooltip = path.clone();
                 content.child(
                     div()
@@ -336,7 +332,7 @@ fn render_install_content(
                             div()
                                 .id("skill-install-destination")
                                 .role(gpui::Role::Label)
-                                .aria_label(path)
+                                .aria_label(path.clone())
                                 .w_full()
                                 .min_w_0()
                                 .flex()
@@ -344,10 +340,8 @@ fn render_install_content(
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.text)
                                 .managed_tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-                                .when_some(parent, |element, parent| {
-                                    element.child(div().w_full().min_w_0().whitespace_nowrap().text_ellipsis_start().child(parent))
-                                })
-                                .child(div().id("skill-install-target").w_full().min_w_0().whitespace_normal().child(target))
+                                .whitespace_normal()
+                                .child(path)
                                 .test_support(),
                         ),
                 )
