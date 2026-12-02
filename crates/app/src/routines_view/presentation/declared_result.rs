@@ -113,7 +113,7 @@ fn render_declared_result_pages(
     } else if pages.next_cursor.is_some() {
         content = content.child(result_status("More result pages are available.", false, cx));
     }
-    if pages.evidence.len() < pages.total_evidence {
+    if u64::try_from(pages.evidence.len()).is_ok_and(|count| count < pages.total_evidence) {
         content = content.child(result_status(
             &format!(
                 "Evidence references loaded: {} of {}.",
