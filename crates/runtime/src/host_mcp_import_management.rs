@@ -165,10 +165,11 @@ fn import_entries(
                 && prepared.as_ref().is_some_and(|value| {
                     crate::project_mcp_config::validate_host_mcp_import(name, value)
                 });
-            let transport = match value.get("type").and_then(Value::as_str) {
-                None | Some("stdio") => HostMcpTransport::Stdio,
-                Some("http") => HostMcpTransport::Http,
-                Some(_) => HostMcpTransport::Unknown,
+            let transport = match value.as_object().map(|server| server.get("type")) {
+                Some(None | Some(Value::Null)) if valid => HostMcpTransport::Stdio,
+                Some(Some(Value::String(kind))) if kind == "stdio" => HostMcpTransport::Stdio,
+                Some(Some(Value::String(kind))) if kind == "http" => HostMcpTransport::Http,
+                _ => HostMcpTransport::Unknown,
             };
             let classification = if !valid {
                 HostMcpImportClassification::Invalid
