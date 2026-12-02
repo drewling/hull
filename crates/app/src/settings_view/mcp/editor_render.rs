@@ -501,11 +501,13 @@ fn render_fields(
         } else {
             gpui_component::IconName::ChevronRight
         })
-        .accessibility_label(match (expanded, advanced_invalid) {
-            (true, true) => "Collapse Advanced, check fields",
-            (false, true) => "Expand Advanced, check fields",
-            (true, false) => "Collapse Advanced",
-            (false, false) => "Expand Advanced",
+        .accessibility_label(match (expanded, advanced_invalid, advanced_configured) {
+            (true, true, _) => "Collapse Advanced, check fields",
+            (false, true, _) => "Expand Advanced, check fields",
+            (true, false, true) => "Collapse Advanced, configured",
+            (false, false, true) => "Expand Advanced, configured",
+            (true, false, false) => "Collapse Advanced",
+            (false, false, false) => "Expand Advanced",
         })
         .disabled(busy)
         .on_click(move |_, _, app| {
