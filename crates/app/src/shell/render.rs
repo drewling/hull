@@ -76,10 +76,6 @@ fn startup_details_disclosure(
                             .title("Startup details")
                             .width(px(STARTUP_DETAILS_WIDTH))
                             .child(guidance.clone())
-                            .footer(
-                                gpui_component::dialog::DialogFooter::new()
-                                    .child(crate::components::dialog_close_action("Close", false)),
-                            )
                     });
                 }
             })
