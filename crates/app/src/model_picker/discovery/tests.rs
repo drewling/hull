@@ -24,6 +24,37 @@ fn route(id: &str) -> RouteId {
     RouteId::from(id)
 }
 
+fn identity(id: &str) -> hull_runtime::CatalogRequestIdentity {
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = hull_runtime::ProviderId::from("test-provider");
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_with_providers(
+            root.path(),
+            vec![hull_runtime::Route::new(
+                route(id),
+                provider.clone(),
+                "https://example.invalid",
+                "test",
+                None,
+            )],
+            vec![hull_runtime::ProviderRegistration {
+                id: provider,
+                name: "test".into(),
+                adapter: Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![])),
+            }],
+        ))
+        .unwrap();
+    let identity = runtime
+        .catalog_request_identity(&route(id))
+        .unwrap()
+        .unwrap();
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+    identity
+}
+
 fn models(list: &[&str]) -> Listing {
     let model_ids: Vec<String> = list.iter().map(|model| (*model).to_owned()).collect();
     Box::pin(async move { Ok(RouteModelDiscovery::Complete { model_ids }) })
@@ -343,6 +374,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                     vec![route("a")],
                     vec![],
                 ),
+                vec![],
                 Some(window),
                 cx,
             );
@@ -376,6 +408,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                     vec![route("a")],
                     vec![],
                 ),
+                vec![],
                 None,
                 cx,
             );
@@ -398,6 +431,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                     vec![],
                     vec![],
                 ),
+                vec![],
                 Some(window),
                 cx,
             );
@@ -418,6 +452,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                     vec![],
                     vec![],
                 ),
+                vec![],
                 Some(window),
                 cx,
             );
@@ -498,7 +533,9 @@ async fn reopening_during_and_after_retry_keeps_the_denial(test_cx: &mut TestApp
     window.update(|window, cx| {
         picker.update(cx, |picker, cx| {
             picker.seat = Some(hull_core::SeatId::new());
-            picker.discovery_denied_routes.push(route("denied"));
+            picker
+                .discovery_denied_routes
+                .push((route("denied"), identity("denied")));
             picker.discovery_cancellation = Some(cancellation.clone());
             picker.set_open(true, window, cx);
             assert!(
@@ -528,12 +565,14 @@ async fn reopening_during_and_after_retry_keeps_the_denial(test_cx: &mut TestApp
                     vec![route("temporary")],
                     vec![],
                 ),
+                vec![],
                 None,
                 cx,
             );
             picker.open = false;
             picker.set_open(true, window, cx);
-            assert_eq!(picker.discovery_denied_routes, vec![route("denied")]);
+            assert_eq!(picker.discovery_denied_routes.len(), 1);
+            assert_eq!(picker.discovery_denied_routes[0].0, route("denied"));
             assert_eq!(
                 picker.discovered_models,
                 vec![
@@ -571,7 +610,9 @@ async fn reconnect_discards_only_stale_route_results(test_cx: &mut TestAppContex
     let healthy = parent.child_token();
     picker.update(test_cx, |picker, cx| {
         picker.seat = Some(hull_core::SeatId::new());
-        picker.discovery_denied_routes.push(route("denied"));
+        picker
+            .discovery_denied_routes
+            .push((route("denied"), identity("denied")));
         picker.discovery_route_cancellations = vec![
             (route("denied"), denied.clone()),
             (route("healthy"), healthy.clone()),
@@ -600,6 +641,7 @@ async fn reconnect_discards_only_stale_route_results(test_cx: &mut TestAppContex
                 vec![route("healthy")],
                 vec![route("denied")],
             ),
+            vec![],
             None,
             cx,
         );
