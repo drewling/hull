@@ -1,7 +1,7 @@
-use crate::components::{apply_action_variant, focus_reveal_region};
+use crate::components::{apply_action_variant, focus_reveal_region, reveal_focused};
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
+    Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable, ElementExt as _, FocusableExt as _, Sizable, StyledExt as _,
@@ -509,7 +509,12 @@ fn render_server_fields(
                     .child("Server URL"),
             )
             .child(
-                crate::components::text_input_state(
+                div().w_full().on_prepaint(reveal_focused(
+                    display.scroll.clone(),
+                    server.read(cx).focus_handle(cx),
+                    display.server_was_focused.clone(),
+                ))
+                .child(crate::components::text_input_state(
                     Input::new(server)
                         .w_full()
                         .aria_label("Server URL")
@@ -517,7 +522,7 @@ fn render_server_fields(
                     busy,
                     false,
                     cx,
-                ),
+                )),
             )
             .child(
                 div()
@@ -556,7 +561,13 @@ fn render_api_key_fields(
                     }),
             )
             .child(
-                crate::components::text_input_state(
+                div().w_full().on_prepaint(reveal_focused(
+                    display.scroll.clone(),
+                    key.read(cx).focus_handle(cx),
+                    display.key_was_focused.clone(),
+                ))
+                .debug_selector(|| "provider-key-input".into())
+                .child(crate::components::text_input_state(
                     Input::new(key)
                         .w_full()
                         .aria_label("API key")
@@ -564,7 +575,7 @@ fn render_api_key_fields(
                     busy,
                     false,
                     cx,
-                ),
+                )),
             )
             .child(
                 div()
