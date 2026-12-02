@@ -88,17 +88,22 @@ impl SeatTodoView {
                                 } else {
                                     view.retry_focus.clone()
                                 };
-                                focus.focus(window, cx);
+                                let anchor = view.close_focus.clone();
+                                anchor.focus(window, cx);
                                 let failure = dismiss_failure.clone();
                                 let cursor = dismiss_cursor.clone();
-                                cx.on_next_frame(window, move |view, window, cx| {
-                                    if view.popup_open
-                                        && view.target == target
-                                        && view.matches_failure(&failure, &cursor)
-                                        && focus.is_focused(window)
-                                    {
-                                        window.focus_next(cx);
-                                    }
+                                // Frame callbacks precede drawing the newly revealed Retry scope.
+                                cx.on_next_frame(window, move |_, window, cx| {
+                                    cx.on_next_frame(window, move |view, window, cx| {
+                                        if view.popup_open
+                                            && view.target == target
+                                            && view.matches_failure(&failure, &cursor)
+                                            && anchor.is_focused(window)
+                                        {
+                                            focus.focus(window, cx);
+                                            window.focus_next(cx);
+                                        }
+                                    });
                                 });
                             }
                             cx.notify();
