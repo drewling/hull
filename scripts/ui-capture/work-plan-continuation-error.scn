@@ -1,0 +1,15 @@
+# 760x480, HULL_CAPTURE_WORK_PLAN=continuation-error.
+click:23,133
+wait-for-button Show work plan
+click-button Show work plan
+wait-for-button Hide work plan
+hover:600,250
+scroll 0 -600
+wait-for-button Load more saved steps
+click-button Load more saved steps
+wait-for-visible Couldn’t load more plan steps.
+wait-for-button Dismiss
+shot continuation-failure
+click-button Dismiss
+wait-for-button Retry loading more saved steps
+shot continuation-dismissed
