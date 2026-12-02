@@ -181,7 +181,7 @@ async fn retrying_a_stale_learned_profile_reads_newer_changes_without_replay(
     let stale_retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.label() == Some("Retry"))
+            .find(|item| item.label() == Some("Retry refresh"))
             .unwrap()
             .bounds()
             .center()

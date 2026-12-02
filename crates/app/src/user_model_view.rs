@@ -187,18 +187,25 @@ impl UserModelView {
         if let Some(reload_error) = self.reload_error.clone() {
             let view = cx.weak_entity();
             let failure = self.failure.clone();
+            let label = if self.notice.is_some() {
+                "Retry refresh"
+            } else {
+                "Retry"
+            };
             toast = toast.action(move |_, _| {
                 let view = view.clone();
                 let rendered = reload_error.clone();
                 let failure = failure.clone();
-                crate::theme::toast_retry("profile-toast-retry").on_click(move |_, window, cx| {
-                    view.update(cx, |view, cx| {
-                        if !view.dismissed {
-                            view.retry_reload(&failure, &rendered, window, cx);
-                        }
+                crate::theme::toast_retry("profile-toast-retry")
+                    .label(label)
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |view, cx| {
+                            if !view.dismissed {
+                                view.retry_reload(&failure, &rendered, window, cx);
+                            }
+                        })
+                        .ok();
                     })
-                    .ok();
-                })
             });
         }
         window.push_toast(toast, cx);
