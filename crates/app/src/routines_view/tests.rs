@@ -1387,7 +1387,10 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
     use gpui::AppContext as _;
     use std::{cell::RefCell, collections::HashMap, rc::Rc};
     test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let (root, runtime, executor, project_data) =
         crate::runtime_data::test_support::local_project_fixture();
