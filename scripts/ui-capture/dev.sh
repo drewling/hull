@@ -147,7 +147,10 @@ shot|recording)
     HOME_DIR=$(make_scratch hull-home.)
     # Each fixture switch selects one seed; two at once would silently override each other.
     FIXTURES=()
-    [[ ${HULL_CAPTURE_TOOL_ROWS:-} == 1 ]] && FIXTURES+=(--tool-row-fixture)
+    case "${HULL_CAPTURE_TOOL_ROWS:-}" in
+      1) FIXTURES+=(--tool-row-fixture) ;;
+      queued) FIXTURES+=(--queued-message-fixture) ;;
+    esac
     case "${HULL_CAPTURE_CODE_BLOCK:-}" in
       1) FIXTURES+=(--code-block-fixture) ;;
       large) FIXTURES+=(--large-code-block-fixture) ;;
