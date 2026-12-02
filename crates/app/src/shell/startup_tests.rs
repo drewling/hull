@@ -1473,6 +1473,101 @@ fn assert_first_run_welcome(window: &mut gpui::VisualTestContext) -> gpui::Bound
 }
 
 #[gpui::test]
+async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisses(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use gpui::{Focusable as _, px, size};
+
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(760.), px(480.)));
+    window
+        .condition(&shell, |shell, cx| {
+            shell.destination_restore_finished
+                && shell.sidebar.read(cx).has_no_projects()
+                && shell.hull_conversation.is_some()
+        })
+        .await;
+    let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
+    window
+        .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
+        .await;
+    wait_for_first_run_connect(window).await;
+    window.update(|window, cx| {
+        chat.update(cx, |chat, cx| chat.focus_composer(window, cx));
+        for _ in 0..3 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let before = window.debug_bounds("hull-welcome-scroll").unwrap();
+    let composer = window.debug_bounds("composer-surface").unwrap();
+    let offset = window.update(|_, cx| chat.read(cx).welcome_scroll.offset());
+    let buttons = window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        ["Connect a provider", "Open folder"].map(|label| {
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some(label))
+                .unwrap()
+                .bounds()
+        })
+    });
+    assert_eq!(composer.size.height, px(122.));
+    assert!(
+        buttons
+            .iter()
+            .all(|bounds| bounds.bottom() <= before.bottom())
+    );
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::default()
+                .message("Notice")
+                .persistent()
+                .with_dismiss("welcome-compact-dismiss"),
+            cx,
+        );
+        for _ in 0..3 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    assert_eq!(window.debug_bounds("hull-welcome-scroll"), Some(before));
+    assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
+    window.update(|window, cx| {
+        assert_eq!(chat.read(cx).welcome_scroll.offset(), offset);
+        assert!(
+            chat.read(cx)
+                .editor
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+    });
+    let dismiss = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(dismiss.center(), Modifiers::default());
+    window.update(|window, cx| {
+        for _ in 0..3 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    assert_eq!(window.debug_bounds("hull-welcome-scroll"), Some(before));
+    assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
+    assert_eq!(
+        window.update(|_, cx| chat.read(cx).welcome_scroll.offset()),
+        offset
+    );
+}
+
+#[gpui::test]
 async fn first_run_welcome_shows_provider_refresh_as_busy(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
