@@ -270,6 +270,30 @@ fn owned_dialog_stays_centered_with_below_surface_and_compact_window(
         assert!(dialog.top() >= px(super::TITLEBAR_HEIGHT));
         assert!(below.bottom() <= px(height - 16.));
     }
+    window.update(|window, cx| {
+        window.close_dialog(cx);
+        window.open_owned_dialog(cx, |dialog, _, _| {
+            dialog
+                .title("Tall")
+                .child(div().h(px(800.)).child("Long content"))
+                .below_surface(
+                    div()
+                        .debug_selector(|| "dialog-below-tall".into())
+                        .h(px(48.)),
+                )
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let dialog = window.debug_bounds("dialog-0").unwrap();
+    let below = window.debug_bounds("dialog-below-tall").unwrap();
+    assert!(
+        dialog.top() >= px(super::TITLEBAR_HEIGHT),
+        "dialog {dialog:?}"
+    );
+    assert_eq!(below.top() - dialog.bottom(), px(16.));
+    assert!(below.bottom() <= px(284.), "below {below:?}");
 }
 
 #[gpui::test]
