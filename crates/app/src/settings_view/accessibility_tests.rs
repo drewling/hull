@@ -124,7 +124,8 @@ fn learned_compact_shelf_does_not_resize_when_notice_changes(cx: &mut gpui::Test
 #[gpui::test]
 async fn learned_loaded_focus_and_scroll_survive_notice(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
-    test_cx.executor().allow_parking();
+    let clock = test_cx.executor();
+    clock.allow_parking();
     test_cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(crate::keymap::KeymapState::default());
@@ -209,10 +210,17 @@ async fn learned_loaded_focus_and_scroll_survive_notice(test_cx: &mut gpui::Test
             .center()
     });
     window.simulate_click(dismiss, gpui::Modifiers::default());
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
     window.update(|window, cx| {
         for _ in 0..4 {
             window.draw(cx).clear(cx);
         }
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t refresh profile."))
+        );
         assert_eq!(settings.read(cx).scroll.offset(), before_scroll);
     });
     assert_eq!(
