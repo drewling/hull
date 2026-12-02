@@ -11,7 +11,7 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
-    use gpui::{Modifiers, point, size};
+    use gpui::{Focusable as _, Modifiers, point, size};
 
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
@@ -22,7 +22,7 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         super::catalog::scripted_model_fixture(root.path(), &executor, provider);
     let (view, window) = super::catalog::mount_catalog_view(cx, data, target, seat);
     window.simulate_resize(size(px(760.), px(480.)));
-    window.update(|window, cx| window.activate_window());
+    window.update(|window, _| window.activate_window());
     let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
     window
         .condition(&picker, |picker, _| !picker.is_loading())
@@ -131,6 +131,13 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
             picker.read(cx).menu.borrow().as_ref().unwrap().entity_id(),
             current_id
         );
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let menu = picker.read(cx).menu.borrow().as_ref().unwrap().clone();
+        assert!(
+            menu.focus_handle(cx).contains_focused(window, cx),
+            "the open menu owns focus before outside dismissal"
+        );
     });
     window.simulate_click(point(px(5.), px(5.)), Modifiers::default());
     window.update(|window, cx| {
@@ -140,6 +147,15 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
             "outside click dismisses the current menu"
         );
         assert_eq!(view.read(cx).editor.read(cx).value(), draft);
+        assert!(
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus
+                .model
+                .is_focused(window),
+            "outside dismissal on nonfocusable content returns focus to the model chip"
+        );
     });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
