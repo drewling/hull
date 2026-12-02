@@ -60,6 +60,8 @@ For the transcript Markdown quote, set `HULL_CAPTURE_MARKDOWN_QUOTE=1` and use `
 
 For duplicate compatible profiles, set `HULL_CAPTURE_CONFIGURED_MODEL=duplicate` and use `model-picker-duplicate.scn` at 760×480. Two keyless scratch routes share one loopback-only catalog and model; its incomplete-catalog notice is real. The scene selects and reopens a model but never sends a turn.
 
+For a seat model save failure, also set `HULL_CAPTURE_MODEL_SAVE_FAILURE=1` and use `model-picker-save-failure.scn` at 760×480. A scratch-only SQLite trigger rejects Builder's model selection write after seeding an existing choice. The scene selects an alternative and captures the retained choice and recovery notice without activating Retry or sending a turn.
+
 For the unsupported Sign in with ChatGPT model catalog, set `HULL_CAPTURE_CONFIGURED_MODEL=siwc-catalog` and use `model-picker-siwc-catalog.scn` at 1280×800. Scratch metadata names a nonexistent session in the isolated capture Keychain namespace; no token is written. The SIWC adapter rejects model listing before credential lookup or network access. Do not send a model request or attempt sign-in with this fixture. The Retry gate confirms a rendered error action, not its activation or a real account state.
 
 For the Settings unsupported-catalog body, additionally set `HULL_CAPTURE_SIWC_SETTINGS=1` and use `providers-siwc-unsupported.scn`. This offscreen-only marked-scratch fixture opens the model panel directly for the synthetic route; it does not represent the real saved-connection gate or a working account.
