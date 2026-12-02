@@ -642,6 +642,24 @@ async fn check_skill_folder_focus_wrap(cx: &mut gpui::TestAppContext, failed: bo
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
+        if !failed {
+            let description = window.debug_bounds("skill-folder-description").unwrap();
+            let list = window.debug_bounds("skill-folder-list").unwrap();
+            let add = snapshots
+                .iter()
+                .find(|item| item.label() == Some("Add folder"))
+                .unwrap()
+                .bounds();
+            assert!(
+                description.right() <= add.left(),
+                "description and Add must not overlap"
+            );
+            assert!(
+                description.top() < add.bottom() && description.bottom() > add.top(),
+                "description and Add share a row at compact width"
+            );
+            assert!(list.top() >= add.bottom(), "folder list follows the header");
+        }
         let done = snapshots
             .iter()
             .find(|item| item.label() == Some("Done"))
