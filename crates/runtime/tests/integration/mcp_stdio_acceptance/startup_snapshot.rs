@@ -62,7 +62,8 @@ async fn project_configuration_starts_only_after_explicit_import() {
     let config = serde_json::json!({"mcpServers": {
         "selected": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_START_MARKER":start}},
         "unselected": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_START_MARKER":start}},
-        "invalid": 42
+        "invalid": 42,
+        "invalid_type": {"type":42, "command":"python3"}
     }});
     let original = serde_json::to_vec(&config).unwrap();
     fs::write(&path, &original).unwrap();
@@ -82,8 +83,14 @@ async fn project_configuration_starts_only_after_explicit_import() {
     assert!(runtime.host_mcp_servers().await.unwrap().is_empty());
     assert!(!start.exists());
     let preview = runtime.preview_project_mcp_import(project).await.unwrap();
-    assert!(preview.entries.iter().any(|entry| entry.name == "invalid"
-        && entry.classification == HostMcpImportClassification::Invalid));
+    for name in ["invalid", "invalid_type"] {
+        assert!(preview.entries.iter().any(|entry| entry.name == name
+            && entry.classification == HostMcpImportClassification::Invalid
+            && entry.transport == HostMcpTransport::Unknown));
+    }
+    assert!(preview.entries.iter().any(|entry| entry.name == "selected"
+        && entry.classification == HostMcpImportClassification::New
+        && entry.transport == HostMcpTransport::Stdio));
     assert!(!start.exists());
     runtime
         .confirm_project_mcp_import(
