@@ -383,12 +383,15 @@ impl ModelPage {
                 let tooltip = name.clone();
                 let id = model.clone();
                 let label_id = format!("provider-model-label-{id}");
+                let row_id = format!("provider-model-row-{id}");
                 let route = self.route.clone();
                 let weak = cx.weak_entity();
                 h_flex()
+                    .debug_selector(move || row_id.clone())
                     .w_full()
                     .min_h(px(PROVIDER_MODEL_ROW_HEIGHT))
                     .px(px(spacing::MD))
+                    .py(px(spacing::XS))
                     .gap(px(spacing::XXXL))
                     .child(
                         div()
