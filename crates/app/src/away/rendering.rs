@@ -27,7 +27,7 @@ impl Render for AwayView {
             .render_header(window, cx)
             .when_some(failure, |content, failure| {
                 content.child(
-                    div().px(px(spacing::SM)).child(
+                    div().child(
                         action_button(
                             "away-briefing-content-retry",
                             ActionVariant::Outline,
@@ -120,7 +120,6 @@ impl AwayView {
         self.focus_done_when_pending(&focus, window, cx);
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::SM)).child(
             div()
-                .px(px(spacing::SM))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -149,7 +148,6 @@ impl AwayView {
             };
             content = content.child(
                 div()
-                    .px(px(spacing::SM))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(label),
@@ -160,8 +158,7 @@ impl AwayView {
                 .id("away-policy-status")
                 .when(self.policy.is_some() || self.data.is_none(), |status| {
                     status.role(gpui::Role::Status).aria_label(error.clone())
-                })
-                .px(px(spacing::SM));
+                });
             content = content.child(if self.policy.is_none() && self.data.is_some() {
                 status.child(crate::components::error_state(
                     "away-policy-content-retry",
@@ -258,7 +255,6 @@ impl AwayView {
                             })
                             .role(gpui::Role::Heading)
                             .aria_label(title)
-                            .px(px(spacing::SM))
                             .text_size(px(BODY_SIZE))
                             .line_height(px(spacing::MD))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -281,14 +277,12 @@ impl AwayView {
             && self.briefing_loaded
             && self.briefing_failure.is_none()
         {
-            content = content.child(div().px(px(spacing::SM)).pt(px(spacing::LG)).child(
-                empty_state(
-                    IconName::Inbox,
-                    "Nothing to show",
-                    "No recorded updates or waiting items for this time away.",
-                    cx,
-                ),
-            ));
+            content = content.child(div().pt(px(spacing::LG)).child(empty_state(
+                IconName::Inbox,
+                "Nothing to show",
+                "No recorded updates or waiting items for this time away.",
+                cx,
+            )));
         }
         content
     }
@@ -298,17 +292,12 @@ impl AwayView {
             return content;
         }
         match self.returned {
-            Returned::Checked => content.child(
-                div()
-                    .px(px(spacing::SM))
-                    .pt(px(spacing::LG))
-                    .child(empty_state(
-                        IconName::Inbox,
-                        "Nothing to show",
-                        "No recorded updates or waiting items for this time away.",
-                        cx,
-                    )),
-            ),
+            Returned::Checked => content.child(div().pt(px(spacing::LG)).child(empty_state(
+                IconName::Inbox,
+                "Nothing to show",
+                "No recorded updates or waiting items for this time away.",
+                cx,
+            ))),
             Returned::Loading => content.child(briefing_loading(cx)),
             Returned::Unchecked => content,
         }
@@ -321,7 +310,6 @@ fn briefing_loading(cx: &gpui::App) -> impl IntoElement {
         .id("away-briefing-loading")
         .role(gpui::Role::Status)
         .aria_label(label)
-        .px(px(spacing::SM))
         .pt(px(spacing::LG))
         .child(loading_state(label, cx))
 }

@@ -67,7 +67,7 @@ impl AwayView {
                         }
                     }
                 }));
-            let mut page = div().px(px(spacing::SM)).pt(px(spacing::SM));
+            let mut page = div().pt(px(spacing::SM));
             if self.page_failure.is_some() {
                 let message = if self.page_refresh_required {
                     "The briefing changed. Retry to reload it."
