@@ -22,7 +22,7 @@ impl Render for ModelMenu {
                 "Search models. Highlighted: {}",
                 choice_accessible_label(choice, self.route_suffix(self.selected).as_deref())
             )
-        } else if self.show_settings && self.selected == settings_index {
+        } else if self.has_settings_footer() && self.selected == settings_index {
             "Search models. Highlighted: Manage providers…".to_owned()
         } else {
             "Search models. No model highlighted".to_owned()
@@ -310,7 +310,7 @@ impl Render for ModelMenu {
                         })
                     })),
             )
-            .when(self.show_settings, |menu| {
+            .when(self.has_settings_footer(), |menu| {
                 let (scroll, active) = self.fallback_scroll.clone();
                 let pending = self.fallback_reveal_pending.clone();
                 let highlighted = self.selected == settings_index;
@@ -355,7 +355,7 @@ impl Render for ModelMenu {
                         )
                         .child("Manage providers…")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            if this.show_settings {
+                            if this.has_settings_footer() {
                                 this.activate(this.choices.len(), window, cx);
                             }
                         }))
