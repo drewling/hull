@@ -151,7 +151,7 @@ pub use prompt_context::{
 };
 pub use provider_connection::{
     PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectionError, ProviderConnectionOption,
-    ProviderReconnectOutcome, ProviderRecoveryStatus,
+    ProviderReconnectOutcome, ProviderReconnectReceipt, ProviderRecoveryStatus,
 };
 pub use provider_route_management::{
     ProviderRouteCredentialMode, ProviderRouteDraftHandle, ProviderRouteModelPreview,
@@ -164,8 +164,9 @@ pub use runtime_error::{
 };
 pub use runtime_lifecycle::ShutdownMode;
 pub use seat_model::{
-    CatalogModelRequest, MODEL_DISCOVERY_UNSUPPORTED, RouteModelDiscovery, SeatModelRouteStatus,
-    SeatModelSelectionView, SeatModelUnavailableReason, catalog_models,
+    CatalogModelRequest, CatalogRequestIdentity, IdentifiedRouteModelDiscovery,
+    MODEL_DISCOVERY_UNSUPPORTED, RouteModelDiscovery, SeatModelRouteStatus, SeatModelSelectionView,
+    SeatModelUnavailableReason, catalog_models,
 };
 pub use seat_view::{
     DeliverSeatMessageInput, EnsureNativeSeatForStart, RunHandle, SeatMessageExecution,

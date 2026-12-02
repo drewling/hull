@@ -1109,6 +1109,18 @@ impl SeatView {
         self.run_provider_settings_refresh(false, cx);
     }
 
+    pub(crate) fn provider_credentials_changed(
+        &mut self,
+        route: &hull_runtime::RouteId,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(picker) = &self.model_picker {
+            picker.update(cx, |picker, cx| {
+                picker.provider_credentials_changed(route, cx)
+            });
+        }
+    }
+
     fn run_provider_settings_refresh(&mut self, restore_focus: bool, cx: &mut Context<Self>) {
         if self.provider_recovery_busy {
             return;

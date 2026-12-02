@@ -32,6 +32,6 @@ pub use credentials::{
     KeychainCredentialStore, Secret,
 };
 
-pub use oauth_common::OAuthError;
+pub use oauth_common::{CredentialCommit, OAuthError};
 pub use openai::OpenAiAdapter;
 pub use openai_siwc::{OpenAiSiwcSessionManager, OpenAiSiwcSignInAttempt, RevocationOutcome};
