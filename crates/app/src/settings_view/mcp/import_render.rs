@@ -376,7 +376,6 @@ fn render_entry(
             HostMcpImportAction::Replace => "Replace existing",
             _ => "Skip",
         };
-        let name = super::safe_server_name(Some(&entry.name));
         let (weak, context) = owner.clone();
         let current_token = token.clone();
         header = header.child(
