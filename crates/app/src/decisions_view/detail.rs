@@ -771,7 +771,7 @@ impl DecisionsView {
             .accessibility_label(accessibility_label)
             .min_h(px(INBOX_CHOICE_HEIGHT))
             .px(px(spacing::MD))
-            .py(px(spacing::XS))
+            .py(px(spacing::MD + spacing::XXXS))
             .bg(if checked {
                 cx.hull_theme().selected
             } else {
@@ -781,7 +781,14 @@ impl DecisionsView {
             .items_center()
             .gap(px(spacing::SM))
             .child(answer_choice_indicator(checked, cx))
-            .child(div().flex_1().min_w_0().child(label));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(BODY_SIZE))
+                    .line_height(px(crate::theme::BODY_LINE_HEIGHT))
+                    .child(label),
+            );
         if can_answer {
             row = row.on_click(cx.listener(move |this, _, window, cx| {
                 this.select_answer_choice(decision_id, index, window, cx);
