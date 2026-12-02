@@ -280,7 +280,10 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
 )]
 async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
-    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
     let root = tempfile::tempdir().unwrap();
     let long_parent = std::iter::repeat_n("nested", 80)
         .collect::<Vec<_>>()
