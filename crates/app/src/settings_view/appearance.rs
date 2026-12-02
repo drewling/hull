@@ -26,14 +26,30 @@ impl SettingsView {
         {
             return;
         }
-        let failure = std::rc::Rc::new(());
+        let failure = std::rc::Rc::new(std::cell::Cell::new(false));
         self.appearance_failure = Some(failure.clone());
         let weak = cx.weak_entity();
+        let dismiss_view = weak.clone();
+        let dismiss_failure = failure.clone();
         window.push_toast(
             crate::toast_stack::Notice::error()
                 .id::<AppearanceSaveToast>()
                 .message("Couldn’t save appearance.")
                 .persistent()
+                .with_dismiss("dismiss-appearance-save")
+                .on_dismiss(move |_, cx| {
+                    drop(dismiss_view.update(cx, |view, cx| {
+                        if view.appearance == appearance
+                            && view
+                                .appearance_failure
+                                .as_ref()
+                                .is_some_and(|live| std::rc::Rc::ptr_eq(live, &dismiss_failure))
+                        {
+                            dismiss_failure.set(true);
+                            cx.notify();
+                        }
+                    }));
+                })
                 .action(move |_, _| {
                     let weak = weak.clone();
                     let failure = failure.clone();
@@ -41,10 +57,9 @@ impl SettingsView {
                         move |_, window, cx| {
                             weak.update(cx, |view, cx| {
                                 if view.appearance == appearance
-                                    && view
-                                        .appearance_failure
-                                        .as_ref()
-                                        .is_some_and(|live| std::rc::Rc::ptr_eq(live, &failure))
+                                    && view.appearance_failure.as_ref().is_some_and(|live| {
+                                        std::rc::Rc::ptr_eq(live, &failure) && !live.get()
+                                    })
                                 {
                                     view.save_appearance(window, cx);
                                 }
@@ -126,7 +141,42 @@ impl SettingsView {
                     .flex_col()
                     .gap(px(spacing::SM))
                     .child(div().text_size(px(BODY_SIZE)).child("Appearance"))
-                    .child(select),
+                    .child(select)
+                    .when_some(
+                        self.appearance_failure
+                            .as_ref()
+                            .filter(|failure| failure.get())
+                            .cloned(),
+                        |content, failure| {
+                            let weak = cx.weak_entity();
+                            let appearance = self.appearance;
+                            content.child(
+                                crate::components::action_button(
+                                    "retry-saving-appearance",
+                                    crate::components::ActionVariant::Outline,
+                                    crate::components::ActionSize::Small,
+                                )
+                                .label("Retry saving appearance")
+                                .w(px(SETTINGS_APPEARANCE_WIDTH))
+                                .on_click(move |_, window, cx| {
+                                    drop(weak.update(cx, |view, cx| {
+                                        if view.page == SettingsPage::Appearance
+                                            && view.appearance == appearance
+                                            && view.appearance_failure.as_ref().is_some_and(
+                                                |live| {
+                                                    std::rc::Rc::ptr_eq(live, &failure)
+                                                        && live.get()
+                                                },
+                                            )
+                                        {
+                                            view.save_appearance(window, cx);
+                                            cx.notify();
+                                        }
+                                    }));
+                                }),
+                            )
+                        },
+                    ),
             )
             .child(
                 div()
@@ -146,6 +196,72 @@ mod tests {
     use super::*;
     use crate::toast_stack::ToastWindowExt as _;
     use gpui::AppContext as _;
+
+    #[gpui::test]
+    fn dismissed_appearance_failure_keeps_the_choice_and_manual_retry(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        std::fs::write(&path, b"{").unwrap();
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(crate::keymap::KeymapState::default());
+            cx.set_global(crate::voice_preferences::VoicePreferences::load(Some(
+                root.path(),
+            )));
+        });
+        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let capture = slot.clone();
+        let (_, window) = cx.add_window_view(move |window, cx| {
+            let view = cx.new(|cx| SettingsView::new(window, cx));
+            *capture.borrow_mut() = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let view = slot.borrow().clone().unwrap();
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_page(SettingsPage::Appearance, cx);
+                view.appearance = Some(WindowAppearance::Dark);
+                view.save_appearance(window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        let dismiss = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Dismiss"))
+                .unwrap()
+                .bounds()
+                .center()
+        });
+        window.simulate_click(dismiss, gpui::Modifiers::default());
+        std::fs::write(&path, b"{}").unwrap();
+        let retry = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(view.read(cx).appearance, Some(WindowAppearance::Dark));
+            assert!(
+                view.read(cx)
+                    .appearance_failure
+                    .as_ref()
+                    .is_some_and(|failure| failure.get())
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Retry saving appearance"))
+                .unwrap()
+                .bounds()
+                .center()
+        });
+        window.simulate_click(retry, gpui::Modifiers::default());
+        window.update(|_, cx| assert!(view.read(cx).appearance_failure.is_none()));
+        assert_eq!(
+            crate::voice_preferences::VoicePreferences::load(Some(root.path())).appearance,
+            Some(WindowAppearance::Dark)
+        );
+    }
 
     #[gpui::test]
     fn failed_appearance_save_retries_the_same_choice(cx: &mut gpui::TestAppContext) {
