@@ -1,7 +1,9 @@
 use super::*;
 use gpui::Focusable as _;
 
-pub(super) struct ProjectPickerToast;
+use crate::toast_stack::ToastWindowExt as _;
+
+struct ProjectPickerToast;
 
 impl AppShell {
     pub(super) fn owns_project_picker_failure(&self, failure: &Rc<()>) -> bool {
@@ -27,7 +29,18 @@ impl AppShell {
             return;
         }
         self.project_notice = None;
-        self.project_picker_failure = None;
+        let window_handle = self.window_handle;
+        if let Some(superseded) = self.project_picker_failure.take() {
+            cx.defer(move |cx| {
+                // The picker may have opened from a callback that already borrows the window.
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        let key = ("folder-picker-error", Rc::as_ptr(&superseded) as usize);
+                        window.remove_toast1::<ProjectPickerToast>(key, cx);
+                    })
+                    .ok();
+            });
+        }
         #[cfg(not(feature = "offscreen-capture"))]
         let picker_error = false;
         #[cfg(feature = "offscreen-capture")]
@@ -47,7 +60,6 @@ impl AppShell {
                 prompt: Some("Add project".into()),
             })
         });
-        let window_handle = self.window_handle;
         self.project_picker_task = Some(cx.spawn(async move |this, cx| {
             let response = match response {
                 Some(response) => response.await.ok().and_then(Result::ok),
@@ -57,32 +69,44 @@ impl AppShell {
             cx.update_window(window_handle, |_, window, cx| {
                 let failure = response.is_none().then(|| Rc::new(()));
                 if let Some(displayed) = failure.clone() {
-                    use crate::toast_stack::ToastWindowExt as _;
                     let retry = this.clone();
+                    let dismiss = this.clone();
+                    let dismissed = displayed.clone();
+                    let key = Rc::as_ptr(&displayed) as usize;
                     window.push_toast(
                         crate::toast_stack::Notice::error()
-                            .id::<ProjectPickerToast>()
+                            .id1::<ProjectPickerToast>(("folder-picker-error", key))
                             .message("Couldn’t open folder.")
+                            .persistent()
+                            .with_dismiss("folder-picker-error-dismiss")
+                            .on_dismiss(move |_, cx| {
+                                dismiss
+                                    .update(cx, |shell, cx| {
+                                        if shell.owns_project_picker_failure(&dismissed) {
+                                            shell.project_picker_failure = None;
+                                            cx.notify();
+                                        }
+                                    })
+                                    .ok();
+                            })
                             .action(move |_, cx| {
                                 let retry = retry.clone();
-                                let notification = cx.weak_entity();
+                                let notice = cx.weak_entity();
                                 let failure = displayed.clone();
-                                crate::theme::toast_retry((
-                                    "retry-folder-picker",
-                                    Rc::as_ptr(&failure) as usize,
-                                ))
-                                .on_click(move |_, window, cx| {
-                                    if retry
-                                        .update(cx, |shell, cx| {
-                                            shell.retry_project_picker(&failure, cx)
-                                        })
-                                        .unwrap_or(false)
-                                    {
-                                        notification
-                                            .update(cx, |notice, cx| notice.dismiss(window, cx))
-                                            .ok();
-                                    }
-                                })
+                                crate::theme::toast_retry(("retry-folder-picker", key)).on_click(
+                                    move |_, window, cx| {
+                                        if retry
+                                            .update(cx, |shell, cx| {
+                                                shell.retry_project_picker(&failure, cx)
+                                            })
+                                            .unwrap_or(false)
+                                        {
+                                            notice
+                                                .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                                .ok();
+                                        }
+                                    },
+                                )
                             }),
                         cx,
                     );
