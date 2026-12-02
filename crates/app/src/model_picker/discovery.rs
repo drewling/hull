@@ -69,19 +69,7 @@ impl ModelPicker {
         };
         self.loading = true;
         self.menu_notice = None;
-        self.discovered_model_identities
-            .retain(|(route, previous)| {
-                let changed = self
-                    .data
-                    .catalog_request_identity(route)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|current| current != *previous);
-                if changed {
-                    self.discovered_models.retain(|(id, _)| id != route);
-                }
-                !changed
-            });
+        self.invalidate_changed_catalogs();
         let settings = self.data.current_route_settings();
         self.settings = settings.as_ref().ok().cloned();
         let discovery_routes: Vec<RouteId> = settings
@@ -136,6 +124,22 @@ impl ModelPicker {
         self.reload_task = Some(cx.spawn(async move |this, cx| {
             run_reload(this, cx, request, settings).await;
         }));
+    }
+
+    fn invalidate_changed_catalogs(&mut self) {
+        self.discovered_model_identities
+            .retain(|(route, previous)| {
+                let changed = self
+                    .data
+                    .catalog_request_identity(route)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|current| current != *previous);
+                if changed {
+                    self.discovered_models.retain(|(id, _)| id != route);
+                }
+                !changed
+            });
     }
 
     pub(super) fn cancel_reload(&mut self) {
@@ -448,6 +452,13 @@ fn update_discovered_models(
     }
     this.discovery_cancellation = None;
     this.discovery_route_cancellations.clear();
+    this.invalidate_changed_catalogs();
+    for route in &this.discovery_retry_routes {
+        if !request.discovery_routes.contains(route) && !retry_routes.contains(route) {
+            retry_routes.push(route.clone());
+            result = Ok(DiscoveryStatus::Failed);
+        }
+    }
     for (route, cancellation) in &request.route_cancellations {
         if cancellation.is_cancelled() {
             models.retain(|(id, _)| id != route);

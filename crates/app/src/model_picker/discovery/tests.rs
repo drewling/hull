@@ -775,6 +775,7 @@ async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestA
                 picker.discovery_retry_routes.is_empty(),
                 "generic auth has no immediate Retry"
             );
+            picker.discovery_retry_routes = vec![route("other")];
             picker.open = false;
             picker.set_open(true, window, cx);
             assert!(
@@ -791,8 +792,43 @@ async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestA
                     .any(|(id, _)| *id == route("other")),
                 "reopen must not resend a successful route"
             );
+            let cancellation = picker.discovery_cancellation.clone().unwrap();
+            let reopen = super::ReloadRequest {
+                data: picker.data.clone(),
+                seat,
+                discover_models: true,
+                discovery_routes: vec![route("base")],
+                route_cancellations: picker.discovery_route_cancellations.clone(),
+                request_cancellation: cancellation.child_token(),
+                discovery_cancellation: cancellation,
+                window: Some(window.window_handle()),
+            };
+            super::update_discovered_models(
+                picker,
+                &reopen,
+                (
+                    vec![(route("base"), "new".into())],
+                    Ok(DiscoveryStatus::Complete),
+                    vec![],
+                    vec![route("base")],
+                    vec![],
+                ),
+                vec![(route("base"), identity.clone(), false)],
+                Some(window),
+                cx,
+            );
+            assert_eq!(
+                picker.discovery_retry_routes,
+                vec![route("other")],
+                "unattempted retry survives another route's successful reopen"
+            );
+            assert!(
+                picker.discovery_error.is_some(),
+                "unattempted retry remains visible"
+            );
             picker.cancel_reload();
             picker.set_open(false, window, cx);
+            picker.discovery_retry_routes.clear();
             picker.discovered_models = vec![
                 (route("base"), "old".into()),
                 (route("other"), "keep".into()),
@@ -880,6 +916,52 @@ async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestA
             );
             picker.cancel_reload();
         })
+    });
+    let previous = runtime
+        .catalog_request_identity(&route("base"))
+        .unwrap()
+        .unwrap();
+    picker.update(test_cx, |picker, _| {
+        picker
+            .discovered_models
+            .push((route("base"), "old during refresh".into()));
+        picker
+            .discovered_model_identities
+            .push((route("base"), previous.clone()));
+    });
+    write_route("https://third.invalid/v1");
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    picker.update(test_cx, |picker, cx| {
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        let request = super::ReloadRequest {
+            data: picker.data.clone(),
+            seat: picker.seat.unwrap(),
+            discover_models: true,
+            discovery_routes: vec![route("base")],
+            route_cancellations: vec![(route("base"), cancellation.child_token())],
+            request_cancellation: cancellation.child_token(),
+            discovery_cancellation: cancellation,
+            window: None,
+        };
+        super::update_discovered_models(
+            picker,
+            &request,
+            (
+                vec![],
+                Ok(DiscoveryStatus::Failed),
+                vec![],
+                vec![],
+                vec![route("base")],
+            ),
+            vec![(route("base"), previous, false)],
+            None,
+            cx,
+        );
+        assert_eq!(
+            picker.discovered_models,
+            vec![(route("other"), "keep".into())],
+            "mid-refresh change removes only stale identity rows"
+        );
     });
     drop(picker);
     executor
