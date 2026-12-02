@@ -24,9 +24,12 @@ Use `1280x1000` for the checked page scenarios below. Each waits for a button sp
 | Away continuation error | `away-page-failure.scn` | `HULL_AWAY_CAPTURE=long HULL_CAPTURE_AWAY_PAGE_ERROR=1` |
 | Routine result | Open the single Routine's Result menu | `HULL_CAPTURE_ROUTINE_RESULT=1` |
 | Open Work Plan | `work-plan.scn` | `HULL_CAPTURE_WORK_PLAN=working` |
+| Seat draft save failure | `draft-save-error.scn` | `HULL_CAPTURE_DRAFT_SAVE_ERROR=1` |
 | Markdown preview and project tree | `file-viewer-browser.scn` | `HULL_CAPTURE_VIEWER=1` |
 
 The Away continuation error fixture fails only subsequent page reads in a marked scratch store. Retry remains a real read attempt and fails while the fixture is enabled; it does not establish recovery success.
+
+The draft-save fixture corrupts `preferences.json` only in its fresh scratch data directory. It shows the retained draft and Retry without activating Retry or Send.
 
 `HULL_CAPTURE_PROJECT_HOME_STATE=loading` holds the real Project Home components in loading for the scratch capture, including during project change events; use `project-home-loading.scn`. `error` previews a failure once and leaves Retry on the normal Runtime path. For the compact-rail Work Plan, use `work-plan-narrow.scn` at 760x800 with `HULL_CAPTURE_WORK_PLAN=working`. For rename save failure, use `project-rename-save-error.scn` at 1280x1000 with `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1` and `HULL_CAPTURE_RENAME_FAILURE=1`. The runner installs a trigger scoped to the seeded project's name in the fresh scratch database; it does not establish that Retry succeeds. For Work Plan Loading, use `HULL_CAPTURE_WORK_PLAN=loading` with `work-plan-loading.scn` at 760×800. The offscreen-only fixture holds the first plan read before the tracked operation, only for a marked scratch store; closing the view drops the task. Seed scratch data only through `dev.sh shot`, never the normal Hull data directory.
 For a simulated recording in the real New Work composer, use `dev.sh recording <out-dir> <scenario> [light|dark] [WxH]`. It creates and seeds its own scratch directory and opens New Work before playing the scenario. App arguments are rejected. Voice previews never open the microphone. Loading/error previews are initialized once on connected view state; Retry uses the normal Runtime path.
