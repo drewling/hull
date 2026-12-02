@@ -1,0 +1,12 @@
+# 1280x800, HULL_AWAY_CAPTURE=long HULL_CAPTURE_INBOX_PAGE_ERROR=1; scratch only.
+cmd+i
+wait-for-visible Should we merge now or wait for cost data?
+hover:350,700
+scroll 0 -24000
+wait-for-button Load more
+click-button Load more
+wait-for-button Retry
+shot inbox-page-failed
+click-button Retry
+wait-for-button Retry
+shot inbox-page-retry-failed
