@@ -29,6 +29,9 @@ pub(super) fn render_declared_result_detail(
         .gap(px(spacing::XS))
         .px(px(spacing::MD))
         .py(px(spacing::SM))
+        .border_t_1()
+        .border_color(theme.border)
+        .rounded_b(px(crate::theme::SURFACE_RADIUS))
         .bg(theme.surface)
         .child(
             div()
