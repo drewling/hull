@@ -1,0 +1,15 @@
+# 1280x1000; HULL_CAPTURE_INBOX_REFRESH_FAILURE=1 on the default scratch seed.
+cmd+i
+wait-for-visible Should we merge now or wait for cost data?
+click:700,430
+text:Keep this draft while refreshing.
+wait-for-input-value Keep this draft while refreshing.
+shot inbox-before-refresh
+f12
+wait-for-button Retry
+wait-for-input-value Keep this draft while refreshing.
+shot inbox-retained-refresh-error
+click-button Retry
+sleep:500
+wait-for-input-value Keep this draft while refreshing.
+shot inbox-after-retry

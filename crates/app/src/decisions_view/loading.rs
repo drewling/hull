@@ -11,6 +11,19 @@ use super::{
 };
 
 impl DecisionsView {
+    #[cfg(feature = "offscreen-capture")]
+    pub(super) fn capture_retained_refresh(&self) -> bool {
+        std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+            && std::env::var("HULL_CAPTURE_INBOX_REFRESH_FAILURE").as_deref() == Ok("1")
+            && self.data.data_dir().is_some_and(|path| {
+                crate::offscreen_capture::is_marked_scratch(path)
+                    && path.join(".hull-inbox-refresh-fail").is_file()
+            })
+            && !self.state.rows.is_empty()
+            && self.state.selected.is_some()
+            && !self.state.draft.is_empty()
+    }
+
     pub(super) fn retained_load_failure(&self) -> Option<CommandId> {
         let (request, _) = self.failed_load?;
         (!self.inline
@@ -191,6 +204,12 @@ impl DecisionsView {
         self.failed_load = None;
         self.state.handling_load.loading = false;
         let cursor = if append { self.state.next } else { None };
+        #[cfg(feature = "offscreen-capture")]
+        let capture_failure = !append
+            && self.capture_retained_refresh()
+            && self.data.data_dir().is_some_and(|path| {
+                std::fs::remove_file(path.join(".hull-inbox-refresh-fail")).is_ok()
+            });
         let request = self.state.begin_load(self.state.filter);
         let filter = self.state.filter;
         let project_scope = self.project_scope;
@@ -229,6 +248,14 @@ impl DecisionsView {
             let result = data
                 .load_inbox(request, query(), filter.runtime_filter(), cursor)
                 .await;
+            #[cfg(feature = "offscreen-capture")]
+            let result = if capture_failure {
+                let mut failed = result;
+                failed.result = Err(ProjectLoadError::Busy);
+                failed
+            } else {
+                result
+            };
             let handling = if !append && filter == InboxTab::NeedsYou {
                 Some(data.load_handling_inbox(query(), previously_loaded).await)
             } else {
