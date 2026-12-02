@@ -821,7 +821,7 @@ impl RenderOnce for Dialog {
                                                     this.child(
                                                         DialogTitle::new()
                                                             .pl(paddings.left)
-                                                            .pr(paddings.right + if self.props.close_button { px(36.) } else { px(0.) })
+                                                            .pr(if self.props.close_button { paddings.right.max(px(8.)) + px(36.) } else { paddings.right })
                                                             .child(title),
                                                     )
                                                 })
