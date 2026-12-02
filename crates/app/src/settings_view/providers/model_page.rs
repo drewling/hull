@@ -326,8 +326,7 @@ impl ProviderProfiles {
                             page.load_error = Some(reason.into())
                         }
                         Err(_) => {
-                            page.load_error =
-                                Some(format!("Couldn’t load {} models.", page.name).into());
+                            page.load_error = Some("Couldn’t load models.".into());
                         }
                     }
                     let active =
