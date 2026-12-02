@@ -419,12 +419,8 @@ impl Render for SettingsView {
         #[cfg(feature = "offscreen-capture")]
         self.capture_siwc_models(window, cx);
         let theme = cx.hull_theme();
-        let viewport = self.scroll.bounds();
-        let bottom_padding = window
-            .toast_shelf_bounds(cx)
-            .map_or(px(spacing::XL), |shelf| {
-                (viewport.bottom() - shelf.top() + px(spacing::SM)).max(px(spacing::XL))
-            });
+        let bottom_padding =
+            window.toast_scroll_bottom_padding(self.scroll.bounds(), px(spacing::XL), cx);
         let is_mcp_page = matches!(self.page, SettingsPage::Mcp);
         let page_body = self.render_page_body(window, cx);
         div()
