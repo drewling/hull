@@ -353,6 +353,7 @@ impl DecisionsView {
         if self.retained_load_failure().is_some() && self.state.answerable_selected() {
             content = content.child(
                 div()
+                    .id("inbox-refresh-to-answer")
                     .role(gpui::Role::Status)
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
