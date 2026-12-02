@@ -89,17 +89,12 @@ impl ModelPicker {
         let discovery_routes: Vec<RouteId> = discovery_routes
             .into_iter()
             .filter(|route| {
+                let Some(current) = self.data.catalog_request_identity(route).ok().flatten() else {
+                    return false;
+                };
                 self.discovery_denied_routes
                     .iter()
-                    .all(|(denied, identity)| {
-                        denied != route
-                            || self
-                                .data
-                                .catalog_request_identity(route)
-                                .ok()
-                                .flatten()
-                                .is_some_and(|current| current != *identity)
-                    })
+                    .all(|(denied, identity)| denied != route || current != *identity)
             })
             .filter(|route| {
                 retry_routes
