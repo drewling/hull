@@ -935,6 +935,7 @@ impl AppShell {
             .child(crate::decisions_view::presentation::unavailable_inbox_header(cx))
             .child(
                 div()
+                    .debug_selector(|| "inbox-runtime-content".into())
                     .px(px(spacing::MD))
                     .py(px(spacing::SM))
                     .when(failure.is_none(), |content| {
@@ -943,9 +944,6 @@ impl AppShell {
                             "Connecting to Hull…",
                             cx,
                         ))
-                    })
-                    .when(failure.is_some(), |content| {
-                        content.child("Inbox is unavailable until Hull connects.")
                     })
                     .child(
                         div().flex().child(

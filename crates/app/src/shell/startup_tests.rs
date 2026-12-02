@@ -2680,6 +2680,48 @@ async fn startup_toast_clears_the_welcome_hero_and_composer(test_cx: &mut gpui::
 }
 
 #[gpui::test]
+async fn failed_startup_keeps_inbox_recovery_in_the_shared_toast(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell = controlled_shell(root.path(), "exit 7");
+    let launch = failed_login_launch(test_cx, root.path(), &shell);
+    let (view, window) = mount_shell_with_toasts(test_cx, launch);
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    window.update(|window, cx| view.update(cx, |shell, cx| shell.enter_inbox(window, cx)));
+    let items = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Open Settings"))
+                && items
+                    .iter()
+                    .any(|item| item.label() == Some("Couldn’t start agents."))
+        },
+    )
+    .await;
+    for label in ["Retry", "Details", "Dismiss"] {
+        assert!(items.iter().any(|item| item.label() == Some(label)));
+    }
+    let settings = items
+        .iter()
+        .find(|item| item.label() == Some("Open Settings"))
+        .unwrap();
+    let content = window.debug_bounds("inbox-runtime-content").unwrap();
+    assert_eq!(
+        settings.bounds().top(),
+        content.top() + gpui::px(crate::theme::spacing::SM)
+    );
+}
+
+#[gpui::test]
 async fn failed_login_details_start_collapsed_and_expand_on_request(
     test_cx: &mut gpui::TestAppContext,
 ) {
