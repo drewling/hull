@@ -377,6 +377,7 @@ fn render_fields(
             let (input_label, help) = match field {
                 Field::Args => ("Arguments (optional)", Some("JSON array of strings.")),
                 Field::Env => ("Environment (optional)", Some("JSON object of strings.")),
+                Field::Headers => ("Headers (optional)", Some("JSON object of strings.")),
                 Field::Cwd => (label, Some("Absolute path to an existing folder.")),
                 _ => (label, None),
             };
