@@ -274,6 +274,7 @@ impl Runtime {
         initial_default: Option<RouteId>,
     ) -> ProviderReconnectOutcome {
         let updated = (|| {
+            self.invalidate_catalog_refusal(&route_id).ok()?;
             let _guard = self.inner.provider_config_writes.lock().ok()?;
             let routes = load_host_provider_routes(data_dir).ok()?;
             select_connected_route(
@@ -403,6 +404,7 @@ impl Runtime {
     ) -> Result<HostProviderRouteSettings, HostProviderConfigError> {
         let loaded = load_host_provider_routes(data_dir)?;
         let mut registry = RouteRegistry::default();
+        registry.catalog_identities = loaded.catalog_identities.iter().cloned().collect();
         for route in loaded.routes.iter().cloned() {
             if registry.routes.insert(route.id.clone(), route).is_some() {
                 return Err(HostProviderConfigError::Invalid);
@@ -418,6 +420,16 @@ impl Runtime {
             }
         }
         let settings = loaded.settings();
+        self.inner
+            .catalog_refusals
+            .lock()
+            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .retain(|(known, _)| {
+                registry
+                    .catalog_identities
+                    .values()
+                    .any(|identity| identity == known)
+            });
         registry.host_settings = Some(settings.clone());
         let mut current = self
             .inner
