@@ -110,8 +110,8 @@ impl super::SeatView {
     pub(super) fn expired_provider_recovery(
         &self,
         window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl gpui::IntoElement> {
+        cx: &Context<Self>,
+    ) -> Option<crate::composer_pill::ComposerRecoveryNotice> {
         let (feedback, busy) = self.provider_toast_feedback(cx)?;
         if window.has_toast1::<ProviderRecoveryToast>(("provider-recovery", cx.entity_id()), cx)
             || self.provider_toast.as_ref() != Some(&(feedback.clone(), busy))
@@ -120,25 +120,15 @@ impl super::SeatView {
         {
             return None;
         }
-        let feedback = feedback.clone();
-        let target = self.target;
-        let host = self.data.clone();
-        let failure_id = self.provider_recovery_id.clone();
-        Some(crate::components::error_state_with_button(
-            "composer-provider-content-retry".into(),
-            feedback.message.clone(),
-            crate::theme::toast_retry("composer-provider-content-retry")
-                .label(feedback.action_label.clone())
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.retry_displayed_provider_recovery(
-                        (target, &host, &failure_id),
-                        &feedback,
-                        window,
-                        cx,
-                    );
-                })),
-            cx,
-        ))
+        Some(crate::composer_pill::ComposerRecoveryNotice {
+            identity: self.provider_recovery_id.clone(),
+            welcome: false,
+            message: feedback.message.clone(),
+            action_label: feedback.action_label.clone(),
+            actions: vec![feedback.action_label.clone()],
+            busy: false,
+            inline: true,
+        })
     }
 
     fn retry_displayed_provider_recovery(

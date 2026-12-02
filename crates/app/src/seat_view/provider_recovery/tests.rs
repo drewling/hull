@@ -116,6 +116,78 @@ async fn displayed_retry_does_not_follow_equal_failure_or_reactivated_seat(
     });
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
+            let stale = view.provider_recovery_id.clone();
+            assert!(view.expired_provider_recovery(window, cx).is_some());
+            view.provider_recovery_id = std::rc::Rc::new(());
+            let composer = view.composer.clone();
+            view.on_composer_event(
+                &composer,
+                &crate::composer_pill::ComposerEvent::RecoveryAction(0, stale),
+                window,
+                cx,
+            );
+            view.provider_recovery_id = second.clone();
+        });
+        assert!(
+            !harness.read(cx).opened,
+            "stale inline recovery must not open settings"
+        );
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let composer = view.read(cx).composer.clone();
+        let focus = composer.read(cx).focus.recovery_actions[0].clone();
+        focus.focus(window, cx);
+        view.update(cx, |view, cx| {
+            view.provider_recovery_id = std::rc::Rc::new(());
+            cx.notify();
+        });
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        assert!(
+            !harness.read(cx).opened,
+            "stale keyboard recovery must not open settings"
+        );
+        view.update(cx, |view, _| view.provider_recovery_id = second.clone());
+        presentation.replace(second.clone());
+    });
+    let position = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Connect") && item.visible())
+            .expect("inline provider recovery")
+            .bounds()
+            .center()
+    });
+    window.simulate_mouse_down(
+        position,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.provider_recovery_id = std::rc::Rc::new(());
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_mouse_up(
+        position,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    window.update(|_, cx| {
+        assert!(
+            !harness.read(cx).opened,
+            "release from an old failure must not activate the new one"
+        );
+        view.update(cx, |view, _| view.provider_recovery_id = second.clone());
+        presentation.replace(second.clone());
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
             view.set_active(false, cx);
             view.set_active(true, cx);
             view.sync_provider_recovery_toast(window, cx);
