@@ -120,6 +120,7 @@ fn render_tool_call_card(
         crate::components::apply_action_variant(button, crate::components::ActionVariant::Ghost)
             .debug_selector(move || id.clone())
             .accessibility_label(accessibility_label)
+            .when(expanded, |button| button.bg(cx.hull_theme().selected))
             .tooltip(if expanded {
                 "Hide tool details"
             } else {
