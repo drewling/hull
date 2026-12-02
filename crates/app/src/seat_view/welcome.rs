@@ -465,9 +465,10 @@ impl Render for SeatView {
                     })
                 })
             })
-            .when(!compact_shelf, |view| {
-                view.children(crate::toast_stack::ToastLayer::overlay(window, cx))
-            })
+            .when(
+                !compact_shelf && crate::toast_stack::ToastLayer::flow_host(window, cx),
+                |view| view.children(crate::toast_stack::ToastLayer::overlay(window, cx)),
+            )
     }
 }
 
