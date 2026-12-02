@@ -170,9 +170,10 @@ pub(super) struct ModelPage {
     save_focus: gpui::FocusHandle,
     save_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) loading: bool,
-    load_error: Option<Rc<str>>,
+    pub(super) load_error: Option<Rc<str>>,
+    pub(super) discovery_retryable: bool,
     model_visit: Rc<()>,
-    discovery_dismissed: bool,
+    pub(super) discovery_dismissed: bool,
     discovery_unsupported: bool,
     cancellation: CancellationToken,
     task: Option<Task<()>>,
@@ -270,6 +271,7 @@ impl ProviderProfiles {
                 save_was_focused: std::rc::Rc::default(),
                 loading: false,
                 load_error: None,
+                discovery_retryable: true,
                 model_visit: Rc::new(()),
                 discovery_dismissed: false,
                 discovery_unsupported: false,
@@ -289,10 +291,14 @@ impl ProviderProfiles {
         ) else {
             return;
         };
+        if page.load_error.is_some() && !page.discovery_retryable {
+            return;
+        }
         page.cancellation.cancel();
         page.cancellation = CancellationToken::new();
         page.loading = true;
         page.load_error = None;
+        page.discovery_retryable = true;
         page.discovery_dismissed = false;
         page.discovery_unsupported = false;
         let route = page.route.clone();
@@ -322,8 +328,9 @@ impl ProviderProfiles {
                         Ok(RouteModelDiscovery::Unsupported) => {
                             page.discovery_unsupported = true;
                         }
-                        Ok(RouteModelDiscovery::Failed { reason }) => {
-                            page.load_error = Some(reason.into())
+                        Ok(RouteModelDiscovery::Failed { reason, retryable }) => {
+                            page.load_error = Some(reason.into());
+                            page.discovery_retryable = retryable;
                         }
                         Err(_) => {
                             page.load_error = Some("Couldn’t load models.".into());
@@ -481,7 +488,8 @@ impl ModelPage {
                     .when(
                         !self.loading
                             && !self.discovery_unsupported
-                            && (self.load_error.is_none() || has_save_error),
+                            && (self.load_error.is_none()
+                                || (has_save_error && self.discovery_retryable)),
                         |row| {
                             let route = self.route.clone();
                             row.child(
@@ -505,7 +513,8 @@ impl ModelPage {
                                                     !page.loading
                                                         && !page.discovery_unsupported
                                                         && (page.load_error.is_none()
-                                                            || has_save_error)
+                                                            || (has_save_error
+                                                                && page.discovery_retryable))
                                                 },
                                             )
                                         {

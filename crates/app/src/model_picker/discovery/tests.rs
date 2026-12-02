@@ -38,6 +38,7 @@ fn failed_models() -> Listing {
     Box::pin(async {
         Ok(RouteModelDiscovery::Failed {
             reason: "provider details must not reach the UI".to_owned(),
+            retryable: true,
         })
     })
 }
