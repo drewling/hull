@@ -450,30 +450,37 @@ fn render_fields(
                 ));
             }
         }
-        if applicable
-            && matches!(field, Field::Env | Field::Headers)
-            && value.mode == FieldMode::Replace
-        {
+        if is_advanced && value.mode == FieldMode::Replace {
             let input = value.input.read(app);
             let text = input.value();
-            if !text.trim().is_empty()
-                && !input.focus_handle(app).is_focused(window)
-                && serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text)
-                    .is_err()
-            {
+            let (id, message, invalid) = if matches!(field, Field::Args) {
+                (
+                    "mcp-args-json-error",
+                    "Enter a JSON array of strings.",
+                    serde_json::from_str::<Vec<String>>(&text).is_err(),
+                )
+            } else {
+                (
+                    if matches!(field, Field::Env) {
+                        "mcp-env-json-error"
+                    } else {
+                        "mcp-headers-json-error"
+                    },
+                    "Enter a JSON object with string values.",
+                    serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text)
+                        .is_err(),
+                )
+            };
+            if !text.trim().is_empty() && !input.focus_handle(app).is_focused(window) && invalid {
                 advanced_invalid = true;
                 advanced = advanced.child(
                     div()
-                        .id(if matches!(field, Field::Env) {
-                            "mcp-env-json-error"
-                        } else {
-                            "mcp-headers-json-error"
-                        })
+                        .id(id)
                         .role(gpui::Role::Status)
-                        .aria_label("Enter a JSON object with string values.")
+                        .aria_label(message)
                         .text_color(app.hull_theme().status_error)
                         .text_size(px(META_SIZE))
-                        .child("Enter a JSON object with string values.")
+                        .child(message)
                         .test_support(),
                 );
             }
