@@ -773,10 +773,15 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
             let viewport = settings.read(cx).scroll.bounds();
             let snapshots = gpui_kit::base::test_support::snapshots(window);
             focused_model |= snapshots.iter().any(|item| {
-                item.focused() == Some(true)
-                    && item.label() == Some(long_name.as_str())
-                    && item.visible()
-                    && item.bounds().right() <= list.right()
+                if item.focused() != Some(true) || item.label() != Some(long_name.as_str()) {
+                    return false;
+                }
+                let bounds = item.bounds();
+                assert!(
+                    bounds.top() >= viewport.top() && bounds.bottom() + px(2.) <= viewport.bottom(),
+                    "focused model checkbox {bounds:?} has no focus-ring room inside {viewport:?}"
+                );
+                item.visible() && bounds.right() <= list.right()
             });
             snapshots
                 .into_iter()

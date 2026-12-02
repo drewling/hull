@@ -2068,7 +2068,7 @@ impl Element for Div {
         );
         if reveal {
             let target = window.focused_bounds_capture.take().flatten();
-            window.focused_bounds_capture = previous_capture;
+            window.focused_bounds_capture = previous_capture.map(|previous| previous.or(target));
             if let (Some(target), Some(handle)) =
                 (target, self.interactivity.tracked_scroll_handle.as_ref())
             {
