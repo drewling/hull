@@ -140,6 +140,16 @@ fn rename_failure_notice_is_reachable_and_dismiss_preserves_draft(
     });
     clock.advance_clock(Duration::from_secs(1));
     window.run_until_parked();
+    let input_bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Project name"))
+            .unwrap()
+            .bounds()
+    });
+    let scroll_bounds = window.debug_bounds("dialog-scroll-body").unwrap();
+    assert!(scroll_bounds.bottom() - input_bounds.bottom() >= gpui::px(4.));
     let retry_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
