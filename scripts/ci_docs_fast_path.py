@@ -58,6 +58,13 @@ def has_full_successful_job(response):
         }
         if all(conclusions.get(name) == "success" for name in REQUIRED_STEPS):
             return True
+        # The split workflow validates all shards in the aggregate; the marker
+        # is skipped when the workflow reused a previously green tree.
+        if (
+            conclusions.get("Require successful Rust jobs") == "success"
+            and conclusions.get("Full compiled checks passed") == "success"
+        ):
+            return True
     return False
 
 
