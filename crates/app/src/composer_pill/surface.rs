@@ -85,10 +85,12 @@ impl Composer {
                 .mt(px(spacing::MD))
                 .flex()
                 .flex_col()
-                .gap(px(spacing::SM))
+                .gap(px(spacing::COMPACT))
                 .child(
                     div()
                         .text_size(px(META_SIZE))
+                        .line_height(px(15.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.text_muted)
                         .child("Get started"),
                 )
