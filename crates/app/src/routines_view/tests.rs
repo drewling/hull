@@ -2024,6 +2024,25 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
         });
         window.draw(cx).clear(cx);
     });
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let center = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let padding = gpui_component::window_border::window_paddings(window);
+            padding.top + (window.viewport_size().height - padding.top - padding.bottom) / 2.
+        });
+        if window
+            .debug_bounds("dialog-0")
+            .is_some_and(|bounds| (bounds.center().y - center).abs() <= gpui::px(0.5))
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "routine dialog did not settle"
+        );
+        window.executor().timer(Duration::from_millis(16)).await;
+    }
     let (enabled, switch_bounds, viewport, scroll_offset) = window.update(|window, cx| {
         let focus = view.read(cx).create_enabled_focus.clone();
         focus.focus(window, cx);
