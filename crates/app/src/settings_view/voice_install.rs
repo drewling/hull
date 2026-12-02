@@ -415,6 +415,63 @@ impl Render for VoiceInstall {
             });
         }
         let failed = matches!(rendered_state, InstallState::Failed(..));
+        let progress = self.download_fraction();
+        let downloading = progress.is_some();
+        let detail = self.render_detail(detail, cx);
+        let (inline_detail, download_detail) = if downloading {
+            (None, detail)
+        } else {
+            (detail, None)
+        };
+        let identity = h_flex()
+            .when(!downloading, |row| row.flex_grow_1())
+            .gap(px(spacing::MD))
+            .items_start()
+            .when(failed || downloading, |row| row.items_center())
+            .child(
+                div()
+                    .size(px(ICON_TILE))
+                    .flex_shrink_0()
+                    .rounded(px(SURFACE_RADIUS + spacing::XXXS))
+                    .bg(theme.surface)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(gpui_kit::assets::IconName::Bird).size(px(ICON_GLYPH))),
+            )
+            .child(self.render_text(status, cx).children(inline_detail))
+            .when_some(action, |row, label| {
+                use crate::components::{ActionSize, ActionVariant};
+                use crate::theme::{CONTROL_HEIGHT_SM, WIDE_RETRY_WIDTH};
+                let (variant, size) = if failed {
+                    (ActionVariant::Primary, ActionSize::Default)
+                } else if downloading {
+                    (ActionVariant::Outline, ActionSize::Default)
+                } else {
+                    (ActionVariant::Outline, ActionSize::Small)
+                };
+                row.child(
+                    crate::components::action_button(ACTION_ID, variant, size)
+                        .when(failed, |button| button.w(px(WIDE_RETRY_WIDTH)).max_w_full())
+                        .when(!failed && !downloading, |button| {
+                            button.mt(px((ICON_TILE - CONTROL_HEIGHT_SM) / 2.0))
+                        })
+                        .when(label == "Download voice model", |button| {
+                            button.w(px(162.0)).max_w_full()
+                        })
+                        .when(label == "Cancel", |button| button.w(px(100.0)).max_w_full())
+                        .label(label)
+                        .on_click(cx.listener(move |this, event, window, cx| {
+                            this.activate(
+                                (&rendered_state, rendered_visit.as_ref()),
+                                cancellation.as_ref(),
+                                matches!(event, gpui::ClickEvent::Keyboard(_)),
+                                window,
+                                cx,
+                            )
+                        })),
+                )
+            });
         crate::components::raised_surface(theme)
             .id("voice-model-card")
             .track_focus(&self.focus_anchor)
@@ -425,57 +482,22 @@ impl Render for VoiceInstall {
             .flex_col()
             .gap(px(spacing::MD))
             .child(
-                h_flex()
+                div()
                     .flex_grow_1()
-                    .gap(px(spacing::MD))
-                    .items_start()
-                    .when(failed, |row| row.items_center())
-                    .child(
-                        div()
-                            .size(px(ICON_TILE))
-                            .flex_shrink_0()
-                            .rounded(px(SURFACE_RADIUS + spacing::XXXS))
-                            .bg(theme.surface)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Icon::new(gpui_kit::assets::IconName::Bird).size(px(ICON_GLYPH)),
-                            ),
-                    )
-                    .child(self.render_text(status, detail, cx))
-                    .when_some(action, |row, label| {
-                        use crate::components::{ActionSize, ActionVariant};
-                        use crate::theme::{CONTROL_HEIGHT_SM, WIDE_RETRY_WIDTH};
-                        let (variant, size) = if failed {
-                            (ActionVariant::Primary, ActionSize::Default)
-                        } else {
-                            (ActionVariant::Outline, ActionSize::Small)
-                        };
-                        row.child(
-                            crate::components::action_button(ACTION_ID, variant, size)
-                                .when(failed, |button| button.w(px(WIDE_RETRY_WIDTH)).max_w_full())
-                                .when(!failed, |button| {
-                                    button.mt(px((ICON_TILE - CONTROL_HEIGHT_SM) / 2.0))
-                                })
-                                .when(label == "Download voice model", |button| {
-                                    button.w(px(162.0)).max_w_full()
-                                })
-                                .when(label == "Cancel", |button| button.w(px(100.0)).max_w_full())
-                                .label(label)
-                                .on_click(cx.listener(move |this, event, window, cx| {
-                                    this.activate(
-                                        (&rendered_state, rendered_visit.as_ref()),
-                                        cancellation.as_ref(),
-                                        matches!(event, gpui::ClickEvent::Keyboard(_)),
-                                        window,
-                                        cx,
-                                    )
-                                })),
+                    .flex()
+                    .flex_col()
+                    .gap(px(TEXT_GAP))
+                    .child(identity)
+                    .when_some(download_detail, |column, detail| {
+                        column.child(
+                            div()
+                                .ml(px(ICON_TILE + spacing::MD))
+                                .min_w_0()
+                                .child(detail),
                         )
                     }),
             )
-            .children(self.download_fraction().map(|fraction| {
+            .children(progress.map(|fraction| {
                 div()
                     .ml(px(ICON_TILE + spacing::MD))
                     .pb(px(CARD_BORDER))
@@ -485,19 +507,8 @@ impl Render for VoiceInstall {
 }
 
 impl VoiceInstall {
-    /// Title, status and detail lines. The status line is announced; the spinner only marks the
-    /// phases that have no amount to show.
-    fn render_text(
-        &self,
-        status: &'static str,
-        detail: String,
-        cx: &gpui::App,
-    ) -> impl gpui::IntoElement {
+    fn render_text(&self, status: &'static str, cx: &gpui::App) -> gpui::Div {
         let theme = cx.hull_theme();
-        let in_flight = matches!(
-            self.state,
-            InstallState::Installing(InstallPhase::Verifying) | InstallState::Cancelling
-        );
         div()
             .flex_1()
             .min_w_0()
@@ -522,28 +533,34 @@ impl VoiceInstall {
                     .child(status)
                     .test_support(),
             )
-            .when(in_flight || !detail.is_empty(), |column| {
-                column.child(
-                    h_flex()
-                        .gap(px(spacing::XS))
-                        .line_height(px(DETAIL_LINE))
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .when(in_flight, |row| {
-                            row.child(crate::hull_spinner::hull_spinner(16.0, true, cx))
-                        })
-                        .when(!detail.is_empty(), |row| {
-                            row.child(
-                                div()
-                                    .id("voice-model-detail")
-                                    .role(gpui::Role::Label)
-                                    .aria_label(detail.clone())
-                                    .child(detail)
-                                    .test_support(),
-                            )
-                        }),
-                )
-            })
+    }
+
+    fn render_detail(&self, detail: String, cx: &gpui::App) -> Option<gpui::Div> {
+        let in_flight = matches!(
+            self.state,
+            InstallState::Installing(InstallPhase::Verifying) | InstallState::Cancelling
+        );
+        (in_flight || !detail.is_empty()).then(|| {
+            h_flex()
+                .gap(px(spacing::XS))
+                .line_height(px(DETAIL_LINE))
+                .text_size(px(META_SIZE))
+                .text_color(cx.hull_theme().text_muted)
+                .when(in_flight, |row| {
+                    row.child(crate::hull_spinner::hull_spinner(16.0, true, cx))
+                })
+                .when(!detail.is_empty(), |row| {
+                    row.child(
+                        div()
+                            .min_w_0()
+                            .id("voice-model-detail")
+                            .role(gpui::Role::Label)
+                            .aria_label(detail.clone())
+                            .child(detail)
+                            .test_support(),
+                    )
+                })
+        })
     }
 
     fn download_fraction(&self) -> Option<f32> {
