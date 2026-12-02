@@ -283,28 +283,18 @@ impl SeatView {
         });
     }
 
-    pub(super) fn render_attachment_recovery(
+    pub(super) fn attachment_recovery_identity(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    ) -> Option<Rc<()>> {
         if !self.active || window.has_toast1::<Self>(("attachment", cx.entity_id()), cx) {
             return None;
         }
-        let failure = self.attachment_retry.clone()?;
-        let target = self.target;
-        Some(crate::components::error_state(
-            "composer-attachment-content-retry",
-            "Couldn’t open the file picker.",
-            self.attachment_task.is_some() || self.composer_sending,
-            cx.listener(move |view, _, window, cx| {
-                view.retry_attachment(target, &failure, window, cx);
-            }),
-            cx,
-        ))
+        self.attachment_retry.clone()
     }
 
-    fn retry_attachment(
+    pub(super) fn retry_attachment(
         &mut self,
         target: super::SeatViewTarget,
         failure: &Rc<()>,

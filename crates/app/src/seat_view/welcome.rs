@@ -175,7 +175,6 @@ impl SeatView {
                         })
                     })
                     .child(self.composer_with_suggestions(true, window, cx))
-                    .children(self.render_attachment_recovery(window, cx))
                     .children(self.dismissed_effort_recovery(window, cx))
                     .children(self.render_model_save_recovery(window, cx)),
                 cx,
@@ -617,11 +616,6 @@ impl SeatView {
                             window,
                             cx,
                         )),
-                )
-                .children(
-                    (!initial_history_pending)
-                        .then(|| self.render_attachment_recovery(window, cx))
-                        .flatten(),
                 )
                 .children(
                     (!initial_history_pending)
