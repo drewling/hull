@@ -112,10 +112,8 @@ fn render_declared_result_pages(
         content = content.child(result_status(message, true, cx));
     } else if pages.next_cursor.is_some() {
         content = content.child(result_status("More result pages are available.", false, cx));
-    } else if matches!(pages.value, DeclaredResultValue::Text(_)) {
-        content = content.child(result_status("Result pages are fully loaded.", false, cx));
     }
-    if pages.total_evidence > 0 {
+    if u64::try_from(pages.evidence.len()).is_ok_and(|count| count < pages.total_evidence) {
         content = content.child(result_status(
             &format!(
                 "Evidence references loaded: {} of {}.",
