@@ -271,13 +271,16 @@ async fn failed_refresh_keeps_rows_and_offers_read_retry(cx: &mut gpui::TestAppC
         .condition(&view, |view, _| has_row(view, decision))
         .await;
     window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.select(decision, true, window, cx);
-            view.editor.update(cx, |editor, cx| {
-                editor.set_value("Keep this draft", window, cx);
-            });
-        });
+        view.update(cx, |view, cx| view.select(decision, true, window, cx));
+        window.draw(cx).clear(cx);
     });
+    let editor = window
+        .debug_bounds("inbox-answer-editor")
+        .expect("answer editor");
+    window.simulate_click(editor.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("k e e p");
+    window.run_until_parked();
+    window.update(|_, cx| assert_eq!(view.read(cx).state.draft, "keep"));
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("stop Runtime");
@@ -317,7 +320,7 @@ async fn failed_refresh_keeps_rows_and_offers_read_retry(cx: &mut gpui::TestAppC
     window.simulate_keystrokes("x");
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert_eq!(view.state.draft, "Keep this draft");
+        assert_eq!(view.state.draft, "keep");
         assert!(!view.state.can_answer());
     });
     let previous = window.update(|_, cx| view.read(cx).failed_load.expect("failed read").0);
