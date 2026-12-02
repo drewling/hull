@@ -59,6 +59,7 @@ async fn route_retry_keeps_unrelated_provider_config_edits() {
     let anthropic = RouteId::from("anthropic_subscription_oauth");
     let settings = runtime
         .retry_provider_routes(&data_dir, &anthropic, Some(RouteId::from("openai_siwc")))
+        .await
         .unwrap();
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -253,6 +254,7 @@ async fn completed_save_does_not_replace_a_newer_unavailable_default() {
             &RouteId::from("anthropic"),
             Some(RouteId::from("base")),
         )
+        .await
         .unwrap();
     assert_eq!(refreshed.default_route, Some(RouteId::from("unusable")));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
@@ -296,12 +298,14 @@ async fn concurrent_catalog_and_retry_default_writes_preserve_both_changes() {
     tokio::task::yield_now().await;
     let default_runtime = runtime.clone();
     let default_dir = data_dir.clone();
-    let change_default = tokio::task::spawn_blocking(move || {
-        default_runtime.retry_provider_routes(
-            &default_dir,
-            &RouteId::from("anthropic"),
-            Some(RouteId::from("unusable")),
-        )
+    let change_default = tokio::spawn(async move {
+        default_runtime
+            .retry_provider_routes(
+                &default_dir,
+                &RouteId::from("anthropic"),
+                Some(RouteId::from("unusable")),
+            )
+            .await
     });
     release_tx.send(()).unwrap();
     guard_thread.join().unwrap();

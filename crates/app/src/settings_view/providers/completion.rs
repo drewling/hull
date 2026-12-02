@@ -87,6 +87,7 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
                         ProviderConnectionError::Authentication(AuthError::Provider)
                     ),
                 retry_route_refresh: retry_metadata.is_some(),
+                retry_saved_reconnect: false,
                 retry_default: None,
                 retry_metadata,
             }),
@@ -114,6 +115,7 @@ pub(super) fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> Action
             is_error: refresh_failed,
             retry_sign_in: false,
             retry_route_refresh: refresh_failed,
+            retry_saved_reconnect: refresh_failed,
             retry_default,
             retry_metadata: None,
         }),
@@ -294,7 +296,9 @@ mod tests {
             reason: "synthetic",
         };
         assert!(reconnect_completion(&success).credentials_changed);
-        assert!(!reconnect_completion(&partial).credentials_changed);
+        let partial = reconnect_completion(&partial);
+        assert!(!partial.credentials_changed);
+        assert!(partial.feedback.unwrap().retry_saved_reconnect);
         assert!(
             !sign_in_error_completion(&ProviderConnectionError::Authentication(
                 AuthError::Provider

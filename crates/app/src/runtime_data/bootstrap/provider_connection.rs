@@ -154,7 +154,9 @@ impl RuntimeHostData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                runtime.retry_provider_routes(&data_dir, &route_id, initial_default)
+                runtime
+                    .retry_provider_routes(&data_dir, &route_id, initial_default)
+                    .await
             })
             .await
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
