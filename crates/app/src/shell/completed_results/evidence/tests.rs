@@ -142,7 +142,7 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
             "details ".repeat(40)
         )
         .chars()
-        .take(hull_runtime::PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT)
+        .take(hull_core::PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT)
         .collect(),
     );
     preview_item.result_preview_has_more = true;
