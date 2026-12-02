@@ -135,6 +135,17 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
         .unwrap()
         .items
         .remove(0);
+    let mut preview_item = item.clone();
+    preview_item.result_preview = Some(
+        format!(
+            "**Done** with [review](https://example.invalid/review) {}",
+            "details ".repeat(40)
+        )
+        .chars()
+        .take(hull_core::PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT)
+        .collect(),
+    );
+    preview_item.result_preview_has_more = true;
     let data = crate::runtime_data::RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
@@ -150,7 +161,7 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
             let mut results = CompletedResults::new(data.clone(), selection, cx);
             results.items =
                 super::super::CompletedResultsPage::Ready(hull_runtime::ProjectCompletedWorkPage {
-                    items: vec![item.clone()],
+                    items: vec![preview_item.clone()],
                     next_offset: None,
                 });
             results
@@ -162,13 +173,28 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     window.simulate_resize(gpui::size(px(848.), px(1000.)));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        let labels = gpui_kit::base::test_support::snapshots(window);
+        assert!(labels.iter().any(|item| item.label().is_some_and(|label| {
+            label.starts_with(
+                "Result preview: **Done** with [review](https://example.invalid/review)",
+            )
+        })));
         assert!(
-            gpui_kit::base::test_support::snapshots(window)
+            labels
                 .iter()
-                .any(|item| {
-                    item.label() == Some("**Done** with [review](https://example.invalid/review)")
-                })
+                .any(|item| { item.label() == Some("Links open after the full outcome loads.") })
         );
+    });
+    window.update(|window, cx| {
+        results.update(cx, |results, cx| {
+            results.items =
+                super::super::CompletedResultsPage::Ready(hull_runtime::ProjectCompletedWorkPage {
+                    items: vec![item.clone()],
+                    next_offset: None,
+                });
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
     });
     let outcome = window
         .debug_bounds("completed-result-outcome-more")
@@ -206,9 +232,14 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let labels = gpui_kit::base::test_support::snapshots(window);
-        assert!(labels.iter().any(|item| {
-            item.label() == Some("**Done** with [review](https://example.invalid/review)")
-        }));
+        assert!(labels.iter().any(|item| item.label().is_some_and(|label| {
+            label.starts_with("**Done** with [review](https://example.invalid/review)")
+        })));
+        assert!(
+            labels
+                .iter()
+                .all(|item| { item.label() != Some("Links open after the full outcome loads.") })
+        );
         assert!(
             labels
                 .iter()
