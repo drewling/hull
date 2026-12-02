@@ -231,7 +231,7 @@ fn owned_dialog_centers_in_shell_content_at_wide_and_narrow_widths(
         let dialog = window.debug_bounds("dialog-0").unwrap();
         assert!((f32::from(content.center().x - dialog.center().x)).abs() < 1.);
         assert!(
-            (f32::from(dialog.center().y - gpui::px(400.))).abs() < 1.,
+            (f32::from(dialog.center().y - (content.top() + content.bottom()) / 2.)).abs() < 1.,
             "dialog {dialog:?}"
         );
         assert!(dialog.origin.x >= content.origin.x);
@@ -274,7 +274,7 @@ fn owned_dialog_stays_centered_with_below_surface_and_compact_window(
         let dialog = window.debug_bounds("dialog-0").unwrap();
         let below = window.debug_bounds("dialog-below-probe").unwrap();
         assert!(
-            (f32::from(dialog.center().y - px(height / 2.))).abs() < 1.,
+            (f32::from(dialog.center().y - px((height + super::TITLEBAR_HEIGHT) / 2.))).abs() < 1.,
             "dialog {dialog:?}, below {below:?}, height {height}"
         );
         assert_eq!(below.top() - dialog.bottom(), px(16.));
