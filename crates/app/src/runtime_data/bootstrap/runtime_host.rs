@@ -126,6 +126,7 @@ impl RuntimeHost {
                     runtime.clone(),
                     wake_routes,
                 ));
+                eprintln!("hull: recovering selected project lead");
                 recover_selected_project(&tokio, &runtime, selected_project.as_ref());
                 let data = RuntimeHostData {
                     runtime: runtime.clone(),
@@ -142,6 +143,7 @@ impl RuntimeHost {
                     data.route_settings.default_route.clone(),
                     wake_stop_rx,
                 ));
+                eprintln!("hull: publishing runtime host");
                 if ready_tx
                     .send(Ok((data, selected_project, data_reset)))
                     .is_err()
@@ -322,12 +324,14 @@ fn initialize_runtime(
             issue: HostStartupIssue::Scheduler,
             backup: opened.data_reset.clone(),
         })?;
+    eprintln!("hull: routine scheduler started; restoring pending projects");
     tokio
         .block_on(runtime.open_projects_with_pending_messages(root))
         .map_err(|_| HostStartupError {
             issue: HostStartupIssue::PendingMessages,
             backup: opened.data_reset.clone(),
         })?;
+    eprintln!("hull: pending projects restored");
     Ok(InitializedRuntime {
         runtime,
         route_settings,
