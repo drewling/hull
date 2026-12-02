@@ -420,18 +420,18 @@ impl Render for VoiceInstall {
         }
         let failed = matches!(rendered_state, InstallState::Failed(..));
         let progress = self.download_fraction();
-        let downloading = progress.is_some();
+        let active = matches!(rendered_state, InstallState::Installing(_));
         let detail = self.render_detail(detail, cx);
-        let (inline_detail, download_detail) = if downloading {
+        let (inline_detail, active_detail) = if active {
             (None, detail)
         } else {
             (detail, None)
         };
         let identity = h_flex()
-            .when(!downloading, |row| row.flex_grow_1())
+            .when(!active, |row| row.flex_grow_1())
             .gap(px(spacing::MD))
             .items_start()
-            .when(failed || downloading, |row| row.items_center())
+            .when(failed || active, |row| row.items_center())
             .child(
                 div()
                     .size(px(ICON_TILE))
@@ -446,28 +446,22 @@ impl Render for VoiceInstall {
             .child(self.render_text(status, cx).children(inline_detail))
             .when_some(action, |row, label| {
                 use crate::components::{ActionSize, ActionVariant};
-                use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, WIDE_RETRY_WIDTH};
-                let cancel = matches!(rendered_state, InstallState::Installing(_));
-                let (variant, size) = match (failed, cancel) {
+                use crate::theme::{CONTROL_HEIGHT_SM, WIDE_RETRY_WIDTH};
+                let (variant, size) = match (failed, active) {
                     (true, _) => (ActionVariant::Primary, ActionSize::Default),
                     (false, true) => (ActionVariant::Outline, ActionSize::Default),
                     (false, false) => (ActionVariant::Outline, ActionSize::Small),
                 };
-                let control_height = if cancel {
-                    CONTROL_HEIGHT
-                } else {
-                    CONTROL_HEIGHT_SM
-                };
                 row.child(
                     crate::components::action_button(ACTION_ID, variant, size)
                         .when(failed, |button| button.w(px(WIDE_RETRY_WIDTH)).max_w_full())
-                        .when(!failed && !downloading, |button| {
-                            button.mt(px((ICON_TILE - control_height) / 2.0))
+                        .when(!failed && !active, |button| {
+                            button.mt(px((ICON_TILE - CONTROL_HEIGHT_SM) / 2.0))
                         })
                         .when(label == "Download voice model", |button| {
                             button.w(px(162.0)).max_w_full()
                         })
-                        .when(cancel, |button| button.w(px(100.0)).max_w_full())
+                        .when(active, |button| button.w(px(100.0)).max_w_full())
                         .label(label)
                         .on_click(cx.listener(move |this, event, window, cx| {
                             this.activate(
@@ -496,7 +490,7 @@ impl Render for VoiceInstall {
                     .flex_col()
                     .gap(px(TEXT_GAP))
                     .child(identity)
-                    .when_some(download_detail, |column, detail| {
+                    .when_some(active_detail, |column, detail| {
                         column.child(
                             div()
                                 .ml(px(ICON_TILE + spacing::MD))
