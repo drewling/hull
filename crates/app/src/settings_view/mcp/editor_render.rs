@@ -289,6 +289,8 @@ fn render_fields(
     (window, app): (&Window, &App),
 ) -> AnyElement {
     let mut body = div().w_full().flex().flex_col().gap(px(spacing::SM));
+    let mut incompatible = div().w_full().flex().flex_col().gap(px(spacing::SM));
+    let mut has_incompatible = false;
     for (field, label, value, optional) in [
         (
             Field::Command,
@@ -350,12 +352,18 @@ fn render_fields(
                 );
             }
         } else {
-            body = body.child(render_field(
+            let row = render_field(
                 (field, label, value, optional),
                 busy,
                 (weak.clone(), context.clone(), editor.intent.clone()),
                 app,
-            ));
+            );
+            if applicable {
+                body = body.child(row);
+            } else {
+                has_incompatible = true;
+                incompatible = incompatible.child(row);
+            }
         }
         if applicable
             && matches!(field, Field::Env | Field::Headers)
@@ -384,6 +392,31 @@ fn render_fields(
                 );
             }
         }
+    }
+    if has_incompatible {
+        body = body.child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .child(
+                    div()
+                        .id("mcp-incompatible-fields")
+                        .role(gpui::Role::Heading)
+                        .aria_label("Clear before changing transport")
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("Clear before changing transport")
+                        .test_support(),
+                )
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(app.hull_theme().text_muted)
+                        .child("Clear marks the field for removal when you save."),
+                )
+                .child(incompatible),
+        );
     }
     body.into_any_element()
 }
