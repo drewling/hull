@@ -645,7 +645,8 @@ fn notices_share_the_bottom_shelf_as_it_resizes(test_cx: &mut gpui::TestAppConte
     window.simulate_resize(size(px(800.), px(480.)));
     for index in 0..2 {
         window.update(|window, cx| {
-            window.push_toast(Notice::default().message("Durable"), cx);
+            let label = if index == 0 { "Older" } else { "Newest" };
+            window.push_toast(Notice::default().message(label), cx);
             if index == 0 {
                 window.push_toast(Notice::default().message("Transient"), cx);
             }
@@ -659,16 +660,17 @@ fn notices_share_the_bottom_shelf_as_it_resizes(test_cx: &mut gpui::TestAppConte
             window.draw(cx).clear(cx);
         });
         let viewport = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-        let transient = window.update(|window, _| {
+        let newest = window.update(|window, _| {
+            let label = if index == 0 { "Transient" } else { "Newest" };
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
-                .find(|item| item.label() == Some("Transient"))
-                .expect("transient toast")
+                .find(|item| item.label() == Some(label))
+                .expect("newest toast")
                 .bounds()
         });
         assert!(
-            transient.top() >= viewport.top() && transient.bottom() <= viewport.bottom(),
-            "{transient:?} is outside {viewport:?}"
+            newest.top() >= viewport.top() && newest.bottom() <= viewport.bottom(),
+            "newest toast {newest:?} is outside {viewport:?}"
         );
         window.simulate_resize(size(px(800.), px(320.)));
     }
