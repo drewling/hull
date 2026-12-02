@@ -125,16 +125,24 @@ pub(crate) fn reveal_focused(
                 return;
             }
         };
-        let shrank = window.with_global_id(gpui::ElementId::from(&focus), |id, window| {
-            window.with_element_state(id, |previous: Option<gpui::Size<gpui::Pixels>>, _| {
-                let shrank =
-                    previous.is_some_and(|previous| viewport.size.height < previous.height);
-                (shrank, viewport.size)
-            })
-        });
-        let was_focused = was_focused.replace(focused);
         let fully_clipped = bounds.bottom() <= viewport.top() || bounds.top() >= viewport.bottom();
-        if !focused || (was_focused && (!shrank || !fully_clipped)) {
+        let newly_clipped_by_resize =
+            window.with_global_id(gpui::ElementId::from(&focus), |id, window| {
+                window.with_element_state(
+                    id,
+                    |previous: Option<(gpui::Size<gpui::Pixels>, bool)>, _| {
+                        let newly_clipped = previous.is_some_and(|(size, was_clipped)| {
+                            !was_clipped
+                                && fully_clipped
+                                && (viewport.size.height < size.height
+                                    || viewport.size.width < size.width)
+                        });
+                        (newly_clipped, (viewport.size, fully_clipped))
+                    },
+                )
+            });
+        let was_focused = was_focused.replace(focused);
+        if !focused || (was_focused && !newly_clipped_by_resize) {
             return;
         }
         reveal_bounds(scroll, bounds, window, cx);
@@ -978,6 +986,76 @@ mod tests {
             );
             assert!(root.read(cx).focus.is_focused(window));
         });
+    }
+
+    #[gpui::test]
+    fn narrowing_viewport_reveals_control_moved_by_wrapping(cx: &mut gpui::TestAppContext) {
+        struct Root {
+            scroll: gpui::ScrollHandle,
+            focus: gpui::FocusHandle,
+            was_focused: std::rc::Rc<std::cell::Cell<bool>>,
+            narrow: bool,
+        }
+        impl gpui::Render for Root {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                div()
+                    .id("reflow-viewport")
+                    .debug_selector(|| "reflow-viewport".into())
+                    .w(px(if self.narrow { 80. } else { 240. }))
+                    .h(px(if self.narrow { 90. } else { 80. }))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_wrap()
+                            .child(div().size(gpui::size(px(80.), px(50.))))
+                            .child(div().size(gpui::size(px(80.), px(50.))))
+                            .child(
+                                div()
+                                    .id("reflow-target")
+                                    .debug_selector(|| "reflow-target".into())
+                                    .size(gpui::size(px(80.), px(50.)))
+                                    .track_focus(&self.focus)
+                                    .on_prepaint(crate::components::reveal_focused(
+                                        self.scroll.clone(),
+                                        self.focus.clone(),
+                                        self.was_focused.clone(),
+                                    )),
+                            ),
+                    )
+            }
+        }
+        cx.update(crate::theme::init_test_app);
+        let (root, window) = cx.add_window_view(|_, cx| Root {
+            scroll: gpui::ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            was_focused: Default::default(),
+            narrow: false,
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let focus = root.read(cx).focus.clone();
+            focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+            root.update(cx, |root, cx| {
+                root.narrow = true;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let target = window.debug_bounds("reflow-target").unwrap();
+        let viewport = window.debug_bounds("reflow-viewport").unwrap();
+        assert!(
+            target.bottom() <= viewport.bottom(),
+            "focused target {target:?} should be revealed inside {viewport:?}"
+        );
     }
 
     #[gpui::test]
