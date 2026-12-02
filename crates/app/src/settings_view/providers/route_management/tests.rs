@@ -1248,6 +1248,133 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
 }
 
 #[gpui::test]
+async fn reopened_model_page_keeps_replacement_catalog_after_late_response(
+    test_cx: &mut TestAppContext,
+) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let first_seen = Arc::new(AtomicBool::new(false));
+    let (release, late) = mpsc::channel();
+    let server = std::thread::spawn({
+        let first_seen = first_seen.clone();
+        move || {
+            let accept = || {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                loop {
+                    match listener.accept() {
+                        Ok((socket, _)) => break socket,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(
+                                std::time::Instant::now() < deadline,
+                                "model request missing"
+                            );
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(error) => panic!("accept local model request: {error}"),
+                    }
+                }
+            };
+            let mut first = accept();
+            read_model_request(&mut first);
+            first_seen.store(true, Ordering::Release);
+            let mut second = accept();
+            read_model_request(&mut second);
+            write_model_response(&mut second, r#"{"data":[{"id":"current-catalog-model"}]}"#)
+                .unwrap();
+            drop(second);
+            late.recv_timeout(Duration::from_secs(10)).unwrap();
+            // Cancelling the first request can close its socket before the response.
+            let _ =
+                write_model_response(&mut first, r#"{"data":[{"id":"obsolete-catalog-model"}]}"#);
+        }
+    });
+    let config = serde_json::json!({"default_route":"a","routes":[
+        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
+    ]});
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project_data.project(),
+        "Test project",
+        root.path().to_path_buf(),
+    );
+    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
+    let manage = "Manage OpenAI-compatible 1 models";
+    click_label(&mut window, manage);
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "first request reaches loopback",
+        |_| first_seen.load(Ordering::Acquire),
+    )
+    .await;
+    click_label(&mut window, manage);
+    click_label(&mut window, manage);
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "replacement model catalog loads",
+        |view| {
+            let profiles = &view.provider_profiles;
+            profiles
+                .model_page
+                .as_ref()
+                .and_then(|route| profiles.model_drafts.get(route))
+                .is_some_and(|page| {
+                    !page.loading
+                        && page
+                            .models
+                            .iter()
+                            .any(|model| model == "current-catalog-model")
+                })
+        },
+    )
+    .await;
+    release.send(()).unwrap();
+    server.join().unwrap();
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let profiles = &settings.read(cx).provider_profiles;
+        let page = &profiles.model_drafts[profiles.model_page.as_ref().unwrap()];
+        assert!(!page.loading && page.load_error.is_none());
+        assert!(
+            page.models
+                .iter()
+                .any(|model| model == "current-catalog-model")
+        );
+        assert!(
+            !page
+                .models
+                .iter()
+                .any(|model| model == "obsolete-catalog-model")
+        );
+        assert!(page.selected.iter().any(|model| model == "model-a"));
+    });
+}
+
+#[gpui::test]
 async fn failed_model_retry_keeps_original_selection_after_switch_and_draft_edit(
     test_cx: &mut TestAppContext,
 ) {
@@ -2354,26 +2481,34 @@ fn model_list_server(bodies: &'static [&'static str]) -> (String, std::thread::J
     let server = std::thread::spawn(move || {
         for body in bodies {
             let (mut socket, _) = listener.accept().expect("preview request reaches server");
-            socket
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .expect("set local request timeout");
-            let mut request = Vec::new();
-            let mut buffer = [0; 1024];
-            loop {
-                let count = socket.read(&mut buffer).expect("read preview request");
-                assert_ne!(count, 0, "preview request ends before headers");
-                request.extend_from_slice(&buffer[..count]);
-                if request.windows(4).any(|window| window == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            assert!(String::from_utf8_lossy(&request).starts_with("GET /v1/models HTTP/1.1"));
-            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
-            .expect("write model response");
-            socket.flush().expect("flush model response");
+            read_model_request(&mut socket);
+            write_model_response(&mut socket, body).expect("write model response");
         }
     });
     (endpoint, server)
+}
+
+fn read_model_request(socket: &mut std::net::TcpStream) {
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut request = Vec::new();
+    let mut buffer = [0; 1024];
+    while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+        let count = socket.read(&mut buffer).expect("read model request");
+        assert_ne!(count, 0, "model request ends before headers");
+        request.extend_from_slice(&buffer[..count]);
+    }
+    assert!(request.starts_with(b"GET /v1/models HTTP/1.1"));
+}
+
+fn write_model_response(socket: &mut std::net::TcpStream, body: &str) -> std::io::Result<()> {
+    write!(
+        socket,
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    socket.flush()
 }
 
 fn rendered_labels(window: &mut VisualTestContext) -> Vec<String> {
