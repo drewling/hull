@@ -56,7 +56,6 @@ impl SeatTodoView {
         let retry_view = cx.weak_entity();
         let scope = self.toast_scope.clone();
         let dismiss_scope = scope.clone();
-        let retry_scope = scope.clone();
         let owner = self.feedback_owner.clone();
         let dismiss_owner = owner.clone();
         window.push_toast(
@@ -67,7 +66,7 @@ impl SeatTodoView {
                 } else {
                     "Couldn’t load the work plan."
                 })
-                .scoped(scope)
+                .scoped(scope.clone())
                 .persistent()
                 .with_dismiss("work-plan-toast-dismiss")
                 .on_dismiss(move |window, cx| {
@@ -110,7 +109,7 @@ impl SeatTodoView {
                     let view = retry_view.clone();
                     let failure = failure.clone();
                     let cursor = cursor.clone();
-                    let scope = retry_scope.clone();
+                    let scope = scope.clone();
                     let owner = owner.clone();
                     crate::theme::toast_retry("work-plan-toast-retry").on_click(
                         move |_, window, cx| {
@@ -124,17 +123,17 @@ impl SeatTodoView {
                                 {
                                     return;
                                 }
-                                if scope.focus().contains_focused(window, cx) {
-                                    if cursor.is_some() {
+                                let focused = scope.focus().contains_focused(window, cx);
+                                if cursor.is_some() {
+                                    if focused {
                                         view.plan_scroll_focus.focus(window, cx);
-                                    } else {
+                                    }
+                                    view.load_more(window, cx);
+                                } else {
+                                    if focused {
                                         view.close_focus.focus(window, cx);
                                         window.focus_next(cx);
                                     }
-                                }
-                                if cursor.is_some() {
-                                    view.load_more(window, cx);
-                                } else {
                                     view.load(window, cx);
                                 }
                             })
