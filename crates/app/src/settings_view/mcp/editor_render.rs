@@ -54,9 +54,9 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
             return dialog;
         };
         let title = if editor.original.is_some() {
-            "Edit server"
+            "Edit MCP server"
         } else {
-            "Add server"
+            "Add MCP server"
         };
         let busy = view.busy;
         let context = view.dialog_context.clone();
