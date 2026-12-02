@@ -283,12 +283,7 @@ impl AwayView {
             && self.briefing_loaded
             && self.briefing_failure.is_none()
         {
-            content = content.child(div().pt(px(spacing::LG)).child(empty_state(
-                IconName::Inbox,
-                "Nothing to show",
-                "No recorded updates or waiting items for this time away.",
-                cx,
-            )));
+            content = content.child(briefing_empty(cx));
         }
         content
     }
@@ -298,16 +293,20 @@ impl AwayView {
             return content;
         }
         match self.returned {
-            Returned::Checked => content.child(div().pt(px(spacing::LG)).child(empty_state(
-                IconName::Inbox,
-                "Nothing to show",
-                "No recorded updates or waiting items for this time away.",
-                cx,
-            ))),
+            Returned::Checked => content.child(briefing_empty(cx)),
             Returned::Loading => content.child(briefing_loading(cx)),
             Returned::Unchecked => content,
         }
     }
+}
+
+fn briefing_empty(cx: &gpui::App) -> gpui::Div {
+    div().pt(px(spacing::LG)).child(empty_state(
+        IconName::Inbox,
+        "Nothing to show",
+        "No recorded updates or waiting items for this time away.",
+        cx,
+    ))
 }
 
 fn briefing_loading(cx: &gpui::App) -> impl IntoElement {
