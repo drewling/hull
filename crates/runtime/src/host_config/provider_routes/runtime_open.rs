@@ -39,8 +39,11 @@ pub async fn open_project_free_host_runtime(
     // background until the blocking task returns, under the Store's existing coordinator lock.
     let (store, host_routes, provider_config_unavailable, mcp) =
         tokio::task::spawn_blocking(move || {
+            eprintln!("hull: reading host routes");
             let (routes, config_unavailable) = load_routes_for_startup(&config_data_dir);
+            eprintln!("hull: opening host store");
             let store = Store::open(store_path).map_err(OpenHostRuntimeError::from_store_open)?;
+            eprintln!("hull: reading host MCP registry");
             let registry = crate::host_mcp_registry::read_host_mcp_registry(&config_data_dir)
                 .map_err(|error| {
                     OpenHostRuntimeError::McpConfig(
@@ -56,6 +59,7 @@ pub async fn open_project_free_host_runtime(
     let catalog_identities = host_routes.catalog_identities.clone();
     route_settings.provider_config_unavailable = provider_config_unavailable;
     let data_reset = store.moved_aside_as().map(str::to_owned);
+    eprintln!("hull: initializing host runtime from store");
     async {
         let runtime = Runtime::new_with_mcp_servers_and_hooks(
             store,
