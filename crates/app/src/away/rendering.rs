@@ -27,16 +27,18 @@ impl Render for AwayView {
             .render_header(window, cx)
             .when_some(failure, |content, failure| {
                 content.child(
-                    action_button(
-                        "away-briefing-content-retry",
-                        ActionVariant::Outline,
-                        ActionSize::Small,
-                    )
-                    .label("Retry briefing")
-                    .disabled(!self.can_retry_briefing())
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.retry(&failure, cx);
-                    })),
+                    div().child(
+                        action_button(
+                            "away-briefing-content-retry",
+                            ActionVariant::Outline,
+                            ActionSize::Small,
+                        )
+                        .label("Retry briefing")
+                        .disabled(!self.can_retry_briefing())
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.retry(&failure, cx);
+                        })),
+                    ),
                 )
             });
         let content = if self.interval.is_some() {
