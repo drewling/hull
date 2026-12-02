@@ -33,6 +33,7 @@ enum CaptureFixture {
     ProjectHome,
     CompletedResults,
     RoutineInstructionError,
+    RoutineInstructionComplex,
     RoutinePageFailure,
     RoutineResult,
     SkillFolders,
@@ -235,6 +236,10 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
         CaptureFixture::RoutineInstructionError,
     ),
     (
+        "--routine-instruction-complex-fixture",
+        CaptureFixture::RoutineInstructionComplex,
+    ),
+    (
         "--routine-page-failure-fixture",
         CaptureFixture::RoutinePageFailure,
     ),
@@ -269,7 +274,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--routine-instruction-error-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -320,11 +325,20 @@ async fn seed(
         ));
     }
 
-    if fixture == CaptureFixture::RoutineInstructionError {
-        routine::seed_instruction_error(&runtime, root, project).await?;
+    if matches!(
+        fixture,
+        CaptureFixture::RoutineInstructionError | CaptureFixture::RoutineInstructionComplex
+    ) {
+        routine::seed_instruction(
+            &runtime,
+            root,
+            project,
+            fixture == CaptureFixture::RoutineInstructionComplex,
+        )
+        .await?;
         runtime.shutdown(ShutdownMode::Drain).await?;
         return Ok(format!(
-            "seeded a routine instruction read failure in {}",
+            "seeded a routine instruction fixture in {}",
             root.display()
         ));
     }
