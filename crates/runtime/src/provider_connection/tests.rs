@@ -264,11 +264,10 @@ async fn reconnect_to_new_identity_does_not_clear_a_denied_new_catalog() {
         .outcome;
     assert!(matches!(
         result,
-        crate::RouteModelDiscovery::Failed {
-            retryable: false,
-            ..
-        }
+        crate::RouteModelDiscovery::Incomplete { model_ids }
+            if model_ids.iter().any(|id| id == hull_providers::DEFAULT_ANTHROPIC_MODEL)
     ));
+    assert!(denied.refused.load(Ordering::Acquire));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
