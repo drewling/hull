@@ -2529,7 +2529,7 @@ async fn project_seat_clear_shows_an_actionless_success_toast(test_cx: &mut gpui
         .debug_bounds("seat-chat.send")
         .expect("clear command can be sent");
     window.simulate_click(send.center(), Modifiers::default());
-    let message = "Context cleared. Transcript history and work are unchanged.";
+    let message = "Context cleared. Nothing deleted.";
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(3),
