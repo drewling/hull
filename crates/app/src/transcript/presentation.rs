@@ -646,6 +646,7 @@ impl Render for TranscriptView {
         let follow_latest = self.follow_latest_overlay(window, cx);
         div()
             .id("transcript-view")
+            .debug_selector(|| "transcript-view".to_owned())
             .w_full()
             .flex_1()
             .min_h_0()
