@@ -418,7 +418,15 @@ impl UserModelView {
             .evidence
             .iter()
             .enumerate()
-            .map(|(position, evidence)| self.render_evidence_row(evidence, position, window, cx))
+            .map(|(position, evidence)| {
+                self.render_evidence_row(
+                    evidence,
+                    position,
+                    position + 1 == profile.evidence.len(),
+                    window,
+                    cx,
+                )
+            })
             .collect::<Vec<_>>();
         let count = profile.evidence.len();
         div()
@@ -449,6 +457,7 @@ impl UserModelView {
             )
             .child(
                 crate::components::outlined_surface(div(), theme)
+                    .debug_selector(|| "profile-evidence-group".to_owned())
                     .w_full()
                     .mt(px(spacing::XS))
                     .flex()
@@ -473,18 +482,21 @@ impl UserModelView {
         &self,
         evidence: &hull_core::ProfileEvidence,
         position: usize,
+        last: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let theme = cx.hull_theme();
         let evidence_id = evidence.id;
         let weak = cx.weak_entity();
+        let outer_strokes = f32::from(u8::from(position == 0) + u8::from(last));
         let mut row = h_flex()
+            .debug_selector(move || format!("profile-evidence-row-{position}"))
             .w_full()
             .items_center()
             .justify_between()
             .gap(px(spacing::MD))
-            .min_h(px(EVIDENCE_ROW_HEIGHT))
+            .min_h(px(EVIDENCE_ROW_HEIGHT - outer_strokes))
             .pl(px(EVIDENCE_TEXT_INSET))
             .pr(px(spacing::MD))
             .py(px(spacing::SM))
