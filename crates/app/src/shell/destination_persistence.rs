@@ -143,7 +143,7 @@ impl AppShell {
                     Ok(Err(error)) => {
                         read_failed = true;
                         Err(error)
-                    },
+                    }
                     Err(_) => Err("The last screen could not be restored.".to_owned()),
                 },
                 None => Err("The last screen could not be restored.".to_owned()),
@@ -155,11 +155,11 @@ impl AppShell {
                     shell.destination_restore_finished = true;
                     match outcome {
                         Ok((restored, backup)) => {
-                            if let Some(backup) = backup {
+                            if backup.is_some() {
                                 window.push_toast(
                                     Notice::default()
                                         .id::<ScreenBackupToast>()
-                                        .message(format!("Previous screen file preserved. Hull moved the unreadable file in its data folder: {backup}"))
+                                        .message("Previous screen saved as backup.")
                                         .with_dismiss("screen-backup-dismiss"),
                                     cx,
                                 );
@@ -172,9 +172,8 @@ impl AppShell {
                             shell.persist_current_destination();
                         }
                         Err(error) if read_failed => {
-                            shell.destination_read_error = Some(format!(
-                                "{error} Hull will not save the current screen."
-                            ));
+                            shell.destination_read_error =
+                                Some(format!("{error} Hull will not save the current screen."));
                         }
                         Err(error) if validation_failed => {
                             if !shell.destination_restore_overridden {

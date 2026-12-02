@@ -445,7 +445,7 @@ fn repeated_keyed_errors_replace_the_notice_in_the_single_top_host(cx: &mut gpui
 }
 
 #[gpui::test]
-fn one_and_two_line_toasts_keep_fixed_height_and_action_insets(cx: &mut gpui::TestAppContext) {
+fn notices_keep_one_line_and_fixed_action_insets(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (_, window) = cx.add_window_view(|window, cx| {
         let content = cx.new(|_| Empty);
@@ -468,6 +468,8 @@ fn one_and_two_line_toasts_keep_fixed_height_and_action_insets(cx: &mut gpui::Te
             window.draw(cx).clear(cx);
         });
         let pill = window.debug_bounds("hull-toast-pill").unwrap();
+        let message_bounds = window.debug_bounds("hull-toast-message").unwrap();
+        assert!(message_bounds.size.height <= px(18.));
         let button = window.update(|window, _| {
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()

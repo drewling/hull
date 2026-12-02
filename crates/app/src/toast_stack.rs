@@ -351,10 +351,13 @@ impl Render for Notice {
                     .text_center()
                     .child(
                         div()
+                            .debug_selector(|| "hull-toast-message".to_owned())
                             .min_w_0()
-                            .max_h(px(36.))
+                            .max_h(px(18.))
                             .overflow_hidden()
-                            .line_clamp(2)
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .line_clamp(1)
                             .children(self.message.clone())
                             .children(content),
                     )
