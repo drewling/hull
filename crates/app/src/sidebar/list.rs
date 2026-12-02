@@ -368,13 +368,7 @@ impl Sidebar {
                 div()
                     .flex_none()
                     .mr(px(spacing::XXXS))
-                    .child(project_actions_button(
-                        menu.clone(),
-                        &group,
-                        &weak,
-                        focus,
-                        cx,
-                    )),
+                    .child(project_actions_button(menu.clone(), &group, &weak, cx)),
             );
         let context = weak.clone();
         let owner = focus.clone();
@@ -392,7 +386,7 @@ impl Sidebar {
         wrapper
             .child(row)
             .context_menu(move |popup, _, _| {
-                project_actions_menu(popup, menu.clone(), &context, &owner)
+                project_actions_menu(popup, menu.clone(), &context, Some(&owner))
             })
             .into_any_element()
     }
