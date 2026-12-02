@@ -116,12 +116,7 @@ pub(super) fn open_project_rename(
             (saving || !current, empty),
         );
         dialog
-            .title(
-                div()
-                    .text_size(px(15.0))
-                    .line_height(px(18.0))
-                    .child("Rename project"),
-            )
+            .title("Rename project")
             .px(px(24.0))
             .pt(px(23.0))
             .gap(px(20.0))
