@@ -12,6 +12,22 @@ use std::{io::Write as _, path::PathBuf, time::Duration};
 pub(crate) mod away;
 pub(crate) mod voice;
 
+pub(crate) fn is_marked_scratch(root: &std::path::Path) -> bool {
+    let (Ok(scratch), Ok(data)) = (
+        std::fs::canonicalize(std::env::temp_dir()),
+        std::fs::canonicalize(root),
+    ) else {
+        return false;
+    };
+    let marked = std::fs::symlink_metadata(data.join(".hull-capture-scratch"))
+        .is_ok_and(|metadata| metadata.is_file());
+    let named = data
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("hull-shot."));
+    data != scratch && data.starts_with(scratch) && marked && named
+}
+
 pub(crate) fn failed_image_runtime(
     tokio: &tokio::runtime::Runtime,
     root: &std::path::Path,
@@ -20,17 +36,7 @@ pub(crate) fn failed_image_runtime(
         ConfiguredRouteSummary, HostProviderRouteSettings, ProviderId, ProviderRegistration, Route,
         RouteId, Runtime, testing::ScriptedProvider,
     };
-    let scratch = std::fs::canonicalize(std::env::temp_dir())
-        .map_err(|_| crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable)?;
-    let data = std::fs::canonicalize(root)
-        .map_err(|_| crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable)?;
-    let marked = std::fs::symlink_metadata(data.join(".hull-capture-scratch"))
-        .is_ok_and(|metadata| metadata.is_file());
-    let named = data
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with("hull-shot."));
-    if data == scratch || !data.starts_with(&scratch) || !marked || !named {
+    if !is_marked_scratch(root) {
         return Err(crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable.into());
     }
     let route = RouteId::from("capture-image-route");
