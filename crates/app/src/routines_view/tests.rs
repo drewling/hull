@@ -1826,10 +1826,15 @@ async fn enabled_routine_retry_preserves_original_schedule_time(cx: &mut gpui::T
         gpui_kit::base::Root::new(view, window, cx)
     });
     let view = slot.borrow().clone().unwrap();
-    window.update(|_, cx| view.update(cx, |view, cx| view.submit_command(command, cx)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_editor(None, window, cx);
+            view.submit_command(command, cx);
+        })
+    });
     window
         .real_condition(&view, "failed enabled create", |view, _| {
-            !view.mutation_busy && view.pending_command.is_some() && view.mutation_error.is_some()
+            !view.mutation_busy && view.pending_command.is_some() && view.save_failure.is_some()
         })
         .await;
     connection
