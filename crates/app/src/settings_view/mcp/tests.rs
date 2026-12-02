@@ -192,10 +192,19 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
                 .any(|item| item.visible() && item.label() == Some("Clear Command"))
         );
     });
+    click(window, "Clear Command");
+    window.update(|_, cx| {
+        view.update(cx, |view, _| {
+            let command = &view.editor.as_ref().unwrap().command;
+            assert!(command.mode == super::editor::FieldMode::Clear);
+        });
+    });
+    click(window, "Undo clear Command");
     click(window, "Stdio");
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             let editor = view.editor.as_ref().unwrap();
+            assert!(editor.command.mode == super::editor::FieldMode::Replace);
             assert_eq!(editor.command.input.read(cx).value(), "/bin/echo");
         });
         window.draw(cx).clear(cx);
