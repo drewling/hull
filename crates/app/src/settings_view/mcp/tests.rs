@@ -150,7 +150,7 @@ async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
     std::fs::create_dir(&data_dir).unwrap();
     std::fs::create_dir(&project_root).unwrap();
     let host = br#"{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/host","enabled":false}}}"#;
-    let source = br#"{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/project","enabled":false}}}"#;
+    let source = br#"{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/project","enabled":false},"Docs":{"type":"http","url":"https://example.invalid/docs","enabled":false}}}"#;
     std::fs::write(data_dir.join("mcp.json"), host).unwrap();
     std::fs::write(project_root.join(".mcp.json"), source).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
@@ -249,6 +249,17 @@ async fn import_conflict_starts_skipped_and_requires_explicit_named_replacement(
             )
         );
     });
+    click(window, "Import Docs");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Import selected")
+                    && item.disabled() == Some(false))
+        );
+    });
+    click(window, "Import Docs");
     click(window, "Resolve conflict for Context7: Skip");
     click(window, "Import under new name");
     click(window, "New server name");
