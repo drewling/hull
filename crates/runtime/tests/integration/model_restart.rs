@@ -1068,7 +1068,8 @@ async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
     let config = |endpoint: &str| {
         serde_json::json!({"default_route":"a","routes":[
             {"id":"a","provider_id":"a","provider":"chat_completions","endpoint":endpoint,"model":"one"},
-            {"id":"b","provider_id":"b","provider":"chat_completions","endpoint":endpoint,"credential_route":"a","model":"two"}
+            {"id":"b","provider_id":"b","provider":"chat_completions","endpoint":format!("{endpoint}/"),"model":"two"},
+            {"id":"c","provider_id":"c","provider":"chat_completions","endpoint":endpoint,"credential_route":"a","model":"three"}
         ]})
     };
     let path = hull_runtime::host_provider_routes_path(root.path());
@@ -1084,13 +1085,17 @@ async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
         .await
         .unwrap()
         .runtime;
-    let (a, b) = tokio::join!(
+    let (a, b, c) = tokio::join!(
         runtime.discover_route_models(
             RouteId::from("a"),
             tokio_util::sync::CancellationToken::new()
         ),
         runtime.discover_route_models(
             RouteId::from("b"),
+            tokio_util::sync::CancellationToken::new()
+        ),
+        runtime.discover_route_models(
+            RouteId::from("c"),
             tokio_util::sync::CancellationToken::new()
         ),
     );
@@ -1103,6 +1108,13 @@ async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
     ));
     assert!(matches!(
         b.unwrap(),
+        hull_runtime::RouteModelDiscovery::Failed {
+            retryable: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        c.unwrap(),
         hull_runtime::RouteModelDiscovery::Failed {
             retryable: false,
             ..
@@ -1161,7 +1173,7 @@ async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
             tokio_util::sync::CancellationToken::new()
         ),
         injected.discover_route_models(
-            RouteId::from("b"),
+            RouteId::from("a"),
             tokio_util::sync::CancellationToken::new()
         ),
     );

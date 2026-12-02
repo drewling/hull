@@ -371,7 +371,7 @@ fn load_host_provider_routes_with_sources(
             CatalogIdentity {
                 provider: entry.provider,
                 auth: auth_mode,
-                endpoint: entry.endpoint.clone(),
+                endpoint: entry.endpoint.trim_end_matches('/').to_owned(),
                 api_key_env: if matches!(entry.provider, ProviderKind::ChatCompletions)
                     && auth_mode == RouteAuth::ApiKey
                     && entry.credential_ref.is_none()
