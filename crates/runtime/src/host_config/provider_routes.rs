@@ -372,7 +372,14 @@ fn load_host_provider_routes_with_sources(
                 provider: entry.provider,
                 auth: auth_mode,
                 endpoint: entry.endpoint.clone(),
-                api_key_env: entry.api_key_env.clone(),
+                api_key_env: if matches!(entry.provider, ProviderKind::ChatCompletions)
+                    && auth_mode == RouteAuth::ApiKey
+                    && entry.credential_ref.is_none()
+                {
+                    entry.api_key_env.clone()
+                } else {
+                    None
+                },
                 credential: if oauth_provider.is_some() || entry.credential_ref.is_some() {
                     credential_ref.clone()
                 } else {

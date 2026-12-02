@@ -25,7 +25,7 @@ pub(super) struct RuntimeInner {
     pub(super) route_registry: RwLock<RouteRegistry>,
     pub(super) catalog_refusals: Mutex<
         Vec<(
-            crate::host_config::CatalogIdentity,
+            crate::seat_model::CatalogKey,
             Arc<crate::seat_model::CatalogGate>,
         )>,
     >,
