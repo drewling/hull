@@ -698,7 +698,7 @@ fn open_model_menu(view: &Entity<ModelMenuHarness>, window: &mut VisualTestConte
 }
 
 #[gpui::test]
-fn no_provider_menu_keeps_connect_and_manage_routes_visible(cx: &mut TestAppContext) {
+fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
     window.update(|_, cx| {
@@ -751,7 +751,7 @@ fn no_provider_menu_keeps_connect_and_manage_routes_visible(cx: &mut TestAppCont
                 snapshot.label() == Some("Connect a provider to choose a model")
             })
         );
-        assert!(snapshots.iter().any(|snapshot| {
+        assert!(!snapshots.iter().any(|snapshot| {
             snapshot.role() == Some(gpui::Role::MenuItem)
                 && snapshot.label() == Some("Manage providers…")
         }));
@@ -772,8 +772,8 @@ fn no_provider_menu_keeps_connect_and_manage_routes_visible(cx: &mut TestAppCont
             .expect("open menu");
         assert_eq!(
             menu.read(cx).selected,
-            1,
-            "Manage providers remains a separate keyboard action"
+            0,
+            "keyboard navigation stays on the Connect action"
         );
     });
     window.simulate_keystrokes("enter");
