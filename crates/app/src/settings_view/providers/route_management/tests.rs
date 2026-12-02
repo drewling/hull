@@ -1571,7 +1571,13 @@ fn focus_and_activate_control(window: &mut VisualTestContext, label: &str) {
                 .any(|snapshot| snapshot.label() == Some(label) && snapshot.focused() == Some(true))
         });
         if focused {
-            window.simulate_keystrokes("enter");
+            let keystroke = Keystroke::parse("enter").unwrap();
+            window.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            window.simulate_event(KeyUpEvent { keystroke });
             return;
         }
     }
