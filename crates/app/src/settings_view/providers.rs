@@ -627,7 +627,7 @@ impl ProviderProfiles {
             }
             content = content.child(self.render_default_model(_window, cx));
             if !self.rows.is_empty() || has_route {
-                content = content.child(render_connection_list(self, routes, glass, cx));
+                content = content.child(render_connection_list(self, routes, glass, _window, cx));
             } else if self.route_management.is_loaded() {
                 content = content.child(
                     div()
