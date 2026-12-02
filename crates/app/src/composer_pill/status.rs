@@ -152,11 +152,7 @@ impl Composer {
                         crate::components::action_button(
                             control_id,
                             crate::components::ActionVariant::Outline,
-                            if self.status.error_action.is_some() {
-                                crate::components::ActionSize::Default
-                            } else {
-                                crate::components::ActionSize::Small
-                            },
+                            crate::components::ActionSize::Default,
                         )
                         .accessibility_id(retry_id)
                         .debug_selector(|| "composer-retry".to_owned())
