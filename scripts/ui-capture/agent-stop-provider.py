@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 mode = sys.argv[2] if len(sys.argv) > 2 else "stop"
-if mode not in ("stop", "catalog", "duplicate"):
+if mode not in ("stop", "catalog", "duplicate", "mixed"):
     raise SystemExit("unknown capture provider mode")
 response = sys.argv[3] if len(sys.argv) > 3 else "success"
 if response not in ("success", "500", "401", "malformed", "slow", "slow-refresh") or (mode != "catalog" and response != "success"):
@@ -19,7 +19,19 @@ class Provider(BaseHTTPRequestHandler):
 
     def do_GET(self):
         expected_auth = "Bearer capture-only-dummy" if mode == "catalog" else None
-        if self.path.split("?", 1)[0] != "/v1/models" or self.headers.get("Authorization") != expected_auth:
+        path = self.path.split("?", 1)[0]
+        if mode == "mixed":
+            routes = {"/healthy/v1/models": "healthy", "/denied/v1/models": "denied", "/temporary/v1/models": "temporary"}
+            route_name = routes.get(path)
+            if route_name is None or self.headers.get("Authorization") is not None:
+                self.send_error(404)
+                return
+            with (root / "catalog-requests.log").open("a") as log:
+                log.write(route_name + "\n")
+            if route_name in ("denied", "temporary"):
+                self.send_error(403 if route_name == "denied" else 500)
+                return
+        elif path != "/v1/models" or self.headers.get("Authorization") != expected_auth:
             self.send_error(404)
             return
         requests = getattr(self.server, "catalog_requests", 0)
@@ -69,7 +81,13 @@ with HTTPServer(("127.0.0.1", 0), Provider) as server:
     else:
         route["preset"] = "lmstudio"
     pending = root / "agent-stop-route.tmp"
-    if mode == "duplicate":
+    if mode == "mixed":
+        routes = [
+            {**route, "id": name, "provider_id": name,
+             "endpoint": f"http://127.0.0.1:{server.server_port}/{name}/v1"}
+            for name in ("healthy", "denied", "temporary")
+        ]
+    elif mode == "duplicate":
         routes = [
             {**route, "id": f"fixture-{index}", "provider_id": f"fixture-{index}"}
             for index in (1, 2)
