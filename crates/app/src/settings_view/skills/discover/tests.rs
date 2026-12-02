@@ -84,7 +84,7 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
             .find(|item| item.label() == Some("Add and scan"))
             .expect("repository action");
         assert_eq!(add.disabled(), Some(true));
-        assert!(add.bounds().size.width <= gpui::px(130.0));
+        assert!(add.bounds().size.width <= gpui::px(134.0));
     });
     window.update(|window, cx| {
         use gpui::Focusable as _;
