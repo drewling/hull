@@ -2411,6 +2411,8 @@ async fn startup_toast_clears_the_welcome_hero_and_composer(test_cx: &mut gpui::
 async fn failed_login_details_start_collapsed_and_expand_on_request(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    use gpui::{px, size};
+
     let clock = test_cx.executor();
     clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
@@ -2444,6 +2446,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
     });
+    window.simulate_resize(size(px(760.), px(800.)));
     for target in ["Retry", "Details"] {
         assert!(
             (0..32).any(|_| {
@@ -2498,6 +2501,35 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
             item.label()
                 .is_some_and(|label| label.contains("private-shell-output"))
         }));
+    });
+    let panel = window
+        .debug_bounds("startup-details-disclosure")
+        .expect("expanded startup details");
+    let folder = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Open folder"))
+            .expect("first-run folder action remains available")
+            .bounds()
+    });
+    let clearance = gpui::px(12.);
+    assert!(
+        panel.right() + clearance <= folder.left()
+            || folder.right() + clearance <= panel.left()
+            || panel.bottom() + clearance <= folder.top()
+            || folder.bottom() + clearance <= panel.top(),
+        "the anchored panel {panel:?} must clear the folder action {folder:?}"
+    );
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| { item.label() == Some("Details") && item.focused() == Some(true) })
+        );
+        assert!(!snapshots.iter().any(|item| item.label() == Some("Close")));
     });
 }
 
