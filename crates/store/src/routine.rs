@@ -165,6 +165,7 @@ impl Store {
         if !input.definition.enabled {
             if !matches!(authority, RoutineCreationAuthority::User)
                 || !input.definition.paused_ranges.is_empty()
+                || matches!(input.definition.recurrence, hull_core::Recurrence::OneOff { at } if at <= input.scheduled_at)
             {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             }
