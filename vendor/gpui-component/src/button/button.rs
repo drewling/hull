@@ -839,6 +839,9 @@ impl RenderOnce for Button {
                     || matches!(style, ButtonVariant::Danger),
                 |content| content.text_size(cx.theme().font_size),
             )
+            .when_some(instance_style.text.font_size, |content, size| {
+                content.text_size(size)
+            })
             .map(|this| match self.size {
                 Size::XSmall => this.gap_1(),
                 Size::Small => this.gap_1(),

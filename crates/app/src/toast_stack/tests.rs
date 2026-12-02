@@ -1,6 +1,46 @@
 use super::{Notice, ToastWindowExt as _};
 use gpui::{AppContext as _, Context, Render, Window, div, prelude::*, px, size};
 
+struct ToastTypeProbe;
+
+impl Render for ToastTypeProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .font_family("Inter")
+            .children([0., 12., 13.].map(|size| {
+                div()
+                    .debug_selector(move || format!("toast-type-{size}"))
+                    .child(
+                        crate::components::action_button(
+                            format!("probe-{size}"),
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Default,
+                        )
+                        .label("Details")
+                        .when(size > 0., |button| button.text_size(px(size))),
+                    )
+            }))
+    }
+}
+
+#[gpui::test]
+fn toast_action_honors_explicit_text_size(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let content = cx.new(|_| ToastTypeProbe);
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let default = window.debug_bounds("toast-type-0").unwrap();
+    let small = window.debug_bounds("toast-type-12").unwrap();
+    let body = window.debug_bounds("toast-type-13").unwrap();
+    assert_eq!(default.size.width, body.size.width);
+    assert!(small.size.width < body.size.width, "{small:?} vs {body:?}");
+    assert_eq!(small.size.height, px(28.));
+    assert_eq!(body.size.height, px(28.));
+}
+
 struct Empty;
 
 impl Render for Empty {
