@@ -59,8 +59,8 @@ impl ToastLayer {
                 if obstruction.left() >= right || obstruction.right() <= left {
                     continue;
                 }
-                let top = obstruction.top() - px(TOAST_OBSTRUCTION_GAP);
-                let bottom = obstruction.bottom() + px(TOAST_OBSTRUCTION_GAP);
+                let top = (obstruction.top() - px(TOAST_OBSTRUCTION_GAP)).floor();
+                let bottom = (obstruction.bottom() + px(TOAST_OBSTRUCTION_GAP)).ceil();
                 gaps = gaps
                     .into_iter()
                     .flat_map(|(start, end)| {
