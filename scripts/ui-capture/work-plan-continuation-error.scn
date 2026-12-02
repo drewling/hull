@@ -11,5 +11,7 @@ wait-for-visible Couldn’t load more plan steps.
 wait-for-button Dismiss
 shot continuation-failure
 click-button Dismiss
+hover:600,250
+scroll 0 -600
 wait-for-button Retry loading more saved steps
 shot continuation-dismissed
