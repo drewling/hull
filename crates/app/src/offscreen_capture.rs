@@ -12,6 +12,80 @@ use std::{io::Write as _, path::PathBuf, time::Duration};
 pub(crate) mod away;
 pub(crate) mod voice;
 
+pub(crate) fn failed_image_runtime(
+    tokio: &tokio::runtime::Runtime,
+    root: &std::path::Path,
+) -> Result<hull_runtime::OpenHostRuntime, crate::runtime_data::HostStartupError> {
+    use hull_runtime::{
+        ConfiguredRouteSummary, HostProviderRouteSettings, ProviderId, ProviderRegistration, Route,
+        RouteId, Runtime, testing::ScriptedProvider,
+    };
+    let scratch = std::fs::canonicalize(std::env::temp_dir())
+        .map_err(|_| crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable)?;
+    let data = std::fs::canonicalize(root)
+        .map_err(|_| crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable)?;
+    let marked = std::fs::symlink_metadata(data.join(".hull-capture-scratch"))
+        .is_ok_and(|metadata| metadata.is_file());
+    let named = data
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("hull-shot."));
+    if data == scratch || !data.starts_with(&scratch) || !marked || !named {
+        return Err(crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable.into());
+    }
+    let route = RouteId::from("capture-image-route");
+    let provider = ProviderId::from("capture-image-provider");
+    let adapter = ScriptedProvider::new(vec![vec![Err(
+        hull_runtime::ProviderError::UnsupportedCapability,
+    )]])
+    .with_input_tokens(1024);
+    let runtime = tokio
+        .block_on(Runtime::open_with_providers(
+            root,
+            vec![Route::new(
+                route.clone(),
+                provider.clone(),
+                "https://example.invalid/v1",
+                "scripted-model",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider.clone(),
+                name: "Capture".into(),
+                adapter: std::sync::Arc::new(adapter),
+            }],
+        ))
+        .map_err(|_| crate::runtime_data::HostStartupIssue::Runtime)?;
+    let settings = HostProviderRouteSettings {
+        default_route: Some(route.clone()),
+        configured_routes: vec![route.clone()],
+        route_summaries: vec![ConfiguredRouteSummary {
+            id: route,
+            provider_id: provider.as_str().to_owned(),
+            credential_route: None,
+            model: "scripted-model".into(),
+            enabled: true,
+            provider_name: "OpenAI-compatible",
+            oauth_provider: None,
+            allows_keyless: true,
+            has_credential_metadata: false,
+            supports_effort: false,
+        }],
+        ..Default::default()
+    };
+    runtime
+        .set_initial_host_provider_route_settings(settings.clone())
+        .map_err(|_| crate::runtime_data::HostStartupIssue::Runtime)?;
+    tokio
+        .block_on(runtime.pin_project_roots())
+        .map_err(|_| crate::runtime_data::HostStartupIssue::ProjectRoot)?;
+    Ok(hull_runtime::OpenHostRuntime {
+        runtime,
+        route_settings: settings,
+        data_reset: None,
+    })
+}
+
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, BorrowAppContext as _, KeyUpEvent, Keystroke,
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
@@ -44,6 +118,7 @@ pub(crate) enum ProjectHomeState {
 pub(crate) struct CaptureScenario {
     pub project_home: Option<ProjectHomeState>,
     pub project_open_busy: bool,
+    pub failed_image: bool,
     pub away: Option<away::Scenario>,
     pub voice: Option<crate::voice_controls::VoiceControlState>,
     pub voice_elapsed_seconds: u64,
@@ -51,6 +126,18 @@ pub(crate) struct CaptureScenario {
 }
 
 impl gpui::Global for CaptureScenario {}
+
+#[cfg(test)]
+#[test]
+fn failed_image_capture_rejects_unmarked_data_before_opening_store() {
+    let root = tempfile::Builder::new()
+        .prefix("hull-shot.")
+        .tempdir()
+        .unwrap();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    assert!(failed_image_runtime(&tokio, root.path()).is_err());
+    assert!(!root.path().join("hull.sqlite").exists());
+}
 
 enum Step {
     Key(Keystroke),
@@ -67,6 +154,7 @@ enum Step {
     },
     Sleep(Duration),
     LogFocus,
+    ClickControl(String),
     WaitForControl {
         label: String,
         focused: bool,
@@ -107,6 +195,8 @@ impl OffscreenCapture {
         let scenario = CaptureScenario {
             project_home,
             project_open_busy: std::env::var("HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE")
+                .is_ok_and(|value| value == "1"),
+            failed_image: std::env::var("HULL_CAPTURE_FAILED_IMAGE")
                 .is_ok_and(|value| value == "1"),
             away: match std::env::var("HULL_AWAY_CAPTURE").as_deref() {
                 Ok("loading") => Some(away::Scenario::Loading),
@@ -206,6 +296,38 @@ impl OffscreenCapture {
                     value,
                 } => {
                     wait_for_control(window, cx, label, *focused, value.as_deref()).await?;
+                }
+                Step::ClickControl(label) => {
+                    wait_for_control(window, cx, label, false, None).await?;
+                    cx.update_window(window, |_, window, cx| {
+                        next_frame(window, cx);
+                        let snapshots = gpui_kit::base::test_support::snapshots(window);
+                        let mut matches = snapshots.iter().filter(|item| {
+                            item.role() == Some(gpui::Role::Button)
+                                && item.visible()
+                                && item.label() == Some(label)
+                                && item.disabled() != Some(true)
+                        });
+                        let Some(item) = matches.next() else {
+                            return Err(format!("button {label:?} disappeared"));
+                        };
+                        if matches.next().is_some() {
+                            return Err(format!("button {label:?} is ambiguous"));
+                        }
+                        let position = item.bounds().center();
+                        dispatch(
+                            &Step::Pointer {
+                                x: position.x.into(),
+                                y: position.y.into(),
+                                click: true,
+                            },
+                            window,
+                            cx,
+                        );
+                        Ok(())
+                    })
+                    .map_err(|error| error.to_string())??;
+                    advance_frames_for(window, cx, STEP).await?;
                 }
                 Step::Shot(name) => {
                     advance_frames_for(window, cx, BEFORE_SHOT).await?;
@@ -374,7 +496,11 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 window.dispatch_keystroke(char_keystroke(ch), cx);
             }
         }
-        Step::Sleep(_) | Step::LogFocus | Step::WaitForControl { .. } | Step::Shot(_) => {}
+        Step::Sleep(_)
+        | Step::LogFocus
+        | Step::ClickControl(_)
+        | Step::WaitForControl { .. }
+        | Step::Shot(_) => {}
     }
 }
 
@@ -412,6 +538,10 @@ fn parse_scenario(text: &str) -> Result<Vec<Step>, String> {
             continue;
         }
         let at = |error: String| format!("scenario line {}: {error}", index + 1);
+        if let Some(label) = line.strip_prefix("click-button ") {
+            steps.push(Step::ClickControl(label.trim().to_owned()));
+            continue;
+        }
         if let Some((command @ ("wait-for-button" | "wait-for-focused-button"), label)) =
             line.split_once(' ')
         {

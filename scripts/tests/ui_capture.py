@@ -26,7 +26,7 @@ from pathlib import Path
 observed_names = (
     "HOME", "TMPDIR", "HULL_KEYCHAIN_SERVICE_SUFFIX", "HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX",
     "HULL_APPEARANCE", "HULL_OFFSCREEN_SCENARIO", "HULL_OFFSCREEN_OUT", "HULL_OFFSCREEN_SIZE",
-    "HULL_CAPTURE_CODE_BLOCK", "HULL_CAPTURE_TOOL_ROWS", "HULL_CAPTURE_PROJECT_HOME_STATE", "HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE", "HULL_CAPTURE_RENAME_FAILURE",
+    "HULL_CAPTURE_CODE_BLOCK", "HULL_CAPTURE_TOOL_ROWS", "HULL_CAPTURE_PROJECT_HOME_STATE", "HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE", "HULL_CAPTURE_RENAME_FAILURE", "HULL_CAPTURE_FAILED_IMAGE",
     "HULL_CAPTURE_BACKUP_NOTICE", "HULL_CAPTURE_INBOX_READ_ERROR", "HULL_AWAY_CAPTURE", "HULL_USER_MODEL_CAPTURE_ERROR", "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR",
     "HULL_INBOX_CAPTURE_STALE", "HULL_VOICE_CAPTURE", "HULL_VOICE_CAPTURE_ELAPSED_SECONDS",
     "HULL_INCREASE_CONTRAST", "HULL_DATA_DIR",
@@ -260,6 +260,13 @@ elif sys.argv[1] in ("kill", "remove"):
     seeded = json.loads((root / "seed-observed").read_text())
     registry = json.loads((Path(seeded[-1]) / "mcp.json").read_text())
     assert registry == {"mcpServers": {"Context7": {"type": "http", "url": "https://example.invalid/mcp", "enabled": False}}}
+    result = run("dev.sh", ["shot", root / "failed-image-out", scenario],
+                 {"TMPDIR": str(scratch), "HULL_CAPTURE_FAILED_IMAGE": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads((root / "observed").read_text())["HULL_CAPTURE_FAILED_IMAGE"] == "1"
+    result = run("dev.sh", ["shot", root / "failed-image-conflict", scenario],
+                 {"TMPDIR": str(scratch), "HULL_CAPTURE_FAILED_IMAGE": "1", "HULL_CAPTURE_CONFIGURED_MODEL": "ready"})
+    assert result.returncode == 2 and "isolated scripted fixture" in result.stderr, result.stderr
     result = run("dev.sh", ["shot", root / "empty-hull-out", scenario],
                  {"TMPDIR": str(scratch), "HULL_CAPTURE_EMPTY_HULL": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
