@@ -466,7 +466,7 @@ async fn complete_sign_in_validates_callback_and_signed_identity_before_persisti
     let callback_state = attempt.state.clone();
     let complete = {
         let sessions = sessions.clone();
-        tokio::spawn(async move { sessions.complete_sign_in(attempt).await })
+        tokio::spawn(async move { sessions.complete_sign_in(attempt, None).await })
     };
     send_wrong_host_callback(callback_address).await;
     send_callback(callback_address, &callback_state, Some(issued_client_id)).await;
@@ -523,7 +523,7 @@ async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchang
         };
         let complete = {
             let sessions = sessions.clone();
-            tokio::spawn(async move { sessions.complete_sign_in(attempt).await })
+            tokio::spawn(async move { sessions.complete_sign_in(attempt, None).await })
         };
         send_callback(callback_address, callback_state, Some(callback_client_id)).await;
         assert!(complete.await.expect("complete-sign-in task").is_err());
@@ -715,7 +715,7 @@ async fn cancelling_reauthentication_preserves_the_existing_session() {
     let expected_state = attempt.state.clone();
     let complete = {
         let sessions = sessions.clone();
-        tokio::spawn(async move { sessions.complete_sign_in(attempt).await })
+        tokio::spawn(async move { sessions.complete_sign_in(attempt, None).await })
     };
 
     send_cancel_callback(callback_address, &expected_state).await;
@@ -772,7 +772,7 @@ async fn complete_sign_in_does_not_store_a_session_without_direct_use_scope() {
     let callback_state = attempt.state.clone();
     let complete = {
         let sessions = sessions.clone();
-        tokio::spawn(async move { sessions.complete_sign_in(attempt).await })
+        tokio::spawn(async move { sessions.complete_sign_in(attempt, None).await })
     };
     send_callback(callback_address, &callback_state, Some(issued_client_id)).await;
     assert!(complete.await.expect("complete-sign-in task").is_err());

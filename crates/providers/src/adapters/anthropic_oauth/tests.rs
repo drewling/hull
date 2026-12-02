@@ -73,7 +73,7 @@ async fn complete_with_callback(
 ) -> Result<(), OAuthError> {
     let redirect_uri = Url::parse(&attempt.redirect_uri).unwrap();
     let port = redirect_uri.port().unwrap();
-    let task = tokio::spawn(async move { sessions.complete_sign_in(attempt).await });
+    let task = tokio::spawn(async move { sessions.complete_sign_in(attempt, None).await });
     let mut callback = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let request = format!(
         "GET /callback?{query} HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -120,7 +120,7 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
     let expected_state = state.clone();
     let manager_task = tokio::spawn({
         let sessions = sessions.clone();
-        async move { sessions.complete_sign_in(attempt).await }
+        async move { sessions.complete_sign_in(attempt, None).await }
     });
     let token_task = tokio::spawn(async move {
         let (mut stream, _) = token_listener.accept().await.unwrap();
@@ -190,7 +190,7 @@ async fn wrong_state_and_sign_out_never_save_pending_authorizations() {
     assert!(store.load(&reference).unwrap().is_none());
 
     let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
-    sessions.sign_out(&reference).await.unwrap();
+    sessions.sign_out(&reference, None).await.unwrap();
     let query: HashMap<_, _> = attempt
         .authorization_url()
         .query_pairs()
