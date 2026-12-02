@@ -881,6 +881,7 @@ fn nested_scroll_reveals_a_focused_control_in_both_viewports(cx: &mut TestAppCon
                                 .h(px(20.)),
                         ),
                 )
+                .child(div().h(px(200.)))
         }
     }
     cx.update(crate::theme::init_test_app);
