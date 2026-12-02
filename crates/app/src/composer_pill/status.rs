@@ -309,8 +309,7 @@ impl Composer {
                             button,
                             theme,
                             focus.is_focused(window) && window.last_input_was_keyboard(),
-                        )
-                        .max_w(px(crate::theme::WELCOME_CARD_WIDTH));
+                        );
                         button.child(
                             div()
                                 .flex()

@@ -417,7 +417,6 @@ pub(crate) const MENU_RADIUS: f32 = 14.0;
 pub const COMPOSER_RADIUS: f32 = 12.0;
 
 pub const WELCOME_CARD_HEIGHT: f32 = 59.0;
-pub const WELCOME_CARD_WIDTH: f32 = 354.0;
 pub const WELCOME_CARD_PADDING: f32 = 14.0;
 
 pub const FILE_DIVIDER_HIT_WIDTH: f32 = 8.0;
