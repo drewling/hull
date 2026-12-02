@@ -96,9 +96,8 @@ pub(super) async fn seed_result(
         "Checklist reviewed.".into(),
         vec![evidence],
     )?;
-    store
-        .finish_run(run, RunState::Completed, target, None)
-        .map_err(Into::into)
+    store.finish_run(run, RunState::Completed, target, None)?;
+    Ok(())
 }
 
 pub(super) async fn seed_page_failure(
