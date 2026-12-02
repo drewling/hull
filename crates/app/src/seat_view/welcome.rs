@@ -47,8 +47,12 @@ pub(crate) fn welcome_column(first_run: bool, away: bool, cx: &gpui::App) -> gpu
                 .flex()
                 .flex_col()
                 .items_center()
-                .on_prepaint(|bounds, window, cx| {
-                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+                .when(first_run, |hero| {
+                    hero.on_prepaint(|bounds, window, cx| {
+                        gpui_kit::base::Root::observe_content_obstruction(
+                            bounds, false, window, cx,
+                        );
+                    })
                 })
                 .child(
                     svg()
@@ -138,6 +142,13 @@ impl SeatView {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XS))
+                    .when(!first_run, |controls| {
+                        controls.on_prepaint(|bounds, window, cx| {
+                            gpui_kit::base::Root::observe_content_obstruction(
+                                bounds, false, window, cx,
+                            );
+                        })
+                    })
                     .child(self.composer_with_suggestions(true, window, cx))
                     .children(self.render_attachment_recovery(window, cx))
                     .children(self.expired_provider_recovery(window, cx))
@@ -156,6 +167,9 @@ impl SeatView {
         div()
             .w_full()
             .mt(px(spacing::LG))
+            .on_prepaint(|bounds, window, cx| {
+                gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+            })
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
@@ -280,10 +294,10 @@ impl SeatView {
 
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_composer(window, cx);
         let transcript = self.transcript.read(cx);
         let welcome = transcript.is_empty_hull_chat() && !transcript.is_find_open();
         let initial_history_pending = transcript.is_initial_hull_history_pending();
+        self.sync_composer(welcome, window, cx);
         let viewer_open = self.file_viewer.is_some();
         let narrow = window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW);
         let chat = div()
