@@ -1034,6 +1034,124 @@ async fn model_discovery_distinguishes_local_credentials_from_provider_rejection
 }
 
 #[tokio::test]
+async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
+    use std::io::{Read as _, Write as _};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let server_count = count.clone();
+    let server_stop = stop.clone();
+    let server = std::thread::spawn(move || {
+        while !server_stop.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut socket, _)) => {
+                    server_count.fetch_add(1, Ordering::AcqRel);
+                    let mut buffer = [0; 4096];
+                    let _ = socket.read(&mut buffer);
+                    let _ = socket.write_all(
+                        b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                    );
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5))
+                }
+                Err(error) => panic!("synthetic listener failed: {error}"),
+            }
+        }
+    });
+    let config = |endpoint: &str| {
+        serde_json::json!({"default_route":"a","routes":[
+            {"id":"a","provider_id":"a","provider":"chat_completions","endpoint":endpoint,"model":"one"},
+            {"id":"b","provider_id":"b","provider":"chat_completions","endpoint":endpoint,"credential_route":"a","model":"two"}
+        ]})
+    };
+    let path = hull_runtime::host_provider_routes_path(root.path());
+    std::fs::write(&path, serde_json::to_vec(&config(&endpoint)).unwrap()).unwrap();
+    let environment = hull_runtime::capture_login_shell_environment(
+        std::path::Path::new("/bin/sh"),
+        vec![("HOME".into(), home.into_os_string())],
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let runtime = hull_runtime::open_project_free_host_runtime(root.path(), environment)
+        .await
+        .unwrap()
+        .runtime;
+    let (a, b) = tokio::join!(
+        runtime.discover_route_models(
+            RouteId::from("a"),
+            tokio_util::sync::CancellationToken::new()
+        ),
+        runtime.discover_route_models(
+            RouteId::from("b"),
+            tokio_util::sync::CancellationToken::new()
+        ),
+    );
+    assert!(matches!(
+        a.unwrap(),
+        hull_runtime::RouteModelDiscovery::Failed {
+            retryable: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        b.unwrap(),
+        hull_runtime::RouteModelDiscovery::Failed {
+            retryable: false,
+            ..
+        }
+    ));
+    assert_eq!(count.load(Ordering::Acquire), 1);
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let again = runtime
+        .discover_route_models(
+            RouteId::from("a"),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        again,
+        hull_runtime::RouteModelDiscovery::Failed {
+            retryable: false,
+            ..
+        }
+    ));
+    assert_eq!(count.load(Ordering::Acquire), 1);
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&config(&format!("{endpoint}/new"))).unwrap(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let changed = runtime
+        .discover_route_models(
+            RouteId::from("a"),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        changed,
+        hull_runtime::RouteModelDiscovery::Failed {
+            retryable: false,
+            ..
+        }
+    ));
+    assert_eq!(count.load(Ordering::Acquire), 2);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    stop.store(true, Ordering::Release);
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn unsupported_model_discovery_reports_a_safe_capability_failure() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(
