@@ -325,7 +325,8 @@ impl OffscreenCapture {
                             &Step::Pointer {
                                 x: position.x.into(),
                                 y: position.y.into(),
-                                click: true,
+                                down: true,
+                                up: true,
                             },
                             window,
                             cx,
