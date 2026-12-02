@@ -572,6 +572,17 @@ impl Render for ToastLayer {
 
 pub(crate) trait ToastWindowExt {
     fn toast_shelf_bounds(&self, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>>;
+
+    fn toast_scroll_bottom_padding(
+        &self,
+        viewport: gpui::Bounds<gpui::Pixels>,
+        minimum: gpui::Pixels,
+        cx: &App,
+    ) -> gpui::Pixels {
+        self.toast_shelf_bounds(cx).map_or(minimum, |shelf| {
+            (viewport.bottom() - shelf.top() + px(spacing::SM)).max(minimum)
+        })
+    }
     fn has_toast<T: 'static>(&self, cx: &App) -> bool;
     fn has_toast1<T: 'static>(&self, key: impl Into<ElementId>, cx: &App) -> bool;
     fn push_toast(&self, notice: Notice, cx: &mut App);
