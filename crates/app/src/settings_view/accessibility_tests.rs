@@ -5,6 +5,98 @@ use super::shortcuts_input::normalize_query;
 use super::shortcuts_render::ordered_shortcut_sections;
 use super::*;
 
+struct ShelfHost(gpui::Entity<SettingsView>);
+
+impl gpui::Render for ShelfHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::base::{ElementExt as _, Root};
+        div()
+            .size_full()
+            .on_prepaint(|bounds, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| {
+                        root.set_content_bounds(bounds, cx);
+                        root.begin_content_obstruction();
+                    });
+                }
+            })
+            .child(self.0.clone())
+            .on_prepaint(|_, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| root.finish_content_obstruction(cx));
+                }
+            })
+            .children(crate::toast_stack::ToastLayer::overlay(window, cx))
+    }
+}
+
+#[gpui::test]
+fn learned_compact_shelf_does_not_resize_when_notice_changes(cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let settings = cx.new(|cx| {
+            let mut settings = SettingsView::new(window, cx);
+            settings.page = SettingsPage::Learned;
+            settings
+        });
+        let host = cx.new(|_| ShelfHost(settings));
+        gpui_kit::base::Root::new(host, window, cx)
+    });
+    window.simulate_resize(gpui::size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let before = window.debug_bounds("settings-page-scroll").unwrap();
+    assert_eq!(before.size.height, px(408.));
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .message("Couldn’t load profile.")
+                .with_dismiss("dismiss-profile"),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let visible = window.debug_bounds("settings-page-scroll").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert_eq!(visible, before);
+    assert!(shelf.top() >= visible.bottom() + px(12.));
+    let dismiss = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(dismiss, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    assert_eq!(window.debug_bounds("settings-page-scroll").unwrap(), before);
+    window.simulate_resize(gpui::size(px(760.), px(481.)));
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    assert_eq!(
+        window
+            .debug_bounds("settings-page-scroll")
+            .unwrap()
+            .size
+            .height,
+        px(481.)
+    );
+}
+
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
