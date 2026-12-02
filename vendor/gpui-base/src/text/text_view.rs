@@ -2256,6 +2256,42 @@ mod tests {
     }
 
     #[gpui::test]
+    fn document_section_gap_keeps_paragraph_flow_and_first_heading(cx: &mut TestAppContext) {
+        struct SectionGapRoot;
+
+        impl Render for SectionGapRoot {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let document = "# Title\n\nFirst paragraph.\n\n## Section\n\nSecond paragraph.";
+                let paragraphs = "First paragraph.\n\nSecond paragraph.";
+                div().flex().children([
+                    ("document-default", document, false),
+                    ("document-spaced", document, true),
+                    ("paragraphs-default", paragraphs, false),
+                    ("paragraphs-spaced", paragraphs, true),
+                    ("first-default", "# Title", false),
+                    ("first-spaced", "# Title", true),
+                ].into_iter().map(|(id, text, spaced)| {
+                    let style = if spaced {
+                        TextViewStyle::default().with_section_gap(px(64.))
+                    } else {
+                        TextViewStyle::default()
+                    };
+                    div().w(px(250.)).debug_selector(move || id.into())
+                        .child(TextView::markdown(id, text).style(style))
+                }))
+            }
+        }
+
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| SectionGapRoot);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let height = |id| cx.debug_bounds(id).unwrap().size.height;
+        assert!(height("document-spaced") > height("document-default"));
+        assert_eq!(height("paragraphs-spaced"), height("paragraphs-default"));
+        assert_eq!(height("first-spaced"), height("first-default"));
+    }
+
+    #[gpui::test]
     fn max_lines_disables_links_hidden_by_the_clamp(cx: &mut TestAppContext) {
         cx.update(crate::init);
         let (_, cx) = cx.add_window_view(|_, cx| {

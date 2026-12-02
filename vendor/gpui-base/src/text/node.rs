@@ -4135,6 +4135,10 @@ impl BlockNode {
                 let (_, line_height, section_gap) = heading_metrics(*level);
                 let refinement = node_cx.style.heading(*level);
                 let text_size = heading_size(*level, node_cx, window);
+                let section_gap = node_cx
+                    .style
+                    .section_gap()
+                    .unwrap_or(text_size * section_gap);
                 // The previous block already leaves a gap below itself, so
                 // only the rest of the section gap is added here -- the two
                 // collapse like CSS margins. A heading right after another one
@@ -4145,10 +4149,10 @@ impl BlockNode {
                 } else {
                     match options.prev {
                         PrevBlock::Heading(_) => text_size * 0.25,
-                        PrevBlock::Rule => (text_size * section_gap
+                        PrevBlock::Rule => (section_gap
                             - rule_space(body_font_size(node_cx, window)))
                         .max(px(0.)),
-                        PrevBlock::Other => (text_size * section_gap
+                        PrevBlock::Other => (section_gap
                             - node_cx.style.paragraph_gap().to_pixels(window.rem_size()))
                         .max(px(0.)),
                     }
