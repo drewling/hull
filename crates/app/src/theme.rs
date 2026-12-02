@@ -320,7 +320,8 @@ impl Theme {
             colors.primary_foreground = self.on_accent.into();
             colors.button_primary = accent;
             colors.button_primary_foreground = self.on_accent.into();
-            colors.button_primary_hover = accent.opacity(0.88);
+            colors.button_primary_hover =
+                rgb(if self.dark { 0x93_a2_e4 } else { 0x4e_66_d9 }).into();
             colors.button_primary_active =
                 accent.mix_oklab(self.text.into(), BUTTON_ACTIVE_BASE_WEIGHT);
             colors.ring = self.focus.into();
