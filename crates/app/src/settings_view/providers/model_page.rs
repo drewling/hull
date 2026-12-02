@@ -173,6 +173,7 @@ pub(super) struct ModelPage {
     pub(super) loading: bool,
     pub(super) load_error: Option<Rc<str>>,
     pub(super) discovery_retryable: bool,
+    discovery_refusal: Option<hull_runtime::CatalogRequestIdentity>,
     model_visit: Rc<()>,
     pub(super) discovery_dismissed: bool,
     discovery_unsupported: bool,
@@ -181,6 +182,27 @@ pub(super) struct ModelPage {
 }
 
 impl ProviderProfiles {
+    pub(super) fn credentials_changed(&mut self, base: &RouteId) {
+        let settings = self
+            .data
+            .as_ref()
+            .and_then(|data| data.current_route_settings().ok());
+        for (route, page) in &mut self.model_drafts {
+            let matches = route == base
+                || settings.as_ref().is_some_and(|settings| {
+                    settings.route_summaries.iter().any(|summary| {
+                        &summary.id == route && summary.credential_route.as_ref() == Some(base)
+                    })
+                });
+            if matches {
+                page.cancellation.cancel();
+                page.loading = false;
+                page.discovery_refusal = None;
+                page.discovery_retryable = true;
+            }
+        }
+    }
+
     pub(in crate::settings_view) fn open_models(
         &mut self,
         route: RouteId,
@@ -273,6 +295,7 @@ impl ProviderProfiles {
                 loading: false,
                 load_error: None,
                 discovery_retryable: true,
+                discovery_refusal: None,
                 model_visit: Rc::new(()),
                 discovery_dismissed: false,
                 discovery_unsupported: false,
@@ -292,8 +315,13 @@ impl ProviderProfiles {
         ) else {
             return;
         };
-        if page.load_error.is_some() && !page.discovery_retryable {
-            return;
+        let data = crate::runtime_data::RuntimeModelData::new(data, None);
+        if let Some(refused) = &page.discovery_refusal {
+            let current = data.catalog_request_identity(&page.route).ok().flatten();
+            if current.as_ref().is_none_or(|identity| identity == refused) {
+                return;
+            }
+            page.discovery_refusal = None;
         }
         page.cancellation.cancel();
         page.cancellation = CancellationToken::new();
@@ -304,26 +332,32 @@ impl ProviderProfiles {
         page.discovery_unsupported = false;
         let route = page.route.clone();
         let cancellation = page.cancellation.clone();
+        let visit = page.model_visit.clone();
         let window_handle = window.window_handle();
         page.task = Some(cx.spawn(async move |this, cx| {
-            let data = crate::runtime_data::RuntimeModelData::new(data, None);
             let result = data
-                .discover_route_models(route.clone(), cancellation)
-                .await
-                .and_then(|result| {
-                    let current = data.catalog_request_identity(&route)?;
-                    if result.identity.is_some() && result.identity == current {
-                        Ok(result.outcome)
-                    } else {
-                        Err("Provider settings changed.".to_owned())
-                    }
-                });
+                .discover_route_models(route.clone(), cancellation.clone())
+                .await;
             cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |view, cx| {
                     let Some(page) = view.provider_profiles.model_drafts.get_mut(&route) else {
                         return;
                     };
+                    if cancellation.is_cancelled() || !Rc::ptr_eq(&page.model_visit, &visit) {
+                        return;
+                    }
                     page.loading = false;
+                    let result = result.and_then(|result| {
+                        let current = data.catalog_request_identity(&route)?;
+                        if result.identity.is_none() || result.identity != current {
+                            page.discovery_retryable = current.is_some();
+                            return Err("Provider settings changed.".to_owned());
+                        }
+                        if result.refused {
+                            page.discovery_refusal = result.identity;
+                        }
+                        Ok(result.outcome)
+                    });
                     match result {
                         Ok(
                             RouteModelDiscovery::Complete { model_ids }

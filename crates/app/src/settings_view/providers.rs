@@ -801,7 +801,8 @@ impl ProviderProfiles {
                 true
             });
             if credentials_changed {
-                this.update(cx, |_, cx| {
+                this.update(cx, |view, cx| {
+                    view.provider_profiles.credentials_changed(&route_id);
                     cx.emit(super::SettingsEvent::ProviderCredentialsChanged(
                         route_id.clone(),
                     ));

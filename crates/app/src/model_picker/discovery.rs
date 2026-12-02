@@ -400,7 +400,7 @@ async fn discover_models(
                 if result.identity.is_none() || result.identity != current {
                     return Ok(RouteModelDiscovery::Failed {
                         reason: "Provider settings changed.".to_owned(),
-                        retryable: false,
+                        retryable: current.is_some(),
                     });
                 }
                 if let Some(identity) = result.identity {
@@ -455,17 +455,14 @@ fn update_discovered_models(
         }
     }
     for (route, identity, refused) in refusals {
-        if this
-            .data
-            .catalog_request_identity(&route)
-            .ok()
-            .flatten()
-            .as_ref()
-            != Some(&identity)
-        {
+        let current = this.data.catalog_request_identity(&route).ok().flatten();
+        if current.as_ref() != Some(&identity) {
             models.retain(|(id, _)| id != &route);
             completed_routes.retain(|id| id != &route);
             retry_routes.retain(|id| id != &route);
+            if current.is_some() {
+                retry_routes.push(route.clone());
+            }
             result = Ok(DiscoveryStatus::Failed);
         } else {
             this.discovery_denied_routes
