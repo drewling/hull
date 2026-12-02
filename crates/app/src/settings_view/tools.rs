@@ -6,7 +6,9 @@ use gpui_kit::TestSupportExt as _;
 
 use super::SettingsView;
 use crate::components::settings_section;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
+use crate::theme::{
+    ActiveHullTheme as _, BODY_SIZE, META_SIZE, SETTINGS_ROW_META_LINE_HEIGHT, spacing,
+};
 
 const HEADING_SIZE: f32 = 16.0;
 const LINE_HEIGHT: f32 = 20.0;
@@ -128,19 +130,27 @@ impl SettingsView {
         let content = div()
             .flex()
             .flex_col()
-            .gap(px(spacing::XS - spacing::XXXS))
+            .gap(px(spacing::SM))
             .child(
                 div()
-                    .text_size(px(HEADING_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Built-in tools"),
-            )
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
                     .child(
-                        "Tools available to Hull and seats. Manage MCP servers in MCP settings.",
+                        div()
+                            .text_size(px(HEADING_SIZE))
+                            .line_height(px(LINE_HEIGHT))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Built-in tools"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
+                            .text_color(theme.text_muted)
+                            .child(
+                                "Tools available to Hull and seats. Manage MCP servers in MCP settings.",
+                            ),
                     ),
             )
             .when_some(self.builtin_tools_failed.clone(), |content, failure| {
