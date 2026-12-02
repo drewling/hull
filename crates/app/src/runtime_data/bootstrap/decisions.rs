@@ -91,6 +91,19 @@ impl RuntimeHostData {
         filter: DecisionInboxFilter,
         after_id: Option<DecisionId>,
     ) -> InboxLoadOutcome {
+        #[cfg(feature = "offscreen-capture")]
+        if after_id.is_some()
+            && std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+            && std::env::var("HULL_CAPTURE_INBOX_PAGE_ERROR").as_deref() == Ok("1")
+            && self
+                .data_dir()
+                .is_some_and(crate::offscreen_capture::is_marked_scratch)
+        {
+            return InboxLoadOutcome {
+                request,
+                result: Err(ProjectLoadError::Busy),
+            };
+        }
         let InboxQuery {
             projects,
             include_host,
