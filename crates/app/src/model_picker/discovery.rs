@@ -5,7 +5,6 @@ use std::{
 
 use crate::theme::ActiveHullTheme as _;
 use crate::toast_stack::ToastWindowExt as _;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyWindowHandle, AppContext, AsyncApp, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
@@ -373,52 +372,50 @@ fn update_discovered_models(
             let weak = cx.weak_entity();
             let retry_visible = std::rc::Rc::new(std::cell::Cell::new(true));
             let dismiss_retry = retry_visible.clone();
-            window.push_toast(
-                crate::toast_stack::Notice::error()
-                    .id1::<DiscoveryToast>(("discovery", cx.entity_id()))
-                    .persistent()
-                    .with_dismiss("dismiss-model-discovery")
-                    .on_dismiss(move |_, _| dismiss_retry.set(false))
-                    .content(move || {
-                        div()
-                            .id("model-picker-discovery-error")
-                            .role(gpui::Role::Status)
-                            .aria_label(message)
-                            .text_size(px(crate::theme::BODY_SIZE))
-                            .child(message)
-                            .test_support()
-                            .into_any_element()
-                    })
-                    .when(!this.discovery_retry_routes.is_empty(), |notice| {
-                        notice.action(move |_, cx| {
-                            let weak = weak.clone();
-                            let failure = failure.clone();
-                            let notification = cx.weak_entity();
-                            let retry_visible = retry_visible.clone();
-                            crate::theme::toast_retry("model-picker-discovery-retry")
-                                .bg(cx.hull_theme().bg)
-                                .on_click(move |_, window, cx| {
-                                    drop(weak.update(cx, |picker, cx| {
-                                        if !retry_visible.get()
-                                            || !picker.can_retry_discovery(&failure)
-                                        {
-                                            return;
-                                        }
-                                        if window.last_input_was_keyboard()
-                                            && let Some(focus) = &picker.discovery_focus
-                                        {
-                                            focus.focus(window, cx);
-                                        }
-                                        notification
-                                            .update(cx, |notice, cx| notice.dismiss(window, cx))
-                                            .ok();
-                                        picker.retry_discovery(&failure, window, cx);
-                                    }));
-                                })
+            let notice = crate::toast_stack::Notice::error()
+                .id1::<DiscoveryToast>(("discovery", cx.entity_id()))
+                .persistent()
+                .with_dismiss("dismiss-model-discovery")
+                .on_dismiss(move |_, _| dismiss_retry.set(false))
+                .content(move || {
+                    div()
+                        .id("model-picker-discovery-error")
+                        .role(gpui::Role::Status)
+                        .aria_label(message)
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .child(message)
+                        .test_support()
+                        .into_any_element()
+                });
+            let notice = if this.discovery_retry_routes.is_empty() {
+                notice
+            } else {
+                notice.action(move |_, cx| {
+                    let weak = weak.clone();
+                    let failure = failure.clone();
+                    let notification = cx.weak_entity();
+                    let retry_visible = retry_visible.clone();
+                    crate::theme::toast_retry("model-picker-discovery-retry")
+                        .bg(cx.hull_theme().bg)
+                        .on_click(move |_, window, cx| {
+                            drop(weak.update(cx, |picker, cx| {
+                                if !retry_visible.get() || !picker.can_retry_discovery(&failure) {
+                                    return;
+                                }
+                                if window.last_input_was_keyboard()
+                                    && let Some(focus) = &picker.discovery_focus
+                                {
+                                    focus.focus(window, cx);
+                                }
+                                notification
+                                    .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                    .ok();
+                                picker.retry_discovery(&failure, window, cx);
+                            }));
                         })
-                    }),
-                cx,
-            );
+                })
+            };
+            window.push_toast(notice, cx);
         }
     }
     this.sync_open_menu(cx);
