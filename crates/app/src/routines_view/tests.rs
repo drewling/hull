@@ -1414,7 +1414,7 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
         gpui_kit::base::Root::new(view, window, cx)
     });
     let view = slot.borrow().clone().unwrap();
-    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(800.)));
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window.update(|window, cx| window.draw(cx).clear(cx));
     wait_for_routine_view_idle(window, &view).await;
     for (frequency, field, selected) in [
@@ -1519,7 +1519,14 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
                 row.bounds()
             );
         });
-        window.simulate_keystrokes("escape");
+        if field == "Day of month" {
+            window.simulate_keystrokes("up up enter");
+            window.update(|_, cx| {
+                assert!(matches!(view.read(cx).frequency, Frequency::Monthly(30)));
+            });
+        } else {
+            window.simulate_keystrokes("escape");
+        }
     }
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
