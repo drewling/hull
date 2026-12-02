@@ -121,6 +121,22 @@ impl SwitcherMenu {
     ) -> gpui_kit::base::Button {
         let theme = cx.hull_theme();
         let selected = matches!(choice, Choice::Project(id) if self.data.selected == Some(id));
+        if let (Choice::Retry(_), ProjectStatus::Failed(message)) = (choice, self.data.status) {
+            return row
+                .child(
+                    div()
+                        .id("project-switcher-error")
+                        .role(gpui::Role::Label)
+                        .aria_label(message)
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .text_color(theme.text_muted)
+                        .child(message)
+                        .test_support(),
+                )
+                .child(div().flex_shrink_0().child(label));
+        }
         let tooltip = label.clone();
         row.when(matches!(choice, Choice::Project(_)), |row| {
             row.child(
@@ -165,26 +181,25 @@ impl SwitcherMenu {
             ProjectStatus::Loading | ProjectStatus::LoadingMore => {
                 status.child(self.loading_status(cx))
             }
-            ProjectStatus::Failed(label) => status
-                .child(
-                    div()
-                        .id("project-switcher-error")
-                        .role(gpui::Role::Label)
-                        .aria_label(label)
-                        .px(px(spacing::XS))
-                        .h(px(ROW_HEIGHT))
-                        .flex()
-                        .items_center()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(label)
-                        .test_support(),
-                )
-                .children(
-                    self.data
-                        .failed_offset
-                        .map(|offset| self.row(Choice::Retry(offset), "Retry".into(), cx)),
-                ),
+            ProjectStatus::Failed(label) if self.data.failed_offset.is_none() => status.child(
+                div()
+                    .id("project-switcher-error")
+                    .role(gpui::Role::Label)
+                    .aria_label(label)
+                    .px(px(spacing::XS))
+                    .h(px(ROW_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(label)
+                    .test_support(),
+            ),
+            ProjectStatus::Failed(_) => status.children(
+                self.data
+                    .failed_offset
+                    .map(|offset| self.row(Choice::Retry(offset), "Retry".into(), cx)),
+            ),
             ProjectStatus::Ready if self.data.next_offset.is_some() => status
                 .when(self.data.projects.is_empty(), |status| {
                     status.child(
