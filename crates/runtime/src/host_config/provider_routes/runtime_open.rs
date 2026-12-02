@@ -53,6 +53,7 @@ pub async fn open_project_free_host_runtime(
         .await
         .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
     let mut route_settings = host_routes.settings();
+    let catalog_identities = host_routes.catalog_identities.clone();
     route_settings.provider_config_unavailable = provider_config_unavailable;
     let data_reset = store.moved_aside_as().map(str::to_owned);
     async {
@@ -84,6 +85,12 @@ pub async fn open_project_free_host_runtime(
             .entry(None)
             .or_default()
             .extend(mcp.1);
+        runtime
+            .inner
+            .route_registry
+            .write()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .catalog_identities = catalog_identities.into_iter().collect();
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .map_err(OpenHostRuntimeError::Runtime)?;
@@ -160,6 +167,7 @@ pub async fn open_host_runtime(
             .await
             .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
         let mut route_settings = host_routes.settings();
+        let catalog_identities = host_routes.catalog_identities.clone();
         route_settings.provider_config_unavailable = provider_config_unavailable;
         let tools = crate::tools::host_tool_registrations_with_user_root(
             project,
@@ -206,6 +214,12 @@ pub async fn open_host_runtime(
             .entry(None)
             .or_default()
             .extend(loaded.1);
+        runtime
+            .inner
+            .route_registry
+            .write()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .catalog_identities = catalog_identities.into_iter().collect();
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .map_err(OpenHostRuntimeError::Runtime)?;

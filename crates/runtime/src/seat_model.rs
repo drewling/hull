@@ -23,6 +23,44 @@ pub enum SeatModelRouteStatus {
 pub const MODEL_DISCOVERY_UNSUPPORTED: &str =
     "This provider sign-in cannot list models. Use a supported connection to browse its catalog.";
 
+#[derive(Clone)]
+pub(crate) enum CatalogKey {
+    Host(crate::host_config::CatalogIdentity),
+    Registered(
+        hull_providers::Route,
+        std::sync::Arc<dyn hull_providers::Provider>,
+    ),
+}
+
+impl PartialEq for CatalogKey {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Host(a), Self::Host(b)) => a == b,
+            (Self::Registered(a, a_provider), Self::Registered(b, b_provider)) => {
+                a.provider == b.provider
+                    && a.endpoint() == b.endpoint()
+                    && a.credential == b.credential
+                    && std::sync::Arc::ptr_eq(a_provider, b_provider)
+            }
+            _ => false,
+        }
+    }
+}
+
+pub(crate) struct CatalogGate {
+    admission: tokio::sync::Semaphore,
+    refused: std::sync::atomic::AtomicBool,
+}
+
+fn catalog_key(registry: &crate::RouteRegistry, route_id: &RouteId) -> Option<CatalogKey> {
+    let route = registry.routes.get(route_id)?;
+    let provider = registry.providers.get(&route.provider)?;
+    Some(registry.catalog_identities.get(route_id).map_or_else(
+        || CatalogKey::Registered(route.clone(), provider.adapter.clone()),
+        |identity| CatalogKey::Host(identity.clone()),
+    ))
+}
+
 /// Result of explicit model discovery against one configured provider route.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RouteModelDiscovery {
@@ -106,10 +144,60 @@ impl Runtime {
                 retryable: true,
             });
         };
+        let Some(key) = catalog_key(&registry, &route_id) else {
+            return Err(RuntimeError::StoreWorkerFailed);
+        };
+        let gate = {
+            let mut gates = self
+                .inner
+                .catalog_refusals
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            if let Some((_, gate)) = gates.iter().find(|(known, _)| known == &key) {
+                gate.clone()
+            } else {
+                let gate = std::sync::Arc::new(CatalogGate {
+                    admission: tokio::sync::Semaphore::new(1),
+                    refused: std::sync::atomic::AtomicBool::new(false),
+                });
+                gates.push((key.clone(), gate.clone()));
+                gate
+            }
+        };
+        let _permit = tokio::select! {
+            _ = cancellation.cancelled() => return Err(RuntimeError::Provider(ProviderError::Cancelled)),
+            permit = gate.admission.acquire() => permit.map_err(|_| RuntimeError::StoreWorkerFailed)?,
+        };
+        if cancellation.is_cancelled() {
+            return Err(RuntimeError::Provider(ProviderError::Cancelled));
+        }
+        let current = self.route_registry_snapshot()?;
+        if catalog_key(&current, &route_id).as_ref() != Some(&key) {
+            return Ok(RouteModelDiscovery::Failed {
+                reason: "Provider settings changed.".to_owned(),
+                retryable: true,
+            });
+        }
+        if gate.refused.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(RouteModelDiscovery::Failed {
+                reason: "The provider denied access. Check the credentials and permissions, then try again.".to_owned(),
+                retryable: false,
+            });
+        }
         let result = adapter
             .adapter
             .list_models(route, cancellation.clone())
             .await;
+        if matches!(
+            &result,
+            Err(ProviderError::HttpResponse {
+                status: 401 | 403,
+                ..
+            })
+        ) {
+            gate.refused
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
@@ -152,6 +240,34 @@ impl Runtime {
                 .to_owned(),
             }),
         }
+    }
+
+    pub(crate) async fn invalidate_catalog_refusal(
+        &self,
+        route: &RouteId,
+    ) -> Result<(), RuntimeError> {
+        let registry = self.route_registry_snapshot()?;
+        let Some(key) = catalog_key(&registry, route) else {
+            return Ok(());
+        };
+        let gate = self
+            .inner
+            .catalog_refusals
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .iter()
+            .find(|(known, _)| known == &key)
+            .map(|(_, gate)| gate.clone());
+        if let Some(gate) = gate {
+            let _permit = gate
+                .admission
+                .acquire()
+                .await
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            gate.refused
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
+        Ok(())
     }
 
     /// Creates or reuses the catalog route, refreshes configuration, and saves the seat selection.

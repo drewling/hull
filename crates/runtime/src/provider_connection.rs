@@ -264,16 +264,22 @@ impl Runtime {
                 error => ProviderConnectionError::Authentication(error),
             });
         }
-        Ok(self.finish_provider_connection(data_dir, route_id, initial_default))
+        Ok(self
+            .finish_provider_connection(data_dir, route_id, initial_default)
+            .await)
     }
 
-    fn finish_provider_connection(
+    async fn finish_provider_connection(
         &self,
         data_dir: &Path,
         route_id: RouteId,
         initial_default: Option<RouteId>,
     ) -> ProviderReconnectOutcome {
+        let invalidated = self.invalidate_catalog_refusal(&route_id).await.is_ok();
         let updated = (|| {
+            if !invalidated {
+                return None;
+            }
             let _guard = self.inner.provider_config_writes.lock().ok()?;
             let routes = load_host_provider_routes(data_dir).ok()?;
             select_connected_route(
@@ -315,7 +321,9 @@ impl Runtime {
             return Err(ProviderConnectionError::ProfileUnavailable);
         }
         auth::set_credential_async(data_dir, provider, &profile.route_id, &credential).await?;
-        Ok(self.finish_provider_connection(data_dir, route_id.clone(), initial_default))
+        Ok(self
+            .finish_provider_connection(data_dir, route_id.clone(), initial_default)
+            .await)
     }
 
     /// Signs out only the selected configured OAuth profile without changing route selection.
@@ -402,7 +410,10 @@ impl Runtime {
         data_dir: &Path,
     ) -> Result<HostProviderRouteSettings, HostProviderConfigError> {
         let loaded = load_host_provider_routes(data_dir)?;
-        let mut registry = RouteRegistry::default();
+        let mut registry = RouteRegistry {
+            catalog_identities: loaded.catalog_identities.iter().cloned().collect(),
+            ..RouteRegistry::default()
+        };
         for route in loaded.routes.iter().cloned() {
             if registry.routes.insert(route.id.clone(), route).is_some() {
                 return Err(HostProviderConfigError::Invalid);
