@@ -771,10 +771,7 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
     let label = window
         .debug_bounds("provider-model-label-model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         .expect("long model label");
-    assert!(
-        label.size.height > px(18.),
-        "long model name must wrap: {label:?}"
-    );
+    assert_eq!(label.size.height, px(3. * crate::theme::BODY_LINE_HEIGHT));
     let row = window
         .debug_bounds("provider-model-row-model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         .expect("long model row");
