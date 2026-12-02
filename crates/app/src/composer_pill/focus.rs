@@ -111,6 +111,9 @@ impl Composer {
         }
         if !status.attachment_busy && !status.sending {
             order.push(handles.attach_file.clone());
+            if let Some(focus) = &handles.attachment_recovery {
+                order.push(focus.clone());
+            }
         }
         if config.reserve_model_status_line
             && status.model_chip_state == ModelChipState::Unavailable
@@ -183,6 +186,8 @@ impl Composer {
             self.dictation.clone(),
         );
         let folder_focus = self.focus.open_folder.clone();
+        let attachment_focus = self.focus.attachment_recovery.clone();
+        let attachment_identity = self.status.attachment_recovery.clone();
         let recovery_focus = self.focus.recovery_actions.first().cloned();
         let recovery_identity = self
             .status
@@ -215,7 +220,10 @@ impl Composer {
                     let recovery = recovery_focus
                         .as_ref()
                         .is_some_and(|focus| focus.is_focused(window));
-                    if folder || recovery {
+                    let attachment = attachment_focus
+                        .as_ref()
+                        .is_some_and(|focus| focus.is_focused(window));
+                    if folder || recovery || attachment {
                         window.prevent_default();
                         cx.stop_propagation();
                         // The composer may have closed before the key was delivered.
@@ -224,6 +232,8 @@ impl Composer {
                                 cx.emit(ComposerEvent::OpenFolder);
                             } else if recovery && let Some(identity) = &recovery_identity {
                                 cx.emit(ComposerEvent::RecoveryAction(0, identity.clone()));
+                            } else if attachment && let Some(identity) = &attachment_identity {
+                                cx.emit(ComposerEvent::RetryAttachment(identity.clone()));
                             }
                         })
                         .ok();

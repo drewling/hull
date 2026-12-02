@@ -231,6 +231,7 @@ impl SeatView {
                 .then_some("Images up to 5 MiB are sent to your provider when you send.")
             }),
             attachment_busy: self.attachment_task.is_some(),
+            attachment_recovery: self.attachment_recovery_identity(window, cx),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_provider: picker.and_then(crate::model_picker::ModelPicker::configured_provider),
             model_chip_state: if provider_recovery_primary && show_open_folder {
@@ -281,6 +282,13 @@ impl SeatView {
         match event {
             ComposerEvent::Send => self.send_message(cx),
             ComposerEvent::AttachFile => self.select_attachment(window, cx),
+            ComposerEvent::RetryAttachment(identity)
+                if self
+                    .attachment_recovery_identity(window, cx)
+                    .is_some_and(|current| std::rc::Rc::ptr_eq(&current, identity)) =>
+            {
+                self.retry_attachment(self.target, identity, window, cx);
+            }
             ComposerEvent::RemoveAttachment(attachment) => {
                 self.remove_attachment(attachment, window, cx);
             }
