@@ -70,7 +70,7 @@ pub struct Scrollable<E: InteractiveElement + Styled + ParentElement + Element> 
     axis: ScrollbarAxis,
     scroll_bounce: Option<bool>,
     scroll_handle: Option<ScrollHandle>,
-    trailing_clearance: Option<gpui::Pixels>,
+    focus_clearance: Option<gpui::Pixels>,
     reveal_focused: bool,
 }
 
@@ -86,7 +86,7 @@ where
             axis: axis.into(),
             scroll_bounce: None,
             scroll_handle: None,
-            trailing_clearance: None,
+            focus_clearance: None,
             reveal_focused: false,
         }
     }
@@ -112,9 +112,9 @@ where
         self
     }
 
-    /// Reserves the vertical track and the caller's focus-ring spread in the content.
-    pub fn scrollbar_trailing_clearance(mut self, ring_spread: gpui::Pixels) -> Self {
-        self.trailing_clearance = Some(Scrollbar::width() + ring_spread);
+    /// Reserves room for focus rings at the scroll boundaries and scrollbar track.
+    pub fn scrollbar_focus_clearance(mut self, ring_spread: gpui::Pixels) -> Self {
+        self.focus_clearance = Some(ring_spread);
         self
     }
 
@@ -181,7 +181,9 @@ where
             .element
             .id(content_id)
             .flex_none()
-            .when(self.trailing_clearance.is_some(), |this| this.min_w_0())
+            .when_some(self.focus_clearance, |this, clearance| {
+                this.min_w_0().py(clearance)
+            })
             .map(|this| match self.axis {
                 ScrollbarAxis::Vertical => this.h_auto().min_h_full(),
                 ScrollbarAxis::Horizontal => this.w_auto().min_w_full(),
@@ -214,12 +216,12 @@ where
         let bounce =
             gpui_base::ScrollBounce::new((self.id.clone(), "bounce"), &scroll_handle, scroll_area)
                 .when_some(self.scroll_bounce, |bounce, on| bounce.enabled(on));
-        let content = if let Some(clearance) = self.trailing_clearance {
+        let content = if let Some(ring_spread) = self.focus_clearance {
             div()
                 .size_full()
                 .flex()
                 .child(div().flex_1().min_w_0().h_full().child(bounce))
-                .child(div().w(clearance).flex_shrink_0())
+                .child(div().w(Scrollbar::width() + ring_spread).flex_shrink_0())
                 .into_any_element()
         } else {
             bounce.into_any_element()
