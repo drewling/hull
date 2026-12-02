@@ -130,11 +130,13 @@ pub(crate) struct ComposerPillFocusHandles {
 /// Recovery actions are labels only: the composer emits the clicked index.
 #[derive(Clone)]
 pub(crate) struct ComposerRecoveryNotice {
+    pub identity: Rc<()>,
     pub message: String,
     pub action_label: String,
     pub actions: Vec<String>,
     pub busy: bool,
     pub inline: bool,
+    pub welcome: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -168,7 +170,7 @@ pub(crate) enum ComposerEvent {
     ModelMenuOpen(bool),
     ModelChanged(ModelChoiceTarget),
     EffortChanged(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>),
-    RecoveryAction(usize),
+    RecoveryAction(usize, Rc<()>),
 }
 
 /// Fixed for the life of one composer.
@@ -388,22 +390,26 @@ impl Composer {
     }
 
     fn sync_recovery_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let count = usize::from(
-            self.status
-                .recovery_notice
-                .as_ref()
-                .is_some_and(|notice| !notice.busy && !notice.actions.is_empty()),
-        );
         let prefix = self.config.id_prefix;
-        self.focus.recovery_actions = (0..count)
-            .map(|index| {
+        self.focus.recovery_actions = self
+            .status
+            .recovery_notice
+            .as_ref()
+            .filter(|notice| !notice.busy && !notice.actions.is_empty())
+            .map(|notice| {
                 window
-                    .use_keyed_state(format!("{prefix}.recovery-action-{index}"), cx, |_, cx| {
-                        cx.focus_handle()
-                    })
+                    .use_keyed_state(
+                        format!(
+                            "{prefix}.recovery-action-{:p}",
+                            Rc::as_ptr(&notice.identity)
+                        ),
+                        cx,
+                        |_, cx| cx.focus_handle(),
+                    )
                     .read(cx)
                     .clone()
             })
+            .into_iter()
             .collect();
     }
 
@@ -512,6 +518,8 @@ mod tests {
     #[test]
     fn actionless_recovery_notice_does_not_render_a_blank_control() {
         let notice = ComposerRecoveryNotice {
+            identity: Rc::new(()),
+            welcome: false,
             message: "The run state is unknown.".to_owned(),
             action_label: String::new(),
             actions: Vec::new(),

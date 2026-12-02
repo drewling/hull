@@ -1307,7 +1307,7 @@ async fn dismissing_model_menu_during_selection_load_does_not_leave_a_discovery_
         window.draw(cx).clear(cx);
         let picker = picker.read(cx);
         let checking = crate::model_picker::LOADING_MODEL_STATUS;
-        assert_ne!(picker.notice(Some("Builder")).as_deref(), Some(checking));
+        assert_ne!(picker.notice().as_deref(), Some(checking));
         assert!(
             !gpui_kit::base::test_support::snapshots(window)
                 .iter()
@@ -1630,9 +1630,8 @@ async fn remount_after_multiple_catalog_selections_keeps_offered_models_availabl
 async fn assert_immediate_save_does_not_claim_next_turn(
     window: &mut gpui::VisualTestContext,
     picker: &Entity<crate::model_picker::ModelPicker>,
-    seat_name: &str,
 ) {
-    let before_refresh = window.update(|_, cx| picker.read(cx).notice(Some(seat_name)));
+    let before_refresh = window.update(|_, cx| picker.read(cx).notice());
     assert_ne!(
         before_refresh.as_deref(),
         Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
@@ -1643,7 +1642,7 @@ async fn assert_immediate_save_does_not_claim_next_turn(
     window
         .condition(picker, |picker, _| !picker.is_loading())
         .await;
-    let after_refresh = window.update(|_, cx| picker.read(cx).notice(Some(seat_name)));
+    let after_refresh = window.update(|_, cx| picker.read(cx).notice());
     assert_ne!(
         after_refresh.as_deref(),
         Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN),
@@ -1752,7 +1751,7 @@ async fn assert_failed_model_change_notice(
     window
         .condition(picker, |picker, _| !picker.is_loading())
         .await;
-    let notice = window.update(|_, cx| picker.read(cx).notice(Some("Builder")));
+    let notice = window.update(|_, cx| picker.read(cx).notice());
     assert!(
         notice
             .as_deref()
@@ -1895,7 +1894,7 @@ async fn immediate_model_save_never_claims_next_turn(test_cx: &mut gpui::TestApp
         });
     });
     wait_for_model_selection_applied(window, &picker, "fixture-model").await;
-    assert_immediate_save_does_not_claim_next_turn(window, &picker, "Builder").await;
+    assert_immediate_save_does_not_claim_next_turn(window, &picker).await;
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("Hello Hull");
     window.update(|window, cx| window.draw(cx).clear(cx));
@@ -1907,7 +1906,7 @@ async fn immediate_model_save_never_claims_next_turn(test_cx: &mut gpui::TestApp
         .condition(&view, |_, _| provider.request_count() == 1)
         .await;
     assert!(window.update(|_, cx| {
-        picker.read(cx).notice(Some("Builder")).as_deref()
+        picker.read(cx).notice().as_deref()
             != Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
     }));
     window
@@ -1919,7 +1918,7 @@ async fn immediate_model_save_never_claims_next_turn(test_cx: &mut gpui::TestApp
     assert!(window.update(|_, cx| {
         let picker = picker.read(cx);
         picker.status.is_none()
-            && picker.notice(Some("Builder")).as_deref()
+            && picker.notice().as_deref()
                 != Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
     }));
     executor
@@ -1993,7 +1992,7 @@ async fn selecting_provider_discovered_model_saves_it_for_the_seat(
         .await;
     click_catalog_candidate(window, &picker, candidate).await;
     wait_for_model_selection_applied(window, &picker, candidate).await;
-    assert_immediate_save_does_not_claim_next_turn(window, &picker, "Builder").await;
+    assert_immediate_save_does_not_claim_next_turn(window, &picker).await;
     assert_model_chip_focused(window, &view);
     assert_reopens_by_keyboard(window, &view, &picker).await;
     let selection = executor

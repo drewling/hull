@@ -106,7 +106,7 @@ impl ModelPicker {
         route_label(&selection.current_route)
     }
 
-    pub fn notice(&self, _seat_name: Option<&str>) -> Option<String> {
+    pub fn notice(&self) -> Option<String> {
         if self.saving {
             return Some("Saving model for the next turn…".to_owned());
         }

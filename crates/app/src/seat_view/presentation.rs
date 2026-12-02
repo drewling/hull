@@ -177,7 +177,7 @@ impl SeatView {
             });
         }
         self.sync_provider_recovery_toast(window, cx);
-        let recovery_notice = self.recovery_notice(cx);
+        let recovery_notice = self.recovery_notice(window, cx);
         let has_recovery_notice =
             self.provider_recovery.is_some() && self.provider_feedback_visible(cx);
         let provider_recovery_primary = self.provider_recovery_blocks_send_now(cx);
@@ -195,7 +195,7 @@ impl SeatView {
             .or_else(|| self.composer_notice.clone())
             .or_else(|| {
                 (error.is_none() && !has_recovery_notice)
-                    .then(|| picker.and_then(|picker| picker.notice(Some(self.seat_name()))))
+                    .then(|| picker.and_then(|picker| picker.notice()))
                     .flatten()
             });
         let error_action_identity = if let Some((draft, _)) = self.failed_sent_drafts.first() {
@@ -361,7 +361,11 @@ impl SeatView {
                     self.stop_run(self.target, run, cx);
                 }
             }
-            ComposerEvent::RecoveryAction(index) => {
+            ComposerEvent::RecoveryAction(index, identity)
+                if self.recovery_notice(window, cx).is_some_and(|notice| {
+                    !notice.busy && std::rc::Rc::ptr_eq(&notice.identity, identity)
+                }) =>
+            {
                 let restore_focus = self.composer.read(cx).recovery_action_focused(window);
                 self.run_recovery_action(*index, restore_focus, window, cx);
             }
@@ -453,7 +457,11 @@ impl SeatView {
             .is_none_or(|picker| super::provider_recovery::ready(&self.data, picker.read(cx)))
     }
 
-    fn recovery_notice(&self, cx: &Context<Self>) -> Option<ComposerRecoveryNotice> {
+    fn recovery_notice(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<ComposerRecoveryNotice> {
         self.provider_recovery
             .as_ref()
             .filter(|feedback| {
@@ -461,6 +469,8 @@ impl SeatView {
                     && self.provider_feedback_visible(cx)
             })
             .map(|recovery| ComposerRecoveryNotice {
+                identity: self.provider_recovery_id.clone(),
+                welcome: true,
                 message: recovery.message.clone(),
                 action_label: if self.provider_recovery_busy {
                     "Working…".to_owned()
@@ -471,5 +481,6 @@ impl SeatView {
                 busy: self.provider_recovery_busy,
                 inline: true,
             })
+            .or_else(|| self.expired_provider_recovery(window, cx))
     }
 }
