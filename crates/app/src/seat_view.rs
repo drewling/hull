@@ -348,15 +348,15 @@ impl SeatView {
         }
         #[cfg(feature = "offscreen-capture")]
         if target.project.is_none()
-            && cx
+            && let Some(basename) = cx
                 .try_global::<crate::offscreen_capture::CaptureScenario>()
-                .is_some_and(|scenario| scenario.attachment_read_error)
+                .and_then(|scenario| scenario.attachment_basename)
         {
             data.composer_attachments().set(
                 target.project,
                 target.seat,
                 std::sync::Arc::new(crate::runtime_data::PendingAttachment {
-                    display_name: "notes.md".into(),
+                    display_name: basename.into(),
                     contents: crate::runtime_data::AttachmentContent::File(
                         b"Scratch notes".to_vec(),
                     ),

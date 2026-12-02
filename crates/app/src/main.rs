@@ -154,13 +154,13 @@ fn main() {
     #[cfg(feature = "offscreen-capture")]
     if offscreen
         .as_ref()
-        .is_some_and(|capture| capture.scenario.attachment_read_error)
+        .is_some_and(|capture| capture.scenario.attachment_basename.is_some())
         && !launch
             .data_dir
             .as_deref()
             .is_some_and(offscreen_capture::is_marked_scratch)
     {
-        eprintln!("attachment read capture requires marked scratch data");
+        eprintln!("attachment capture requires marked scratch data");
         std::process::exit(2);
     }
     #[cfg(feature = "offscreen-capture")]
