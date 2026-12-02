@@ -62,11 +62,7 @@ impl ScrollMotion {
             return;
         }
 
-        let (duration, easing) = if reveal_item.is_none() {
-            crate::interaction_motion::smooth()
-        } else {
-            crate::interaction_motion::snappy()
-        };
+        let (duration, easing) = crate::interaction_motion::smooth();
         let active = Rc::new(Cell::new(true));
         *self.0.borrow_mut() = Some(active.clone());
         let weak = cx.entity().downgrade();
@@ -81,11 +77,21 @@ impl ScrollMotion {
             easing,
         };
         let window = view.window;
-        if let Err(error) = window.update(cx, move |_, window, _| schedule_frame(frame, window)) {
-            tracing::warn!(?error, "Could not animate transcript scroll");
-            self.cancel();
-            finish_scroll(view, reveal_item, Some(target));
-        }
+        cx.defer(move |cx| {
+            if !frame.active.get() {
+                return;
+            }
+            let weak = frame.weak.clone();
+            if let Err(error) = window.update(cx, move |_, window, _| schedule_frame(frame, window))
+            {
+                tracing::warn!(?error, "Could not animate transcript scroll");
+                weak.update(cx, |view, cx| {
+                    finish_scroll(view, reveal_item, Some(target));
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
     }
 }
 
