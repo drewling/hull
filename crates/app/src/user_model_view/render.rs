@@ -457,6 +457,7 @@ impl UserModelView {
             )
             .child(
                 crate::components::outlined_surface(div(), theme)
+                    .debug_selector(|| "profile-evidence-group".to_owned())
                     .w_full()
                     .mt(px(spacing::XS))
                     .flex()
@@ -490,6 +491,7 @@ impl UserModelView {
         let weak = cx.weak_entity();
         let outer_strokes = f32::from(u8::from(position == 0) + u8::from(last));
         let mut row = h_flex()
+            .debug_selector(move || format!("profile-evidence-row-{position}"))
             .w_full()
             .items_center()
             .justify_between()
