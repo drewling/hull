@@ -10,6 +10,7 @@ use gpui_component::{
     Disableable, h_flex,
     menu::{DropdownMenu, PopupMenuItem},
     scroll::ScrollableElement as _,
+    tooltip::{ManagedTooltipExt as _, Tooltip},
     v_flex,
 };
 use hull_runtime::SkillSourceView;
@@ -343,9 +344,15 @@ fn render_folder_row(
         Some(SkillSourceScope::Project(_)) => "Project",
         None => "",
     };
-    let path = source.path.as_deref().map_or_else(String::new, |path| {
-        display_folder_path(path, source.scope == Some(SkillSourceScope::User))
+    let full_path = source.path.as_deref().map_or_else(String::new, |path| {
+        crate::transcript::without_control_and_bidi(&path.to_string_lossy())
     });
+    let path = display_folder_path(
+        Path::new(&full_path),
+        source.scope == Some(SkillSourceScope::User),
+    );
+    let label = format!("{scope} · {full_path}");
+    let remove_label = format!("Remove {scope} skill folder: {full_path}");
     let theme = cx.hull_theme();
     let row = h_flex()
         .w_full()
@@ -356,7 +363,16 @@ fn render_folder_row(
         .px(px(spacing::MD))
         .py(px(spacing::SM))
         .when(has_next, |row| row.border_b_1().border_color(theme.border))
-        .child(div().min_w_0().flex_1().child(format!("{scope} · {path}")))
+        .child(
+            div()
+                .id(("skill-folder-path", source_id.0.clone()))
+                .min_w_0()
+                .flex_1()
+                .role(gpui::Role::Label)
+                .aria_label(label.clone())
+                .managed_tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+                .child(format!("{scope} · {path}")),
+        )
         .when(!source.can_unregister, |row| {
             row.child(
                 div()
@@ -373,8 +389,8 @@ fn render_folder_row(
                     ActionSize::Small,
                 )
                 .icon(gpui_kit::assets::IconName::CircleMinus)
-                .accessibility_label(format!("Remove {scope} skill folder"))
-                .tooltip(format!("Remove {scope} skill folder"))
+                .accessibility_label(remove_label.clone())
+                .tooltip(remove_label)
                 .disabled(state.busy)
                 .on_click(move |_, _, app| {
                     let source = remove_source.clone();
