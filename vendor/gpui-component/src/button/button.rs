@@ -6,7 +6,7 @@ use crate::{
     button::ButtonIcon,
     h_flex,
     select::Caret,
-    styled::{FocusLine, focus_ring_outline, focus_style},
+    styled::{FocusLine, focus_style, primary_focus_outlines},
     tooltip::{ManagedTooltipExt as _, Tooltip},
 };
 use gpui::{
@@ -1006,25 +1006,7 @@ impl RenderOnce for Button {
                 if !keyboard_focus || disabled {
                     return this;
                 }
-                let theme = cx.theme();
-                this.child(focus_ring_outline(
-                    Edges::all(-px(3.)),
-                    Corners::all(rounding + px(3.)),
-                    px(3.),
-                    theme.foreground,
-                ))
-                .child(focus_ring_outline(
-                    Edges::all(-px(2.)),
-                    Corners::all(rounding + px(2.)),
-                    px(2.),
-                    theme.primary_foreground,
-                ))
-                .child(focus_ring_outline(
-                    Edges::all(px(2.)),
-                    Corners::all((rounding - px(2.)).max(Pixels::ZERO)),
-                    px(2.),
-                    theme.foreground,
-                ))
+                this.children(primary_focus_outlines(rounding, cx))
             } else {
                 focus_style(this, focus_line, window, cx)
             }
