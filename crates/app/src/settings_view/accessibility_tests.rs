@@ -5,7 +5,7 @@ use super::shortcuts_input::normalize_query;
 use super::shortcuts_render::ordered_shortcut_sections;
 use super::*;
 
-struct ShelfHost(gpui::Entity<SettingsView>);
+pub(super) struct ShelfHost(pub(super) gpui::Entity<SettingsView>);
 
 impl gpui::Render for ShelfHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

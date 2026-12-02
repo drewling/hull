@@ -2,7 +2,11 @@ use gpui::{
     Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, prelude::*, px,
 };
 use gpui_component::Disableable as _;
-use gpui_kit::TestSupportExt as _;
+use std::{cell::Cell, rc::Rc};
+
+use crate::toast_stack::{Notice, ToastWindowExt as _};
+
+struct ToolsCatalogToast;
 
 use super::SettingsView;
 use crate::components::settings_section;
@@ -22,22 +26,120 @@ impl SettingsView {
             return;
         }
         let Some(host) = self.runtime_data.clone() else {
+            Self::schedule_tools_toast(cx);
             return;
         };
         self.builtin_tools_task = Some(cx.spawn(async move |this, cx| {
             let result = host.builtin_tool_names().await;
             this.update(cx, |view, cx| {
                 view.builtin_tools_task = None;
-                view.builtin_tools_failed = result.is_err().then(|| std::rc::Rc::new(()));
+                view.builtin_tools_failed = result.is_err().then(|| Rc::new(Cell::new(false)));
                 match result {
                     Ok(names) => view.builtin_tools = Some(names),
                     Err(error) => tracing::warn!(%error, "built-in tools unavailable"),
                 }
+                Self::schedule_tools_toast(cx);
                 cx.notify();
             })
             .ok();
         }));
+        Self::schedule_tools_toast(cx);
         cx.notify();
+    }
+
+    pub(super) fn schedule_tools_toast(cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            if let Some(view) = view.upgrade() {
+                let handle = view.read(cx).window_handle;
+                handle
+                    .update(cx, |_, window, cx| {
+                        view.update(cx, |view, cx| view.sync_tools_toast(window, cx));
+                    })
+                    .ok();
+            }
+        });
+    }
+
+    fn sync_tools_toast(&self, window: &Window, cx: &mut Context<Self>) {
+        let Some(failure) = self.builtin_tools_failed.as_ref().filter(|failure| {
+            self.visible
+                && self.page == super::SettingsPage::Tools
+                && self.builtin_tools_task.is_none()
+                && !failure.get()
+        }) else {
+            window.remove_toast::<ToolsCatalogToast>(cx);
+            return;
+        };
+        let view = cx.weak_entity();
+        let dismiss_view = view.clone();
+        let dismiss_failure = failure.clone();
+        let failure = failure.clone();
+        window.push_toast(
+            Notice::error()
+                .id::<ToolsCatalogToast>()
+                .message("Couldn’t load built-in tools.")
+                .persistent()
+                .with_dismiss("dismiss-tools-catalog-error")
+                .on_dismiss(move |window, cx| {
+                    dismiss_view
+                        .update(cx, |view, cx| {
+                            if view
+                                .builtin_tools_failed
+                                .as_ref()
+                                .is_some_and(|live| Rc::ptr_eq(live, &dismiss_failure))
+                            {
+                                dismiss_failure.set(true);
+                                if view.visible
+                                    && view.page == super::SettingsPage::Tools
+                                    && window.last_input_was_keyboard()
+                                {
+                                    view.focus_page_entry(window, cx);
+                                }
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                })
+                .action(move |_, _| {
+                    let view = view.clone();
+                    let failure = failure.clone();
+                    crate::theme::toast_retry("retry-tools-catalog").on_click(
+                        move |_, window, cx| {
+                            view.update(cx, |view, cx| {
+                                if !failure.get() {
+                                    view.retry_builtin_tools(&failure, window, cx);
+                                }
+                            })
+                            .ok();
+                        },
+                    )
+                }),
+            cx,
+        );
+    }
+
+    fn retry_builtin_tools(
+        &mut self,
+        failure: &Rc<Cell<bool>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.visible
+            || self.page != super::SettingsPage::Tools
+            || self.builtin_tools_task.is_some()
+            || !self
+                .builtin_tools_failed
+                .as_ref()
+                .is_some_and(|live| Rc::ptr_eq(live, failure))
+        {
+            return;
+        }
+        failure.set(true);
+        if window.last_input_was_keyboard() {
+            self.focus_page_entry(window, cx);
+        }
+        self.load_builtin_tools(cx);
     }
 
     pub(super) fn render_tools(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -153,50 +255,20 @@ impl SettingsView {
                             ),
                     ),
             )
-            .when_some(self.builtin_tools_failed.clone(), |content, failure| {
-                let loading = self.builtin_tools_task.is_some();
-                let retry_focus = cx.focus_handle();
-                let retry = crate::components::error_row(
-                    div()
-                        .id("builtin-tools-error")
-                        .role(gpui::Role::Status)
-                        .aria_label(if loading {
-                            "Checking built-in tools…"
-                        } else {
-                            "Couldn’t load built-in tools."
-                        })
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.status_error)
-                        .child("Couldn’t load built-in tools.")
-                        .test_support(),
-                    crate::components::action_button(
-                        "retry-builtin-tools",
-                        crate::components::ActionVariant::Primary,
-                        crate::components::ActionSize::Default,
-                    )
-                    .label(if loading { "Checking…" } else { "Retry" })
-                    .w(px(crate::theme::WIDE_RETRY_WIDTH))
-                    .disabled(loading)
-                    .on_click(cx.listener({
-                        let retry_focus = retry_focus.clone();
-                        move |view, _, window, cx| {
-                            if view.page != super::SettingsPage::Tools
-                                || !view
-                                    .builtin_tools_failed
-                                    .as_ref()
-                                    .is_some_and(|current| std::rc::Rc::ptr_eq(current, &failure))
-                                || view.builtin_tools_task.is_some()
-                            {
-                                return;
-                            }
-                            if retry_focus.contains_focused(window, cx) {
-                                view.focus_page_entry(window, cx);
-                            }
-                            view.load_builtin_tools(cx);
-                        }
-                    })),
-                );
-                content.child(retry.track_focus(&retry_focus).tab_stop(false))
+            .when_some(self.builtin_tools_failed.as_ref().filter(|failure| {
+                failure.get() && self.builtin_tools.is_none()
+            }).cloned(), |content, failure| {
+                let checking = self.builtin_tools_task.is_some();
+                content.child(crate::components::action_button(
+                    "retry-builtin-tools",
+                    crate::components::ActionVariant::Ghost,
+                    crate::components::ActionSize::Default,
+                )
+                .label(if checking { "Checking…" } else { "Retry loading tools" })
+                .disabled(checking)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.retry_builtin_tools(&failure, window, cx);
+                })))
             })
             .when(self.builtin_tools.is_some(), |content| {
                 content.child(
@@ -273,8 +345,9 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn tools_read_failure_offers_retry(test_cx: &mut gpui::TestAppContext) {
-        test_cx.executor().allow_parking();
+    async fn tools_error_toast_dismiss_leaves_a_manual_retry(test_cx: &mut gpui::TestAppContext) {
+        let clock = test_cx.executor();
+        clock.allow_parking();
         test_cx.update(crate::theme::init_test_app);
         let (_root, runtime, executor, data) =
             crate::runtime_data::test_support::routed_question_runtime_fixture();
@@ -286,10 +359,12 @@ mod tests {
             let settings = cx.new(|cx| {
                 let mut view = SettingsView::new(window, cx);
                 view.page = SettingsPage::Tools;
+                view.enter(cx);
                 view.set_runtime_state(Some(data.host_data()), false, cx);
                 view
             });
-            gpui_kit::base::Root::new(settings, window, cx)
+            let host = cx.new(|_| super::super::accessibility_tests::ShelfHost(settings));
+            gpui_kit::base::Root::new(host, window, cx)
         });
         crate::notification_test_support::wait_for_rendered_view(
             window,
@@ -302,5 +377,36 @@ mod tests {
             },
         )
         .await;
+        for label in ["Dismiss", "Retry loading tools"] {
+            let button = window.update(|window, _| {
+                gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|item| item.visible() && item.label() == Some(label))
+                    .unwrap()
+                    .bounds()
+                    .center()
+            });
+            window.simulate_click(button, gpui::Modifiers::default());
+            clock.advance_clock(std::time::Duration::from_secs(1));
+            window.run_until_parked();
+            crate::notification_test_support::wait_for_rendered_view(
+                window,
+                std::time::Duration::from_secs(5),
+                |items| {
+                    let error = items.iter().any(|item| {
+                        item.visible() && item.label() == Some("Couldn’t load built-in tools.")
+                    });
+                    let fallback = items
+                        .iter()
+                        .any(|item| item.visible() && item.label() == Some("Retry loading tools"));
+                    if label == "Dismiss" {
+                        !error && fallback
+                    } else {
+                        error && !fallback
+                    }
+                },
+            )
+            .await;
+        }
     }
 }
