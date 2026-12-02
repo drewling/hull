@@ -3,7 +3,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use gpui_kit::TestSupportExt as _;
+use gpui_kit::{TestSupportExt as _, base::ElementExt as _};
 
 use crate::components::settings_section;
 use crate::theme::ActiveHullTheme as _;
@@ -420,12 +420,19 @@ impl Render for SettingsView {
         #[cfg(feature = "offscreen-capture")]
         self.capture_siwc_models(window, cx);
         let theme = cx.hull_theme();
-        let bottom_padding =
-            window.toast_scroll_bottom_padding(self.scroll.bounds(), px(spacing::XL), cx);
+        let compact_height = (self.page == SettingsPage::Learned)
+            .then(|| crate::toast_stack::compact_shelf_viewport_height(window, cx))
+            .flatten();
+        let bottom_padding = if compact_height.is_some() {
+            px(spacing::XL)
+        } else {
+            window.toast_scroll_bottom_padding(self.scroll.bounds(), px(spacing::XL), cx)
+        };
         let is_mcp_page = matches!(self.page, SettingsPage::Mcp);
         let page_body = self.render_page_body(window, cx);
         div()
             .id("settings-shortcuts-page")
+            .debug_selector(|| "settings-page-scroll".to_owned())
             .key_context("Settings")
             .on_action(
                 cx.listener(|this, _: &FocusNextSettingsControl, window, cx| {
@@ -444,6 +451,11 @@ impl Render for SettingsView {
             .track_focus(&self.focus)
             .flex_1()
             .h_full()
+            .when_some(compact_height, |page, height| {
+                page.max_h(height).on_prepaint(|bounds, window, cx| {
+                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+                })
+            })
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .bg(theme.bg)
