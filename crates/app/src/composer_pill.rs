@@ -5,7 +5,7 @@ use gpui::{
     App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, Window, div,
     prelude::*, px,
 };
-use gpui_component::input::TextareaState;
+use gpui_component::{Disableable, input::TextareaState};
 use gpui_kit::base::ElementExt as _;
 use hull_core::SeatModelRoute;
 
@@ -125,6 +125,7 @@ pub(crate) struct ComposerPillFocusHandles {
     pub remove_attachment: FocusHandle,
     pub routine: FocusHandle,
     pub recovery_actions: Vec<FocusHandle>,
+    pub attachment_recovery: Option<FocusHandle>,
 }
 
 /// Recovery actions are labels only: the composer emits the clicked index.
@@ -171,6 +172,7 @@ pub(crate) enum ComposerEvent {
     ModelChanged(ModelChoiceTarget),
     EffortChanged(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>),
     RecoveryAction(usize, Rc<()>),
+    RetryAttachment(Rc<()>),
 }
 
 /// Fixed for the life of one composer.
@@ -216,6 +218,7 @@ pub(crate) struct ComposerStatus {
     pub attachment_identity: Option<std::sync::Arc<crate::runtime_data::PendingAttachment>>,
     pub attachment_disclosure: Option<&'static str>,
     pub attachment_busy: bool,
+    pub attachment_recovery: Option<Rc<()>>,
     pub routine_selected: bool,
     pub model: String,
     pub model_provider: Option<&'static str>,
@@ -326,6 +329,7 @@ impl Composer {
             remove_attachment: cx.focus_handle(),
             routine: cx.focus_handle(),
             recovery_actions: Vec::new(),
+            attachment_recovery: None,
         };
         Self {
             config,
@@ -411,6 +415,16 @@ impl Composer {
             })
             .into_iter()
             .collect();
+        self.focus.attachment_recovery = self.status.attachment_recovery.as_ref().map(|identity| {
+            window
+                .use_keyed_state(
+                    format!("{prefix}.attachment-recovery-{:p}", Rc::as_ptr(identity)),
+                    cx,
+                    |_, cx| cx.focus_handle(),
+                )
+                .read(cx)
+                .clone()
+        });
     }
 
     fn configure_send_accessibility_label(
@@ -473,6 +487,46 @@ impl Render for Composer {
             && let Some(error) = self.error_view(cx)
         {
             status_messages.push(error.into_any_element());
+        }
+        if !status.initial_history_pending
+            && let Some(identity) = status.attachment_recovery.clone()
+        {
+            let retry = crate::components::action_button(
+                format!(
+                    "composer-attachment-content-retry-{:p}",
+                    Rc::as_ptr(&identity)
+                ),
+                crate::components::ActionVariant::Outline,
+                crate::components::ActionSize::Small,
+            )
+            .accessibility_id("composer-attachment-content-retry")
+            .label("Retry")
+            .disabled(self.status.attachment_busy || self.status.sending)
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(ComposerEvent::RetryAttachment(identity.clone()));
+            }));
+            if let Some(focus) = &self.focus.attachment_recovery {
+                let retry = crate::components::inset_focus_control(
+                    retry,
+                    focus,
+                    window,
+                    cx,
+                    (crate::theme::CONTROL_RADIUS, true),
+                );
+                status_messages.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(crate::theme::spacing::SM))
+                        .child(crate::components::error_message(
+                            "composer-attachment-content-retry.message".into(),
+                            "Couldn’t open the file picker.".into(),
+                            cx,
+                        ))
+                        .child(retry)
+                        .into_any_element(),
+                );
+            }
         }
         let attachment_tray = self.attachment_tray(window, cx);
         let pill = self

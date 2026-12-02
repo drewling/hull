@@ -1761,6 +1761,81 @@ async fn hull_chat_shift_enter_keeps_a_draft_until_send_is_clicked(
 }
 
 #[gpui::test]
+async fn attachment_picker_failure_keeps_retry_inside_composer(test_cx: &mut gpui::TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let (target, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && !view.transcript.read(cx).is_initial_hull_history_pending()
+        })
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.attachment_error_toast("Couldn’t open the file picker.", true, window, cx);
+            view.focus_composer(window, cx);
+        });
+    });
+    window.simulate_input("Keep this draft");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus
+                .attachment_recovery
+                .is_some()
+        );
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let composer = view.read(cx).composer.read(cx);
+        assert!(
+            composer.focus.attach_file.is_focused(window),
+            "first Tab reaches Attach"
+        );
+    });
+    let mut retry_focused = false;
+    for _ in 0..12 {
+        window.simulate_keystrokes("tab");
+        retry_focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus
+                .attachment_recovery
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window))
+        });
+        if retry_focused {
+            break;
+        }
+    }
+    assert!(retry_focused, "picker Retry is keyboard reachable");
+    window.simulate_keystrokes("enter");
+    window.simulate_path_prompt_response(|_| None);
+    window
+        .condition(&view, |view, _| view.attachment_task.is_none())
+        .await;
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "Keep this draft"));
+    assert!(
+        fixture
+            .executor
+            .block_on(fixture.data.load_seat_transcript_runs(target))
+            .unwrap()
+            .is_empty()
+    );
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn attachment_draft_is_target_scoped_across_seat_view_switches(
     test_cx: &mut gpui::TestAppContext,
 ) {

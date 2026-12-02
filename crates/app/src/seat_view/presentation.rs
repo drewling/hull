@@ -182,6 +182,7 @@ impl SeatView {
             self.provider_recovery.is_some() && self.provider_feedback_visible(cx);
         let provider_recovery_primary = self.provider_recovery_blocks_send_now(cx);
         self.sync_send_blocked_placeholder(window, cx);
+        let attachment_recovery = self.active.then(|| self.attachment_retry.clone()).flatten();
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
         let error = self
             .failed_sent_drafts
@@ -231,6 +232,7 @@ impl SeatView {
                 .then_some("Images up to 5 MiB are sent to your provider when you send.")
             }),
             attachment_busy: self.attachment_task.is_some(),
+            attachment_recovery,
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_provider: picker.and_then(crate::model_picker::ModelPicker::configured_provider),
             model_chip_state: if provider_recovery_primary && show_open_folder {
@@ -281,6 +283,15 @@ impl SeatView {
         match event {
             ComposerEvent::Send => self.send_message(cx),
             ComposerEvent::AttachFile => self.select_attachment(window, cx),
+            ComposerEvent::RetryAttachment(identity)
+                if self.active
+                    && self
+                        .attachment_retry
+                        .as_ref()
+                        .is_some_and(|current| std::rc::Rc::ptr_eq(current, identity)) =>
+            {
+                self.retry_attachment(self.target, identity, window, cx);
+            }
             ComposerEvent::RemoveAttachment(attachment) => {
                 self.remove_attachment(attachment, window, cx);
             }
