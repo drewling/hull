@@ -191,6 +191,95 @@ fn scoped_toast_retry_and_escape_remain_in_popover_scope(cx: &mut gpui::TestAppC
     });
 }
 
+struct NoticeObstructionHost;
+
+impl Render for NoticeObstructionHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::base::{ElementExt as _, Root};
+        div()
+            .size_full()
+            .on_prepaint(|bounds, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| {
+                        root.set_content_bounds(bounds, cx);
+                        root.begin_content_obstruction();
+                    });
+                }
+            })
+            .child(
+                div().absolute().left(px(112.)).top(px(425.)).child(
+                    gpui_component::popover::Popover::new("notice-obstruction")
+                        .notice_obstruction()
+                        .trigger(
+                            crate::components::action_button(
+                                "open-notice-obstruction",
+                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionSize::Default,
+                            )
+                            .label("Open menu"),
+                        )
+                        .content(|_, _, _| div().w(px(282.)).h(px(126.))),
+                ),
+            )
+            .on_prepaint(|_, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| root.finish_content_obstruction(cx));
+                }
+            })
+            .children(super::ToastLayer::overlay(window, cx))
+    }
+}
+
+#[gpui::test]
+fn notice_shelf_avoids_an_opted_in_popup_without_moving_it(cx: &mut gpui::TestAppContext) {
+    use std::time::Duration;
+    let clock = cx.executor();
+    clock.allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let content = cx.new(|_| NoticeObstructionHost);
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let trigger = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Open menu"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(trigger, Default::default());
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let popup = window.update(|window, _| window.popup_obstructions().next().unwrap());
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .message("Couldn’t load models.")
+                .persistent(),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+        assert_eq!(window.popup_obstructions().next(), Some(popup));
+    });
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(shelf.bottom() + px(12.) <= popup.top() || shelf.top() >= popup.bottom() + px(12.));
+}
+
 struct OverlappingPopover {
     scope: super::ToastScope,
 }

@@ -46,6 +46,54 @@ impl ToastLayer {
             }
         }
         bottom = bottom.min((content.size.height - px(TOAST_HEIGHT)).max(px(0.)));
+        let popups = window.popup_obstructions().collect::<Vec<_>>();
+        if !popups.is_empty() {
+            let left = content.origin.x + (content.size.width - width) / 2.;
+            let right = left + width;
+            let mut gaps = vec![(content.top(), content.bottom())];
+            for obstruction in popups
+                .iter()
+                .chain(root.actionable_bounds())
+                .chain(root.content_obstruction().iter().map(|(bounds, _)| bounds))
+            {
+                if obstruction.left() >= right || obstruction.right() <= left {
+                    continue;
+                }
+                let top = obstruction.top() - px(TOAST_OBSTRUCTION_GAP);
+                let bottom = obstruction.bottom() + px(TOAST_OBSTRUCTION_GAP);
+                gaps = gaps
+                    .into_iter()
+                    .flat_map(|(start, end)| {
+                        [(start, end.min(top)), (start.max(bottom), end)]
+                            .into_iter()
+                            .filter(|(start, end)| end > start)
+                    })
+                    .collect();
+            }
+            let preferred = content.bottom() - bottom;
+            let minimum = px(TOAST_HEIGHT).min(content.size.height);
+            let mut choice = None;
+            for (start, end) in gaps {
+                let available = end - start;
+                if available < minimum {
+                    continue;
+                }
+                let shelf_height = height.min(available);
+                let shelf_bottom = preferred.max(start + shelf_height).min(end);
+                let distance = if shelf_bottom > preferred {
+                    shelf_bottom - preferred
+                } else {
+                    preferred - shelf_bottom
+                };
+                if choice.is_none_or(|(best, _, _)| distance < best) {
+                    choice = Some((distance, shelf_bottom, available));
+                }
+            }
+            if let Some((_, shelf_bottom, available)) = choice {
+                bottom = content.bottom() - shelf_bottom;
+                cap = cap.min(available);
+            }
+        }
         let max_height = cap.min((content.size.height - bottom).max(px(0.)));
         let scroll = &layer.top.flow_scroll;
         if scroll.bounds().size.height > max_height
