@@ -658,14 +658,11 @@ impl RenderOnce for Dialog {
         let scrim_top = content.map_or(TITLE_BAR_HEIGHT, |bounds| {
             (bounds.origin.y - window_paddings.top).clamp(px(0.), view_size.height)
         });
-        let max_height = (view_size.height - scrim_top - margin - layer_offset).max(px(0.));
-        let surface_max_height = if self.props.margin_top.is_some() {
-            max_height
-        } else {
-            (view_size.height - scrim_top * 2. - layer_offset)
-                .max(px(0.))
-                .min(max_height)
-        };
+        let max_height = (view_size.height
+            - scrim_top
+            - if self.props.margin_top.is_some() { margin } else { margin * 2. }
+            - layer_offset)
+            .max(px(0.));
 
         let below_surface = self.below_surface.take();
         let has_below_surface = below_surface.is_some();
@@ -680,7 +677,7 @@ impl RenderOnce for Dialog {
         } else {
             Anchor::LeftCenter
         };
-        let y = self.props.margin_top.unwrap_or(view_size.height / 2. + below_offset) + layer_offset;
+        let y = self.props.margin_top.unwrap_or((scrim_top + view_size.height) / 2. + below_offset) + layer_offset;
         let base_size = window.text_style().font_size;
         let rem_size = window.rem_size();
 
@@ -800,7 +797,7 @@ impl RenderOnce for Dialog {
                                         .occlude()
                                         .w(width)
                                         .when_some(self.props.max_width, |this, w| this.max_w(w))
-                                        .max_h(surface_max_height)
+                                        .max_h(max_height)
                                         .when(has_below_surface, |surface| {
                                             surface.min_h_0().flex_shrink_1()
                                         })
