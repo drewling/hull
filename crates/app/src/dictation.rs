@@ -95,6 +95,15 @@ impl Dictation {
             && let Some(state) = scenario.voice
         {
             let speech = cx.new(|cx| SpeechState::new(cx).system_fallback(false));
+            if scenario.voice_recording_draft
+                && data
+                    .data_dir()
+                    .is_some_and(crate::offscreen_capture::is_marked_scratch)
+            {
+                editor.update(cx, |editor, cx| {
+                    editor.replace_all("Keep this unsent draft".to_owned(), window, cx);
+                });
+            }
             let mut dictation = Self::with_speech(editor, speech, window, cx);
             dictation.preview = Some(crate::offscreen_capture::voice::VoicePreview::new(
                 state,
@@ -385,6 +394,11 @@ impl Dictation {
             VoiceControlState::Starting => self.cancel(cx),
             VoiceControlState::Recording | VoiceControlState::Transcribing => {
                 self.cancel(cx);
+                #[cfg(feature = "offscreen-capture")]
+                if let Some(preview) = &mut self.preview {
+                    preview.state = VoiceControlState::Ready;
+                    preview.status = None;
+                }
                 struct DictationDiscarded;
                 window.push_toast(
                     Notice::default()

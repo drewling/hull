@@ -1,0 +1,9 @@
+# shot, 760x800, HULL_VOICE_CAPTURE=recording-draft; no microphone or send.
+click:23,133
+sleep:600
+click:165,100
+wait-for-button Stop and transcribe
+shot recording-draft
+esc
+wait-for-input-value Message Builder = Keep this unsent draft
+shot after-escape
