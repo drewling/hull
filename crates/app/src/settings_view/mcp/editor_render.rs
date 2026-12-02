@@ -337,6 +337,7 @@ fn render_fields(
     let mut incompatible = div().w_full().flex().flex_col().gap(px(spacing::SM));
     let mut advanced = div().w_full().flex().flex_col().gap(px(spacing::SM));
     let mut advanced_configured = false;
+    let mut advanced_invalid = false;
     let mut has_incompatible = false;
     for (field, label, value, optional) in [
         (
@@ -460,6 +461,7 @@ fn render_fields(
                 && serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text)
                     .is_err()
             {
+                advanced_invalid = true;
                 advanced = advanced.child(
                     div()
                         .id(if matches!(field, Field::Env) {
@@ -480,7 +482,9 @@ fn render_fields(
     let expanded = editor.advanced_expanded;
     let intent = editor.intent.clone();
     let disclosure = action_button("mcp-advanced", ActionVariant::Ghost, ActionSize::Default)
-        .label(if advanced_configured {
+        .label(if advanced_invalid {
+            "Advanced · Check fields"
+        } else if advanced_configured {
             "Advanced · Configured"
         } else {
             "Advanced"
@@ -490,10 +494,11 @@ fn render_fields(
         } else {
             gpui_component::IconName::ChevronRight
         })
-        .accessibility_label(if expanded {
-            "Collapse Advanced"
-        } else {
-            "Expand Advanced"
+        .accessibility_label(match (expanded, advanced_invalid) {
+            (true, true) => "Collapse Advanced, check fields",
+            (false, true) => "Expand Advanced, check fields",
+            (true, false) => "Collapse Advanced",
+            (false, false) => "Expand Advanced",
         })
         .disabled(busy)
         .on_click(move |_, _, app| {
