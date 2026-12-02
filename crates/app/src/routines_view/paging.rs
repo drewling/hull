@@ -35,7 +35,7 @@ impl RoutinesView {
         let selection = self.selection;
         let loading = self.state.paging_state == RoutinePagingState::Loading;
         Some(
-            action_button(TOAST_ID, ActionVariant::Outline, ActionSize::Small)
+            action_button(TOAST_ID, ActionVariant::Outline, ActionSize::Default)
                 .label(if loading {
                     "Loading more routines…"
                 } else {
