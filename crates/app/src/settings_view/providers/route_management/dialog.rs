@@ -145,6 +145,7 @@ fn configured_add_dialog(
         })
         .title(title)
         .width(px(crate::components::STANDARD_DIALOG_WIDTH))
+        .px(px(spacing::LG))
         .content(move |content, _window, app| {
             render_add_content(content, &display, weak_content.clone(), app)
         })
@@ -206,7 +207,7 @@ fn render_add_content(
             .flex_1()
             .overflow_y_scrollbar()
             .scroll_handle(&display.scroll)
-            .child(div().w_full().px(px(spacing::XS)).child(body)),
+            .child(body),
     )
 }
 
@@ -669,6 +670,6 @@ fn setup_title(provider: ProviderRouteSetupKind) -> &'static str {
         ProviderRouteSetupKind::OpenAiApiKey => "Add OpenAI with an API key",
         ProviderRouteSetupKind::AnthropicApiKey => "Add Anthropic with an API key",
         ProviderRouteSetupKind::OpenRouterApiKey => "Add OpenRouter with an API key",
-        ProviderRouteSetupKind::OpenAiCompatible => "Add an OpenAI-compatible provider",
+        ProviderRouteSetupKind::OpenAiCompatible => "Add OpenAI-compatible provider",
     }
 }
