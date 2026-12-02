@@ -547,7 +547,9 @@ impl Element for Positioner {
             Occlusion::Mouse => {
                 window.insert_hitbox(position.bounds, HitboxBehavior::BlockMouse);
             }
-            Occlusion::Popup => window.insert_popup_hitbox(position.bounds),
+            Occlusion::Popup => {
+                window.insert_hitbox(position.bounds, HitboxBehavior::BlockMousePopup);
+            }
         }
 
         let offset = position.bounds.origin - bounds.origin;
