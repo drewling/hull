@@ -1,6 +1,7 @@
 use gpui::{
     AnyElement, App, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
-    StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
+    StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{
     Disableable as _,
@@ -340,7 +341,7 @@ fn render_fields(
         (Field::Args, "Arguments (JSON array)", &editor.args, true),
         (
             Field::Cwd,
-            "Working directory (absolute path)",
+            "Working directory",
             &editor.cwd,
             editor.transport != HostMcpTransport::Stdio,
         ),
@@ -392,7 +393,16 @@ fn render_fields(
                         busy,
                         false,
                         app,
-                    )),
+                    ))
+                    .when(matches!(field, Field::Cwd), |row| {
+                        row.child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .line_height(px(BODY_LINE_HEIGHT))
+                                .text_color(app.hull_theme().text_muted)
+                                .child("Absolute path to an existing folder."),
+                        )
+                    }),
             );
         } else {
             if applicable {
