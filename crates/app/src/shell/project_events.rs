@@ -476,11 +476,7 @@ impl AppShell {
                 self.retain_pending_palette_draft(cx);
                 self.show_palette_draft_notice(window, cx);
             } else {
-                Self::show_seat_notice(
-                    "The project lead could not be loaded. Try again.",
-                    window,
-                    cx,
-                );
+                Self::show_seat_notice("Couldn’t load project lead.", window, cx);
             }
         } else {
             self.open_lead_chat(window, cx);
