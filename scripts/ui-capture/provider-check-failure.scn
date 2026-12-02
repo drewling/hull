@@ -1,0 +1,7 @@
+# Invalid scratch routes trigger local provider-check recovery without a provider request.
+wait-for-button Try again
+click:600,480
+text:Keep this provider-check draft
+shot provider-check-failure
+sleep:9000
+shot provider-check-recovery
