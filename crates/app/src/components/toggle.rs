@@ -117,7 +117,17 @@ pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx
                 .active(|style| style.bg(track.opacity(0.8)).shadow(rest_edge()))
         })
         .when(disabled, |switch| switch.cursor_not_allowed().opacity(0.45))
-        .focus_visible(move |style| style.border_2().p_0().border_color(theme.focus))
+        .focus_visible(move |style| {
+            style
+                .border_2()
+                .p_0()
+                .border_color(theme.focus)
+                .shadow(vec![
+                    gpui::BoxShadow::new(px(0.), px(0.), theme.surface.into())
+                        .spread_radius(px(3.))
+                        .inset(),
+                ])
+        })
         .child(Thumb {
             id,
             checked,
