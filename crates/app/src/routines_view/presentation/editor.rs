@@ -304,6 +304,20 @@ impl RoutinesView {
                         )
                         .track_focus(&self.create_enabled_focus)
                         .accessibility_label("Enable routine when created")
+                        .map(|switch| {
+                            #[cfg(test)]
+                            let switch = switch
+                                .on_mouse_down(gpui::MouseButton::Left, |event, _, _| {
+                                    eprintln!("routine switch mouse down: {:?}", event.position);
+                                })
+                                .capture_any_mouse_up(|event, _, _| {
+                                    eprintln!("routine switch mouse up capture: {:?}", event.position);
+                                })
+                                .on_mouse_up(gpui::MouseButton::Left, |event, _, _| {
+                                    eprintln!("routine switch mouse up bubble: {:?}", event.position);
+                                });
+                            switch
+                        })
                         .on_change(move |checked, _, window, cx| {
                             #[cfg(test)]
                             eprintln!("routine switch handler entered");
