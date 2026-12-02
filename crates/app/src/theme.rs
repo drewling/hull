@@ -323,7 +323,7 @@ impl Theme {
             colors.button_primary_hover =
                 rgb(if self.dark { 0x93_a2_e4 } else { 0x4e_66_d9 }).into();
             colors.button_primary_active =
-                accent.mix_oklab(self.text.into(), BUTTON_ACTIVE_BASE_WEIGHT);
+                rgb(if self.dark { 0x75_88_d9 } else { 0x2e_45_b4 }).into();
             colors.ring = self.focus.into();
             colors.selection = selection.into();
             colors.skeleton = self.hover.into();
