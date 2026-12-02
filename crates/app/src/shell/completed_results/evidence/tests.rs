@@ -56,7 +56,7 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
             tool_calls_turn(&[(
                 "complete-review",
                 "project.complete_work",
-                serde_json::json!({"result": format!("**Done** with [review](https://example.invalid/review) {}", "details ".repeat(40)), "evidence": evidence}),
+                serde_json::json!({"result": "**Done** with [review](https://example.invalid/review)", "evidence": evidence}),
             )]),
             text_turn("Result recorded"),
         ]);
@@ -135,6 +135,17 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
         .unwrap()
         .items
         .remove(0);
+    let mut preview_item = item.clone();
+    preview_item.result_preview = Some(
+        format!(
+            "**Done** with [review](https://example.invalid/review) {}",
+            "details ".repeat(40)
+        )
+        .chars()
+        .take(hull_runtime::PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT)
+        .collect(),
+    );
+    preview_item.result_preview_has_more = true;
     let data = crate::runtime_data::RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
@@ -150,7 +161,7 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
             let mut results = CompletedResults::new(data.clone(), selection, cx);
             results.items =
                 super::super::CompletedResultsPage::Ready(hull_runtime::ProjectCompletedWorkPage {
-                    items: vec![item.clone()],
+                    items: vec![preview_item.clone()],
                     next_offset: None,
                 });
             results
@@ -173,6 +184,17 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
                 .iter()
                 .any(|item| { item.label() == Some("Links open after the full outcome loads.") })
         );
+    });
+    window.update(|window, cx| {
+        results.update(cx, |results, cx| {
+            results.items =
+                super::super::CompletedResultsPage::Ready(hull_runtime::ProjectCompletedWorkPage {
+                    items: vec![item.clone()],
+                    next_offset: None,
+                });
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
     });
     let outcome = window
         .debug_bounds("completed-result-outcome-more")
