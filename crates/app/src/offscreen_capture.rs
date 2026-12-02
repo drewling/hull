@@ -404,9 +404,7 @@ async fn wait_for_control(
                 next_frame(window, cx);
                 let snapshots = gpui_kit::base::test_support::snapshots(window);
                 snapshots.iter().any(|item| {
-                    (focused.is_none()
-                        || value.is_some()
-                        || item.role() == Some(gpui::Role::Button))
+                    (focused.is_none() || item.role() == Some(gpui::Role::Button))
                         && item.visible()
                         && item.label() == Some(label)
                         && item.disabled() != Some(true)
