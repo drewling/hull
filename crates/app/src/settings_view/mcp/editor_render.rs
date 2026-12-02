@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     components::{ActionSize, ActionVariant, action_button},
-    theme::{ActiveHullTheme as _, META_SIZE, spacing},
+    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, RELAXED_LINE_HEIGHT, spacing},
 };
 
 #[derive(Clone, Copy)]
@@ -183,7 +183,9 @@ fn render(
                 },
             ),
         )
-        .child(div().text_size(px(META_SIZE)).child("Name"))
+        .child(
+            div().text_size(px(BODY_SIZE)).line_height(px(RELAXED_LINE_HEIGHT)).child("Name"),
+        )
         .child(
             Input::new(&editor.name)
                 .aria_label("Server name")
@@ -304,7 +306,12 @@ fn render_transport(
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
-        .child(div().text_size(px(META_SIZE)).child("Transport"))
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .line_height(px(RELAXED_LINE_HEIGHT))
+                .child("Transport"),
+        )
         .child(select)
         .into_any_element()
 }
@@ -369,7 +376,12 @@ fn render_fields(
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XS))
-                    .child(div().text_size(px(META_SIZE)).child(label))
+                    .child(
+                        div()
+                            .text_size(px(BODY_SIZE))
+                            .line_height(px(RELAXED_LINE_HEIGHT))
+                            .child(label),
+                    )
                     .child(crate::components::text_input_state(
                         Input::new(&value.input)
                             .aria_label(label)
@@ -561,7 +573,10 @@ fn render_incompatible_field(
         .justify_between()
         .child(
             div()
-                .text_size(px(META_SIZE))
+                .flex_1()
+                .min_w_0()
+                .text_size(px(BODY_SIZE))
+                .line_height(px(RELAXED_LINE_HEIGHT))
                 .child(format!("{label} · {status}")),
         )
         .child(
@@ -570,6 +585,7 @@ fn render_incompatible_field(
                 ActionVariant::Outline,
                 ActionSize::Small,
             )
+            .flex_shrink_0()
             .label(action)
             .accessibility_label(format!("{action} {label}"))
             .disabled(busy)
@@ -615,18 +631,21 @@ fn render_field(
     app: &App,
 ) -> AnyElement {
     let mut row = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
-        div().text_size(px(META_SIZE)).child(format!(
-            "{label} · {}",
-            if value.mode == FieldMode::Clear {
-                "Marked for removal"
-            } else if value.mode == FieldMode::Replace {
-                "Edited"
-            } else if value.configured {
-                "Configured"
-            } else {
-                "Not configured"
-            }
-        )),
+        div()
+            .text_size(px(BODY_SIZE))
+            .line_height(px(RELAXED_LINE_HEIGHT))
+            .child(format!(
+                "{label} · {}",
+                if value.mode == FieldMode::Clear {
+                    "Marked for removal"
+                } else if value.mode == FieldMode::Replace {
+                    "Edited"
+                } else if value.configured {
+                    "Configured"
+                } else {
+                    "Not configured"
+                }
+            )),
     );
     let mut controls = div().flex().gap(px(spacing::XS));
     for (text, mode) in [
