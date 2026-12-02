@@ -11,6 +11,7 @@ pub(super) struct EffortSaveFailure {
     route: RouteId,
     effort: Option<ProviderEffort>,
     dismissed: bool,
+    identity: Rc<()>,
 }
 
 impl SeatView {
@@ -40,40 +41,33 @@ impl SeatView {
         Some((route.clone(), effort))
     }
 
-    pub(super) fn dismissed_effort_recovery(
-        &self,
-        window: &Window,
+    pub(super) fn dismissed_effort_recovery(&self, cx: &Context<Self>) -> Option<Rc<()>> {
+        let failure = self.effort_retry.as_ref()?;
+        (self.active
+            && failure.dismissed
+            && self.effort_task.is_none()
+            && !self.composer_sending
+            && self.route_effort(cx).is_some_and(|(current, saved)| {
+                current == failure.route && saved != failure.effort
+            }))
+        .then(|| failure.identity.clone())
+    }
+
+    pub(super) fn retry_dismissed_effort(
+        &mut self,
+        identity: &Rc<()>,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<impl gpui::IntoElement> {
-        let failure = self.effort_retry.clone()?;
-        if !failure.dismissed
-            || window.has_toast1::<EffortSaveNotice>(("effort", cx.entity_id()), cx)
-            || self.effort_task.is_some()
-            || !self
-                .route_effort(cx)
-                .is_some_and(|(current, saved)| current == failure.route && saved != failure.effort)
+    ) {
+        if !self
+            .dismissed_effort_recovery(cx)
+            .is_some_and(|current| Rc::ptr_eq(&current, identity))
         {
-            return None;
+            return;
         }
-        let target = self.target;
-        Some(
-            crate::components::action_button(
-                "composer-effort-content-retry",
-                crate::components::ActionVariant::Outline,
-                crate::components::ActionSize::Small,
-            )
-            .label("Retry saving effort")
-            .on_click(cx.listener(move |view, _, window, cx| {
-                if view.target == target
-                    && view
-                        .effort_retry
-                        .as_ref()
-                        .is_some_and(|current| Rc::ptr_eq(current, &failure))
-                {
-                    view.save_effort(failure.route.clone(), failure.effort, window, cx);
-                }
-            })),
-        )
+        if let Some(failure) = self.effort_retry.clone() {
+            self.save_effort(failure.route.clone(), failure.effort, window, cx);
+        }
     }
 
     pub(super) fn clear_effort_retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -90,6 +84,7 @@ impl SeatView {
             route: failure.route.clone(),
             effort: failure.effort,
             dismissed: failure.dismissed,
+            identity: Rc::new(()),
         });
         let key = ("effort", cx.entity_id());
         self.effort_retry = Some(replacement.clone());
@@ -177,6 +172,7 @@ impl SeatView {
                                 route: dismiss_failure.route.clone(),
                                 effort: dismiss_failure.effort,
                                 dismissed: true,
+                                identity: Rc::new(()),
                             }));
                             cx.notify();
                         }
@@ -240,6 +236,7 @@ impl SeatView {
                         route: route.clone(),
                         effort,
                         dismissed: false,
+                        identity: Rc::new(()),
                     });
                     view.effort_retry = Some(failure.clone());
                     if view.active {
