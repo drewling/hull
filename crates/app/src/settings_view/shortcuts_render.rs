@@ -56,7 +56,8 @@ impl SettingsView {
                         .id("keymap-error")
                         .role(gpui::Role::Status)
                         .aria_label(message)
-                        .text_size(px(META_SIZE))
+                        .text_size(px(BODY_SIZE))
+                        .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                         .text_color(cx.hull_theme().status_error)
                         .child(message)
                         .test_support(),
