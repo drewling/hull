@@ -165,6 +165,10 @@ shot|recording)
       echo "capture fixtures are mutually exclusive; choose one of: ${FIXTURES[*]}" >&2
       exit 2
     fi
+    if [[ ${HULL_CAPTURE_FAILED_IMAGE:-} == 1 ]] && { (( ${#FIXTURES[@]} || ${#APP_ARGS[@]} )) || [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} || -n ${HULL_CAPTURE_VIEWER:-} ]]; }; then
+      echo 'failed-image capture requires its isolated scripted fixture' >&2
+      exit 2
+    fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
     if [[ ${HULL_CAPTURE_MCP_ROWS:-} == 1 ]]; then
@@ -366,7 +370,7 @@ PYTHON
   if [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == ready ]]; then
     ENV_ARGS+=("OPENAI_API_KEY=capture-only-dummy")
   fi
-  for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_AWAY_CAPTURE HULL_INBOX_CAPTURE_STALE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
+  for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_CAPTURE_FAILED_IMAGE HULL_AWAY_CAPTURE HULL_INBOX_CAPTURE_STALE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
     if [[ $name == HULL_AWAY_CAPTURE ]]; then
       case "${HULL_AWAY_CAPTURE:-}" in
         rows|empty|none|long) continue ;;

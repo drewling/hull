@@ -1,0 +1,13 @@
+# Use 760x480 with HULL_CAPTURE_FAILED_IMAGE=1. The scripted provider fails once;
+# the scene activates the visible Edit action. No file picker or network is used.
+sleep:1200
+click:23,133
+sleep:1200
+click:220,350
+text:Review this image.
+click-button Send message
+wait-for-button Edit
+shot failed-image
+click-button Edit
+wait-for-button Remove attachment
+shot restored-image

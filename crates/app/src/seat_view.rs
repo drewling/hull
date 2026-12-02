@@ -322,6 +322,30 @@ impl SeatView {
             .as_ref()
             .map_or("Hull", |(_, seat)| seat.display_name.as_str())
             .to_owned();
+        #[cfg(feature = "offscreen-capture")]
+        if target.project.is_some()
+            && seat_name == "Builder"
+            && cx
+                .try_global::<crate::offscreen_capture::CaptureScenario>()
+                .is_some_and(|scenario| scenario.failed_image)
+        {
+            data.composer_attachments().set(
+                target.project,
+                target.seat,
+                std::sync::Arc::new(crate::runtime_data::PendingAttachment {
+                    display_name: "capture-image.png".into(),
+                    contents: crate::runtime_data::AttachmentContent::Image {
+                        media_type: "image/png".into(),
+                        bytes: include_bytes!("../../../scripts/ui-capture/failed-image.png")
+                            .to_vec(),
+                    },
+                }),
+                false,
+            );
+            cx.update_global::<crate::offscreen_capture::CaptureScenario, _>(|scenario, _| {
+                scenario.failed_image = false
+            });
+        }
         let current_run = project_seat
             .as_ref()
             .map_or(Err(ViewError::Unknown), |(_, seat)| seat.current_run);
