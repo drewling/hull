@@ -311,6 +311,12 @@ pub(super) fn from_status(
         // work or diagnose sign-in based on this flag alone.
         ProviderRecoveryStatus::Configured { .. } => None,
         ProviderRecoveryStatus::Unavailable { reason } => {
+            let reason = match *reason {
+                "The selected model is unavailable. Refresh provider settings and try again." => {
+                    "Selected model unavailable."
+                }
+                reason => reason,
+            };
             let (message, action_label, actions) = if options_error.is_some() {
                 (
                     "Couldn’t read provider settings.".to_owned(),
@@ -319,13 +325,13 @@ pub(super) fn from_status(
                 )
             } else if options.is_empty() {
                 (
-                    (*reason).to_owned(),
+                    reason.to_owned(),
                     "Refresh settings".to_owned(),
                     vec![Action::Refresh],
                 )
             } else {
                 (
-                    (*reason).to_owned(),
+                    reason.to_owned(),
                     "Connect".to_owned(),
                     vec![Action::OpenProviders],
                 )

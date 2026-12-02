@@ -292,9 +292,25 @@ fn unavailable_route_with_profiles_offers_connect_to_settings() {
     )
     .expect("unavailable route has recovery guidance");
 
-    assert!(feedback.message.contains("Refresh provider settings"));
+    assert_eq!(feedback.message, "Selected model unavailable.");
     assert_eq!(feedback.action_label, "Connect");
     assert_eq!(feedback.actions, vec![Action::OpenProviders]);
+    assert!(feedback.blocks_send);
+}
+
+#[test]
+fn unavailable_model_without_profiles_keeps_refresh_action() {
+    let feedback = from_status(
+        &ProviderRecoveryStatus::Unavailable {
+            reason: "The selected model is unavailable. Refresh provider settings and try again.",
+        },
+        &[],
+        None,
+    )
+    .expect("unavailable model needs recovery");
+    assert_eq!(feedback.message, "Selected model unavailable.");
+    assert_eq!(feedback.action_label, "Refresh settings");
+    assert_eq!(feedback.actions, vec![Action::Refresh]);
     assert!(feedback.blocks_send);
 }
 
