@@ -111,6 +111,12 @@ impl SeatView {
             prompt: Some("Files up to 5 MiB.".into()),
         };
         #[cfg(feature = "offscreen-capture")]
+        let capture_path = self
+            .data
+            .data_dir()
+            .filter(|root| crate::offscreen_capture::is_marked_scratch(root))
+            .map(|root| root.join(format!("hull-missing-{}", uuid::Uuid::now_v7())));
+        #[cfg(feature = "offscreen-capture")]
         let response = if cx
             .try_global::<crate::offscreen_capture::CaptureScenario>()
             .is_some_and(|scenario| scenario.attachment_read_error)
@@ -127,9 +133,13 @@ impl SeatView {
             #[cfg(feature = "offscreen-capture")]
             let response = match response {
                 Some(response) => response.await,
-                None => Ok(Ok(Some(vec![
-                    std::env::temp_dir().join(format!("hull-missing-{}", uuid::Uuid::now_v7())),
-                ]))),
+                None => {
+                    let path = capture_path.filter(|path| {
+                        std::fs::symlink_metadata(path)
+                            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                    });
+                    Ok(Ok(path.map(|path| vec![path])))
+                }
             };
             #[cfg(not(feature = "offscreen-capture"))]
             let response = response.await;
