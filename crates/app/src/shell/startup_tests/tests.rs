@@ -433,7 +433,7 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
                         .id("modal-scroll")
                         .debug_selector(|| "modal-scroll".into())
                         .w(gpui_kit::px(400.))
-                        .h(gpui_kit::px(420.))
+                        .h(gpui_kit::px(480.))
                         .overflow_y_scroll()
                         .track_scroll(&scroll)
                         .child(
@@ -442,7 +442,7 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
                                     .id("modal-target")
                                     .debug_selector(|| "modal-target".into())
                                     .ml(gpui_kit::px(150.))
-                                    .mt(gpui_kit::px(365.))
+                                    .mt(gpui_kit::px(410.))
                                     .size(gpui_kit::px(24.))
                                     .track_focus(&focus)
                                     .on_prepaint(crate::components::reveal_focused(
@@ -475,6 +475,7 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
     );
     assert!(target.bottom() <= modal.bottom() - gpui_kit::px(4.));
     assert!(target.left() < shelf.right() && target.right() > shelf.left());
+    assert!(shelf.top() > modal.top() && shelf.bottom() < modal.bottom());
     assert!(target.top() < shelf.bottom() && target.bottom() > shelf.top());
     assert_eq!(
         scroll.offset().y,
