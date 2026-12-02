@@ -1,4 +1,7 @@
-use gpui::{Context, IntoElement, ParentElement as _, Styled as _, WindowAppearance, div, px};
+use gpui::{
+    Context, IntoElement, ParentElement as _, Styled as _, WindowAppearance, div,
+    prelude::FluentBuilder as _, px,
+};
 use gpui_component::{
     button::Button,
     menu::{DropdownMenu as _, PopupMenuItem},
