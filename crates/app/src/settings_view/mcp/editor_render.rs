@@ -4,8 +4,10 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _, Selectable as _,
+    button::Button,
     dialog::DialogFooter,
     input::{Input, InputContentType},
+    menu::{DropdownMenu as _, PopupMenuItem},
 };
 use gpui_kit::TestSupportExt as _;
 use hull_runtime::HostMcpTransport;
@@ -191,6 +193,7 @@ fn render(
             (editor.transport, editor.intent.clone()),
             busy,
             (weak.clone(), context.clone()),
+            app,
         ));
     body = body.child(render_fields(
         editor,
@@ -250,48 +253,59 @@ fn render_transport(
         WeakEntity<McpSettingsView>,
         tokio_util::sync::CancellationToken,
     ),
+    app: &App,
 ) -> AnyElement {
-    let mut body = div()
+    let label = match selected {
+        HostMcpTransport::Stdio => "Stdio",
+        HostMcpTransport::Http => "Streamable HTTP",
+        HostMcpTransport::Unknown => "Unknown transport",
+    };
+    let select = crate::components::select_trigger(Button::new("mcp-transport"), busy, app)
+        .label(label)
+        .accessibility_label("Transport")
+        .w_full()
+        .dropdown_menu(move |menu, _, _| {
+            [
+                ("Stdio", HostMcpTransport::Stdio),
+                ("Streamable HTTP", HostMcpTransport::Http),
+            ]
+            .into_iter()
+            .fold(menu, |menu, (label, transport)| {
+                let weak = weak.clone();
+                let context = context.clone();
+                let intent = intent.clone();
+                menu.item(
+                    PopupMenuItem::new(label)
+                        .checked(selected == transport)
+                        .on_click(move |_, _, app| {
+                            if !context.is_cancelled() {
+                                drop(weak.update(app, |view, cx| {
+                                    if view.busy {
+                                        return;
+                                    }
+                                    if let Some(editor) = &mut view.editor {
+                                        if !std::rc::Rc::ptr_eq(&editor.intent, &intent) {
+                                            return;
+                                        }
+                                        editor.intent = std::rc::Rc::new(());
+                                        editor.transport = transport;
+                                        view.error = None;
+                                        cx.notify();
+                                    }
+                                }));
+                            }
+                        }),
+                )
+            })
+        });
+    div()
+        .w_full()
         .flex()
         .flex_col()
-        .child(div().text_size(px(META_SIZE)).child("Transport"));
-    for (label, transport) in [
-        ("Stdio", HostMcpTransport::Stdio),
-        ("Streamable HTTP", HostMcpTransport::Http),
-    ] {
-        let target = weak.clone();
-        let context = context.clone();
-        let intent = intent.clone();
-        body = body.child(
-            action_button(
-                format!("mcp-transport-{label}"),
-                ActionVariant::Outline,
-                ActionSize::Small,
-            )
-            .label(label)
-            .selected(selected == transport)
-            .disabled(busy)
-            .on_click(move |_, _, app| {
-                if !context.is_cancelled() {
-                    drop(target.update(app, |view, cx| {
-                        if view.busy {
-                            return;
-                        }
-                        if let Some(editor) = &mut view.editor {
-                            if !std::rc::Rc::ptr_eq(&editor.intent, &intent) {
-                                return;
-                            }
-                            editor.intent = std::rc::Rc::new(());
-                            editor.transport = transport;
-                            view.error = None;
-                            cx.notify();
-                        }
-                    }));
-                }
-            }),
-        );
-    }
-    body.into_any_element()
+        .gap(px(spacing::XS))
+        .child(div().text_size(px(META_SIZE)).child("Transport"))
+        .child(select)
+        .into_any_element()
 }
 
 fn render_fields(
