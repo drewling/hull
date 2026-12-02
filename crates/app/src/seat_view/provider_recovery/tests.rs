@@ -187,7 +187,7 @@ fn no_route_with_profiles_offers_one_connect_action_to_settings() {
         option("openai_siwc", "OpenAI"),
         option("anthropic_subscription_oauth", "Anthropic"),
     ];
-    let feedback = from_status(&ProviderRecoveryStatus::NoRoute, &options, None)
+    let feedback = from_status(&ProviderRecoveryStatus::NoRoute, &options, false)
         .expect("missing route has recovery guidance");
 
     assert_eq!(feedback.message, "Connect a provider to start work.");
@@ -198,7 +198,7 @@ fn no_route_with_profiles_offers_one_connect_action_to_settings() {
 
 #[test]
 fn no_route_without_profiles_still_offers_connect_to_settings() {
-    let feedback = from_status(&ProviderRecoveryStatus::NoRoute, &[], None)
+    let feedback = from_status(&ProviderRecoveryStatus::NoRoute, &[], false)
         .expect("missing route has recovery guidance");
 
     assert_eq!(feedback.action_label, "Connect");
@@ -219,7 +219,7 @@ fn missing_credentials_with_profile_offers_connect_to_settings() {
             provider_name: "Anthropic",
         },
         &options,
-        None,
+        false,
     )
     .expect("missing credentials have recovery guidance");
 
@@ -238,7 +238,7 @@ fn missing_credentials_for_removed_profile_offers_settings_refresh() {
             provider_name: "Anthropic",
         },
         &[],
-        None,
+        false,
     )
     .expect("stale route needs a refresh path");
 
@@ -258,7 +258,7 @@ fn configured_credentials_do_not_claim_live_provider_availability() {
                 has_credential_metadata: true,
             },
             &[],
-            None,
+            false,
         )
         .is_none()
     );
@@ -274,7 +274,7 @@ fn configured_route_without_hull_credential_metadata_is_not_assumed_blocked() {
                 has_credential_metadata: false,
             },
             &[],
-            None,
+            false,
         )
         .is_none()
     );
@@ -288,7 +288,7 @@ fn unavailable_route_with_profiles_offers_connect_to_settings() {
             reason: "The selected model is unavailable. Refresh provider settings and try again.",
         },
         &options,
-        None,
+        false,
     )
     .expect("unavailable route has recovery guidance");
 
@@ -305,7 +305,7 @@ fn unavailable_model_without_profiles_keeps_refresh_action() {
             reason: "The selected model is unavailable. Refresh provider settings and try again.",
         },
         &[],
-        None,
+        false,
     )
     .expect("unavailable model needs recovery");
     assert_eq!(feedback.message, "Selected model unavailable.");
@@ -321,7 +321,7 @@ fn unavailable_route_with_options_error_offers_refresh() {
             reason: "The selected model is unavailable.",
         },
         &[],
-        Some("private provider configuration detail"),
+        true,
     )
     .expect("unavailable route has recovery guidance");
 
@@ -332,15 +332,15 @@ fn unavailable_route_with_options_error_offers_refresh() {
 }
 
 #[test]
-fn failed_provider_check_uses_approved_guidance_without_appending_error_details() {
+fn failed_provider_check_offers_recheck_and_blocks_send() {
     for status in [
         ProviderRecoveryStatus::NoRoute,
         ProviderRecoveryStatus::Unavailable {
             reason: PROVIDER_CHECK_FAILED_MESSAGE,
         },
     ] {
-        let feedback = from_status(&status, &[], Some("provider configuration read failed"))
-            .expect("failed provider checks need recovery guidance");
+        let feedback =
+            from_status(&status, &[], true).expect("failed provider checks need recovery guidance");
 
         assert_eq!(feedback.message, "Couldn’t check providers.");
         assert_eq!(feedback.action_label, "Try again");
