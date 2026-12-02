@@ -334,7 +334,7 @@ impl Render for Notice {
                     .when(in_flow, |card| card.block_mouse_except_scroll())
                     .when(!in_flow, |card| card.occlude())
                     .pl(px(20.))
-                    .pr(px(if has_actions { 13. } else { 20. }))
+                    .pr(px(if has_actions { 9. } else { 20. }))
                     .gap(px(12.))
                     .rounded(px(TOAST_RADIUS))
                     .border_1()
