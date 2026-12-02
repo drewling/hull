@@ -131,9 +131,14 @@ fn schedule_frame(mut frame: ScrollFrame, window: &mut Window) {
         frame.elapsed = frame.elapsed.saturating_add(FRAME_DURATION);
         let progress = (frame.elapsed.as_secs_f32() / frame.duration.as_secs_f32()).clamp(0.0, 1.0);
         let eased = (frame.easing)(progress).clamp(0.0, 1.0);
-        let scroll = interpolate(frame.start, frame.target, eased);
         let finished = progress >= 1.0;
         let updated = frame.weak.update(cx, |view, cx| {
+            let target = if frame.reveal_item.is_none() {
+                -view.list.max_offset_for_scrollbar().y
+            } else {
+                frame.target
+            };
+            let scroll = interpolate(frame.start, target, eased);
             view.list
                 .set_offset_from_scrollbar(point(Pixels::ZERO, scroll));
             if finished {
