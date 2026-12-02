@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, inset_focus_control};
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner_inked;
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
@@ -14,7 +14,7 @@ impl Composer {
         Rc::new(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(event.clone())))
     }
 
-    pub(super) fn focusable_control(child: gpui::Div, handler: &Listener) -> gpui::Div {
+    pub(super) fn focusable_control(child: impl IntoElement, handler: &Listener) -> gpui::Div {
         let handler = handler.clone();
         div()
             .on_key_down(move |event, window, cx| {
@@ -89,8 +89,13 @@ impl Composer {
                 .on_click(move |event, window, cx| click_handler(event, window, cx))
                 .w(px(96.));
             actions = actions.child(Self::focusable_control(
-                crate::theme::focus_ring(button, &self.focus.routine, window, cx)
-                    .rounded(px(CONTROL_HEIGHT / 2.)),
+                inset_focus_control(
+                    button,
+                    &self.focus.routine,
+                    window,
+                    cx,
+                    (CONTROL_HEIGHT / 2., true),
+                ),
                 &handler,
             ));
         }
