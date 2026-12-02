@@ -130,7 +130,7 @@ fn render_toolbar(
                 .flex_basis(px(SEARCH_INLINE_WIDTH))
                 .min_w_0()
                 .max_w_full()
-                .child(crate::components::search_input(
+                .child(crate::components::settings_search_input(
                     Input::new(&view.filter),
                     cx,
                 )),
