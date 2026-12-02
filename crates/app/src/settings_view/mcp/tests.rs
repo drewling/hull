@@ -158,6 +158,16 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
                 .any(|item| item.label() == Some("Save server") && item.disabled() == Some(true))
         );
     });
+    click(window, "Enable server for all seats");
+    window.update(|_, cx| {
+        view.update(cx, |view, _| assert!(view.editor.as_ref().unwrap().enabled));
+    });
+    click(window, "Enable server for all seats");
+    window.update(|_, cx| {
+        view.update(cx, |view, _| {
+            assert!(!view.editor.as_ref().unwrap().enabled)
+        });
+    });
     click(window, "Server name");
     window.simulate_keystrokes("cmd-a");
     window.simulate_input("renamed");
