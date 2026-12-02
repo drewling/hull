@@ -417,10 +417,10 @@ async fn wait_for_control(
                                 // Composer buttons can delegate Tab focus to an observed wrapper.
                                 let scope = wrapper.path();
                                 wrapper.visible()
-                                    && wrapper.focused() == Some(true)
                                     && matches!(scope.last(), Some(gpui::ElementId::FocusHandle(_)))
                                     && item.path().len() > scope.len()
                                     && item.path().starts_with(scope)
+                                    && wrapper.tracked_focus() == Some(true)
                             }))
                 })
             })
