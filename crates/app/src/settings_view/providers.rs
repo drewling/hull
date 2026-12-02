@@ -597,12 +597,7 @@ impl ProviderProfiles {
         let has_route = routes.iter().any(|route| {
             route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
         });
-        let mut content = div()
-            .w_full()
-            .mt(-px(spacing::MD))
-            .flex()
-            .flex_col()
-            .gap(px(spacing::SM));
+        let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
 
         if self.data.is_none() {
             content = content.child(Self::render_runtime_unavailable(runtime_starting, cx));
@@ -647,11 +642,14 @@ impl ProviderProfiles {
         }
         settings_section(
             "Providers",
-            "Connect providers and manage the models you use.",
+            div()
+                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
+                .child("Connect providers and manage the models you use."),
             Some(add_provider),
             content,
             cx,
         )
+        .gap(px(spacing::MD + spacing::XXS))
         .into_any_element()
     }
 

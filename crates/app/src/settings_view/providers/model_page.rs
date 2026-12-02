@@ -91,7 +91,7 @@ pub(super) fn render_connection_list(
     let theme = cx.hull_theme();
     crate::components::outlined_surface(div(), theme)
         .w_full()
-        .mt(px(spacing::XXXS))
+        .mt(px(spacing::XXS + spacing::XXXS))
         .flex()
         .flex_col()
         .overflow_hidden()
