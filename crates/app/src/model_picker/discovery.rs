@@ -444,7 +444,7 @@ fn update_discovered_models(
     request: &ReloadRequest,
     (mut models, mut result, mut retry_routes, mut completed_routes, denied_routes): DiscoveryResult,
     mut refusals: Vec<(RouteId, hull_runtime::CatalogRequestIdentity, bool)>,
-    error_window: Option<&mut Window>,
+    mut error_window: Option<&mut Window>,
     cx: &mut Context<ModelPicker>,
 ) {
     if request.discovery_cancellation.is_cancelled() {
@@ -541,6 +541,12 @@ fn update_discovered_models(
     } else {
         incomplete.then(|| "This endpoint did not confirm the model list is complete.".to_owned())
     };
+    if message.is_none() {
+        this.discovery_error = None;
+        if let Some(window) = error_window.as_deref_mut() {
+            window.remove_toast1::<DiscoveryToast>(("discovery", cx.entity_id()), cx);
+        }
+    }
     if let Some((window, message)) = error_window.zip(message) {
         let failure = request.discovery_cancellation.clone();
         this.discovery_error = Some((message, failure.clone()));

@@ -145,17 +145,18 @@ impl ModelPicker {
         }
         self.open = open;
         if open {
-            let before = self.discovery_denied_routes.len();
             self.discovery_denied_routes.retain(|(route, identity)| {
-                self.data
+                let changed = self
+                    .data
                     .catalog_request_identity(route)
                     .ok()
                     .flatten()
-                    .is_none_or(|current| current == *identity)
+                    .is_some_and(|current| current != *identity);
+                if changed && !self.discovery_reopen_routes.contains(route) {
+                    self.discovery_reopen_routes.push(route.clone());
+                }
+                !changed
             });
-            if self.discovery_denied_routes.len() != before {
-                self.discovery_error = None;
-            }
         }
         if !open {
             self.cancel_discovery();
@@ -165,8 +166,7 @@ impl ModelPicker {
             if self.discovery_error.is_none() {
                 self.reload_selection(true, None, Some(window.window_handle()), cx);
             } else if !self.discovery_reopen_routes.is_empty() {
-                let routes = std::mem::take(&mut self.discovery_reopen_routes);
-                self.discovery_error = None;
+                let routes = self.discovery_reopen_routes.clone();
                 self.reload_selection(true, Some(routes), Some(window.window_handle()), cx);
             }
         }
