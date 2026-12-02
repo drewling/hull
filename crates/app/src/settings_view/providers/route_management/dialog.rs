@@ -206,7 +206,7 @@ fn render_add_content(
             .flex_1()
             .overflow_y_scrollbar()
             .scroll_handle(&display.scroll)
-            .child(div().w_full().px(px(spacing::XXS)).child(body)),
+            .child(div().w_full().px(px(spacing::XS)).child(body)),
     )
 }
 
