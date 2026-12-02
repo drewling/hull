@@ -125,6 +125,7 @@ pub(crate) struct CaptureScenario {
     pub project_home: Option<ProjectHomeState>,
     pub project_open_busy: bool,
     pub failed_image: bool,
+    pub attachment_read_error: bool,
     pub away: Option<away::Scenario>,
     pub voice: Option<crate::voice_controls::VoiceControlState>,
     pub voice_elapsed_seconds: u64,
@@ -203,6 +204,8 @@ impl OffscreenCapture {
             project_open_busy: std::env::var("HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE")
                 .is_ok_and(|value| value == "1"),
             failed_image: std::env::var("HULL_CAPTURE_FAILED_IMAGE")
+                .is_ok_and(|value| value == "1"),
+            attachment_read_error: std::env::var("HULL_CAPTURE_ATTACHMENT_READ_ERROR")
                 .is_ok_and(|value| value == "1"),
             away: match std::env::var("HULL_AWAY_CAPTURE").as_deref() {
                 Ok("loading") => Some(away::Scenario::Loading),
