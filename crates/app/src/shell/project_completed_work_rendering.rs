@@ -398,6 +398,7 @@ fn render_result(
         .when(incomplete, |content| {
             content.child(
                 div()
+                    .id(format!("completed-result-link-guidance-{}", item.task))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .role(gpui::Role::Label)
