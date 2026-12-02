@@ -329,7 +329,10 @@ async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry
             .iter()
             .filter_map(|item| item.label().map(str::to_owned))
             .collect();
-        assert!(labels.iter().any(|label| label == "Retry"), "{labels:?}");
+        assert!(
+            labels.iter().any(|label| label == "Retry refresh"),
+            "{labels:?}"
+        );
     });
     let after = executor.block_on(async {
         let reopened = hull_runtime::Runtime::open_local(root.path())
