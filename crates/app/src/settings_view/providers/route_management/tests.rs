@@ -731,9 +731,12 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
     test_cx.update(crate::theme::init_test_app);
     let (root, runtime, executor, project_data) =
         crate::runtime_data::test_support::local_project_fixture();
+    let long_id =
+        "model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let (endpoint, server) = model_list_server(&[
-        r#"{"data":[{"id":"model-a"},{"id":"model-with-a-very-long-name-and-many-qualifiers-for-compact-layout"}]}"#,
+        r#"{"data":[{"id":"model-a"},{"id":"model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#,
     ]);
+    let long_name = crate::model_display::name(long_id);
     let config = serde_json::json!({"default_route":"a","routes":[
         {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
     ]});
@@ -765,9 +768,18 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
             .is_some_and(|page| !page.loading)
     })
     .await;
+    let label = window
+        .debug_bounds("provider-model-label-model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .expect("long model label");
+    assert!(
+        label.size.height > px(18.),
+        "long model name must wrap: {label:?}"
+    );
+    let list = window.debug_bounds("provider-model-list").unwrap();
     click_label(&mut window, "Search models");
     let mut found = false;
     let mut focused_model = false;
+    let mut toggled_model = false;
     for _ in 0..20 {
         window.simulate_keystrokes("tab");
         let result = window.update(|window, cx| {
@@ -777,18 +789,33 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
             let snapshots = gpui_kit::base::test_support::snapshots(window);
             focused_model |= snapshots.iter().any(|item| {
                 item.focused() == Some(true)
-                    && item.label()
-                        == Some(
-                            "Model With A Very Long Name And Many Qualifiers For Compact Layout",
-                        )
+                    && item.label() == Some(long_name.as_str())
                     && item.visible()
-                    && item.bounds().right() <= viewport.right()
+                    && item.bounds().right() <= list.right()
             });
             snapshots
                 .into_iter()
                 .find(|item| item.focused() == Some(true) && item.label() == Some("Save"))
                 .map(|item| (viewport, item.bounds()))
         });
+        if focused_model && !toggled_model {
+            let keystroke = gpui::Keystroke::parse("space").unwrap();
+            window.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            window.simulate_event(gpui::KeyUpEvent { keystroke });
+            window.update(|_, cx| {
+                let profiles = &settings.read(cx).provider_profiles;
+                let page = profiles
+                    .model_drafts
+                    .get(profiles.model_page.as_ref().unwrap())
+                    .unwrap();
+                assert!(page.selected.contains(long_id));
+            });
+            toggled_model = true;
+        }
         if let Some((viewport, bounds)) = result {
             assert!(
                 focused_model,

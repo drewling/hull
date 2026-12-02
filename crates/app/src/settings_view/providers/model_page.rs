@@ -382,6 +382,7 @@ impl ModelPage {
                     crate::transcript::without_control_and_bidi(&crate::model_display::name(model));
                 let tooltip = name.clone();
                 let id = model.clone();
+                let label_id = format!("provider-model-label-{id}");
                 let route = self.route.clone();
                 let weak = cx.weak_entity();
                 h_flex()
@@ -391,10 +392,11 @@ impl ModelPage {
                     .gap(px(spacing::XXXL))
                     .child(
                         div()
-                            .id(format!("provider-model-label-{id}"))
+                            .id(label_id.clone())
+                            .debug_selector(move || label_id.clone())
                             .flex_1()
                             .min_w_0()
-                            .truncate()
+                            .whitespace_normal()
                             .text_size(px(BODY_SIZE))
                             .child(name.clone())
                             .managed_tooltip(move |window, cx| {
