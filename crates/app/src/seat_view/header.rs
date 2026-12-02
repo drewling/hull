@@ -143,6 +143,9 @@ impl SeatView {
         let todo_id = todo.entity_id();
         let target = self.target;
         let open_content = todo.clone();
+        let scope = todo.read(cx).toast_scope.clone();
+        let hit_scope = scope.clone();
+        let content_scope = scope.clone();
         let weak = cx.weak_entity();
         let trigger_owner = weak.clone();
         let owns_plan = move |view: &Self, opening: bool, cx: &gpui::App| {
@@ -177,6 +180,8 @@ impl SeatView {
                 .text_color(cx.hull_theme().text_muted),
         );
         let popover = Popover::new(("seat-work-plan-popover", todo_id))
+            .associated_focus(scope.focus())
+            .outside_interaction(move |event, window, _| hit_scope.contains(event, window))
             .constrain_height(true)
             .minimum_chrome_height(px(open_content.read(cx).minimum_chrome_height()))
             .fallback_active(open_content.read(cx).fallback_scroll.1.clone())
@@ -187,6 +192,7 @@ impl SeatView {
             .horizontal_offset(px(WORK_PLAN_HORIZONTAL_OFFSET))
             .open(open)
             .content(move |_, window, cx| {
+                content_scope.attach(cx.entity().downgrade());
                 let popover = cx.entity().downgrade();
                 let todo = open_content.clone();
                 // Dropping the popup or replacing its todo removes the subscription.
@@ -211,6 +217,9 @@ impl SeatView {
                 drop(weak.update(cx, |this, cx| {
                     if owns_plan(this, *open, cx) {
                         this.todo_open = *open;
+                        if let Some(todo) = &this.todo_view {
+                            todo.update(cx, |todo, cx| todo.set_popup_open(*open, window, cx));
+                        }
                         // The popup has already taken focus; keep its root as the dismissal owner.
                         this.todo_popup_focus = open
                             .then(|| window.focused(cx))
