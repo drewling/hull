@@ -306,9 +306,18 @@ impl ProviderProfiles {
         let cancellation = page.cancellation.clone();
         let window_handle = window.window_handle();
         page.task = Some(cx.spawn(async move |this, cx| {
-            let result = crate::runtime_data::RuntimeModelData::new(data, None)
+            let data = crate::runtime_data::RuntimeModelData::new(data, None);
+            let result = data
                 .discover_route_models(route.clone(), cancellation)
-                .await;
+                .await
+                .and_then(|result| {
+                    let current = data.catalog_request_identity(&route)?;
+                    if result.identity.is_some() && result.identity == current {
+                        Ok(result.outcome)
+                    } else {
+                        Err("Provider settings changed.".to_owned())
+                    }
+                });
             cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |view, cx| {
                     let Some(page) = view.provider_profiles.model_drafts.get_mut(&route) else {

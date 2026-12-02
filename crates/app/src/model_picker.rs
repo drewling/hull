@@ -51,7 +51,7 @@ pub(crate) struct ModelPicker {
     discovery_route_cancellations: Vec<(hull_runtime::RouteId, CancellationToken)>,
     discovery_error: Option<(&'static str, CancellationToken)>,
     discovery_retry_routes: Vec<hull_runtime::RouteId>,
-    discovery_denied_routes: Vec<hull_runtime::RouteId>,
+    discovery_denied_routes: Vec<(hull_runtime::RouteId, hull_runtime::CatalogRequestIdentity)>,
     discovery_active: bool,
     discovery_focus: Option<FocusHandle>,
     reload_task: Option<Task<()>>,
@@ -201,7 +201,7 @@ impl ModelPicker {
             }
         }
         let mut cleared = Vec::new();
-        self.discovery_denied_routes.retain(|route| {
+        self.discovery_denied_routes.retain(|(route, _)| {
             let matches = matches_route(route);
             if matches {
                 cleared.push(route.clone());

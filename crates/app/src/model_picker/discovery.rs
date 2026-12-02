@@ -88,7 +88,19 @@ impl ModelPicker {
             .unwrap_or_default();
         let discovery_routes: Vec<RouteId> = discovery_routes
             .into_iter()
-            .filter(|route| !self.discovery_denied_routes.contains(route))
+            .filter(|route| {
+                self.discovery_denied_routes
+                    .iter()
+                    .all(|(denied, identity)| {
+                        denied != route
+                            || self
+                                .data
+                                .catalog_request_identity(route)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|current| current != *identity)
+                    })
+            })
             .filter(|route| {
                 retry_routes
                     .as_ref()
@@ -148,7 +160,7 @@ async fn run_reload(
         .ok()
         .is_some_and(|loaded| loaded);
     if request.discover_models && selection_loaded && !request.discovery_routes.is_empty() {
-        let (models, result, retry_routes, completed_routes, denied_routes) =
+        let ((models, result, retry_routes, completed_routes, denied_routes), refusals) =
             discover_models(&request, cx).await;
         if !request.discovery_cancellation.is_cancelled() {
             if let Some(handle) = request.window {
@@ -164,6 +176,7 @@ async fn run_reload(
                                 completed_routes,
                                 denied_routes,
                             ),
+                            refusals,
                             Some(window),
                             cx,
                         );
@@ -183,6 +196,7 @@ async fn run_reload(
                             completed_routes,
                             denied_routes,
                         ),
+                        refusals,
                         None,
                         cx,
                     );
@@ -354,8 +368,15 @@ where
     )
 }
 
-async fn discover_models(request: &ReloadRequest, cx: &mut AsyncApp) -> DiscoveryResult {
+async fn discover_models(
+    request: &ReloadRequest,
+    cx: &mut AsyncApp,
+) -> (
+    DiscoveryResult,
+    Vec<(RouteId, hull_runtime::CatalogRequestIdentity, bool)>,
+) {
     let deadline = Instant::now() + DISCOVERY_TIMEOUT;
+    let refusals = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let listed = list_routes_until(
         &request.discovery_routes,
         |route| {
@@ -369,7 +390,26 @@ async fn discover_models(request: &ReloadRequest, cx: &mut AsyncApp) -> Discover
                     cancellation.cancel();
                     cancellation
                 });
-            request.data.discover_route_models(route, cancellation)
+            let data = request.data.clone();
+            let refusals = refusals.clone();
+            async move {
+                let result = data
+                    .discover_route_models(route.clone(), cancellation)
+                    .await?;
+                let current = data.catalog_request_identity(&route)?;
+                if result.identity.is_none() || result.identity != current {
+                    return Ok(RouteModelDiscovery::Failed {
+                        reason: "Provider settings changed.".to_owned(),
+                        retryable: false,
+                    });
+                }
+                if let Some(identity) = result.identity {
+                    refusals
+                        .borrow_mut()
+                        .push((route, identity, result.refused));
+                }
+                Ok(result.outcome)
+            }
         },
         || {
             cx.background_executor()
@@ -386,13 +426,15 @@ async fn discover_models(request: &ReloadRequest, cx: &mut AsyncApp) -> Discover
             }
         }
     }
-    listed
+    let refusals = refusals.borrow().clone();
+    (listed, refusals)
 }
 
 fn update_discovered_models(
     this: &mut ModelPicker,
     request: &ReloadRequest,
-    (mut models, mut result, mut retry_routes, mut completed_routes, mut denied_routes): DiscoveryResult,
+    (mut models, mut result, mut retry_routes, mut completed_routes, _denied_routes): DiscoveryResult,
+    mut refusals: Vec<(RouteId, hull_runtime::CatalogRequestIdentity, bool)>,
     error_window: Option<&mut Window>,
     cx: &mut Context<ModelPicker>,
 ) {
@@ -405,11 +447,37 @@ fn update_discovered_models(
         if cancellation.is_cancelled() {
             models.retain(|(id, _)| id != route);
             completed_routes.retain(|id| id != route);
-            denied_routes.retain(|id| id != route);
+            refusals.retain(|(id, _, _)| id != route);
             if !retry_routes.contains(route) {
                 retry_routes.push(route.clone());
             }
             result = Ok(DiscoveryStatus::Failed);
+        }
+    }
+    for (route, identity, refused) in refusals {
+        if this
+            .data
+            .catalog_request_identity(&route)
+            .ok()
+            .flatten()
+            .as_ref()
+            != Some(&identity)
+        {
+            models.retain(|(id, _)| id != &route);
+            completed_routes.retain(|id| id != &route);
+            retry_routes.retain(|id| id != &route);
+            result = Ok(DiscoveryStatus::Failed);
+        } else {
+            this.discovery_denied_routes
+                .retain(|(id, previous)| id != &route || previous == &identity);
+            if refused
+                && !this
+                    .discovery_denied_routes
+                    .iter()
+                    .any(|(id, _)| id == &route)
+            {
+                this.discovery_denied_routes.push((route, identity));
+            }
         }
     }
     let incomplete = matches!(result, Ok(DiscoveryStatus::Incomplete)) && !models.is_empty();
@@ -421,11 +489,6 @@ fn update_discovered_models(
     } else {
         discovery_status(result)
     };
-    for route in denied_routes {
-        if !this.discovery_denied_routes.contains(&route) {
-            this.discovery_denied_routes.push(route);
-        }
-    }
     if request.retry_only {
         this.discovered_models
             .retain(|(route, _)| !completed_routes.contains(route));
@@ -433,8 +496,11 @@ fn update_discovered_models(
     } else if this.discovery_denied_routes.is_empty() {
         this.discovered_models = models;
     } else {
-        this.discovered_models
-            .retain(|(route, _)| this.discovery_denied_routes.contains(route));
+        this.discovered_models.retain(|(route, _)| {
+            this.discovery_denied_routes
+                .iter()
+                .any(|(id, _)| id == route)
+        });
         this.discovered_models.extend(models);
     }
     this.discovery_retry_routes = retry_routes;
