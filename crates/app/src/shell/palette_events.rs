@@ -247,7 +247,7 @@ impl AppShell {
             window.push_toast(
                 crate::toast_stack::Notice::error()
                     .id::<PaletteDraftNotice>()
-                    .message("Command not inserted. Draft kept."),
+                    .message("Command not added. Draft kept."),
                 cx,
             );
         }
