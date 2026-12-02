@@ -888,8 +888,19 @@ fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
         };
         (position("Dismiss"), position("Retry"))
     });
+    window.update(|window, cx| {
+        window.focus_next(cx);
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Dismiss") && item.focused() == Some(true))
+        );
+    });
     window.simulate_click(dismiss, gpui::Modifiers::default());
     window.update(|window, cx| {
+        window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
