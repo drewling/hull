@@ -62,6 +62,33 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
     click(window, "Stdio");
     click(window, "Working directory");
     window.simulate_input(root.path().to_str().unwrap());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| { item.visible() && item.label() == Some("Environment (optional)") })
+        );
+    });
+    click(window, "Expand Advanced");
+    click(window, "Arguments (optional)");
+    window.simulate_input("[3]");
+    click(window, "Working directory");
+    click(window, "Collapse Advanced, check fields");
+    click(window, "Expand Advanced, check fields");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.visible() && item.label() == Some("Enter a JSON array of strings.")
+                })
+        );
+    });
+    click(window, "Arguments (optional)");
+    window.simulate_keystrokes("cmd-a");
+    window.simulate_input("[\"safe\"]");
     click(window, "Environment (optional)");
     window.simulate_input("{\"private\":3}");
     click(window, "Working directory");
@@ -76,6 +103,18 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
                 })
         );
     });
+    click(window, "Collapse Advanced, check fields");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.visible() && item.label() == Some("Expand Advanced, check fields")
+                })
+        );
+    });
+    click(window, "Expand Advanced, check fields");
     click(window, "Environment (optional)");
     window.simulate_keystrokes("cmd-a");
     window.simulate_input("{\"private\":\"value\"}");
@@ -155,13 +194,21 @@ async fn editing_http_hides_absent_stdio_fields_but_keeps_endpoint_on_switch(
             item.visible() && item.label() == Some("Clear before changing transport")
         }));
         assert!(
+            !items.iter().any(|item| {
+                item.visible() && item.label() == Some("Clear Headers (JSON object)")
+            })
+        );
+        assert!(
             items
                 .iter()
                 .any(|item| item.label() == Some("Save server") && item.disabled() == Some(true))
         );
     });
+    click(window, "Expand Advanced");
     click(window, "Clear Headers (JSON object)");
     click(window, "Undo clear Headers (JSON object)");
+    click(window, "Collapse Advanced");
+    click(window, "Expand Advanced");
     click(window, "Replace Endpoint URL");
     click(window, "Endpoint URL");
     window.simulate_input("https://draft.invalid/mcp");
