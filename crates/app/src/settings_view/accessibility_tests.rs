@@ -222,6 +222,11 @@ async fn learned_loaded_focus_and_scroll_survive_notice(test_cx: &mut gpui::Test
                 .any(|item| item.label() == Some("Couldn’t refresh profile."))
         );
         assert_eq!(settings.read(cx).scroll.offset(), before_scroll);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Update now") && item.focused() == Some(true))
+        );
     });
     assert_eq!(
         window.debug_bounds("settings-page-scroll").unwrap(),
