@@ -3919,15 +3919,7 @@ impl Window {
             traversal_order.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
 
             for deferred_draw_ix in traversal_order {
-                let (
-                    element,
-                    parent_node,
-                    current_view,
-                    rem_size,
-                    absolute_offset,
-                    prepaint_range,
-                    content_mask,
-                ) = {
+                let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range, content_mask) = {
                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
                     self.element_id_stack
                         .clone_from(&deferred_draw.element_id_stack);
