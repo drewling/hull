@@ -774,6 +774,18 @@ impl RenderOnce for Button {
                         })
                     })
             })
+            .when(self.open && !self.selected && interactive && !keyboard_focus, |this| {
+                if let Some((_, pressed, surface)) = pointer_border {
+                    this.active(move |style| {
+                        style.bg(surface).shadow(vec![
+                            gpui::BoxShadow::new(px(0.), px(0.), pressed.into())
+                                .spread_radius(px(1.)),
+                        ])
+                    })
+                } else {
+                    this
+                }
+            })
             .hover(|this| {
                 // Always register the hover style: GPUI only refreshes the cached
                 // hover state while one is present. If a selected button skipped it,
