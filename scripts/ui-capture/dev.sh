@@ -280,7 +280,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (plan,))
 PYTHON
     fi
-    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == read-error || ${HULL_CAPTURE_VIEWER:-} == source ]]; then
+    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == read-error || ${HULL_CAPTURE_VIEWER:-} == loading || ${HULL_CAPTURE_VIEWER:-} == source ]]; then
       python3 - "$DATA" "$HULL_CAPTURE_VIEWER" <<'PYTHON'
 import json, sqlite3, sys
 from pathlib import Path
@@ -296,7 +296,7 @@ elif sys.argv[2] == "source":
     ))
 else:
     filename = "viewer-preview.md"
-    if sys.argv[2] != "read-error":
+    if sys.argv[2] not in ("read-error", "loading"):
         (root / filename).write_text("# Project report\n\nThe viewer opens this local Markdown file beside the conversation.\n\n## Next steps\n\nReview the result with the team.\n")
 with sqlite3.connect(root / "hull.sqlite") as db:
     rows = db.execute("SELECT t.id, t.message_json FROM transcripts t JOIN runs r ON r.id=t.run_id JOIN seats s ON s.id=r.seat_id WHERE s.name='Builder' ORDER BY t.id").fetchall()
@@ -405,6 +405,9 @@ PYTHON
   unset HULL_CAPTURE_LEARNED_REFRESH_FAILURE
   if [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == ready ]]; then
     ENV_ARGS+=("OPENAI_API_KEY=capture-only-dummy")
+  fi
+  if [[ ${HULL_CAPTURE_VIEWER:-} == loading ]]; then
+    ENV_ARGS+=("HULL_CAPTURE_VIEWER=loading")
   fi
   for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_CAPTURE_FAILED_IMAGE HULL_CAPTURE_WORK_PLAN HULL_CAPTURE_ATTACHMENT_READ_ERROR HULL_AWAY_CAPTURE HULL_INBOX_CAPTURE_STALE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
     if [[ $name == HULL_AWAY_CAPTURE ]]; then
