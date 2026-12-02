@@ -192,6 +192,14 @@ shot|recording)
     fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
+    if [[ ${HULL_CAPTURE_PROVIDER_CHECK_FAILURE:-} == 1 ]]; then
+      if [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} ]]; then
+        echo 'provider check failure requires an unconfigured scratch provider' >&2
+        exit 2
+      fi
+      printf '{' > "$DATA/provider-routes.json"
+    fi
+    unset HULL_CAPTURE_PROVIDER_CHECK_FAILURE
     unset HULL_CAPTURE_MARKDOWN_QUOTE
     if [[ ${HULL_CAPTURE_DRAFT_SAVE_ERROR:-} == 1 ]]; then
       printf '%s' '{}trailing corruption' > "$DATA/preferences.json"
