@@ -121,7 +121,7 @@ pub(crate) struct SettingsView {
     page: SettingsPage,
     visible: bool,
     appearance: Option<gpui::WindowAppearance>,
-    appearance_failure: Option<std::rc::Rc<()>>,
+    appearance_failure: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     inline_nav: bool,
     nav_focus: Vec<FocusHandle>,
     back_focus: FocusHandle,
