@@ -64,6 +64,40 @@ async fn skill_destination_requires_a_live_presenter_and_render_acknowledgement(
         pending.await.unwrap().is_none(),
         "revocation wins over acknowledgement"
     );
+    presenter.set_available(true);
+    let cancel_pending = tokio_util::sync::CancellationToken::new();
+    let pending = {
+        let registry = registry.clone();
+        let cancellation = cancel_pending.clone();
+        tokio::spawn(async move {
+            registry
+                .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+                .await
+        })
+    };
+    let request = presentations.recv().await.unwrap();
+    cancel_pending.cancel();
+    assert!(
+        pending.await.unwrap().is_none(),
+        "cancellation releases the wait"
+    );
+    drop(request);
+    let pending = {
+        let registry = registry.clone();
+        let cancellation = cancellation.clone();
+        tokio::spawn(async move {
+            registry
+                .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+                .await
+        })
+    };
+    let request = presentations.recv().await.unwrap();
+    drop(subscription);
+    assert!(
+        pending.await.unwrap().is_none(),
+        "closing the observer revokes presentation"
+    );
+    drop(request);
 }
 
 #[test]
