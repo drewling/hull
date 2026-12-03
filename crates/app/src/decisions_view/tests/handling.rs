@@ -280,6 +280,7 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
     let (view, window) = cx.add_window_view(move |window, cx| {
         DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
+    window.run_until_parked();
     let scroll_position = window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.load_task = None;
