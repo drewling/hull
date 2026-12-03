@@ -55,16 +55,13 @@ pub(super) fn is_chat_model(id: &str) -> bool {
         .any(|part| NON_CHAT.contains(&part))
 }
 
-fn unsafe_character(character: char) -> bool {
-    character.is_control()
-        || matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
-
 pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError> {
     let id = value
         .get("id")
         .and_then(Value::as_str)
-        .filter(|id| !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(unsafe_character))
+        .filter(|id| {
+            !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(shared::unsafe_character)
+        })
         .ok_or(ProviderError::Protocol)?;
     let display_name = value
         .get("display_name")
@@ -72,7 +69,7 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
         .or_else(|| value.get("name").and_then(Value::as_str))
         .map(|name| {
             name.chars()
-                .filter(|c| !unsafe_character(*c))
+                .filter(|c| !shared::unsafe_character(*c))
                 .take(200)
                 .collect::<String>()
         })
