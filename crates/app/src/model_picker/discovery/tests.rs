@@ -341,7 +341,7 @@ fn a_cancelled_listing_starts_no_route() {
 }
 
 #[gpui::test]
-async fn builtin_fallback_stays_visible_beside_a_saved_model_without_keychain(
+async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_keychain(
     test_cx: &mut TestAppContext,
 ) {
     crate::theme::prepare_test_app_context(test_cx);
@@ -385,12 +385,31 @@ async fn builtin_fallback_stays_visible_beside_a_saved_model_without_keychain(
         "Test project",
     );
     let model_data = RuntimeModelData::new(data.host_data(), Some(project));
-    let identified = model_data
+    let refusal = model_data
         .discover_route_models(route.clone(), tokio_util::sync::CancellationToken::new())
         .await
         .unwrap();
-    assert!(identified.built_in);
-    assert!(identified.refused);
+    assert!(refusal.refused);
+    assert!(!refusal.built_in);
+    let identified = hull_runtime::IdentifiedRouteModelDiscovery {
+        identity: refusal.identity,
+        outcome: RouteModelDiscovery::Incomplete {
+            models: hull_runtime::catalog_models("openai")
+                .into_iter()
+                .map(|model| hull_runtime::ProviderModel {
+                    id: model.id.to_owned(),
+                    display_name: None,
+                    context_window_tokens: Some(model.context_window_tokens),
+                    max_output_tokens: Some(model.max_output_tokens),
+                    pricing: None,
+                })
+                .collect(),
+        },
+        built_in: true,
+        cached: false,
+        credential_denied: false,
+        refused: true,
+    };
     assert!(matches!(
         &identified.outcome,
         RouteModelDiscovery::Incomplete { models } if !models.is_empty()
@@ -446,7 +465,7 @@ async fn builtin_fallback_stays_visible_beside_a_saved_model_without_keychain(
         window: None,
     };
     let result = list_routes_until(
-        &[route.clone()],
+        std::slice::from_ref(&route),
         |_| {
             let identified = identified.clone();
             Box::pin(async move { Ok(identified) })

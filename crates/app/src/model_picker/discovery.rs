@@ -548,7 +548,7 @@ async fn discover_models(
                     )
                 {
                     // A disk-cache failure must not discard a live provider response.
-                    let _ = data.cache_route_models(route, &result).await;
+                    drop(data.cache_route_models(route, &result).await);
                 }
                 Ok(result)
             }
@@ -698,8 +698,10 @@ fn update_discovered_models(
     });
     this.discovered_models.extend(models);
     this.discovery_retry_routes = retry_routes;
-    this.discovery_error =
-        (!this.discovery_retry_routes.is_empty()).then(|| request.discovery_cancellation.clone());
+    this.discovery_error = (!this.discovery_retry_routes.is_empty()
+        || !this.discovery_reopen_routes.is_empty()
+        || !this.discovery_denied_routes.is_empty())
+    .then(|| request.discovery_cancellation.clone());
     if !this.saved_notice_pending {
         this.status = if provider_denied {
             Some("Provider access was denied. Check its connection in Settings.".to_owned())
