@@ -203,6 +203,31 @@ async fn revoked_presenter_never_writes_the_pinned_destination() {
 }
 
 #[tokio::test]
+async fn deceptive_destination_is_rejected_without_writing() {
+    let scratch = tempfile::Builder::new()
+        .prefix("hull-\u{202e}")
+        .tempdir()
+        .unwrap();
+    let fixture = enabled_install_fixture(&scratch).await;
+    let context = install_context(&fixture);
+    let call = install_call(&fixture);
+    let outcome = dispatch(
+        &fixture.runtime,
+        &context,
+        hull_core::AttemptId::FIRST,
+        &call,
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(
+        matches!(outcome, ToolOutcome::Error { ref code, ref message, .. }
+        if code == "github_skill_install_unavailable" && message.contains("shown safely"))
+    );
+    assert!(!fixture.target_root.join("example").exists());
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn headless_install_returns_unavailable_without_writing() {
     let scratch = TempDir::new().unwrap();
     let fixture = enabled_install_fixture(&scratch).await;
