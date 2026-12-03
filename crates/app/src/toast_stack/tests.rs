@@ -41,6 +41,28 @@ fn toast_action_honors_explicit_text_size(cx: &mut gpui::TestAppContext) {
     assert_eq!(body.size.height, px(28.));
 }
 
+#[test]
+fn compact_notice_uses_an_unobstructed_horizontal_region() {
+    let content = gpui::Bounds {
+        origin: gpui::point(px(48.), px(38.)),
+        size: size(px(712.), px(442.)),
+    };
+    let popup = gpui::Bounds {
+        origin: gpui::point(px(472.), px(103.)),
+        size: size(px(272.), px(347.)),
+    };
+
+    let (left, width) =
+        super::placement::compact_flow_position(content, px(400.), std::iter::once(popup));
+    assert_eq!(left, px(60.));
+    assert_eq!(width, px(400.));
+
+    let (left, width) =
+        super::placement::compact_flow_position(content, px(400.), std::iter::empty());
+    assert_eq!(left, px(204.));
+    assert_eq!(width, px(400.));
+}
+
 struct Empty;
 
 impl Render for Empty {
