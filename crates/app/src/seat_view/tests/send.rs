@@ -2499,9 +2499,14 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
                 .any(|item| item.visible() && item.label() == Some("Retry"))
         );
     });
-    let dismiss = window
-        .debug_bounds("attachment-error-dismiss")
-        .expect("attachment read error has a Dismiss action");
+    let dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Dismiss"))
+            .expect("attachment read error has a Dismiss action")
+            .bounds()
+    });
     window.simulate_click(dismiss.center(), Modifiers::default());
     crate::notification_test_support::wait_for_rendered_view(
         window,
