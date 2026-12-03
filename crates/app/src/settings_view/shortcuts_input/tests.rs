@@ -43,11 +43,18 @@ fn invalid_keymap_notice_can_be_dismissed_and_reopened_without_changing_the_file
         assert!(items.iter().any(
             |item| item.label() == Some("Keymap error. Defaults active; reopen after fixing.")
         ));
-        assert!(
-            items
-                .iter()
-                .any(|item| item.label() == Some("Show keymap file in Finder"))
-        );
+        let finder = items
+            .iter()
+            .find(|item| item.label() == Some("Show keymap file in Finder"))
+            .unwrap()
+            .bounds();
+        let reopen = items
+            .iter()
+            .find(|item| item.label() == Some("Keymap error"))
+            .unwrap()
+            .bounds();
+        assert_eq!(reopen.center().y, finder.center().y);
+        assert!(reopen.right() <= finder.left());
         assert!(!items.iter().any(|item| item.label() == Some("Retry")));
         items
             .iter()

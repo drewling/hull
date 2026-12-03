@@ -2,6 +2,7 @@ use gpui::{Context, FocusHandle, InteractiveElement, Keystroke, Window, div, pre
 use gpui_component::{
     ElementExt as _, Sizable,
     button::{Button, ButtonVariants as _},
+    h_flex,
     input::{Input, InputState},
     kbd::Kbd,
 };
@@ -94,23 +95,28 @@ impl SettingsView {
         let conflicts = keymap.conflicts();
         let groups = render_shortcut_groups(self, &keymap, &weak, window, cx, &conflicts);
         let no_results = groups.is_empty();
-        let trailing = Some(open_keymap_file_button(cx).into_any_element());
+        let trailing = Some(
+            h_flex()
+                .gap(px(spacing::XS))
+                .when(keymap.file_error_line.is_some(), |actions| {
+                    actions.child(
+                        Button::new("keymap-error-reopen")
+                            .text()
+                            .label("Keymap error")
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.show_keymap_error_toast(window, cx);
+                            })),
+                    )
+                })
+                .child(open_keymap_file_button(cx))
+                .into_any_element(),
+        );
         let content = div()
             .debug_selector(|| "settings-shortcuts-page".to_owned())
             .w_full()
             .flex()
             .flex_col()
             .gap(px(spacing::MD))
-            .when(keymap.file_error_line.is_some(), |content| {
-                content.child(
-                    Button::new("keymap-error-reopen")
-                        .text()
-                        .label("Keymap error")
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.show_keymap_error_toast(window, cx);
-                        })),
-                )
-            })
             .child(crate::components::settings_search_input(
                 Input::new(&self.filter),
                 cx,
