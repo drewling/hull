@@ -1163,7 +1163,8 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
 #[gpui::test]
 async fn mission_usage_toast_retry_is_inert_after_navigation(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::ToastWindowExt as _;
-    test_cx.executor().allow_parking();
+    let clock = test_cx.executor();
+    clock.allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let capture = slot.clone();
@@ -1204,10 +1205,40 @@ async fn mission_usage_toast_retry_is_inert_after_navigation(test_cx: &mut gpui:
                 .iter()
                 .any(|item| item.label() == Some("Couldn’t load mission usage."))
         );
+        let retry = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center();
+        use gpui::InputEvent as _;
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position: retry,
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
         shell.update(cx, |shell, cx| {
             shell.set_destination(super::super::AppDestination::ProjectHome, cx)
         });
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position: retry,
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(shell.read(cx).mission_usage_task.is_none());
     });
+    clock.advance_clock(Duration::from_secs(1));
     window.run_until_parked();
     window.update(|window, cx| {
         assert!(window.toasts(cx).is_empty());
