@@ -80,6 +80,7 @@ impl Styled for Calendar {
 impl RenderOnce for Calendar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let size = self.size;
+        let single_date = self.state.read(cx).date().is_single();
         let month_count = self.number_of_months.max(1) as f32;
         BaseCalendar::new(self.id, &self.state)
             .number_of_months(self.number_of_months)
@@ -114,6 +115,9 @@ impl RenderOnce for Calendar {
                     Size::Small => this.size_7().rounded(cx.theme().radius / 2.),
                     Size::Large => this.size_10().rounded(cx.theme().radius * 2.),
                     _ => this.size_8().rounded(cx.theme().radius),
+                })
+                .when(single_date && state.kind() == CalendarItemKind::Day, |this| {
+                    this.rounded_full()
                 })
                 .flex()
                 .items_center()

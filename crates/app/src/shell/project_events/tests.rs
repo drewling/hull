@@ -1612,7 +1612,10 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         });
         window.draw(cx).clear(cx);
     });
+    let previous = window.debug_bounds("completed-results-previous").unwrap();
     let next = window.debug_bounds("completed-results-next").unwrap();
+    assert_eq!(previous.size.height, gpui::px(28.));
+    assert_eq!(next.size.height, gpui::px(28.));
     window.simulate_click(next.center(), gpui::Modifiers::default());
     assert_eq!(window.update(|_, cx| results.read(cx).offset), 0);
     window.update(|window, cx| {

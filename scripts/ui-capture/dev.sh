@@ -149,6 +149,10 @@ shot|recording)
       large) FIXTURES+=(--large-code-block-fixture) ;;
     esac
     [[ ${HULL_CAPTURE_MARKDOWN_QUOTE:-} == 1 ]] && FIXTURES+=(--markdown-quote-fixture)
+    if [[ ${HULL_CAPTURE_FAILED_IMAGE_LONG_NAME:-} == 1 && ${HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED:-} != 1 ]]; then
+      echo 'long failed-image name requires the seeded Edit fixture' >&2
+      exit 2
+    fi
     if [[ ${HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED:-} == 1 ]]; then
       [[ ${HULL_CAPTURE_FAILED_IMAGE:-} == 1 ]] || { echo 'seeded failed-image Edit requires the scripted image fixture' >&2; exit 2; }
       FIXTURES+=(--failed-image-edit-fixture)
@@ -173,7 +177,7 @@ shot|recording)
     case "${HULL_AWAY_CAPTURE:-}" in
       long) FIXTURES+=(--away-long-fixture) ;;
       empty) FIXTURES+=(--away-empty-fixture) ;;
-      rows|partial|failed|loading) FIXTURES+=(--away-fixture) ;;
+      rows|updates|partial|failed|loading) FIXTURES+=(--away-fixture) ;;
     esac
     if [[ ${HULL_CAPTURE_STARTUP_FAILURE:-} == 1 ]] && [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} || ${HULL_CAPTURE_PROVIDER_CHECK_FAILURE:-} == 1 ]]; then
       echo 'Startup failure requires an unconfigured scratch provider' >&2
@@ -193,6 +197,21 @@ shot|recording)
     fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
+    if [[ ${HULL_AWAY_CAPTURE:-} == updates ]]; then
+      python3 - "$DATA/hull.sqlite" <<'PYTHON'
+import sqlite3, sys, uuid
+with sqlite3.connect(sys.argv[1]) as db:
+    project, seat = db.execute("SELECT project_id, id FROM seats WHERE project_id IS NOT NULL LIMIT 1").fetchone()
+    interval, ended_at = db.execute("SELECT id, ended_at FROM away_intervals WHERE ended_at IS NOT NULL ORDER BY end_revision DESC LIMIT 1").fetchone()
+    for index in range(1, 31):
+        task = str(uuid.uuid4())
+        db.execute("INSERT INTO tasks(id, project_id, title, owner, state) VALUES(?, ?, ?, ?, 'completed')",
+                   (task, project, f"Synthetic completed work {index:02}", seat))
+        db.execute("INSERT INTO activity(at, project_id, seat_id, kind, ref_id) VALUES(?, ?, ?, 'work_completed', ?)",
+                   (ended_at, project, seat, task))
+    db.execute("UPDATE away_intervals SET end_activity_id=(SELECT MAX(id) FROM activity) WHERE id=?", (interval,))
+PYTHON
+    fi
     if [[ ${HULL_CAPTURE_PROVIDER_CHECK_FAILURE:-} == 1 ]]; then
       if [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} ]]; then
         echo 'provider check failure requires an unconfigured scratch provider' >&2
@@ -422,7 +441,7 @@ PYTHON
     : > "$DATA/.hull-capture-scratch"
     case ${HULL_CAPTURE_VOICE_PROGRESS:-} in
       1) : > "$DATA/.hull-capture-voice-progress" ;;
-      verifying|cancelling) printf %s "$HULL_CAPTURE_VOICE_PROGRESS" > "$DATA/.hull-capture-voice-progress" ;;
+      verifying|cancelling|failed) printf %s "$HULL_CAPTURE_VOICE_PROGRESS" > "$DATA/.hull-capture-voice-progress" ;;
     esac
     set -- --data-dir "$DATA" "${APP_ARGS[@]}"
   fi
@@ -457,7 +476,7 @@ PYTHON
     case "${HULL_AWAY_CAPTURE:-}" in
       long) SEED_ARGS=(--away-long-fixture) ;;
       empty) SEED_ARGS=(--away-empty-fixture) ;;
-      rows|partial|failed|loading) SEED_ARGS=(--away-fixture) ;;
+      rows|updates|partial|failed|loading) SEED_ARGS=(--away-fixture) ;;
     esac
     run_capture_seed "${SEED_ARGS[@]}"
     set -- --data-dir "$DATA"
@@ -490,10 +509,10 @@ PYTHON
     echo 'capture: choose either attachment picker failure or read failure' >&2
     exit 2
   fi
-  for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_CAPTURE_FAILED_IMAGE HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED HULL_CAPTURE_WORK_PLAN HULL_CAPTURE_ATTACHMENT_READ_ERROR HULL_CAPTURE_ATTACHMENT_PICKER_ERROR HULL_CAPTURE_MODEL_SAVED_NEXT_TURN HULL_AWAY_CAPTURE HULL_INBOX_CAPTURE_STALE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
+  for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_CAPTURE_FAILED_IMAGE HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED HULL_CAPTURE_FAILED_IMAGE_LONG_NAME HULL_CAPTURE_WORK_PLAN HULL_CAPTURE_ATTACHMENT_READ_ERROR HULL_CAPTURE_ATTACHMENT_PICKER_ERROR HULL_CAPTURE_MODEL_SAVED_NEXT_TURN HULL_AWAY_CAPTURE HULL_INBOX_CAPTURE_STALE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
     if [[ $name == HULL_AWAY_CAPTURE ]]; then
       case "${HULL_AWAY_CAPTURE:-}" in
-        rows|empty|none|long) continue ;;
+        rows|updates|empty|none|long) continue ;;
       esac
     fi
     if [[ ${!name+x} ]]; then

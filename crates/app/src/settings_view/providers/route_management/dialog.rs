@@ -402,6 +402,7 @@ fn render_setup(
             form.child(
                 div()
                     .text_size(px(META_SIZE))
+                    .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                     .text_color(cx.hull_theme().text_muted)
                     .child("Connect a local server or compatible API."),
             )

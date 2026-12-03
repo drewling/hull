@@ -3,16 +3,154 @@ mod tests;
 
 use std::collections::HashSet;
 
+use base64::Engine as _;
 use reqwest::Client;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use super::{Secret, shared};
-use crate::{ModelListCompleteness, ProviderError, ProviderModelList};
+use crate::{
+    ModelListCompleteness, ProviderError, ProviderModel, ProviderModelList, ProviderModelPricing,
+};
 
-const MAX_CATALOG_PAGES: usize = 10_000;
-const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const MAX_CATALOG_PAGES: usize = 10_000;
+pub(super) const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
+
+pub(super) fn safe_cursor(value: &str, secret: Option<&Secret>) -> bool {
+    if value.is_empty()
+        || value.len() > 128
+        || !value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':' | b'/')
+        })
+    {
+        return false;
+    }
+    let Some(secret) = secret
+        .map(Secret::expose)
+        .filter(|secret| !secret.is_empty())
+    else {
+        return true;
+    };
+    let hex: String = secret
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let encoded = [
+        base64::engine::general_purpose::STANDARD.encode(secret),
+        base64::engine::general_purpose::STANDARD_NO_PAD.encode(secret),
+        base64::engine::general_purpose::URL_SAFE.encode(secret),
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(secret),
+    ];
+    !value.contains(secret)
+        && !value.to_ascii_lowercase().contains(&hex)
+        && !encoded.iter().any(|encoded| value.contains(encoded))
+}
+
+pub(super) fn is_visible(model: &Value) -> bool {
+    !model
+        .get("visibility")
+        .and_then(Value::as_str)
+        .is_some_and(|visibility| {
+            ["hide", "hidden", "none"]
+                .iter()
+                .any(|hidden| visibility.eq_ignore_ascii_case(hidden))
+        })
+}
+
+pub(super) fn is_chat_model(id: &str) -> bool {
+    const NON_CHAT: &[&str] = &[
+        "embed",
+        "embedding",
+        "tts",
+        "audio",
+        "transcribe",
+        "whisper",
+        "image",
+        "imagen",
+        "imagine",
+        "dall",
+        "video",
+        "veo",
+        "sora",
+        "moderation",
+        "realtime",
+        "aqa",
+        "babbage",
+        "davinci",
+        "instruct",
+        "search",
+    ];
+    !id.to_ascii_lowercase()
+        .split(['-', '.', '_', ':', '/'])
+        .any(|part| NON_CHAT.contains(&part))
+}
+
+pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError> {
+    let id = value
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| {
+            !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(shared::unsafe_character)
+        })
+        .ok_or(ProviderError::Protocol)?;
+    let display_name = value
+        .get("display_name")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("name").and_then(Value::as_str))
+        .map(|name| {
+            name.chars()
+                .filter(|c| !shared::unsafe_character(*c))
+                .take(200)
+                .collect::<String>()
+        })
+        .filter(|name| !name.trim().is_empty());
+    let positive = |pointer: &str| {
+        value
+            .pointer(pointer)
+            .and_then(Value::as_u64)
+            .and_then(|number| u32::try_from(number).ok())
+            .filter(|number| *number > 0)
+    };
+    let price = |key: &str| {
+        value
+            .get("pricing")
+            .and_then(|pricing| pricing.get(key))
+            .and_then(|value| match value {
+                Value::String(text) => Some(text.clone()),
+                Value::Number(number) if number.is_i64() || number.is_u64() => {
+                    Some(number.to_string())
+                }
+                _ => None,
+            })
+            .filter(|text| {
+                text.len() <= 64
+                    && !text.starts_with('-')
+                    && text.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.)
+            })
+    };
+    let pricing = value
+        .get("pricing")
+        .filter(|value| value.is_object())
+        .map(|_| ProviderModelPricing {
+            input: price("prompt"),
+            output: price("completion"),
+            cache_read: price("input_cache_read"),
+            cache_write: price("input_cache_write"),
+        });
+    Ok(ProviderModel {
+        id: id.to_owned(),
+        display_name,
+        context_window_tokens: positive("/max_input_tokens")
+            .or_else(|| positive("/top_provider/context_length"))
+            .or_else(|| positive("/context_length"))
+            .or_else(|| positive("/context_window")),
+        max_output_tokens: positive("/max_tokens")
+            .or_else(|| positive("/top_provider/max_completion_tokens")),
+        pricing,
+    })
+}
 
 pub(super) async fn list_compatible_models(
     client: &Client,
@@ -28,6 +166,7 @@ pub(super) async fn list_compatible_models(
     let mut visited = HashSet::new();
     let mut models = Vec::new();
     let mut bytes = 0_usize;
+    let mut body_budget = MAX_CATALOG_BYTES;
     let mut expect_links = false;
     let mut expect_cursor = false;
     loop {
@@ -47,9 +186,11 @@ pub(super) async fn list_compatible_models(
             request = request.bearer_auth(secret.expose());
         }
         let response = shared::send_cancellable(request, cancellation).await?;
-        let value = shared::response_json_bounded(
-            shared::checked_response(response, cancellation).await?,
+        let value = shared::response_json_with_budget(
+            shared::checked_response(response, cancellation, secret.is_none()).await?,
             cancellation,
+            &mut body_budget,
+            || ProviderError::ModelCatalogLimit,
         )
         .await?;
         if (expect_links && value.get("links").is_none())
@@ -62,18 +203,17 @@ pub(super) async fn list_compatible_models(
             .and_then(Value::as_array)
             .ok_or(ProviderError::Protocol)?;
         for model in data {
-            let id = model
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.trim().is_empty())
-                .ok_or(ProviderError::Protocol)?;
+            if !is_visible(model) {
+                continue;
+            }
+            let model = parse_model(model)?;
             bytes = bytes
-                .checked_add(id.len())
+                .checked_add(model.id.len())
                 .ok_or(ProviderError::ModelCatalogLimit)?;
             if bytes > MAX_CATALOG_BYTES {
                 return Err(ProviderError::ModelCatalogLimit);
             }
-            models.push(id.to_owned());
+            models.push(model);
         }
         let links = value.get("links");
         let next_link = match links {
@@ -95,6 +235,30 @@ pub(super) async fn list_compatible_models(
             {
                 return Err(ProviderError::Protocol);
             }
+            let mut keys = HashSet::new();
+            for (key, value) in url.query_pairs() {
+                if !keys.insert(key.clone())
+                    || !safe_cursor(&key, secret)
+                    || !safe_cursor(&value, secret)
+                    || match key.as_ref() {
+                        "offset" | "limit" => {
+                            value.len() > 10 || !value.bytes().all(|byte| byte.is_ascii_digit())
+                        }
+                        "after" => {
+                            data.last()
+                                .and_then(|model| model.get("id"))
+                                .and_then(Value::as_str)
+                                != Some(value.as_ref())
+                        }
+                        _ => true,
+                    }
+                {
+                    return Err(ProviderError::Protocol);
+                }
+            }
+            if keys.is_empty() {
+                return Err(ProviderError::Protocol);
+            }
             next = url;
             expect_links = true;
             expect_cursor = false;
@@ -105,7 +269,13 @@ pub(super) async fn list_compatible_models(
                 let cursor = value
                     .get("last_id")
                     .and_then(Value::as_str)
-                    .filter(|id| !id.is_empty())
+                    .filter(|id| safe_cursor(id, secret))
+                    .filter(|id| {
+                        data.last()
+                            .and_then(|model| model.get("id"))
+                            .and_then(Value::as_str)
+                            == Some(*id)
+                    })
                     .ok_or(ProviderError::Protocol)?;
                 next = endpoint.clone();
                 next.query_pairs_mut().append_pair("after", cursor);
@@ -121,8 +291,9 @@ pub(super) async fn list_compatible_models(
         } else {
             ModelListCompleteness::Incomplete
         };
+        models.retain(|model| is_chat_model(&model.id));
         return Ok(ProviderModelList {
-            model_ids: models,
+            models,
             completeness,
         });
     }

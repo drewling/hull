@@ -28,11 +28,13 @@ Use `1280x1000` for the checked page scenarios below. Each waits for a button sp
 | Project Home | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1` |
 | Project Home, folder not saved | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1 HULL_CAPTURE_PROJECT_HOME_STATE=missing-without-saved-path` |
 | Away briefing | `away-briefing.scn` | `HULL_AWAY_CAPTURE=rows` |
+| Away many Updates | `away-many-updates.scn` | `HULL_AWAY_CAPTURE=updates` |
 | Away continuation error | `away-page-failure.scn` | `HULL_AWAY_CAPTURE=long HULL_CAPTURE_AWAY_PAGE_ERROR=1` |
 | Away continuation Retry | `away-page-retry-success.scn` | `HULL_AWAY_CAPTURE=long HULL_CAPTURE_AWAY_PAGE_ERROR=once` |
 | Routine result | Open the single Routine's Result menu | `HULL_CAPTURE_ROUTINE_RESULT=1` |
 | Open Work Plan | `work-plan.scn` | `HULL_CAPTURE_WORK_PLAN=working` |
 | Voice Cancelling (760×800) | `voice-cancelling.scn` | `HULL_CAPTURE_VOICE_PROGRESS=cancelling` |
+| Voice install failure (1280×800) | `voice-install-failed.scn` | `HULL_CAPTURE_VOICE_PROGRESS=failed` |
 | Seat draft save failure (760×800) | `draft-save-error.scn` | `HULL_CAPTURE_DRAFT_SAVE_ERROR=1` |
 | Markdown preview and project tree | `file-viewer-browser.scn` | `HULL_CAPTURE_VIEWER=1` |
 
@@ -53,7 +55,7 @@ HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE=1 scripts/ui-capture/dev.sh shot "$HOME/.j
 
 When changing offscreen-capture Rust code or fixtures, compile with `cargo check -p hull-app --features offscreen-capture`; the default app check does not include that code.
 
-For other Away briefing states, `HULL_AWAY_CAPTURE` also accepts `long`, `empty`, `partial`, `loading`, and `failed`.
+For other Away briefing states, `HULL_AWAY_CAPTURE` also accepts `long`, `empty`, `partial`, `loading`, and `failed`. The `updates` fixture adds 30 synthetic completed-work records only to the fresh scratch store; its scenario scrolls to the oldest update without opening any work.
 
 For a populated MCP registry, set `HULL_CAPTURE_MCP_ROWS=1` and use `mcp-managed-rows.scn`. It seeds one disabled synthetic HTTP server in the new scratch data directory; no server is contacted. Set `HULL_CAPTURE_MCP_ROWS=on` instead for an enabled server whose reserved loopback port has no listener. This never contacts an external service and does not establish a successful MCP connection.
 
@@ -69,7 +71,7 @@ For expanded last-recorded queued message activity, set `HULL_CAPTURE_TOOL_ROWS=
 
 For dictation permission failure, use `HULL_VOICE_CAPTURE=permission-denied` with `voice-permission-denied.scn`. The offscreen fixture injects a synthetic permission error into a marked scratch run and preserves a synthetic draft; it does not access the microphone or ask for OS permissions.
 
-To exercise failed-image Edit without sending a turn, use `HULL_CAPTURE_FAILED_IMAGE=1 HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED=1` with `failed-image-seeded-edit.scn`. The fixture writes a synthetic image artifact and failed run in scratch and supplies the corresponding in-memory failed draft; Edit still uses the real recovery action. It does not call a provider.
+To exercise failed-image Edit without sending a turn, use `HULL_CAPTURE_FAILED_IMAGE=1 HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED=1` with `failed-image-seeded-edit.scn`. The fixture writes a synthetic image artifact and failed run in scratch and supplies the corresponding in-memory failed draft; Edit still uses the real recovery action. For a long image name, also set `HULL_CAPTURE_FAILED_IMAGE_LONG_NAME=1` and use `failed-image-long-edit.scn`. It does not call a provider.
 
 For a large plain-text code block, set `HULL_CAPTURE_CODE_BLOCK=large` and use `code-large.scn`. The seeded Rust block contains four visible lines and a long synthetic comment to cross the highlighting limit; no tool or provider runs.
 

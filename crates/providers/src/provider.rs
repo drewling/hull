@@ -35,10 +35,29 @@ pub enum ModelListCompleteness {
     Incomplete,
 }
 
-/// Model identifiers returned by one configured provider route.
+/// Account-specific model details returned by a provider.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct ProviderModel {
+    pub id: String,
+    pub display_name: Option<String>,
+    pub context_window_tokens: Option<u32>,
+    pub max_output_tokens: Option<u32>,
+    pub pricing: Option<ProviderModelPricing>,
+}
+
+/// Exact provider-reported USD per-token prices, when available.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct ProviderModelPricing {
+    pub input: Option<String>,
+    pub output: Option<String>,
+    pub cache_read: Option<String>,
+    pub cache_write: Option<String>,
+}
+
+/// Models returned by one configured provider route.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderModelList {
-    pub model_ids: Vec<String>,
+    pub models: Vec<ProviderModel>,
     pub completeness: ModelListCompleteness,
 }
 
@@ -284,8 +303,8 @@ pub enum ProviderError {
         "The model catalog exceeds Hull’s limit of 10,000 pages or 16 MiB of model IDs and page links."
     )]
     ModelCatalogLimit,
-    /// An HTTP error response. `message` is the provider's own scrubbed, truncated explanation,
-    /// so a low credit balance reaches the user.
+    /// An HTTP error response. Credentialed responses never expose provider-supplied text;
+    /// HTTP 402 retains a generic payment or credits explanation.
     #[error("The provider returned HTTP {status}{}", message_suffix(.message))]
     HttpResponse {
         status: u16,

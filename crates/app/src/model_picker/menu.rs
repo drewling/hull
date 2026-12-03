@@ -213,13 +213,13 @@ impl ModelPicker {
                     choices
                 }),
             };
-        if let Some((_, failure)) = &self.discovery_error
+        if let Some(failure) = &self.discovery_error
             && !self.discovery_retry_routes.is_empty()
         {
             choices.insert(
                 0,
                 ModelPickerChoice {
-                    label: "Retry model discovery".to_owned(),
+                    label: "Refresh models".to_owned(),
                     target: Some(ModelChoiceTarget::RetryDiscovery(failure.clone())),
                     style: ModelPickerChoiceStyle::StandaloneAction,
                     disabled: !self.can_retry_discovery(failure),

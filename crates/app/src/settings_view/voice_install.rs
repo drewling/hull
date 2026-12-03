@@ -99,6 +99,7 @@ impl VoiceInstall {
                     })),
                     Ok(b"verifying") => Some(InstallState::Installing(InstallPhase::Verifying)),
                     Ok(b"cancelling") => Some(InstallState::Cancelling),
+                    Ok(b"failed") => Some(InstallState::Failed(Arc::new(()), "Not installed")),
                     _ => None,
                 }
             })
@@ -535,7 +536,11 @@ impl VoiceInstall {
                     .aria_label(status)
                     .line_height(px(DETAIL_LINE))
                     .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
+                    .text_color(if matches!(self.state, InstallState::Failed(..)) {
+                        theme.status_error
+                    } else {
+                        theme.text_muted
+                    })
                     .child(status)
                     .test_support(),
             )

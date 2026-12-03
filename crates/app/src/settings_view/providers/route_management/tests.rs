@@ -11,6 +11,83 @@ use std::{
 };
 
 #[gpui::test]
+async fn keyless_catalog_http_failures_offer_retry_only_for_missing_endpoint(
+    test_cx: &mut TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    for (status, denial) in [(401, true), (404, false)] {
+        let (root, runtime, executor, project_data) =
+            crate::runtime_data::test_support::local_project_fixture();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 4096];
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let count = socket.read(&mut chunk).unwrap();
+                assert!(count > 0, "request ended before headers");
+                request.extend_from_slice(&chunk[..count]);
+            }
+            assert!(request.starts_with(b"GET /v1/models "));
+            write!(
+                socket,
+                "HTTP/1.1 {status} Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            )
+            .unwrap();
+        });
+        let config = serde_json::json!({"default_route":"a","routes":[
+            {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
+        ]});
+        std::fs::write(
+            hull_runtime::host_provider_routes_path(root.path()),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .unwrap();
+        runtime.refresh_host_provider_routes(root.path()).unwrap();
+        let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+            runtime,
+            executor.handle().clone(),
+            project_data.project(),
+            "Test project",
+            root.path().to_path_buf(),
+        );
+        let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
+        wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+            view.provider_profiles.route_management.is_loaded()
+        })
+        .await;
+        window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
+        click_label(&mut window, "Manage OpenAI-compatible 1 models");
+        crate::notification_test_support::wait_for_rendered_view(
+            &mut window,
+            Duration::from_secs(3),
+            |items| {
+                items.iter().any(|item| {
+                    item.label().is_some_and(|label| {
+                        if denial {
+                            label.starts_with("The provider denied access.")
+                        } else {
+                            label == "Couldn’t load models."
+                        }
+                    })
+                })
+            },
+        )
+        .await;
+        let labels = rendered_labels(&mut window);
+        assert_eq!(
+            labels.iter().any(|label| label == "Retry"),
+            !denial,
+            "HTTP {status}"
+        );
+        assert!(labels.iter().any(|label| label == "Dismiss"));
+        server.join().unwrap();
+    }
+}
+
+#[gpui::test]
 async fn configured_openrouter_route_is_visible_without_duplicate_subscription_rows(
     test_cx: &mut TestAppContext,
 ) {
@@ -87,18 +164,48 @@ async fn profile_load_failure_uses_shared_toast_and_read_only_retry(test_cx: &mu
         },
     )
     .await;
+    wait_for_route_management_state(&mut window, &settings, "route snapshot settles", |view| {
+        !view.provider_profiles.route_management.is_loading()
+    })
+    .await;
     let first = window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.provider_profiles.route_management.snapshot = None;
+            cx.notify();
+        });
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(!items.iter().any(
-            |item| item.label() == Some("Subscription provider profiles could not be loaded.")
-        ));
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.label() == Some("Configured providers could not be loaded."))
+        );
         settings
             .read(cx)
             .provider_profiles
             .load_error
             .clone()
             .unwrap()
+    });
+    click_label(&mut window, "Dismiss");
+    window
+        .real_condition(&settings, "profile failure dismissed", |view, _| {
+            view.provider_profiles.load_error_dismissed
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t load provider profiles."))
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.label() == Some("Configured providers could not be loaded."))
+        );
     });
     click_label(&mut window, "Retry");
     window
@@ -112,6 +219,34 @@ async fn profile_load_failure_uses_shared_toast_and_read_only_retry(test_cx: &mu
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
+}
+
+#[gpui::test]
+async fn route_snapshot_failure_keeps_independent_read_only_retry(test_cx: &mut TestAppContext) {
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            view.enter(cx);
+            view.provider_profiles.route_management.snapshot = None;
+            view.provider_profiles.route_management.loading = false;
+            cx.notify();
+        })
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Configured providers could not be loaded."))
+        );
+    });
+    click_label(&mut window, "Retry");
+    wait_for_route_management_state(&mut window, &settings, "snapshot retry completes", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
 #[gpui::test]
@@ -1149,7 +1284,9 @@ async fn model_discovery_keeps_saved_selection_when_live_list_changes(
         view.provider_profiles
             .model_drafts
             .get(&hull_runtime::RouteId::from("main"))
-            .is_some_and(|page| !page.loading && page.models.iter().any(|model| model == "gpt-new"))
+            .is_some_and(|page| {
+                !page.loading && page.models.iter().any(|model| model.id == "gpt-new")
+            })
     })
     .await;
     window.update(|window, cx| {
@@ -1377,6 +1514,104 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
 }
 
 #[gpui::test]
+async fn complete_catalog_refresh_removes_old_unselected_models_but_keeps_selection(
+    test_cx: &mut TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let (endpoint, server) = model_list_server(&[
+        r#"{"data":[{"id":"model-a"},{"id":"retired"},{"id":"obsolete"}]}"#,
+        r#"{"data":[{"id":"model-a"},{"id":"partial-model"}]}"#,
+        r#"{"data":[{"id":"model-a"},{"id":"new-model"}],"has_more":false}"#,
+    ]);
+    let config = serde_json::json!({"default_route":"a","routes":[
+        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
+    ]});
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project_data.project(),
+        "Test project",
+        root.path().to_path_buf(),
+    );
+    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
+    let manage = "Manage OpenAI-compatible 1 models";
+    click_label(&mut window, manage);
+    wait_for_route_management_state(&mut window, &settings, "initial catalog loads", |view| {
+        view.provider_profiles
+            .model_page
+            .as_ref()
+            .and_then(|route| view.provider_profiles.model_drafts.get(route))
+            .is_some_and(|page| {
+                !page.loading && page.models.iter().any(|model| model.id == "obsolete")
+            })
+    })
+    .await;
+    click_label(&mut window, "Retired");
+    click_label(&mut window, manage);
+    click_label(&mut window, manage);
+    wait_for_route_management_state(&mut window, &settings, "partial refresh loads", |view| {
+        view.provider_profiles
+            .model_page
+            .as_ref()
+            .and_then(|route| view.provider_profiles.model_drafts.get(route))
+            .is_some_and(|page| {
+                !page.loading && page.models.iter().any(|model| model.id == "partial-model")
+            })
+    })
+    .await;
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Obsolete"),
+        "partial response cannot prove an older model was removed"
+    );
+    click_label(&mut window, manage);
+    click_label(&mut window, manage);
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "complete replacement loads",
+        |view| {
+            view.provider_profiles
+                .model_page
+                .as_ref()
+                .and_then(|route| view.provider_profiles.model_drafts.get(route))
+                .is_some_and(|page| {
+                    !page.loading && page.models.iter().any(|model| model.id == "new-model")
+                })
+        },
+    )
+    .await;
+    let labels = rendered_labels(&mut window);
+    assert!(labels.iter().any(|label| label == "New Model"));
+    assert!(
+        labels.iter().any(|label| label == "Retired"),
+        "unsaved selection remains available"
+    );
+    assert!(
+        !labels
+            .iter()
+            .any(|label| label == "Obsolete" || label == "Partial Model"),
+        "authoritative catalog removes old unselected models"
+    );
+    server.join().unwrap();
+}
+
+#[gpui::test]
 async fn reopened_model_page_keeps_replacement_catalog_after_late_response(
     test_cx: &mut TestAppContext,
 ) {
@@ -1484,7 +1719,7 @@ async fn reopened_model_page_keeps_replacement_catalog_after_late_response(
                         && page
                             .models
                             .iter()
-                            .any(|model| model == "current-catalog-model")
+                            .any(|model| model.id == "current-catalog-model")
                 })
         },
     )
@@ -1499,13 +1734,13 @@ async fn reopened_model_page_keeps_replacement_catalog_after_late_response(
         assert!(
             page.models
                 .iter()
-                .any(|model| model == "current-catalog-model")
+                .any(|model| model.id == "current-catalog-model")
         );
         assert!(
             !page
                 .models
                 .iter()
-                .any(|model| model == "obsolete-catalog-model")
+                .any(|model| model.id == "obsolete-catalog-model")
         );
         assert!(page.selected.iter().any(|model| model == "model-a"));
     });
