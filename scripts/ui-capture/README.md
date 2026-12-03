@@ -102,6 +102,8 @@ For a ready Hull draft, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` with the defau
 
 For the picker with retained models during a later refresh, set `HULL_CAPTURE_CONFIGURED_MODEL=ready HULL_CAPTURE_MODEL_RESPONSE=slow-refresh` and use `model-picker-cached-refresh.scn` at 1280×800. The loopback server answers the first catalog request, then holds later catalog requests; the scene selects a fixture model and reopens the picker without sending a turn.
 
+For a selected missing route without accounts, set `HULL_CAPTURE_UNAVAILABLE_MODEL=1` and use `model-unavailable-missing-route.scn` at 760x480. Only the synthetic Builder seat selects a nonexistent route in the fresh scratch store; the scenario does not open the picker, retry or send.
+
 For a local provider-check failure, set `HULL_CAPTURE_PROVIDER_CHECK_FAILURE=1` and use `provider-check-failure.scn` at 1280×900. The script corrupts only the new scratch provider-routes file; it captures the toast and its in-composer recovery with an unsent draft, without activating Retry or contacting a provider.
 
 For effort-save recovery, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` and use `effort-save-failure.scn` at 1280×800. After the synthetic loopback route loads, the scenario corrupts only the marked scratch provider-routes file, chooses an effort, and dismisses the resulting notice. It does not activate Retry or Send.
