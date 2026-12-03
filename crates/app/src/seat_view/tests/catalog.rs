@@ -961,6 +961,138 @@ async fn model_choice_finishes_after_picker_switches_seats(test_cx: &mut gpui::T
         .unwrap();
 }
 
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise a late response across a mounted seat change."
+)]
+async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui::TestAppContext) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (started, first_started) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut connections = Vec::new();
+        while connections.len() < 2 {
+            match listener.accept() {
+                Ok((mut socket, _)) => {
+                    socket
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    let mut request = [0; 4096];
+                    let count = socket.read(&mut request).unwrap();
+                    assert!(
+                        String::from_utf8_lossy(&request[..count]).starts_with("GET /v1/models")
+                    );
+                    connections.push(socket);
+                    if connections.len() == 1 {
+                        started.send(()).unwrap();
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "catalog request did not arrive"
+                    );
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("catalog fixture accept failed: {error}"),
+            }
+        }
+        let mut current = connections.pop().unwrap();
+        let mut old = connections.pop().unwrap();
+        let body = r#"{"data":[{"id":"current-model"}]}"#;
+        write!(current, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        released.recv_timeout(Duration::from_secs(10)).unwrap();
+        let body = r#"{"data":[{"id":"obsolete-model"}]}"#;
+        if let Err(error) = write!(
+            old,
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ) {
+            assert!(matches!(
+                error.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            ));
+        }
+    });
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let config = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"local","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"base-model"}]});
+    std::fs::write(
+        root.path().join("provider-routes.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let (data, target, seat) =
+        project_seat_fixture(&runtime, root.path(), &executor, "Late catalog");
+    let (view, window) = mount_catalog_view(test_cx, data.clone(), target, seat);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    window.update(|window, cx| picker.update(cx, |picker, cx| picker.set_open(true, window, cx)));
+    let mut started = false;
+    for _ in 0..250 {
+        if first_started.try_recv().is_ok() {
+            started = true;
+            break;
+        }
+        window.executor().timer(Duration::from_millis(20)).await;
+    }
+    assert!(
+        started,
+        "first discovery never reached the provider fixture"
+    );
+    let host_data = crate::runtime_data::RuntimeModelData::new(data.host_data(), None);
+    window.update(|window, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.set_target(host_data, Some(hull_core::SeatId::HULL_LEAD), window, cx);
+        })
+    });
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    window.update(|window, cx| picker.update(cx, |picker, cx| picker.set_open(true, window, cx)));
+    window
+        .condition(&picker, |picker, _| {
+            picker
+                .choices()
+                .iter()
+                .any(|choice| choice.label == crate::model_display::name("current-model"))
+        })
+        .await;
+    release.send(()).unwrap();
+    server.join().unwrap();
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let choices = picker.read(cx).choices();
+        assert!(
+            choices
+                .iter()
+                .any(|choice| choice.label == crate::model_display::name("current-model"))
+        );
+        assert!(
+            !choices
+                .iter()
+                .any(|choice| choice.label == crate::model_display::name("obsolete-model"))
+        );
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
 pub(super) fn mount_catalog_view(
     test_cx: &mut gpui::TestAppContext,
     data: RuntimeProjectData,
