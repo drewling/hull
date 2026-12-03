@@ -100,7 +100,10 @@ pub(super) async fn request_models_page(
             query.append_pair("after_id", after_id);
         }
     }
-    let mut request = client.get(url).header("anthropic-version", "2023-06-01");
+    let mut request = client
+        .get(url)
+        .timeout(std::time::Duration::from_secs(15))
+        .header("anthropic-version", "2023-06-01");
     request = if oauth {
         request
             .header("authorization", format!("Bearer {}", secret.expose()))
