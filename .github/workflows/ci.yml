@@ -49,7 +49,7 @@ jobs:
   lint:
     name: Rust lint and quality ratchet
     needs: classify
-    runs-on: [self-hosted, macOS, ARM64, hull-local]
+    runs-on: [self-hosted, macOS, ARM64, hull-integrate]
     timeout-minutes: 60
     steps:
       - *checkout
