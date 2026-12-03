@@ -2008,8 +2008,34 @@ async fn failed_model_save_after_switch_never_retries_old_selection(test_cx: &mu
             .iter()
             .any(|label| label.starts_with("Couldn’t save OpenAI-compatible 1 models."))
     );
+    click_label(&mut window, "Dismiss");
+    crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(5),
+        |items| {
+            !items.iter().any(|item| item.label() == Some("Dismiss"))
+                && items.iter().any(|item| item.label() == Some("Retry"))
+        },
+    )
+    .await;
+    window.update(|_, cx| {
+        let page = settings
+            .read(cx)
+            .provider_profiles
+            .model_drafts
+            .get(&hull_runtime::RouteId::from("b"))
+            .unwrap();
+        assert!(
+            !page.selected.contains("model-b2"),
+            "Dismiss keeps the failed draft"
+        );
+        assert!(
+            page.failed_models.is_some(),
+            "Dismiss keeps recovery available"
+        );
+    });
     std::fs::write(&route_path, &config).unwrap();
-    click_toast_retry(&mut window).await;
+    click_label(&mut window, "Retry");
     window.update(|_, cx| {
         assert!(
             settings
