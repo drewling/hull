@@ -36,6 +36,18 @@ async fn adding_a_basic_server_preserves_existing_configuration(cx: &mut gpui::T
     window
         .real_condition(&view, "server list loads", |view, _| view.servers.is_some())
         .await;
+    click(window, "Edit in mcp.json");
+    let (question, destination) = window.pending_prompt().unwrap();
+    assert_eq!(question, "Open MCP configuration in its default app?");
+    assert_eq!(destination, root.path().join("mcp.json").to_str().unwrap());
+    window.simulate_prompt_answer("Cancel");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(
+            &std::fs::read(root.path().join("mcp.json")).unwrap()
+        )
+        .unwrap(),
+        original
+    );
     click(window, "Add server");
     click(window, "Server name");
     window.simulate_input("new-server");
