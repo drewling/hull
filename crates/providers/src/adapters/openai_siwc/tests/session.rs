@@ -177,6 +177,56 @@ async fn refresh_persists_new_access_token_and_retains_omitted_refresh_token() {
 }
 
 #[tokio::test]
+async fn subscription_catalog_preserves_refresh_denial_status_without_secrets() {
+    for status in [401, 403] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let endpoint =
+            Url::parse(&format!("http://{}/token", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_http_request(&mut stream).await;
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status} Denied\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let store = memory_store();
+        let reference = CredentialRef::from("synthetic-refusal");
+        store
+            .save_profile(&reference, &stored_profile(&required_scopes(), 1))
+            .unwrap();
+        let sessions = manager(store, endpoint);
+        let adapter = OpenAiAdapter::with_siwc_and_timeouts(
+            ProviderId::from("openai"),
+            Arc::new(sessions.sessions.clone()),
+            std::time::Duration::from_secs(1),
+            None,
+        );
+        let route = Route::new(
+            RouteId::from("fixture"),
+            ProviderId::from("openai"),
+            "https://api.openai.com/v1",
+            "fixture-model",
+            Some(reference),
+        );
+        let error = adapter
+            .list_models(&route, CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ProviderError::HttpResponse { status: code, message: None, .. } if code == status)
+        );
+        assert!(!format!("{error:?}").contains("old-refresh-test"));
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn invalid_refresh_responses_do_not_replace_the_stored_session() {
     for response in [
         r#"{"access_token":" ","token_type":"Bearer","expires_in":3600}"#,
