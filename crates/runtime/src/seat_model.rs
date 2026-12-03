@@ -327,7 +327,7 @@ impl Runtime {
             Err(ProviderError::HttpResponse {
                 status: 401 | 403,
                 ..
-            })
+            }) | Err(ProviderError::Refused)
         );
         if refused {
             gate.refused
@@ -336,13 +336,11 @@ impl Runtime {
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
-        if matches!(
-            &result,
-            Err(ProviderError::HttpResponse {
-                status: 401 | 403 | 404,
-                ..
-            }) | Err(ProviderError::Protocol)
-        ) && let Some(fallback) = key.built_in_models()
+        if matches!(&result, Err(error)
+            if refused || (!matches!(error, ProviderError::Cancelled | ProviderError::CredentialStateUnavailable | ProviderError::KeychainAccessDenied)
+                && !error.is_local_credential_failure()
+                && error.failure_kind() != FailureKind::Authentication))
+            && let Some(fallback) = key.built_in_models()
         {
             return Ok(identified(fallback, refused, true));
         }
@@ -367,7 +365,7 @@ impl Runtime {
                     retryable: true,
                 })
             }
-            Err(ProviderError::HttpResponse { status: 401 | 403, .. }) => {
+            Err(ProviderError::HttpResponse { status: 401 | 403, .. } | ProviderError::Refused) => {
                 Ok(RouteModelDiscovery::Failed {
                     reason: "The provider denied access. Check the credentials and permissions, then try again.".to_owned(),
                     retryable: false,

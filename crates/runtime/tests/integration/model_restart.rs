@@ -1120,6 +1120,33 @@ async fn runtime_maps_model_list_failure_without_partial_ids() {
 }
 
 #[tokio::test]
+async fn explicit_catalog_refusal_stays_denied_on_repeat() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![]).with_model_list_error(hull_providers::ProviderError::Refused),
+    );
+    let runtime = open_runtime(root.path(), provider).await;
+    for _ in 0..2 {
+        let result = runtime
+            .discover_route_models_identified(
+                RouteId::from("route-a"),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(result.refused);
+        assert!(matches!(
+            result.outcome,
+            hull_runtime::RouteModelDiscovery::Failed {
+                retryable: false,
+                ..
+            }
+        ));
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn model_discovery_distinguishes_local_credentials_from_provider_rejection() {
     use hull_providers::{FailureKind, ProviderError, adapters::AuthError};
 
