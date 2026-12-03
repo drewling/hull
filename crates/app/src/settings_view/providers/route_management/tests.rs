@@ -1787,6 +1787,7 @@ async fn failed_model_save_after_switch_never_retries_old_selection(test_cx: &mu
         view.provider_profiles.route_management.is_loaded()
     })
     .await;
+    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     wait_for_route_management_state(
         &mut window,
@@ -1912,6 +1913,7 @@ async fn failed_model_save_after_switch_never_retries_old_selection(test_cx: &mu
     );
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     click_label(&mut window, "Model A2");
+    click_label(&mut window, "Model B2");
     click_label(&mut window, "Save");
     wait_for_route_management_state(
         &mut window,
@@ -1928,10 +1930,14 @@ async fn failed_model_save_after_switch_never_retries_old_selection(test_cx: &mu
                     .as_ref()
                     .and_then(|data| data.current_route_settings().ok())
                     .is_some_and(|settings| {
-                        settings
-                            .route_summaries
-                            .iter()
-                            .any(|route| route.id.as_str() == "a2" && route.enabled)
+                        settings.route_summaries.iter().any(|route| {
+                            route.model == "model-b2"
+                                && route.enabled
+                                && route
+                                    .credential_route
+                                    .as_ref()
+                                    .is_some_and(|base| base.as_str() == "a")
+                        })
                     })
         },
     )
@@ -1952,9 +1958,14 @@ async fn failed_model_save_after_switch_never_retries_old_selection(test_cx: &mu
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&route_path).unwrap()).unwrap();
     let routes = saved["routes"].as_array().unwrap();
-    assert_eq!(
+    assert_ne!(
         routes.iter().find(|route| route["id"] == "a2").unwrap()["enabled"],
-        true
+        false
+    );
+    assert!(
+        routes
+            .iter()
+            .any(|route| route["credential_route"] == "a" && route["model"] == "model-b2")
     );
     assert_eq!(
         routes.iter().find(|route| route["id"] == "b2").unwrap()["enabled"],
