@@ -65,6 +65,8 @@ For completed-result evidence, set `HULL_CAPTURE_COMPLETED_RESULTS=1` and use `c
 
 For expanded last-recorded queued message activity, set `HULL_CAPTURE_TOOL_ROWS=queued` and use `message-queued-expanded.scn`. The seeded call and result are synthetic transcript data; no message is dispatched. For a successful loaded skill result, use `HULL_CAPTURE_TOOL_ROWS=skill` with `skill-activity-expanded.scn`. It seeds the Runtime result shape, including a synthetic source path; no skill is invoked.
 
+For dictation permission failure, use `HULL_VOICE_CAPTURE=permission-denied` with `voice-permission-denied.scn`. The offscreen fixture injects a synthetic permission error into a marked scratch run and preserves a synthetic draft; it does not access the microphone or ask for OS permissions.
+
 For a large plain-text code block, set `HULL_CAPTURE_CODE_BLOCK=large` and use `code-large.scn`. The seeded Rust block contains four visible lines and a long synthetic comment to cross the highlighting limit; no tool or provider runs.
 
 For the transcript Markdown quote, set `HULL_CAPTURE_MARKDOWN_QUOTE=1` and use `workbench.scn` at 1280×1000. The seeded Builder message is local scratch data and contains the reference quote; no provider request is made. Do not combine this selector with another seed fixture.
