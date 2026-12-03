@@ -137,7 +137,7 @@ pub(crate) fn welcome_scroll(
                 .flex_col()
                 .items_center()
                 .when(compact_height.is_none(), |view| view.justify_center())
-                .px(px(spacing::MD))
+                .px(px(spacing::LG))
                 .py(px(spacing::MD))
                 .child(content),
         )
@@ -626,7 +626,7 @@ impl SeatView {
                 .flex_col()
                 .items_center()
                 .min_h_0()
-                .px(px(spacing::MD))
+                .px(px(spacing::LG))
                 .py(px(spacing::SM))
                 .gap(px(spacing::XS))
                 .when_some(compact_menu, |area, menu| {
