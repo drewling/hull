@@ -406,6 +406,14 @@ impl ProviderProfiles {
                         Ok(identified) => match identified.outcome {
                             RouteModelDiscovery::Complete { models }
                             | RouteModelDiscovery::Incomplete { models } => {
+                                if !page.discovery_incomplete {
+                                    let selected = &page.selected;
+                                    let default_model = &page.default_model;
+                                    page.models.retain(|model| {
+                                        selected.contains(&model.id)
+                                            || default_model.as_ref() == Some(&model.id)
+                                    });
+                                }
                                 page.source = Some(if identified.built_in {
                                     ModelCatalogSource::BuiltIn
                                 } else if identified.cached {
