@@ -1778,6 +1778,41 @@ async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestApp
 }
 
 #[gpui::test]
+async fn add_provider_opens_on_release_and_allows_press_to_cancel(test_cx: &mut TestAppContext) {
+    let (_root, mut host, _settings, mut window) = fresh_provider_settings(test_cx).await;
+    let bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|snapshot| snapshot.label() == Some("Add provider"))
+            .expect("Add provider")
+            .bounds()
+    });
+    let inside = bounds.center();
+    let outside = gpui::point(px(0.), px(0.));
+    window.simulate_mouse_move(inside, None, gpui::Modifiers::default());
+    window.simulate_mouse_down(inside, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert!(
+        !window.update(gpui_component::WindowExt::has_active_dialog),
+        "press alone must not open the dialog"
+    );
+    window.simulate_mouse_move(
+        outside,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::default(),
+    );
+    window.simulate_mouse_up(outside, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert!(
+        !window.update(gpui_component::WindowExt::has_active_dialog),
+        "releasing outside cancels the press"
+    );
+    window.simulate_click(inside, gpui::Modifiers::default());
+    assert_provider_chooser_open(&mut window, "click");
+    close_provider_chooser_with_escape(&mut window);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn add_provider_dialog_opens_with_enter_and_space(test_cx: &mut TestAppContext) {
     let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
     let add_enabled = window.update(|_, cx| {
