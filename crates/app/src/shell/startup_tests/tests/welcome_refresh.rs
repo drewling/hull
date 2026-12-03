@@ -20,7 +20,7 @@ async fn welcome_examples_hide_during_refresh_without_hiding_existing_projects(
     std::fs::create_dir(&folder).unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
-    let (shell, window) = cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let (shell, window) = mount_shell_with_toasts(cx, launch);
     window
         .condition(&shell, |shell, _| {
             shell.destination_restore_finished && shell.hull_conversation.is_some()
