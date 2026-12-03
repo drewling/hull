@@ -695,12 +695,19 @@ impl RenderOnce for Button {
         };
 
         let glass = self.glass.then(|| {
+            let background = if disabled {
+                disabled_style.bg
+            } else if selected {
+                selected_style.bg
+            } else {
+                normal_style.bg
+            };
             cx.try_global::<super::ButtonGlass>().and_then(|surface| {
                 (surface.0)(
                     window,
                     format!("button-glass-{:?}", self.id),
                     rounding,
-                    normal_style.bg.as_solid().unwrap_or_else(gpui::transparent_black),
+                    background.as_solid().unwrap_or_else(gpui::transparent_black),
                 )
             })
         }).flatten();
