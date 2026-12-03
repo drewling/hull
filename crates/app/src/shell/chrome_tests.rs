@@ -4887,3 +4887,60 @@ fn matched_width_popover_closes_offscreen_without_stealing_external_focus(
         "offscreen anchor closes popup"
     );
 }
+
+pub(crate) async fn mount_inbox_toast_shell(
+    cx: &mut gpui::TestAppContext,
+    data: crate::runtime_data::RuntimeProjectData,
+) -> (
+    gpui::Entity<crate::decisions_view::DecisionsView>,
+    &mut gpui::VisualTestContext,
+    tempfile::TempDir,
+) {
+    let (shell, window, root) = mount_roster_shell(cx).await;
+    let view = window.update(|window, cx| {
+        let view = cx.new(|cx| {
+            crate::decisions_view::DecisionsView::new(
+                &data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                window,
+                cx,
+            )
+        });
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(AppDestination::Inbox, cx);
+            shell.inbox = Some(view.clone());
+            cx.notify();
+        });
+        view
+    });
+    (view, window, root)
+}
+
+pub(crate) async fn mount_routines_toast_shell(
+    cx: &mut gpui::TestAppContext,
+    data: crate::runtime_data::RuntimeProjectData,
+    seat: hull_core::SeatId,
+) -> (
+    gpui::Entity<crate::routines_view::RoutinesView>,
+    &mut gpui::VisualTestContext,
+    tempfile::TempDir,
+) {
+    let (shell, window, root) = mount_roster_shell(cx).await;
+    let view = window.update(|window, cx| {
+        let view = cx.new(|cx| {
+            crate::routines_view::RoutinesView::new(
+                data,
+                std::collections::HashMap::from([(seat, ("Worker".to_owned(), None))]),
+                window,
+                cx,
+            )
+        });
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(AppDestination::Routines, cx);
+            shell.routines_view = Some(view.clone());
+            cx.notify();
+        });
+        view
+    });
+    (view, window, root)
+}
