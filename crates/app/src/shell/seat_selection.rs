@@ -1,6 +1,19 @@
 use super::*;
 
 impl AppShell {
+    pub(crate) fn owns_active_conversation(&self, id: gpui::EntityId, cx: &gpui::App) -> bool {
+        match self.destination {
+            AppDestination::HullConversation => self
+                .hull_conversation
+                .as_ref()
+                .is_some_and(|view| view.entity_id() == id),
+            AppDestination::Seats => self
+                .active_seat_view(cx)
+                .is_some_and(|view| view.entity_id() == id),
+            _ => false,
+        }
+    }
+
     pub(super) fn active_seat_view(&self, cx: &gpui::App) -> Option<&Entity<SeatViewEntity>> {
         if self.destination != AppDestination::Seats {
             return None;

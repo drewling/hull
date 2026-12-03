@@ -656,7 +656,8 @@ impl SeatView {
                                 if restore {
                                     let composer = this.composer.downgrade();
                                     let picker = picker.downgrade();
-                                    let shell_focus = window
+                                    let owner = cx.weak_entity();
+                                    let shell = window
                                         .root::<gpui_kit::base::Root>()
                                         .flatten()
                                         .and_then(|root| {
@@ -665,11 +666,26 @@ impl SeatView {
                                                 .clone()
                                                 .downcast::<crate::shell::AppShell>()
                                                 .ok()
-                                        })
+                                        });
+                                    let shell_focus = shell
+                                        .as_ref()
                                         .map(|shell| shell.read(cx).focus_handle.clone());
+                                    let shell = shell.map(|shell| shell.downgrade());
                                     window.on_next_frame(move |window, cx| {
                                         let current_focus = window.focused(cx);
-                                        if window.is_window_active()
+                                        let mounted = owner.upgrade().is_some_and(|owner| {
+                                            owner.read(cx).active
+                                                && shell.as_ref().is_none_or(|shell| {
+                                                    shell.upgrade().is_some_and(|shell| {
+                                                        shell.read(cx).owns_active_conversation(
+                                                            owner.entity_id(),
+                                                            cx,
+                                                        )
+                                                    })
+                                                })
+                                        });
+                                        if mounted
+                                            && window.is_window_active()
                                             && (current_focus == focused
                                                 || (shell_focus.is_some()
                                                     && current_focus == shell_focus))
