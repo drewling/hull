@@ -145,6 +145,10 @@ async fn check_pagination(
             delta: gpui::ScrollDelta::Lines(gpui::point(0., -60.)),
             ..Default::default()
         });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
         crate::notification_test_support::wait_for_rendered_view(
             window,
             Duration::from_secs(5),
