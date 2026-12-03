@@ -213,6 +213,21 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE away_intervals SET end_activity_id=(SELECT MAX(id) FROM activity) WHERE id=?", (interval,))
 PYTHON
     fi
+    if [[ ${HULL_CAPTURE_COMPLETED_PAGE_ERROR:-} == 1 ]]; then
+      [[ ${HULL_AWAY_CAPTURE:-} == updates ]] || { echo 'Completed page error requires the synthetic updates fixture' >&2; exit 2; }
+      python3 - "$DATA/hull.sqlite" <<'PYTHON'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute('PRAGMA ignore_check_constraints = ON')
+    changed = db.execute("""UPDATE tasks SET revision=0 WHERE id=(
+        SELECT id FROM tasks WHERE state='completed'
+        ORDER BY accepted_at IS NOT NULL, outcome_declared_at DESC, id DESC LIMIT 1 OFFSET 6
+    )""").rowcount
+    if changed != 1:
+        raise SystemExit('expected one synthetic completed result on the second page')
+PYTHON
+    fi
+    unset HULL_CAPTURE_COMPLETED_PAGE_ERROR
     if [[ ${HULL_CAPTURE_PROVIDER_CHECK_FAILURE:-} == 1 ]]; then
       if [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} ]]; then
         echo 'provider check failure requires an unconfigured scratch provider' >&2
