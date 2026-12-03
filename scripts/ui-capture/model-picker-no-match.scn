@@ -5,7 +5,7 @@ tab tab
 wait-for-focused-button Model: No model selected
 enter
 sleep:700
-click:180,160
+left
 text:zzz
 wait-for-visible No models match “zzz”
 wait-for-button Clear search
