@@ -1,6 +1,74 @@
 use super::*;
 
 impl ToastLayer {
+    pub(crate) fn content_inset(window: &Window, cx: &App) -> gpui::Pixels {
+        let Some(layer) = Self::get(window, cx) else {
+            return px(0.);
+        };
+        let layer = layer.read(cx);
+        if layer.top.notices.is_empty() {
+            return px(0.);
+        }
+        let content_height = window
+            .root::<Root>()
+            .flatten()
+            .and_then(|root| root.read(cx).content_bounds())
+            .map_or(window.viewport_size().height, |bounds| bounds.size.height);
+        let cap = (content_height / 2.)
+            .max(px(TOAST_MAX_HEIGHT))
+            .min(content_height);
+        let shelf = layer
+            .top
+            .flow_scroll
+            .bounds()
+            .size
+            .height
+            .max(px(TOAST_MAX_HEIGHT))
+            .min(cap);
+        shelf + px(2. * TOAST_OBSTRUCTION_GAP)
+    }
+
+    pub(crate) fn content_insets(window: &Window, cx: &App) -> (gpui::Pixels, gpui::Pixels) {
+        let Some(layer) = Self::get(window, cx) else {
+            return (px(0.), px(0.));
+        };
+        let layer = layer.read(cx);
+        if layer.top.notices.is_empty() {
+            return (px(0.), px(0.));
+        }
+        let content = window
+            .root::<Root>()
+            .flatten()
+            .and_then(|root| root.read(cx).content_bounds())
+            .unwrap_or(gpui::Bounds {
+                origin: gpui::point(px(0.), px(0.)),
+                size: window.viewport_size(),
+            });
+        let cap = (content.size.height / 2.)
+            .max(px(TOAST_MAX_HEIGHT))
+            .min(content.size.height);
+        let shelf = layer.top.flow_scroll.bounds();
+        if shelf.size.height <= px(0.) {
+            let height = shelf.size.height.max(px(TOAST_MAX_HEIGHT)).min(cap);
+            return (height + px(2. * TOAST_OBSTRUCTION_GAP), px(0.));
+        }
+        let (top, bottom) = if shelf.top() - content.top() <= content.bottom() - shelf.bottom() {
+            (
+                shelf.bottom() - content.top() + px(TOAST_OBSTRUCTION_GAP),
+                px(0.),
+            )
+        } else {
+            (
+                px(0.),
+                content.bottom() - shelf.top() + px(TOAST_OBSTRUCTION_GAP),
+            )
+        };
+        (
+            top.max(px(0.)).min(content.size.height),
+            bottom.max(px(0.)).min(content.size.height),
+        )
+    }
+
     pub(crate) fn overlay(window: &Window, cx: &App) -> Option<impl gpui::IntoElement + use<>> {
         let layer = Self::get(window, cx)?;
         let layer = layer.read(cx);
