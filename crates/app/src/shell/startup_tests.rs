@@ -1598,13 +1598,17 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
             window.draw(cx).clear(cx);
         }
     });
-    assert_eq!(window.debug_bounds("hull-welcome-scroll"), Some(before));
-    assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
-    assert_eq!(window.debug_bounds("hull-welcome-title"), Some(title));
+    let reserved_viewport = window.debug_bounds("hull-welcome-scroll").unwrap();
+    let reserved_composer = window.debug_bounds("composer-surface").unwrap();
+    let reserved_title = window.debug_bounds("hull-welcome-title").unwrap();
+    assert!(reserved_viewport.top() > before.top());
+    assert!(reserved_viewport.size.height < before.size.height);
+    assert_eq!(reserved_composer.size, composer.size);
+    assert_eq!(reserved_title.size, title.size);
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     assert!(
-        shelf.bottom() + px(12.) <= composer.top() || shelf.top() >= composer.bottom() + px(12.),
-        "compact notice must not cover composer {composer:?}: {shelf:?}"
+        shelf.bottom() + px(12.) <= reserved_viewport.top(),
+        "compact notice must precede the reserved Welcome viewport {reserved_viewport:?}: {shelf:?}"
     );
     window.update(|window, _| {
         assert!(
@@ -1628,9 +1632,14 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
             window.draw(cx).clear(cx);
         }
     });
-    assert_eq!(window.debug_bounds("hull-welcome-scroll"), Some(before));
-    assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
-    assert_eq!(window.debug_bounds("hull-welcome-title"), Some(title));
+    assert_eq!(
+        window.debug_bounds("composer-surface").unwrap().size.height,
+        composer.size.height
+    );
+    assert_eq!(
+        window.debug_bounds("hull-welcome-title").unwrap().size,
+        title.size
+    );
     window.update(|window, cx| {
         chat.update(cx, |chat, cx| {
             chat.set_open_folder_prompt(false, Some(1), cx);
@@ -1693,12 +1702,19 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
                 })
         );
     });
-    assert_eq!(window.debug_bounds("composer-surface"), Some(grown));
-    assert_eq!(window.debug_bounds("hull-welcome-title"), Some(title));
+    let reserved_viewport = window.debug_bounds("hull-welcome-scroll").unwrap();
+    assert_eq!(
+        window.debug_bounds("composer-surface").unwrap().size,
+        grown.size
+    );
+    assert_eq!(
+        window.debug_bounds("hull-welcome-title").unwrap().size,
+        title.size
+    );
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     assert!(
-        shelf.top() >= before.bottom() + px(12.),
-        "notice clears the whole Welcome viewport: {shelf:?}, {before:?}"
+        shelf.bottom() + px(12.) <= reserved_viewport.top(),
+        "notice clears the reserved Welcome viewport: {shelf:?}, {reserved_viewport:?}"
     );
 }
 

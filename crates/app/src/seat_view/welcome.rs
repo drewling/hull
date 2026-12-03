@@ -355,14 +355,18 @@ impl Render for SeatView {
             .bg(cx.hull_theme().bg)
             .when(welcome, |view| view.child(self.render_welcome(window, cx)))
             .when(!welcome, |view| {
-                view.child(self.render_header(window, cx))
-                    .when(compact_overlay, |view| {
-                        view.child(crate::toast_stack::ToastLayer::compact_chat_overlay(
-                            window, cx,
-                        ))
-                    })
-                    .child(self.transcript.clone())
-                    .child(self.render_composer_area(initial_history_pending, window, cx))
+                view.when(compact_overlay, |view| {
+                    view.child(crate::toast_stack::ToastLayer::compact_chat_overlay(
+                        window, cx,
+                    ))
+                })
+                .child(self.render_header(window, cx))
+                .child(self.transcript.clone())
+                .child(self.render_composer_area(
+                    initial_history_pending,
+                    window,
+                    cx,
+                ))
             });
         self.track_file_resize(div().relative().size_full().flex(), cx)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
