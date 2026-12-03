@@ -245,9 +245,8 @@ impl SwitcherMenu {
             .iter()
             .map(|(id, _)| Choice::Project(*id))
             .collect::<Vec<_>>();
-        match self.data.status {
-            ProjectStatus::Failed(_) => choices.extend(self.data.failed_offset.map(Choice::Retry)),
-            _ => {}
+        if matches!(self.data.status, ProjectStatus::Failed(_)) {
+            choices.extend(self.data.failed_offset.map(Choice::Retry));
         }
         if self.data.add == AddState::Ready {
             choices.push(Choice::Add);
