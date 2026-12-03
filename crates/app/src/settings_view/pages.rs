@@ -1,6 +1,4 @@
-//! Settings pages and the navigation that picks one. Wide windows show it as the Settings sidebar in
-//! place of the app sidebar; narrow or collapsed layouts keep the app sidebar or rail and show the same
-//! entries as a row above the page.
+//! Settings pages and the sidebar navigation that picks one.
 
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement as _, ParentElement as _, Styled as _,
@@ -162,14 +160,6 @@ impl SettingsView {
         }
     }
 
-    /// The shell calls this every frame; only a change repaints.
-    pub(crate) fn set_inline_nav(&mut self, inline: bool, cx: &mut Context<Self>) {
-        if self.inline_nav != inline {
-            self.inline_nav = inline;
-            cx.notify();
-        }
-    }
-
     fn settings_back_button(&self, compact: bool, cx: &mut Context<Self>) -> HullRow {
         let theme = cx.hull_theme();
         HullRow::new("settings-back")
@@ -212,7 +202,7 @@ impl SettingsView {
         let items = SettingsPage::ALL
             .into_iter()
             .zip(self.nav_focus.clone())
-            .map(|(page, focus)| self.nav_row(page, &focus, true, cx));
+            .map(|(page, focus)| self.nav_row(page, &focus, cx));
         div()
             .debug_selector(|| "settings-sidebar".to_owned())
             .w(px(width))
@@ -260,25 +250,10 @@ impl SettingsView {
             .into_any_element()
     }
 
-    pub(super) fn inline_nav_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let items = SettingsPage::ALL
-            .into_iter()
-            .zip(self.nav_focus.clone())
-            .map(|(page, focus)| self.nav_row(page, &focus, false, cx));
-        div()
-            .debug_selector(|| "settings-inline-nav".to_owned())
-            .flex()
-            .flex_wrap()
-            .gap(px(spacing::XXS))
-            .children(items)
-            .into_any_element()
-    }
-
     fn nav_row(
         &self,
         page: SettingsPage,
         focus: &FocusHandle,
-        fill: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
@@ -321,10 +296,12 @@ impl SettingsView {
                 } else {
                     this.select_page(page, cx);
                 }
+                cx.emit(SettingsEvent::PageSelected);
             }));
         div()
             .debug_selector(|| format!("settings-nav-{}", page.label()))
-            .when(fill, |wrapper| wrapper.w_full().px(px(SIDEBAR_ROW_INSET)))
+            .w_full()
+            .px(px(SIDEBAR_ROW_INSET))
             .child(row)
             .into_any_element()
     }
