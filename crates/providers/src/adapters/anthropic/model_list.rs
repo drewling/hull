@@ -125,6 +125,7 @@ pub(super) async fn request_models_page(
         .ok_or(ProviderError::Protocol)?;
     let models = page
         .iter()
+        .filter(|model| super::super::model_list::is_visible(model))
         .map(super::super::model_list::parse_model)
         .collect::<Result<Vec<_>, _>>()?;
     let has_more = value
@@ -132,7 +133,7 @@ pub(super) async fn request_models_page(
         .and_then(Value::as_bool)
         .ok_or(ProviderError::Protocol)?;
     let next_cursor = if has_more {
-        if models.is_empty() {
+        if page.is_empty() {
             return Err(ProviderError::Protocol);
         }
         Some(
