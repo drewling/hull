@@ -213,7 +213,8 @@ impl SeatTodoView {
                                     .line_height(px(WORK_PLAN_COUNT_LINE_HEIGHT))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(cx.hull_theme().text_muted)
-                                    .accessibility_label(summary.clone())
+                                    .role(gpui::Role::Status)
+                                    .aria_label(summary.clone())
                                     .child(summary)
                                     .test_support(),
                             )
