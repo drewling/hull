@@ -44,12 +44,36 @@ thread_local! {
     static GLASS_TINTS: RefCell<Vec<(String, gpui::Hsla)>> = const { RefCell::new(Vec::new()) };
 }
 
-struct GlassStateHarness;
+struct GlassStateHarness {
+    ink: Rc<RefCell<Vec<(bool, gpui::Hsla)>>>,
+}
 
 impl Render for GlassStateHarness {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         use gpui_component::{Disableable as _, Selectable as _, button::ButtonVariants as _};
+        let ink = self.ink.clone();
+        let icon = move |disabled| {
+            let ink = ink.clone();
+            gpui::canvas(
+                move |_, window, _| ink.borrow_mut().push((disabled, window.text_style().color)),
+                |_, (), _, _| {},
+            )
+            .size(px(8.))
+        };
         div()
+            .child(
+                gpui_component::button::Button::new("glass-icon-enabled")
+                    .ghost()
+                    .glass()
+                    .child(icon(false)),
+            )
+            .child(
+                gpui_component::button::Button::new("glass-icon-disabled")
+                    .ghost()
+                    .glass()
+                    .disabled(true)
+                    .child(icon(true)),
+            )
             .child(
                 gpui_component::button::Button::new("glass-enabled")
                     .primary()
@@ -83,8 +107,24 @@ fn native_glass_uses_disabled_and_selected_material_roles(cx: &mut gpui::TestApp
         }));
     });
     GLASS_TINTS.with_borrow_mut(Vec::clear);
-    let (_, window) = cx.add_window_view(|_, _| GlassStateHarness);
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    let ink = Rc::new(RefCell::new(Vec::new()));
+    let (_, window) = cx.add_window_view(|_, _| GlassStateHarness { ink: ink.clone() });
+    let foreground = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_component::Theme::global(cx).colors.foreground
+    });
+    let ink = ink.borrow();
+    let enabled_ink = ink.iter().find(|(disabled, _)| !disabled).unwrap().1;
+    let disabled_ink = ink.iter().find(|(disabled, _)| *disabled).unwrap().1;
+    assert_eq!(
+        enabled_ink, foreground,
+        "enabled glass icon uses full primary ink"
+    );
+    assert_eq!(
+        disabled_ink,
+        foreground.opacity(0.5),
+        "disabled glass icon uses half-opacity primary ink"
+    );
     GLASS_TINTS.with_borrow(|tints| {
         let tint = |name: &str| tints.iter().find(|(id, _)| id.contains(name)).unwrap().1;
         let enabled = tint("glass-enabled");
