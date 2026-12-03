@@ -330,6 +330,16 @@ impl AppShell {
             home.root_recovery_feedback = previous.root_recovery_feedback;
         }
         if let Some(previous) = self.completed_results.take() {
+            let window = self.window_handle;
+            let key = ("completed-results-load", previous.entity_id());
+            cx.defer(move |cx| {
+                window
+                    .update(cx, |_, window, cx| {
+                        use crate::toast_stack::ToastWindowExt as _;
+                        window.remove_toast1::<super::completed_results::CompletedResults>(key, cx);
+                    })
+                    .ok();
+            });
             previous.update(cx, |results, _| {
                 results.action_context.cancel();
                 drop(results.task.take());
@@ -344,7 +354,12 @@ impl AppShell {
             });
         }
         self.completed_results = Some(cx.new(|cx| {
-            super::completed_results::CompletedResults::new(data.clone(), selection, cx)
+            super::completed_results::CompletedResults::new(
+                data.clone(),
+                selection,
+                self.window_handle,
+                cx,
+            )
         }));
         self.project_home = Some(home);
         self.refresh_selected_mission_usage(cx);

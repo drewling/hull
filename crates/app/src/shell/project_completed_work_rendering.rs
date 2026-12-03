@@ -27,8 +27,8 @@ impl gpui::Render for CompletedResults {
     ) -> impl IntoElement {
         match &self.items {
             CompletedResultsPage::Loading => render_loading(self, window, cx),
-            CompletedResultsPage::Failed(failure) => {
-                render_failed(self, failure.clone(), window, cx)
+            CompletedResultsPage::Failed(_) => {
+                project_home_section("Completed results", div(), cx).into_any_element()
             }
             CompletedResultsPage::Ready(page) => render_ready(self, page, window, cx),
         }
@@ -52,61 +52,6 @@ fn render_loading(
         ))
         .child(completed_work_status(status, &model.focus, window, cx))
         .into_any_element()
-}
-
-fn render_failed(
-    model: &CompletedResults,
-    failure: std::rc::Rc<()>,
-    window: &gpui::Window,
-    cx: &mut gpui::Context<CompletedResults>,
-) -> gpui::AnyElement {
-    let theme = cx.hull_theme();
-    let weak = cx.weak_entity();
-    let action_context = model.action_context.clone();
-    let offset = model.offset;
-    let status = model.notice.as_ref().map_or_else(
-        || "Couldn't load completed results".to_owned(),
-        |notice| format!("{notice}. Couldn't load completed results"),
-    );
-    project_home_section(
-        "Completed results",
-        project_home_raised_group(
-            crate::components::error_row(
-                div()
-                    .text_color(theme.status_error)
-                    .child(completed_work_status(status, &model.focus, window, cx)),
-                action_button(
-                    "retry-completed-results",
-                    ActionVariant::Ghost,
-                    ActionSize::Small,
-                )
-                .debug_selector(|| "retry-completed-results".to_owned())
-                .label("Retry")
-                .on_click(move |_, window, cx| {
-                    weak.update(cx, |results, cx| {
-                        if action_context.is_cancelled()
-                            || results.offset != offset
-                            || !matches!(&results.items, CompletedResultsPage::Failed(current)
-                                if std::rc::Rc::ptr_eq(current, &failure))
-                            || results.loading_offset.is_some()
-                            || results.accepting.is_some()
-                        {
-                            return;
-                        }
-                        results.focus.focus(window, cx);
-                        results.notice = None;
-                        results.load_page(offset, cx);
-                    })
-                    .ok();
-                }),
-            )
-            .px(px(spacing::MD))
-            .py(px(spacing::SM)),
-            cx,
-        ),
-        cx,
-    )
-    .into_any_element()
 }
 
 fn render_ready(

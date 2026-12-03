@@ -158,7 +158,8 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     let capture = slot.clone();
     let (_root, window) = test_cx.add_window_view(|window, cx| {
         let results = cx.new(|cx| {
-            let mut results = CompletedResults::new(data.clone(), selection, cx);
+            let mut results =
+                CompletedResults::new(data.clone(), selection, window.window_handle(), cx);
             results.items =
                 super::super::CompletedResultsPage::Ready(hull_runtime::ProjectCompletedWorkPage {
                     items: vec![preview_item.clone()],
