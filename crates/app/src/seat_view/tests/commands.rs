@@ -85,6 +85,31 @@ async fn escape_from_focused_command_returns_to_the_unchanged_draft(cx: &mut gpu
     window
         .condition(&view, |view, _| view.command_registry.is_some())
         .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let mut headings: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|item| {
+                item.label().is_some_and(|label| {
+                    [
+                        "Project commands",
+                        "User commands",
+                        "Project skills",
+                        "User skills",
+                        "Hull skills",
+                        "Built in",
+                    ]
+                    .contains(&label)
+                })
+            })
+            .map(|item| item.bounds())
+            .collect();
+        headings.sort_by_key(|bounds| bounds.top());
+        assert!(headings.len() >= 2, "multiple command sources are shown");
+        assert_eq!(headings[1].top() - headings[0].top(), gpui::px(60.));
+    });
     assert!(
         (0..30).any(|_| {
             window.simulate_keystrokes("tab");
