@@ -83,7 +83,7 @@ pub(crate) struct VoiceControlProps<'a> {
 }
 
 enum ButtonContent {
-    Icon(Icon),
+    Icon(IconName),
     Element(AnyElement),
 }
 
@@ -225,7 +225,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     .accessibility_id(id.clone())
     .accessibility_label(accessibility_label)
     .map(|button| match spec.content {
-        ButtonContent::Icon(icon) => button.icon(icon),
+        ButtonContent::Icon(icon) => button.icon(Icon::new(icon)),
         ButtonContent::Element(child) => button.child(child).p_0(),
     })
     .size(px(CONTROL_HEIGHT))
@@ -478,7 +478,7 @@ fn render_ready_control(
         ButtonSpec {
             suffix: "voice-record",
             label: "Dictate",
-            content: ButtonContent::Icon(Icon::new(IconName::Mic)),
+            content: ButtonContent::Icon(IconName::Mic),
             handler,
             focus: props
                 .action_focus
