@@ -444,14 +444,20 @@ async fn reset_notice_confirms_the_backup_without_exposing_its_name(
 }
 
 #[gpui::test]
-fn compact_settings_uses_collapsible_sidebar_instead_of_wrapping_tabs(
+async fn compact_settings_uses_collapsible_sidebar_instead_of_wrapping_tabs(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use gpui::{px, size};
+    test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
     let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
     window.simulate_resize(size(px(600.), px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| shell.open_settings(window, cx));
