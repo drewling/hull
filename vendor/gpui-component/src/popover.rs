@@ -127,6 +127,7 @@ pub struct Popover {
     /// and measured to anchor the popup.
     trigger_style: Option<StyleRefinement>,
     mouse_button: MouseButton,
+    toggle_on_click: bool,
     appearance: bool,
     overlay_closable: bool,
     outside_interaction: Option<Box<dyn Fn(&gpui::MouseDownEvent, &Window, &App) -> bool>>,
@@ -155,6 +156,7 @@ impl Popover {
             associated_focus_handle: None,
             children: vec![],
             mouse_button: MouseButton::Left,
+            toggle_on_click: false,
             appearance: true,
             overlay_closable: true,
             outside_interaction: None,
@@ -224,6 +226,11 @@ impl Popover {
     /// Set the mouse button to trigger the popover, default is `MouseButton::Left`.
     pub fn mouse_button(mut self, mouse_button: MouseButton) -> Self {
         self.mouse_button = mouse_button;
+        self
+    }
+
+    pub(crate) fn toggle_on_click(mut self) -> Self {
+        self.toggle_on_click = true;
         self
     }
 
@@ -412,6 +419,7 @@ impl RenderOnce for Popover {
             })
             .on_position(move |position, trigger| resolved.set(Some((position, trigger))))
             .mouse_button(self.mouse_button)
+            .when(self.toggle_on_click, BasePopover::toggle_on_click)
             .default_open(self.default_open)
             .overlay_closable(self.overlay_closable)
             .when_some(self.associated_focus_handle, |this, focus| {
