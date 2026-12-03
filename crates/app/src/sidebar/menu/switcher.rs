@@ -744,6 +744,82 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn scrolling_to_end_appends_real_project_continuation(cx: &mut TestAppContext) {
+        use gpui::{ScrollDelta, ScrollWheelEvent, point, px, size};
+
+        cx.executor().allow_parking();
+        cx.update(crate::theme::init_test_app);
+        let (root, runtime, executor, data) =
+            crate::runtime_data::test_support::local_project_fixture();
+        executor.block_on(async {
+            for index in 1..14 {
+                let path = root.path().join(format!("project-{index}"));
+                std::fs::create_dir(&path).unwrap();
+                runtime
+                    .create_project(ProjectId::new(), format!("Project {index}"), path)
+                    .await
+                    .unwrap();
+            }
+        });
+        let host = data.host_data();
+        let first = executor.block_on(host.load_projects(0, 12)).unwrap();
+        assert_eq!(first.projects.len(), 12);
+        assert_eq!(first.next_offset, Some(12));
+        let projects = first.projects;
+        let initial = projects
+            .iter()
+            .map(|project| (project.id, project.name.clone()))
+            .collect();
+        let holder = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let capture = holder.clone();
+        let (menu, window) = cx.add_window_view(move |_, cx| {
+            let sidebar = cx.new(|_| {
+                let mut sidebar = Sidebar::new(Vec::new());
+                sidebar.data = Some(host.clone());
+                sidebar.projects = projects;
+                sidebar.next_offset = Some(12);
+                sidebar
+            });
+            *capture.borrow_mut() = Some(sidebar.clone());
+            SwitcherMenu::new(
+                SwitcherData {
+                    projects: initial,
+                    selected: None,
+                    status: ProjectStatus::Ready,
+                    next_offset: Some(12),
+                    failed_offset: None,
+                    host: Some(host),
+                    add: AddState::Ready,
+                },
+                sidebar.downgrade(),
+                cx.focus_handle(),
+                (gpui::ScrollHandle::new(), std::rc::Rc::default()),
+                cx,
+            )
+        });
+        let sidebar = holder.borrow().clone().unwrap();
+        window.simulate_resize(size(px(400.), px(240.)));
+        let viewport = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(sidebar.read(cx).projects.len(), 12);
+            menu.read(cx).scroll.bounds()
+        });
+        window.simulate_event(ScrollWheelEvent {
+            position: viewport.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-10000.))),
+            ..Default::default()
+        });
+        window
+            .condition(&sidebar, |sidebar, _| sidebar.projects.len() == 14)
+            .await;
+        window.update(|_, cx| {
+            let sidebar = sidebar.read(cx);
+            assert!(sidebar.next_offset.is_none());
+            assert!(!sidebar.error);
+        });
+    }
+
+    #[gpui::test]
     fn footer_wheel_does_not_cancel_automatic_page_request(cx: &mut TestAppContext) {
         use gpui::{point, px, size};
         cx.executor().allow_parking();
