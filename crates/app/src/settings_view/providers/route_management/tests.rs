@@ -1402,7 +1402,13 @@ async fn reopened_model_page_keeps_replacement_catalog_after_late_response(
                 let deadline = std::time::Instant::now() + Duration::from_secs(10);
                 loop {
                     match listener.accept() {
-                        Ok((socket, _)) => break socket,
+                        Ok((socket, _)) => {
+                            // Accepted sockets may inherit the listener's nonblocking mode.
+                            socket
+                                .set_nonblocking(false)
+                                .expect("make accepted model socket blocking");
+                            break socket;
+                        }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                             assert!(
                                 std::time::Instant::now() < deadline,
