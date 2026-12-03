@@ -22,6 +22,7 @@ Use `1280x1000` for the checked page scenarios below. Each waits for a button sp
 | --- | --- | --- |
 | Inbox retained refresh error | `inbox-retained-refresh.scn` | `HULL_CAPTURE_INBOX_REFRESH_FAILURE=1` |
 | Inbox next-page error | `inbox-page-failure.scn` | `HULL_AWAY_CAPTURE=long HULL_CAPTURE_INBOX_PAGE_ERROR=1` |
+| Inbox next-page Retry | `inbox-page-retry-success.scn` | `HULL_AWAY_CAPTURE=long HULL_CAPTURE_INBOX_PAGE_ERROR=once` |
 | Project Home | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1` |
 | Project Home, folder not saved | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1 HULL_CAPTURE_PROJECT_HOME_STATE=missing-without-saved-path` |
 | Away briefing | `away-briefing.scn` | `HULL_AWAY_CAPTURE=rows` |
