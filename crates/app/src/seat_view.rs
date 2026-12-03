@@ -596,6 +596,45 @@ impl SeatView {
             unread: false,
             away: false,
         };
+        #[cfg(feature = "offscreen-capture")]
+        if target.project.is_some()
+            && seat_name == "Builder"
+            && cx
+                .try_global::<crate::offscreen_capture::CaptureScenario>()
+                .is_some_and(|scenario| scenario.failed_image_edit_seeded)
+            && let Some(root) = view
+                .data
+                .data_dir()
+                .filter(|root| crate::offscreen_capture::is_marked_scratch(root))
+            && let Ok(run) = std::fs::read_to_string(root.join("failed-image-run-id"))
+            && let Ok(run) = uuid::Uuid::parse_str(run.trim())
+            && let Some(attachment) = view
+                .data
+                .composer_attachments()
+                .get(target.project, target.seat)
+        {
+            let run = RunId::from_uuid(run);
+            view.record_pending_sent_draft(
+                target,
+                run,
+                "Review this image.".to_owned(),
+                Some(attachment.clone()),
+                cx,
+            );
+            view.data.composer_attachments().remove_if_matches(
+                target.project,
+                target.seat,
+                &attachment,
+            );
+            view.record_failed_sent_draft(
+                run,
+                "The selected model does not support this action. Choose a model that does, then try again.".to_owned(),
+                cx,
+            );
+            cx.update_global::<crate::offscreen_capture::CaptureScenario, _>(|scenario, _| {
+                scenario.failed_image_edit_seeded = false
+            });
+        }
         view.observe_run_changes(cx);
         view.refresh_run_state(cx);
         view

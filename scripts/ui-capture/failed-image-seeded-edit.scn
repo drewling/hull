@@ -1,0 +1,10 @@
+# HULL_CAPTURE_FAILED_IMAGE=1 HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED=1, 1280x800.
+# A synthetic failed run and draft are seeded; no Send or provider request is made.
+sleep:1200
+click:100,187
+wait-for-button Edit
+shot failed-image
+click-button Edit
+wait-for-visible Attached file: capture-image.png
+wait-for-input-value Message Builder = Review this image.
+shot restored-image
