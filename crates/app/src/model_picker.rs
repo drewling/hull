@@ -1,7 +1,7 @@
 //! Model selection for seat chat.
 use crate::toast_stack::ToastWindowExt as _;
 use gpui::{
-    AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use gpui_kit::TestSupportExt as _;
@@ -27,6 +27,30 @@ mod discovery;
 mod menu;
 pub(super) use menu::pending_failure_message;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ModelCatalogSource {
+    Live,
+    BuiltIn,
+    LastRecorded,
+}
+
+impl ModelCatalogSource {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Live => "Live provider list",
+            Self::BuiltIn => "Built-in model list",
+            Self::LastRecorded => "Last recorded model list",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct DiscoveredModel {
+    pub route_id: hull_runtime::RouteId,
+    pub model: hull_runtime::ProviderModel,
+    pub source: ModelCatalogSource,
+}
+
 fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool {
     settings.is_some_and(|settings| {
         !settings.provider_config_unavailable
@@ -46,16 +70,14 @@ pub(crate) struct ModelPicker {
     save_cancellation: CancellationToken,
     selection: Option<SeatModelSelectionView>,
     settings: Option<HostProviderRouteSettings>,
-    discovered_models: Vec<(hull_runtime::RouteId, String)>,
+    discovered_models: Vec<DiscoveredModel>,
     discovered_model_identities: Vec<(hull_runtime::RouteId, hull_runtime::CatalogRequestIdentity)>,
     discovery_reopen_routes: Vec<hull_runtime::RouteId>,
     discovery_cancellation: Option<CancellationToken>,
     discovery_route_cancellations: Vec<(hull_runtime::RouteId, CancellationToken)>,
-    discovery_error: Option<(&'static str, CancellationToken)>,
+    discovery_error: Option<CancellationToken>,
     discovery_retry_routes: Vec<hull_runtime::RouteId>,
     discovery_denied_routes: Vec<(hull_runtime::RouteId, hull_runtime::CatalogRequestIdentity)>,
-    discovery_active: bool,
-    discovery_focus: Option<FocusHandle>,
     reload_task: Option<Task<()>>,
     pub open: bool,
     pub menu: ModelMenuState,
@@ -84,8 +106,6 @@ impl ModelPicker {
             discovery_error: None,
             discovery_retry_routes: Vec::new(),
             discovery_denied_routes: Vec::new(),
-            discovery_active: true,
-            discovery_focus: None,
             reload_task: None,
             open: false,
             menu: std::rc::Rc::default(),
@@ -115,9 +135,7 @@ impl ModelPicker {
         if self.retry_choice.is_some() {
             window.remove_toast::<Self>(cx);
         }
-        if self.discovery_error.take().is_some() {
-            window.remove_toast1::<discovery::DiscoveryToast>(("discovery", cx.entity_id()), cx);
-        }
+        self.discovery_error = None;
         self.save_cancellation.cancel();
         self.save_cancellation = CancellationToken::new();
         if !self.data.same_host(&data) {
@@ -240,37 +258,8 @@ impl ModelPicker {
         cx.notify();
     }
 
-    pub(crate) fn set_discovery_focus(&mut self, focus: FocusHandle) {
-        self.discovery_focus = Some(focus);
-    }
-
-    pub(crate) fn set_discovery_active(
-        &mut self,
-        active: bool,
-        window: gpui::AnyWindowHandle,
-        cx: &mut Context<Self>,
-    ) {
-        self.discovery_active = active;
-        if active || self.discovery_error.is_none() {
-            return;
-        }
-        let picker = cx.weak_entity();
-        let key = ("discovery", cx.entity_id());
-        cx.defer(move |cx| {
-            if picker
-                .read_with(cx, |picker, _| picker.discovery_active)
-                .is_ok_and(|active| active)
-            {
-                return;
-            }
-            drop(window.update(cx, |_, window, cx| {
-                window.remove_toast1::<discovery::DiscoveryToast>(key, cx);
-            }));
-        });
-    }
-
     fn can_retry_discovery(&self, failure: &CancellationToken) -> bool {
-        self.discovery_active
+        self.open
             && !self.discovery_retry_routes.is_empty()
             && !self.saving
             && !self.loading
@@ -278,7 +267,7 @@ impl ModelPicker {
             && self
                 .discovery_error
                 .as_ref()
-                .is_some_and(|(_, token)| token == failure)
+                .is_some_and(|token| token == failure)
     }
 
     pub(crate) fn retry_discovery(
@@ -292,7 +281,6 @@ impl ModelPicker {
         }
         self.discovery_error = None;
         let routes = std::mem::take(&mut self.discovery_retry_routes);
-        window.remove_toast1::<discovery::DiscoveryToast>(("discovery", cx.entity_id()), cx);
         self.set_open(false, window, cx);
         self.reload_selection(true, Some(routes), Some(window.window_handle()), cx);
     }
