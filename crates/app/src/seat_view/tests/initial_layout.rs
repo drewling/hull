@@ -339,6 +339,15 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
             view.read(cx).todo_open,
             "work plan must be open during loading"
         );
+        let panel = window
+            .debug_bounds("seat-work-plan-panel")
+            .expect("open work plan panel");
+        assert!(
+            window
+                .popup_obstructions()
+                .any(|bounds| bounds.intersects(&panel)),
+            "work plan must report its bounds to compact notice placement"
+        );
         let todo = view.read(cx).todo_view.as_ref().unwrap().read(cx);
         assert_eq!(todo.minimum_chrome_height(), 112.);
         assert!(
