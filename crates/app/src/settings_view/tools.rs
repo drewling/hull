@@ -261,9 +261,10 @@ impl SettingsView {
                 let checking = self.builtin_tools_task.is_some();
                 content.child(crate::components::action_button(
                     "retry-builtin-tools",
-                    crate::components::ActionVariant::Ghost,
+                    crate::components::ActionVariant::Outline,
                     crate::components::ActionSize::Default,
                 )
+                .self_start()
                 .label(if checking { "Checking…" } else { "Retry loading tools" })
                 .disabled(checking)
                 .on_click(cx.listener(move |view, _, window, cx| {

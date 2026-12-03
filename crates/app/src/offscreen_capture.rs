@@ -457,7 +457,7 @@ async fn wait_for_control(
                     (focused.is_none() || item.role() == Some(gpui::Role::Button))
                         && item.visible()
                         && item.label() == Some(label)
-                        && item.disabled() != Some(true)
+                        && (focused.is_none() || item.disabled() != Some(true))
                         && value.is_none_or(|value| item.value() == Some(value))
                         && (focused != Some(true)
                             || item.focused() == Some(true)
