@@ -281,7 +281,7 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
         DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
     window.run_until_parked();
-    let scroll_position = window.update(|window, cx| {
+    let group_position = window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.load_task = None;
             view.state.authorized_projects = vec![first_project, later_project];
@@ -306,6 +306,17 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
         });
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Hull is handling 101, collapsed"))
+            .expect("handling group")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(group_position, gpui::Modifiers::default());
+    let scroll_position = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(view.read(cx).state.handling_expanded);
         view.read(cx).list_scroll.bounds().center()
     });
     window.simulate_event(gpui::ScrollWheelEvent {
