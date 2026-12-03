@@ -69,6 +69,21 @@ fn appearance_menu_opens_on_release_not_press(cx: &mut gpui::TestAppContext) {
                 .any(|item| item.role() == Some(gpui::Role::Menu))
         );
     });
+    window.simulate_keystrokes("escape");
+    window.simulate_mouse_down(trigger, gpui::MouseButton::Left, Default::default());
+    window.simulate_mouse_up(
+        gpui::point(px(740.), px(780.)),
+        gpui::MouseButton::Left,
+        Default::default(),
+    );
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .all(|item| item.role() != Some(gpui::Role::Menu))
+        );
+    });
 }
 
 #[gpui::test]
