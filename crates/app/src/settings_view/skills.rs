@@ -131,6 +131,7 @@ impl SkillsView {
         if self.active != active {
             self.active = active;
             self.sync_agent_install_toast(cx);
+            self.sync_discover_read_toast(cx);
         }
     }
 
