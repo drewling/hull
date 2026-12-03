@@ -8,6 +8,9 @@ use crate::theme::ActiveHullTheme as _;
 use gpui::App;
 use gpui_kit::{TestSupportExt, base::ElementExt as _};
 
+#[cfg(test)]
+mod tests;
+
 const SETTINGS_FONT_FAMILY: &str = "Inter";
 const NARROW_SETTINGS_SIDEBAR_MIN_WIDTH: f32 = 760.0;
 const NARROW_SETTINGS_SIDEBAR_WIDTH: f32 = 200.0;
