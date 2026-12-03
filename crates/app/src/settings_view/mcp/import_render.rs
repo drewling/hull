@@ -15,7 +15,9 @@ use super::{
 };
 use crate::{
     components::{ActionSize, ActionVariant, action_button},
-    theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, META_SIZE, spacing},
+    theme::{
+        ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, RELAXED_LINE_HEIGHT, spacing,
+    },
 };
 
 type Owner = (WeakEntity<McpSettingsView>, CancellationToken);
@@ -453,9 +455,22 @@ fn render_entry(
     }
     if matches!(choice.action, HostMcpImportAction::Rename(_)) {
         row = row.child(
-            Input::new(&choice.rename)
-                .aria_label("New server name")
-                .disabled(busy),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .line_height(px(RELAXED_LINE_HEIGHT))
+                        .child("New server name"),
+                )
+                .child(crate::components::text_input_state(
+                    Input::new(&choice.rename).aria_label("New server name"),
+                    busy,
+                    false,
+                    app,
+                )),
         );
     }
     row.into_any_element()
