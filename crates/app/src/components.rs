@@ -520,6 +520,57 @@ mod tests {
     use super::*;
 
     #[gpui::test]
+    fn button_activates_from_its_supplied_focus_handle(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, KeyUpEvent, Keystroke};
+        use std::{cell::Cell, rc::Rc};
+
+        struct Host {
+            focus: gpui::FocusHandle,
+            clicks: Rc<Cell<usize>>,
+        }
+        impl gpui::Render for Host {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let clicks = self.clicks.clone();
+                div().tab_group().child(
+                    action_button(
+                        "supplied-focus",
+                        ActionVariant::Primary,
+                        ActionSize::Default,
+                    )
+                    .track_focus(&self.focus)
+                    .label("Connect")
+                    .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                )
+            }
+        }
+        cx.update(crate::theme::init_test_app);
+        let clicks = Rc::new(Cell::new(0));
+        let (host, window) = cx.add_window_view({
+            let clicks = clicks.clone();
+            move |_, cx| Host {
+                focus: cx.focus_handle(),
+                clicks,
+            }
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            host.read(cx).focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        for key in ["enter", "space"] {
+            window.simulate_keystrokes(key);
+            window.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse(key).unwrap(),
+            });
+        }
+        assert_eq!(clicks.get(), 2);
+    }
+
+    #[gpui::test]
     fn small_outline_edit_keeps_its_compact_target_and_keyboard_action(
         cx: &mut gpui::TestAppContext,
     ) {

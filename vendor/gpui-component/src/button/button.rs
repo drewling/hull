@@ -513,6 +513,12 @@ impl Button {
         self
     }
 
+    /// Use the caller's focus handle for this button's focus and activation.
+    pub fn track_focus(mut self, focus_handle: &gpui::FocusHandle) -> Self {
+        self.focus_handle = Some(focus_handle.clone());
+        self
+    }
+
     /// Set the tab index of the button, it will be used to focus the button by tab key.
     ///
     /// Default is 0.
