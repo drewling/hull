@@ -22,7 +22,6 @@ impl AwayView {
                 let loading = self.page_loading;
                 return Some(
                     div()
-                        .id("away-page-sentinel")
                         .pt(px(spacing::SM))
                         .when(loading, |page| {
                             page.role(gpui::Role::Status)
