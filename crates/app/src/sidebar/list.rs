@@ -44,7 +44,36 @@ impl Sidebar {
         let empty = self.empty_project_rows(loading, &weak, cx);
         let mut before = 1 + empty.len();
         let mut focus = None;
+        let scroll = self.list_scroll.clone();
+        let next = self
+            .next_offset
+            .filter(|_| !loading && !self.refreshing && !self.error && !props.command_busy);
+        let host = self.data.clone();
+        let weak_scroll = weak.clone();
         let mut rows = div()
+            .on_children_prepainted(move |_, window, _| {
+                if let Some(offset) = next
+                    && scroll.max_offset().y + scroll.offset().y <= px(64.)
+                {
+                    let weak = weak_scroll.clone();
+                    let host = host.clone();
+                    let scroll = scroll.clone();
+                    window.on_next_frame(move |_, cx| {
+                        weak.update(cx, |sidebar, cx| {
+                            if !sidebar.error
+                                && !sidebar.loading
+                                && !sidebar.refreshing
+                                && sidebar.next_offset == Some(offset)
+                                && sidebar.matches_rendered_host(host.as_ref())
+                                && scroll.max_offset().y + scroll.offset().y <= px(64.)
+                            {
+                                sidebar.load_more(cx);
+                            }
+                        })
+                        .ok();
+                    });
+                }
+            })
             .id("sidebar-list")
             .flex_1()
             .min_h_0()
@@ -160,35 +189,8 @@ impl Sidebar {
                 )
                 .into_any_element(),
             );
-        } else if let Some(offset) = self.next_offset {
-            let more = weak.clone();
-            let host = self.data.clone();
-            rows.push(
-                crate::components::action_button(
-                    "load-more-projects",
-                    crate::components::ActionVariant::Ghost,
-                    crate::components::ActionSize::Small,
-                )
-                .label(if loading {
-                    "Loading more…"
-                } else {
-                    "Load more projects"
-                })
-                .disabled(loading || props.command_busy)
-                .on_click(move |_, _, cx| {
-                    // The view or window may already be closed.
-                    more.update(cx, |sidebar, cx| {
-                        if !sidebar.error
-                            && sidebar.next_offset == Some(offset)
-                            && sidebar.matches_rendered_host(host.as_ref())
-                        {
-                            sidebar.load_more(cx);
-                        }
-                    })
-                    .ok();
-                })
-                .into_any_element(),
-            );
+        } else if loading && !self.projects.is_empty() {
+            rows.push(status_line("Loading more…", cx).into_any_element());
         }
         if props.no_seats && !self.projects.is_empty() {
             rows.push(
