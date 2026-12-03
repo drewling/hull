@@ -1,5 +1,5 @@
 # HULL_VOICE_CAPTURE=permission-denied injects a synthetic error; no microphone is accessed.
 click:23,133
 wait-for-visible Microphone access is off for Hull. Allow access in System Settings, then try again.
-wait-for-input-value Message Builder = Keep this unsent draft
+wait-for-input-value Message Hull = Keep this unsent draft
 shot voice-permission-denied
