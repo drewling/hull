@@ -16,6 +16,34 @@ use crate::{
 const MAX_CATALOG_PAGES: usize = 10_000;
 const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
 
+pub(super) fn is_chat_model(id: &str) -> bool {
+    const NON_CHAT: &[&str] = &[
+        "embed",
+        "embedding",
+        "tts",
+        "audio",
+        "transcribe",
+        "whisper",
+        "image",
+        "imagen",
+        "imagine",
+        "dall",
+        "video",
+        "veo",
+        "sora",
+        "moderation",
+        "realtime",
+        "aqa",
+        "babbage",
+        "davinci",
+        "instruct",
+        "search",
+    ];
+    !id.to_ascii_lowercase()
+        .split(['-', '.', '_', ':', '/'])
+        .any(|part| NON_CHAT.contains(&part))
+}
+
 fn unsafe_character(character: char) -> bool {
     character.is_control()
         || matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
@@ -183,6 +211,7 @@ pub(super) async fn list_compatible_models(
         } else {
             ModelListCompleteness::Incomplete
         };
+        models.retain(|model| is_chat_model(&model.id));
         return Ok(ProviderModelList {
             models,
             completeness,

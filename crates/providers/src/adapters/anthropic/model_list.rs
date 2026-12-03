@@ -68,6 +68,7 @@ pub(super) async fn list_models(
             .await?;
         models.extend(page.models);
         let Some(next_cursor) = page.next_cursor else {
+            models.retain(|model| super::super::model_list::is_chat_model(&model.id));
             return Ok(ProviderModelList {
                 models,
                 completeness: ModelListCompleteness::Complete,

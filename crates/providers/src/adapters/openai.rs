@@ -171,6 +171,7 @@ impl Provider for OpenAiAdapter {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
+            let siwc = matches!(credentials, OpenAiCredentials::Siwc(_));
             let credential_ref = route
                 .credential
                 .as_ref()
@@ -213,11 +214,21 @@ impl Provider for OpenAiAdapter {
                 Some(Value::Bool(has_more)) => *has_more,
                 Some(_) => return Err(ProviderError::Protocol),
             };
+            let models = models
+                .iter()
+                .map(super::model_list::parse_model)
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .filter(|model| {
+                    super::model_list::is_chat_model(&model.id)
+                        && (!siwc
+                            || crate::models_for_provider("openai").any(|known| {
+                                known.id.split('-').next() == model.id.split('-').next()
+                            }))
+                })
+                .collect();
             Ok(crate::ProviderModelList {
-                models: models
-                    .iter()
-                    .map(super::model_list::parse_model)
-                    .collect::<Result<Vec<_>, _>>()?,
+                models,
                 completeness: if base_url == "https://api.openai.com/v1" && !has_more {
                     crate::ModelListCompleteness::Complete
                 } else {
