@@ -5,6 +5,22 @@ use gpui::AppContext as _;
 use hull_core::{ProjectId, SeatId, TranscriptCursor};
 use hull_runtime::Runtime;
 
+fn mount_host_history(
+    cx: &mut gpui::TestAppContext,
+    host: crate::runtime_data::RuntimeHostData,
+    target: SeatViewTarget,
+) -> (gpui::Entity<TranscriptView>, &mut gpui::VisualTestContext) {
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| TranscriptView::new(host, target, "Hull".into(), None, window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().expect("mounted transcript");
+    (view, window)
+}
+
 fn open_seeded_host_history(
     root: &std::path::Path,
 ) -> (
@@ -470,9 +486,7 @@ async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::Test
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
-    });
+    let (view, window) = mount_host_history(test_cx, host.clone(), target);
     window
         .condition(&view, |view, _| !view.rows.is_empty())
         .await;
@@ -597,9 +611,7 @@ async fn failed_first_page_keeps_retry_visible_when_older_history_was_requested(
         seat: SeatId::HULL_LEAD,
     };
     let (observed, release) = super::hold_descriptor_read((None, target.seat));
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
-    });
+    let (view, window) = mount_host_history(test_cx, host.clone(), target);
     observed.await.unwrap();
     let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
     release.send(()).unwrap();
@@ -684,9 +696,7 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
-    });
+    let (view, window) = mount_host_history(test_cx, host.clone(), target);
     window
         .condition(&view, |view, _| {
             view.rows.iter().any(|row| row.run == newer)
@@ -772,9 +782,7 @@ async fn older_transcript_retry_loads_the_failed_run(test_cx: &mut gpui::TestApp
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
-    });
+    let (view, window) = mount_host_history(test_cx, host.clone(), target);
     window
         .condition(&view, |view, _| {
             view.rows.iter().any(|row| row.run == newer)
@@ -1212,9 +1220,7 @@ async fn stale_load_next_cannot_retry_a_failed_transcript_page(test_cx: &mut gpu
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
-    });
+    let (view, window) = mount_host_history(test_cx, host.clone(), target);
     window
         .condition(&view, |view, _| {
             view.current_cursor().is_some() && !view.current_page_state().is_loading()
