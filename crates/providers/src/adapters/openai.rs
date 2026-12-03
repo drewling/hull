@@ -199,9 +199,12 @@ impl Provider for OpenAiAdapter {
                 &cancellation,
             )
             .await?;
-            let value = super::shared::response_json_bounded(
+            let mut body_budget = super::model_list::MAX_CATALOG_BYTES;
+            let value = super::shared::response_json_with_budget(
                 super::shared::checked_response(response, &cancellation).await?,
                 &cancellation,
+                &mut body_budget,
+                || ProviderError::ModelCatalogLimit,
             )
             .await?;
             let models = value
