@@ -69,7 +69,7 @@ For expanded last-recorded queued message activity, set `HULL_CAPTURE_TOOL_ROWS=
 
 For dictation permission failure, use `HULL_VOICE_CAPTURE=permission-denied` with `voice-permission-denied.scn`. The offscreen fixture injects a synthetic permission error into a marked scratch run and preserves a synthetic draft; it does not access the microphone or ask for OS permissions.
 
-To exercise failed-image Edit without sending a turn, use `HULL_CAPTURE_FAILED_IMAGE=1 HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED=1` with `failed-image-seeded-edit.scn`. The fixture writes a synthetic image artifact and failed run in scratch and supplies the corresponding in-memory failed draft; Edit still uses the real recovery action. It does not call a provider.
+To exercise failed-image Edit without sending a turn, use `HULL_CAPTURE_FAILED_IMAGE=1 HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED=1` with `failed-image-seeded-edit.scn`. The fixture writes a synthetic image artifact and failed run in scratch and supplies the corresponding in-memory failed draft; Edit still uses the real recovery action. For a long image name, also set `HULL_CAPTURE_FAILED_IMAGE_LONG_NAME=1` and use `failed-image-long-edit.scn`. It does not call a provider.
 
 For a large plain-text code block, set `HULL_CAPTURE_CODE_BLOCK=large` and use `code-large.scn`. The seeded Rust block contains four visible lines and a long synthetic comment to cross the highlighting limit; no tool or provider runs.
 
