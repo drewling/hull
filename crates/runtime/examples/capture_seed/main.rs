@@ -35,6 +35,7 @@ enum CaptureFixture {
     QueuedMessage,
     InboxHandling,
     InboxAnswered,
+    UnavailableModel,
     ProjectHome,
     CompletedResults,
     CompletedResultMarkdown,
@@ -240,6 +241,10 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ("--queued-message-fixture", CaptureFixture::QueuedMessage),
     ("--inbox-handling-fixture", CaptureFixture::InboxHandling),
     ("--inbox-answered-fixture", CaptureFixture::InboxAnswered),
+    (
+        "--unavailable-model-fixture",
+        CaptureFixture::UnavailableModel,
+    ),
     ("--project-home-fixture", CaptureFixture::ProjectHome),
     (
         "--completed-results-fixture",
@@ -292,7 +297,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--inbox-answered-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--inbox-answered-fixture|--unavailable-model-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -445,6 +450,18 @@ async fn seed(
     };
     runtime.shutdown(ShutdownMode::Drain).await?;
     let store = Store::open(root.join("hull.sqlite"))?;
+    if fixture == CaptureFixture::UnavailableModel {
+        let seat = seat_ids
+            .iter()
+            .find_map(|(name, seat)| (*name == "Builder").then_some(*seat))
+            .ok_or("missing synthetic Builder seat")?;
+        store.request_seat_model_change(
+            project,
+            seat,
+            0,
+            hull_core::SeatModelRoute::new("capture-missing-route")?,
+        )?;
+    }
     let mut transcript_seat = None;
     for ((_, _, task_title), (_, seat)) in SEATS.iter().zip(&seat_ids) {
         if let Some(title) = task_title {
