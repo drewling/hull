@@ -27,8 +27,7 @@ pub(crate) const COMPACT_SHELF_MAX_HEIGHT: f32 = 480.0;
 pub(crate) fn compact_shelf_viewport_height(window: &Window, cx: &App) -> Option<gpui::Pixels> {
     let root = window.root::<Root>().flatten()?;
     let height = root.read(cx).content_bounds()?.size.height;
-    (height <= px(COMPACT_SHELF_MAX_HEIGHT))
-        .then(|| (height - px(TOAST_HEIGHT + 2. * TOAST_OBSTRUCTION_GAP)).max(px(0.)))
+    (height <= px(COMPACT_SHELF_MAX_HEIGHT)).then_some(height)
 }
 
 fn toast_motion(cx: &App) -> ToastMotion {
