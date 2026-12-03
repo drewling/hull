@@ -1149,7 +1149,9 @@ async fn model_discovery_keeps_saved_selection_when_live_list_changes(
         view.provider_profiles
             .model_drafts
             .get(&hull_runtime::RouteId::from("main"))
-            .is_some_and(|page| !page.loading && page.models.iter().any(|model| model == "gpt-new"))
+            .is_some_and(|page| {
+                !page.loading && page.models.iter().any(|model| model.id == "gpt-new")
+            })
     })
     .await;
     window.update(|window, cx| {
@@ -1478,7 +1480,7 @@ async fn reopened_model_page_keeps_replacement_catalog_after_late_response(
                         && page
                             .models
                             .iter()
-                            .any(|model| model == "current-catalog-model")
+                            .any(|model| model.id == "current-catalog-model")
                 })
         },
     )
@@ -1493,13 +1495,13 @@ async fn reopened_model_page_keeps_replacement_catalog_after_late_response(
         assert!(
             page.models
                 .iter()
-                .any(|model| model == "current-catalog-model")
+                .any(|model| model.id == "current-catalog-model")
         );
         assert!(
             !page
                 .models
                 .iter()
-                .any(|model| model == "obsolete-catalog-model")
+                .any(|model| model.id == "obsolete-catalog-model")
         );
         assert!(page.selected.iter().any(|model| model == "model-a"));
     });
