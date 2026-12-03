@@ -634,8 +634,14 @@ impl ProviderProfiles {
                 .map(|route| route.model.clone());
             if let Some(model) = &page.default_model {
                 page.selected.insert(model.clone());
-                if !page.models.contains(model) {
-                    page.models.push(model.clone());
+                if !page.models.iter().any(|item| item.id == *model) {
+                    page.models.push(hull_runtime::ProviderModel {
+                        id: model.clone(),
+                        display_name: None,
+                        context_window_tokens: None,
+                        max_output_tokens: None,
+                        pricing: None,
+                    });
                 }
             }
         }

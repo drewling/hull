@@ -5,12 +5,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::{AnthropicAdapter, AnthropicCredentials, AuthError, OAUTH_BETA_HEADERS};
 use crate::{
-    FailureKind, ModelListCompleteness, ProviderError, ProviderModelList, Route, adapters::Secret,
+    FailureKind, ModelListCompleteness, ProviderError, ProviderModel, ProviderModelList, Route,
+    adapters::Secret,
 };
 use url::Url;
 
 pub(super) struct ModelListPage {
-    pub(super) models: Vec<String>,
+    pub(super) models: Vec<ProviderModel>,
     pub(super) next_cursor: Option<String>,
 }
 
@@ -59,16 +60,27 @@ pub(super) async fn list_models(
     let mut cursors = HashSet::new();
     let mut models = Vec::new();
     let mut after_id = None;
+    let mut body_budget = super::super::model_list::MAX_CATALOG_BYTES;
     loop {
         if cancellation.is_cancelled() {
             return Err(ProviderError::Cancelled);
         }
-        let page = request_models_page(adapter, &secret, oauth, after_id.as_deref(), &cancellation)
-            .await?;
+        if cursors.len() >= super::super::model_list::MAX_CATALOG_PAGES {
+            return Err(ProviderError::ModelCatalogLimit);
+        }
+        let page = request_models_page(
+            adapter,
+            &secret,
+            oauth,
+            (after_id.as_deref(), &mut body_budget),
+            &cancellation,
+        )
+        .await?;
         models.extend(page.models);
         let Some(next_cursor) = page.next_cursor else {
+            models.retain(|model| super::super::model_list::is_chat_model(&model.id));
             return Ok(ProviderModelList {
-                model_ids: models,
+                models,
                 completeness: ModelListCompleteness::Complete,
             });
         };
@@ -83,7 +95,7 @@ pub(super) async fn request_models_page(
     adapter: &AnthropicAdapter,
     secret: &Secret,
     oauth: bool,
-    after_id: Option<&str>,
+    (after_id, body_budget): (Option<&str>, &mut usize),
     cancellation: &CancellationToken,
 ) -> Result<ModelListPage, ProviderError> {
     let client = adapter.client.clone()?;
@@ -112,9 +124,11 @@ pub(super) async fn request_models_page(
         request.header("x-api-key", secret.expose())
     };
     let response = super::super::shared::send_cancellable(request, cancellation).await?;
-    let value = super::super::shared::response_json_bounded(
-        super::super::shared::checked_response(response, cancellation).await?,
+    let value = super::super::shared::response_json_with_budget(
+        super::super::shared::checked_response(response, cancellation, false).await?,
         cancellation,
+        body_budget,
+        || ProviderError::ModelCatalogLimit,
     )
     .await?;
     let page = value
@@ -123,28 +137,28 @@ pub(super) async fn request_models_page(
         .ok_or(ProviderError::Protocol)?;
     let models = page
         .iter()
-        .map(|model| {
-            model
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-                .ok_or(ProviderError::Protocol)
-        })
+        .filter(|model| super::super::model_list::is_visible(model))
+        .map(super::super::model_list::parse_model)
         .collect::<Result<Vec<_>, _>>()?;
     let has_more = value
         .get("has_more")
         .and_then(Value::as_bool)
         .ok_or(ProviderError::Protocol)?;
     let next_cursor = if has_more {
-        if models.is_empty() {
+        if page.is_empty() {
             return Err(ProviderError::Protocol);
         }
         Some(
             value
                 .get("last_id")
                 .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
+                .filter(|id| super::super::model_list::safe_cursor(id, Some(secret)))
+                .filter(|id| {
+                    page.last()
+                        .and_then(|model| model.get("id"))
+                        .and_then(Value::as_str)
+                        == Some(*id)
+                })
                 .ok_or(ProviderError::Protocol)?
                 .to_owned(),
         )
