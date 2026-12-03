@@ -809,7 +809,8 @@ impl ProviderProfiles {
                                 window.push_toast(
                                     crate::toast_stack::Notice::default()
                                         .id::<ProviderConnected>()
-                                        .message(message),
+                                        .message(message)
+                                        .with_dismiss("provider-connected-dismiss"),
                                     cx,
                                 );
                             })
