@@ -5,13 +5,12 @@ click-button Show work plan
 wait-for-button Hide work plan
 hover:600,250
 scroll 0 -600
-wait-for-button Load more saved steps
-click-button Load more saved steps
 wait-for-visible Couldn’t load more plan steps.
 wait-for-button Dismiss
 shot continuation-failure
 click-button Dismiss
-hover:600,250
-scroll 0 -600
-wait-for-button Retry loading more saved steps
-shot continuation-dismissed
+click-button Hide work plan
+click-button Show work plan
+wait-for-visible Couldn’t load more plan steps.
+wait-for-button Retry
+shot continuation-reopened
