@@ -159,7 +159,7 @@ async fn model_discovery_follows_anthropic_model_list_pages() {
         vec![
             (
                 "get /v1/models?limit=1000 http/1.1",
-                r#"{"data":[{"id":"claude-first"}],"has_more":true,"first_id":"claude-first","last_id":"cursor-one"}"#,
+                r#"{"data":[{"id":"claude-first","display_name":"Claude First","max_input_tokens":200000,"max_tokens":8000}],"has_more":true,"first_id":"claude-first","last_id":"cursor-one"}"#,
             ),
             (
                 "get /v1/models?limit=1000&after_id=cursor-one http/1.1",
@@ -183,6 +183,10 @@ async fn model_discovery_follows_anthropic_model_list_pages() {
             .collect::<Vec<_>>(),
         ["claude-first", "claude-second"]
     );
+    let first = models.models.first().unwrap();
+    assert_eq!(first.display_name.as_deref(), Some("Claude First"));
+    assert_eq!(first.context_window_tokens, Some(200000));
+    assert_eq!(first.max_output_tokens, Some(8000));
     assert_eq!(models.completeness, crate::ModelListCompleteness::Complete);
     server.join().expect("fixture joins");
 }
