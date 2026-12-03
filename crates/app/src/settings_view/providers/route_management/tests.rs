@@ -1437,6 +1437,104 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
 }
 
 #[gpui::test]
+async fn complete_catalog_refresh_removes_old_unselected_models_but_keeps_selection(
+    test_cx: &mut TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let (endpoint, server) = model_list_server(&[
+        r#"{"data":[{"id":"model-a"},{"id":"retired"},{"id":"obsolete"}]}"#,
+        r#"{"data":[{"id":"model-a"},{"id":"partial-model"}]}"#,
+        r#"{"data":[{"id":"model-a"},{"id":"new-model"}],"has_more":false}"#,
+    ]);
+    let config = serde_json::json!({"default_route":"a","routes":[
+        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
+    ]});
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project_data.project(),
+        "Test project",
+        root.path().to_path_buf(),
+    );
+    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
+    let manage = "Manage OpenAI-compatible 1 models";
+    click_label(&mut window, manage);
+    wait_for_route_management_state(&mut window, &settings, "initial catalog loads", |view| {
+        view.provider_profiles
+            .model_page
+            .as_ref()
+            .and_then(|route| view.provider_profiles.model_drafts.get(route))
+            .is_some_and(|page| {
+                !page.loading && page.models.iter().any(|model| model.id == "obsolete")
+            })
+    })
+    .await;
+    click_label(&mut window, "Retired");
+    click_label(&mut window, manage);
+    click_label(&mut window, manage);
+    wait_for_route_management_state(&mut window, &settings, "partial refresh loads", |view| {
+        view.provider_profiles
+            .model_page
+            .as_ref()
+            .and_then(|route| view.provider_profiles.model_drafts.get(route))
+            .is_some_and(|page| {
+                !page.loading && page.models.iter().any(|model| model.id == "partial-model")
+            })
+    })
+    .await;
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Obsolete"),
+        "partial response cannot prove an older model was removed"
+    );
+    click_label(&mut window, manage);
+    click_label(&mut window, manage);
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "complete replacement loads",
+        |view| {
+            view.provider_profiles
+                .model_page
+                .as_ref()
+                .and_then(|route| view.provider_profiles.model_drafts.get(route))
+                .is_some_and(|page| {
+                    !page.loading && page.models.iter().any(|model| model.id == "new-model")
+                })
+        },
+    )
+    .await;
+    let labels = rendered_labels(&mut window);
+    assert!(labels.iter().any(|label| label == "New Model"));
+    assert!(
+        labels.iter().any(|label| label == "Retired"),
+        "unsaved selection remains available"
+    );
+    assert!(
+        !labels
+            .iter()
+            .any(|label| label == "Obsolete" || label == "Partial Model"),
+        "authoritative catalog removes old unselected models"
+    );
+    server.join().unwrap();
+}
+
+#[gpui::test]
 async fn reopened_model_page_keeps_replacement_catalog_after_late_response(
     test_cx: &mut TestAppContext,
 ) {
