@@ -11,6 +11,83 @@ use std::{
 };
 
 #[gpui::test]
+async fn keyless_catalog_http_failures_offer_retry_only_for_missing_endpoint(
+    test_cx: &mut TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    for (status, denial) in [(401, true), (404, false)] {
+        let (root, runtime, executor, project_data) =
+            crate::runtime_data::test_support::local_project_fixture();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 4096];
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let count = socket.read(&mut chunk).unwrap();
+                assert!(count > 0, "request ended before headers");
+                request.extend_from_slice(&chunk[..count]);
+            }
+            assert!(request.starts_with(b"GET /v1/models "));
+            write!(
+                socket,
+                "HTTP/1.1 {status} Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            )
+            .unwrap();
+        });
+        let config = serde_json::json!({"default_route":"a","routes":[
+            {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
+        ]});
+        std::fs::write(
+            hull_runtime::host_provider_routes_path(root.path()),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .unwrap();
+        runtime.refresh_host_provider_routes(root.path()).unwrap();
+        let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+            runtime,
+            executor.handle().clone(),
+            project_data.project(),
+            "Test project",
+            root.path().to_path_buf(),
+        );
+        let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
+        wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+            view.provider_profiles.route_management.is_loaded()
+        })
+        .await;
+        window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
+        click_label(&mut window, "Manage OpenAI-compatible 1 models");
+        crate::notification_test_support::wait_for_rendered_view(
+            &mut window,
+            Duration::from_secs(3),
+            |items| {
+                items.iter().any(|item| {
+                    item.label().is_some_and(|label| {
+                        if denial {
+                            label.starts_with("The provider denied access.")
+                        } else {
+                            label == "Couldn’t load models."
+                        }
+                    })
+                })
+            },
+        )
+        .await;
+        let labels = rendered_labels(&mut window);
+        assert_eq!(
+            labels.iter().any(|label| label == "Retry"),
+            !denial,
+            "HTTP {status}"
+        );
+        assert!(labels.iter().any(|label| label == "Dismiss"));
+        server.join().unwrap();
+    }
+}
+
+#[gpui::test]
 async fn configured_openrouter_route_is_visible_without_duplicate_subscription_rows(
     test_cx: &mut TestAppContext,
 ) {
