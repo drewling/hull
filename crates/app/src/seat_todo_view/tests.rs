@@ -555,10 +555,13 @@ async fn scrolling_work_plan_loads_next_page_without_a_button(test_cx: &mut gpui
         view.update(cx, |view, cx| view.set_popup_open(true, window, cx));
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            !gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("Load more saved steps"))
+            !items.iter().any(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Showing ") || label.ends_with(" done"))
+            }),
+            "a partial plan must not show pagination or completion counts"
         );
         view.read(cx).plan_scroll.bounds().center()
     });
@@ -573,6 +576,14 @@ async fn scrolling_work_plan_loads_next_page_without_a_button(test_cx: &mut gpui
         window.draw(cx).clear(cx);
     });
     window.condition(&view, |view, _| matches!(&view.state, TodoPlanLoadState::Ready(plan) if plan.items.len() == 10 && plan.next_cursor.is_none())).await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("0 of 10 done"))
+        );
+    });
 }
 
 #[gpui::test]
