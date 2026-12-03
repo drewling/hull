@@ -58,6 +58,7 @@ fn identified(outcome: RouteModelDiscovery) -> hull_runtime::IdentifiedRouteMode
         outcome,
         built_in: false,
         cached: false,
+        credential_denied: false,
         refused: false,
     }
 }
@@ -242,6 +243,38 @@ fn denied_only_route_has_no_retry_target() {
     assert_eq!(status, Ok(DiscoveryStatus::Failed));
     assert!(retry.is_empty());
     assert_eq!(denied, vec![route("denied")]);
+}
+
+#[test]
+fn credential_denial_discards_fallback_payload_without_retry() {
+    let denied_route = route("denied");
+    let mut result = identified(RouteModelDiscovery::Complete {
+        models: vec![hull_runtime::ProviderModel {
+            id: "fallback-model".to_owned(),
+            display_name: None,
+            context_window_tokens: None,
+            max_output_tokens: None,
+            pricing: None,
+        }],
+    });
+    result.built_in = true;
+    result.credential_denied = true;
+    let (models, status, retry, completed, denied) = list_routes_until(
+        std::slice::from_ref(&denied_route),
+        |_| {
+            let result = result.clone();
+            Box::pin(async move { Ok(result) })
+        },
+        budget_never,
+        || false,
+    )
+    .now_or_never()
+    .expect("synthetic discovery completes");
+    assert!(models.is_empty());
+    assert_eq!(status, Ok(DiscoveryStatus::Failed));
+    assert!(retry.is_empty());
+    assert!(completed.is_empty());
+    assert_eq!(denied, vec![denied_route]);
 }
 
 #[test]
@@ -433,7 +466,17 @@ async fn builtin_fallback_stays_visible_beside_a_saved_model_without_keychain(
             picker,
             &request,
             result,
-            vec![(route.clone(), identity, identified.refused)],
+            vec![(
+                route.clone(),
+                identity.clone(),
+                if identified.credential_denied {
+                    Some(super::RouteDiscoveryDenial::Credential)
+                } else if identified.refused {
+                    Some(super::RouteDiscoveryDenial::Provider)
+                } else {
+                    None
+                },
+            )],
             None,
             cx,
         );
@@ -465,6 +508,52 @@ async fn builtin_fallback_stays_visible_beside_a_saved_model_without_keychain(
             choice.target,
             Some(crate::composer_pill::ModelChoiceTarget::RetryDiscovery(_))
         )));
+    });
+    let mut credential_denied = identified.clone();
+    credential_denied.credential_denied = true;
+    credential_denied.refused = false;
+    let result = list_routes_until(
+        std::slice::from_ref(&route),
+        |_| {
+            let identified = credential_denied.clone();
+            Box::pin(async move { Ok(identified) })
+        },
+        budget_never,
+        || false,
+    )
+    .await;
+    picker.update(test_cx, |picker, cx| {
+        super::update_discovered_models(
+            picker,
+            &request,
+            result,
+            vec![(
+                route.clone(),
+                identity,
+                Some(super::RouteDiscoveryDenial::Credential),
+            )],
+            None,
+            cx,
+        );
+        let choices = picker.choices();
+        assert!(
+            choices
+                .iter()
+                .any(|choice| { choice.label == "Saved Older Model" && choice.selected })
+        );
+        assert!(!choices.iter().any(|choice| {
+            choice
+                .tags
+                .contains(&crate::composer_pill::ModelTag::BuiltIn)
+        }));
+        assert_eq!(
+            picker.menu_status(),
+            Some(crate::composer_pill::ModelMenuNotice::Text(
+                "macOS denied access to a saved provider credential.".to_owned()
+            ))
+        );
+        assert!(picker.discovery_retry_routes.is_empty());
+        assert!(picker.discovery_reopen_routes.is_empty());
     });
     drop(picker);
     executor
@@ -776,7 +865,7 @@ async fn stale_discovery_does_not_replace_cached_models(test_cx: &mut TestAppCon
                 vec![route("stale")],
                 vec![],
             ),
-            vec![(route("stale"), old_identity, false)],
+            vec![(route("stale"), old_identity, None)],
             None,
             cx,
         );
@@ -914,7 +1003,7 @@ async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestA
                     vec![],
                     vec![route("base")],
                 ),
-                vec![(route("base"), identity.clone(), false)],
+                vec![(route("base"), identity.clone(), None)],
                 Some(window),
                 cx,
             );
@@ -980,7 +1069,7 @@ async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestA
                     vec![route("base")],
                     vec![],
                 ),
-                vec![(route("base"), identity.clone(), false)],
+                vec![(route("base"), identity.clone(), None)],
                 Some(window),
                 cx,
             );
@@ -1120,7 +1209,7 @@ async fn denied_reopen_requires_a_changed_available_identity(test_cx: &mut TestA
                 vec![],
                 vec![route("base")],
             ),
-            vec![(route("base"), previous, false)],
+            vec![(route("base"), previous, None)],
             None,
             cx,
         );
@@ -1179,7 +1268,11 @@ async fn reconnect_discards_only_stale_route_results(test_cx: &mut TestAppContex
                 vec![route("healthy")],
                 vec![route("denied")],
             ),
-            vec![(route("denied"), identity("denied"), true)],
+            vec![(
+                route("denied"),
+                identity("denied"),
+                Some(super::RouteDiscoveryDenial::Provider),
+            )],
             None,
             cx,
         );
