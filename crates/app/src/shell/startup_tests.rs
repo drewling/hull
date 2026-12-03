@@ -2985,6 +2985,8 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
     window.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -2998,6 +3000,10 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GPUI animation uses wall-clock time"
+)]
 async fn failed_login_retry_survives_dismissal_and_collapses_details(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -3045,6 +3051,10 @@ async fn failed_login_retry_survives_dismissal_and_collapses_details(
             .bounds()
     });
     window.simulate_click(details.center(), Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
     let dismiss_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
