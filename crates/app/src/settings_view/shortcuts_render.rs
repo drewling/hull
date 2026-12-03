@@ -367,7 +367,7 @@ fn render_group(title: &str, rows: Vec<gpui::AnyElement>, cx: &gpui::App) -> gpu
                 .text_size(px(BODY_SIZE))
                 .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text_muted)
+                .text_color(theme.text)
                 .child(title.to_owned()),
         )
         .child(
