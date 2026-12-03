@@ -66,6 +66,44 @@ fn cache_path(data_dir: &Path, key: &CatalogKey) -> Option<PathBuf> {
     )
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host_config::CatalogIdentity;
+
+    #[test]
+    fn credentialed_routes_never_reuse_persistent_catalogs() {
+        let root = Path::new("/scratch");
+        let key = |provider, api_key_env, credential| {
+            CatalogKey::Host(CatalogIdentity {
+                provider,
+                auth: RouteAuth::ApiKey,
+                endpoint: "http://127.0.0.1/v1".to_owned(),
+                api_key_env,
+                credential,
+            })
+        };
+        assert!(cache_path(root, &key(ProviderKind::Openai, None, None)).is_none());
+        assert!(cache_path(root, &key(ProviderKind::Openrouter, None, None)).is_none());
+        assert!(cache_path(root, &key(ProviderKind::Anthropic, None, None)).is_none());
+        assert!(
+            cache_path(
+                root,
+                &key(ProviderKind::ChatCompletions, Some("KEY".to_owned()), None)
+            )
+            .is_none()
+        );
+        assert!(
+            cache_path(
+                root,
+                &key(ProviderKind::ChatCompletions, None, Some("profile".into()))
+            )
+            .is_none()
+        );
+        assert!(cache_path(root, &key(ProviderKind::ChatCompletions, None, None)).is_some());
+    }
+}
+
 impl Runtime {
     /// Reads a previously successful live catalog for this exact host route identity.
     /// The returned IDs are last recorded, not a current provider entitlement.
