@@ -8,13 +8,17 @@ use super::*;
 async fn discovery_refresh_survives_the_real_menu_dismissal(test_cx: &mut gpui::TestAppContext) {
     use std::io::{Read, Write};
     use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let server_requests = requests.clone();
     let server = std::thread::spawn(move || {
         for attempt in 0..2 {
             let (mut socket, _) = listener.accept().unwrap();
+            server_requests.fetch_add(1, Ordering::SeqCst);
             socket
                 .set_read_timeout(Some(std::time::Duration::from_secs(5)))
                 .unwrap();
@@ -44,6 +48,7 @@ async fn discovery_refresh_survives_the_real_menu_dismissal(test_cx: &mut gpui::
     window
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
+    let selected_label = window.update(|_, cx| picker.read(cx).label());
     window.update(|window, cx| window.draw(cx).clear(cx));
     let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
     window.simulate_click(trigger.center(), Modifiers::default());
@@ -57,15 +62,26 @@ async fn discovery_refresh_survives_the_real_menu_dismissal(test_cx: &mut gpui::
         },
     )
     .await;
-    assert!(
-        !snapshots
+    assert_eq!(
+        snapshots
             .iter()
-            .any(|snapshot| snapshot.label() == Some("Couldn’t load models."))
+            .filter(|snapshot| snapshot.label() == Some("Couldn’t load models."))
+            .count(),
+        1,
+        "the failed discovery remains visible inside the menu"
     );
     window.simulate_keystrokes("escape");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(!picker.read(cx).open);
+        assert!(
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus
+                .model
+                .is_focused(window)
+        );
     });
     let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
     window.simulate_click(trigger.center(), Modifiers::default());
@@ -75,12 +91,24 @@ async fn discovery_refresh_survives_the_real_menu_dismissal(test_cx: &mut gpui::
             !picker.read(cx).is_loading(),
             "reopening must not retry discovery"
         );
-        gpui_kit::base::test_support::snapshots(window)
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("Couldn’t load models.")),
+            "reopening retains the same discovery failure"
+        );
+        snapshots
             .into_iter()
             .find(|snapshot| snapshot.label() == Some("Refresh models"))
             .unwrap()
             .bounds()
     });
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        1,
+        "reopening does not issue another request"
+    );
     window.simulate_click(refresh.center(), Modifiers::default());
     window
         .condition(&picker, |picker, _| {
@@ -104,7 +132,13 @@ async fn discovery_refresh_survives_the_real_menu_dismissal(test_cx: &mut gpui::
                     .any(|choice| choice.label == crate::model_display::name("offered-model"))
         })
         .await;
+    window.update(|_, cx| assert_eq!(picker.read(cx).label(), selected_label));
     server.join().unwrap();
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        2,
+        "one manual refresh issues one request"
+    );
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
