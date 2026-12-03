@@ -68,12 +68,10 @@ pub struct AlertDialogTrigger {
     handle: Option<DialogHandle>,
 }
 impl AlertDialogTrigger {
-    #[track_caller]
-    pub fn new(trigger: impl IntoElement) -> Self {
-        // The call site provides a stable key for GPUI's stateful click tracking.
-        let id = gpui::ElementId::from(std::panic::Location::caller());
+    /// The ID must remain stable and unique among simultaneously rendered triggers.
+    pub fn new(id: impl Into<gpui::ElementId>, trigger: impl IntoElement) -> Self {
         Self {
-            id,
+            id: id.into(),
             trigger: trigger.into_any_element(),
             open: std::rc::Rc::new(|_, _| {}),
             handle: None,
@@ -335,7 +333,7 @@ mod tests {
         impl Render for TriggerHarness {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 let opens = self.opens.clone();
-                AlertDialogTrigger::new(div().size(px(100.)))
+                AlertDialogTrigger::new("alert-dialog-trigger", div().size(px(100.)))
                     .on_open(move |_, _| opens.set(opens.get() + 1))
             }
         }

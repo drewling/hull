@@ -307,7 +307,7 @@ pub struct Dialog {
     base: Option<BaseDialogRoot>,
     pub(crate) style: StyleRefinement,
     children: Vec<AnyElement>,
-    trigger: Option<AnyElement>,
+    trigger: Option<(gpui::ElementId, AnyElement)>,
     title: Option<AnyElement>,
     pub(crate) header: Option<AnyElement>,
     pub(crate) footer: Option<AnyElement>,
@@ -371,11 +371,11 @@ impl Dialog {
         }
     }
 
-    /// Sets the trigger element for the dialog.
+    /// Sets a stable ID and trigger element for the dialog.
     ///
-    /// When a trigger is set, the dialog will render as a trigger button that opens the dialog when clicked.
-    pub fn trigger(mut self, trigger: impl IntoElement) -> Self {
-        self.trigger = Some(trigger.into_any_element());
+    /// The ID must be unique among simultaneously rendered dialog triggers.
+    pub fn trigger(mut self, id: impl Into<gpui::ElementId>, trigger: impl IntoElement) -> Self {
+        self.trigger = Some((id.into(), trigger.into_any_element()));
         self
     }
 
@@ -579,13 +579,19 @@ impl Styled for Dialog {
 }
 
 impl Dialog {
-    fn render_trigger(self, trigger: AnyElement, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render_trigger(
+        self,
+        trigger_id: gpui::ElementId,
+        trigger: AnyElement,
+        _: &mut Window,
+        _: &mut App,
+    ) -> AnyElement {
         let content_builder = self.content_builder.clone();
         let style = self.style.clone();
         let props = self.props.clone();
         let button_props = self.button_props.clone();
 
-        gpui_base::DialogTrigger::new(trigger)
+        gpui_base::DialogTrigger::new(trigger_id, trigger)
             .on_open(move |window, cx| {
                 let content_builder = content_builder.clone();
                 let style = style.clone();
@@ -614,8 +620,8 @@ impl Dialog {
 
 impl RenderOnce for Dialog {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if let Some(trigger) = self.trigger.take() {
-            return self.render_trigger(trigger, window, cx);
+        if let Some((trigger_id, trigger)) = self.trigger.take() {
+            return self.render_trigger(trigger_id, trigger, window, cx);
         }
 
         let layer_ix = self.layer_ix;
