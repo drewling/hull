@@ -76,7 +76,7 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
-    window.update(|window, cx| {
+    window.update(|window, _| {
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         let notices: Vec<_> = snapshots
             .iter()
@@ -198,6 +198,47 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
                 .is_focused(window),
             "outside dismissal on nonfocusable content returns focus to the model chip"
         );
+    });
+    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| {
+            picker.open && picker.menu.borrow().is_some()
+        })
+        .await;
+    let editor_bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let menu = picker.read(cx).menu.borrow().as_ref().unwrap().clone();
+        assert!(
+            menu.focus_handle(cx).contains_focused(window, cx),
+            "the reopened menu owns focus before clicking the editor"
+        );
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Message Builder"))
+            .expect("composer editor remains reachable")
+            .bounds()
+    });
+    window.simulate_click(editor_bounds.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            !picker.read(cx).open,
+            "clicking the editor dismisses the menu"
+        );
+        assert!(
+            view.read(cx)
+                .editor
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            "outside dismissal must not steal focus from the clicked editor"
+        );
+        assert_eq!(view.read(cx).editor.read(cx).value(), draft);
     });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
