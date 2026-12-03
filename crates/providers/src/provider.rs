@@ -303,8 +303,8 @@ pub enum ProviderError {
         "The model catalog exceeds Hull’s limit of 10,000 pages or 16 MiB of model IDs and page links."
     )]
     ModelCatalogLimit,
-    /// An HTTP error response. `message` is the provider's own scrubbed, truncated explanation,
-    /// so a low credit balance reaches the user.
+    /// An HTTP error response. Credentialed responses never expose provider-supplied text;
+    /// HTTP 402 retains a generic payment or credits explanation.
     #[error("The provider returned HTTP {status}{}", message_suffix(.message))]
     HttpResponse {
         status: u16,

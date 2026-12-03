@@ -5,7 +5,7 @@ use super::*;
     clippy::too_many_lines,
     reason = "One HTTP error scenario checks status mapping, source classification, and redaction together."
 )]
-async fn status_errors_are_mapped_and_surface_the_scrubbed_provider_message() {
+async fn authenticated_http_errors_preserve_status_without_provider_text() {
     for (status_line, status_code, wire_error_type, retry_after, expected) in [
         (
             "401 Unauthorized",
@@ -63,7 +63,7 @@ async fn status_errors_are_mapped_and_surface_the_scrubbed_provider_message() {
             "type": "error",
             "error": {
                 "type": wire_error_type,
-                "message": "messages.0.content.0.type: Extra inputs are not permitted; api_key=sk-ant-secret x-api-key: header-secret password=another-secret API key: exposed-secret api_key = spaced-secret password = spaced-password-secret x-api-key : spaced-header-secret More at https://user:password@provider.example/path"
+                "message": "messages.0.content.0.type: Extra inputs are not permitted; bare test-key and encoded dGVzdC1rZXk=; api_key=sk-ant-secret x-api-key: header-secret password=another-secret API key: exposed-secret api_key = spaced-secret password = spaced-password-secret x-api-key : spaced-header-secret More at https://user:password@provider.example/path"
             }
         })
         .to_string();
@@ -109,7 +109,11 @@ async fn status_errors_are_mapped_and_surface_the_scrubbed_provider_message() {
         }
         assert_eq!(error.failure_kind(), expected.failure_kind());
         let rendered = format!("{error:?} {error}");
-        assert!(rendered.contains("messages.0.content.0.type: Extra inputs are not permitted;"));
+        assert!(!rendered.contains("messages.0.content.0.type"));
+        assert!(!rendered.contains("dGVzdC1rZXk="));
+        if status_code == 402 {
+            assert!(rendered.contains("Payment or credits may be required."));
+        }
         assert!(!rendered.contains("test-key"));
         assert!(!rendered.contains("sk-ant-secret"));
         assert!(!rendered.contains("header-secret"));
@@ -131,7 +135,7 @@ async fn status_errors_are_mapped_and_surface_the_scrubbed_provider_message() {
 }
 
 #[tokio::test]
-async fn openai_http_auth_rejection_preserves_status_and_the_provider_message() {
+async fn openai_http_auth_rejection_preserves_status_without_provider_text() {
     let body = serde_json::json!({
         "error": { "message": "private provider response" }
     })
@@ -170,7 +174,67 @@ async fn openai_http_auth_rejection_preserves_status_and_the_provider_message() 
     assert_eq!(error.failure_kind(), crate::FailureKind::Authentication);
     let rendered = format!("{error:?} {error}");
     assert!(!rendered.contains("test-key"));
-    assert!(rendered.contains("private provider response"));
+    assert!(!rendered.contains("private provider response"));
+}
+
+#[tokio::test]
+async fn compatible_errors_hide_authenticated_echoes_and_keep_keyless_guidance() {
+    for keyed in [false, true] {
+        for catalog in [false, true] {
+            let body =
+                serde_json::json!({"error": {"message": "bare test-key and encoded dGVzdC1rZXk="}})
+                    .to_string();
+            let (endpoint, captured, server) = fixture("400 Bad Request", body, None);
+            let credentials =
+                keyed.then(|| Arc::new(FixtureCredentials) as Arc<dyn CredentialSource>);
+            let adapter = super::super::ChatCompletionsAdapter::new(
+                ProviderId::from("compatible"),
+                endpoint.clone(),
+                credentials,
+                Duration::from_secs(5),
+                None,
+            );
+            let route = Route::new(
+                RouteId::from("fixture"),
+                ProviderId::from("compatible"),
+                endpoint,
+                "model",
+                keyed.then(|| crate::CredentialRef::from("fixture")),
+            );
+            let error = if catalog {
+                adapter
+                    .list_models(&route, CancellationToken::new())
+                    .await
+                    .err()
+                    .expect("catalog error")
+            } else {
+                adapter
+                    .stream(
+                        request_with_route(route, vec![text_message(Role::User, "hi")], vec![]),
+                        CancellationToken::new(),
+                    )
+                    .await
+                    .err()
+                    .expect("stream error")
+            };
+            server.join().unwrap();
+            let request = captured.recv().unwrap();
+            assert_eq!(
+                request
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer test-key"),
+                keyed
+            );
+            let rendered = format!("{error:?} {error}");
+            assert!(rendered.contains("HTTP 400"));
+            if keyed {
+                assert!(!rendered.contains("test-key"));
+                assert!(!rendered.contains("dGVzdC1rZXk="));
+            } else {
+                assert!(rendered.contains("bare test-key"));
+            }
+        }
+    }
 }
 
 #[tokio::test]

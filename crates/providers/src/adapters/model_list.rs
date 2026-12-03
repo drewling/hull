@@ -158,7 +158,7 @@ pub(super) async fn list_compatible_models(
         }
         let response = shared::send_cancellable(request, cancellation).await?;
         let value = shared::response_json_with_budget(
-            shared::checked_response(response, cancellation).await?,
+            shared::checked_response(response, cancellation, secret.is_none()).await?,
             cancellation,
             &mut body_budget,
             || ProviderError::ModelCatalogLimit,

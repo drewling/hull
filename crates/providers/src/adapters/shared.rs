@@ -119,10 +119,11 @@ pub(crate) async fn send_cancellable(
     }
 }
 
-/// Checks common HTTP status and retry semantics, leaving provider error envelopes to each adapter.
+/// Checks HTTP status and retry semantics. Provider text is displayed only for keyless requests.
 pub(crate) async fn checked_response(
     response: Response,
     cancellation: &CancellationToken,
+    keyless: bool,
 ) -> Result<Response, ProviderError> {
     let status = response.status();
     if status.is_success() {
@@ -153,13 +154,18 @@ pub(crate) async fn checked_response(
     };
     Err(ProviderError::HttpResponse {
         status: status.as_u16(),
-        message: provider_message(&body),
+        message: if keyless {
+            provider_message(&body)
+        } else if status == StatusCode::PAYMENT_REQUIRED {
+            Some("Payment or credits may be required.".to_owned())
+        } else {
+            None
+        },
         source: Box::new(source),
     })
 }
 
-/// The provider's `error.message`, cut to 300 characters, with credentials and URL query strings
-/// removed so a low credit balance reaches the user without leaking secrets.
+/// A keyless provider's error message, cut to 300 characters and scrubbed of obvious secrets.
 pub(crate) fn provider_message(body: &[u8]) -> Option<String> {
     let value: Value = serde_json::from_slice(body).ok()?;
     let message = value.pointer("/error/message")?.as_str()?;

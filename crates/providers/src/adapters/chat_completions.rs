@@ -172,6 +172,7 @@ impl Provider for ChatCompletionsAdapter {
                 .post(url)
                 .header("content-type", "application/json")
                 .json(&body);
+            let keyless = credentials.is_none();
             if let Some(credentials) = credentials {
                 let credential_ref = request
                     .route()
@@ -184,7 +185,7 @@ impl Provider for ChatCompletionsAdapter {
                 builder = builder.bearer_auth(secret.expose());
             }
             let response = send_cancellable(builder, &cancellation).await?;
-            let response = checked_response(response, &cancellation).await?;
+            let response = checked_response(response, &cancellation, keyless).await?;
             let state = StreamState {
                 events: SseResponseStream::new(response, cancellation.clone()),
                 cancellation,

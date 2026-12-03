@@ -122,7 +122,7 @@ pub(super) async fn request_models_page(
     };
     let response = super::super::shared::send_cancellable(request, cancellation).await?;
     let value = super::super::shared::response_json_with_budget(
-        super::super::shared::checked_response(response, cancellation).await?,
+        super::super::shared::checked_response(response, cancellation, false).await?,
         cancellation,
         body_budget,
         || ProviderError::ModelCatalogLimit,
