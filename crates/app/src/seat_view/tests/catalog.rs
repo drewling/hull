@@ -1,20 +1,27 @@
 use super::*;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    mpsc,
+};
 
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Exercise the real menu, failure and Retry together."
 )]
-async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::TestAppContext) {
+async fn discovery_refresh_survives_the_real_menu_dismissal(test_cx: &mut gpui::TestAppContext) {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let server_requests = requests.clone();
     let server = std::thread::spawn(move || {
         for attempt in 0..2 {
             let (mut socket, _) = listener.accept().unwrap();
+            server_requests.fetch_add(1, Ordering::SeqCst);
             socket
                 .set_read_timeout(Some(std::time::Duration::from_secs(5)))
                 .unwrap();
@@ -44,7 +51,12 @@ async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::Te
     window
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    let selected_label = window.update(|_, cx| picker.read(cx).label());
+    window.update(|window, cx| {
+        let focus = view.read(cx).composer.read(cx).focus.model.clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
     let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
     window.simulate_click(trigger.center(), Modifiers::default());
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
@@ -53,49 +65,59 @@ async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::Te
         |snapshots| {
             snapshots
                 .iter()
-                .any(|snapshot| snapshot.label() == Some("Couldn’t load models."))
-                && snapshots.iter().any(|snapshot| {
-                    snapshot.label() == Some("Retry") && snapshot.bounds().origin.y >= gpui::px(24.)
-                })
+                .any(|snapshot| snapshot.label() == Some("Refresh models"))
         },
     )
     .await;
-    let retry_bounds = snapshots
-        .iter()
-        .find(|snapshot| snapshot.label() == Some("Retry"))
-        .unwrap()
-        .bounds();
-    let dismiss = snapshots
-        .iter()
-        .find(|snapshot| snapshot.label() == Some("Dismiss"))
-        .unwrap();
-    window.simulate_click(dismiss.bounds().center(), Modifiers::default());
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window.simulate_click(retry_bounds.center(), Modifiers::default());
+    assert_eq!(
+        snapshots
+            .iter()
+            .filter(|snapshot| snapshot.label() == Some("Couldn’t load models."))
+            .count(),
+        1,
+        "the failed discovery remains visible inside the menu"
+    );
+    window.simulate_keystrokes("escape");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        assert!(!picker.read(cx).open);
         assert!(
-            !picker.read(cx).is_loading(),
-            "dismissed toast cannot retry while fading"
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus
+                .model
+                .is_focused(window)
         );
     });
-    if !window.update(|_, cx| picker.read(cx).open) {
-        let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
-        window.simulate_click(trigger.center(), Modifiers::default());
-    }
-    let retry = window.update(|window, cx| {
+    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    let refresh = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(
             !picker.read(cx).is_loading(),
             "reopening must not retry discovery"
         );
-        gpui_kit::base::test_support::snapshots(window)
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("Couldn’t load models.")),
+            "reopening retains the same discovery failure"
+        );
+        let refresh = snapshots
             .into_iter()
-            .find(|snapshot| snapshot.label() == Some("Retry model discovery"))
-            .unwrap()
-            .bounds()
+            .find(|snapshot| snapshot.label() == Some("Refresh models"))
+            .unwrap();
+        assert_ne!(refresh.disabled(), Some(true), "reopened retry is enabled");
+        refresh.bounds()
     });
-    window.simulate_click(retry.center(), Modifiers::default());
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        1,
+        "reopening does not issue another request"
+    );
+    window.simulate_click(refresh.center(), Modifiers::default());
     window
         .condition(&picker, |picker, _| {
             !picker.open
@@ -118,7 +140,13 @@ async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::Te
                     .any(|choice| choice.label == crate::model_display::name("offered-model"))
         })
         .await;
+    window.update(|_, cx| assert_eq!(picker.read(cx).label(), selected_label));
     server.join().unwrap();
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        2,
+        "one manual refresh issues one request"
+    );
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
@@ -127,61 +155,14 @@ async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::Te
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "Drives one cached-to-refreshed mounted picker journey."
+    reason = "Verify cached rows survive a real menu close and reopen."
 )]
-async fn reopened_model_menu_keeps_cached_rows_during_discovery(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
-    use std::sync::mpsc;
-    use std::time::{Duration, Instant};
+async fn reopened_model_menu_keeps_cached_rows_and_selection(test_cx: &mut gpui::TestAppContext) {
+    use std::time::Duration;
 
     crate::theme::prepare_test_app_context(test_cx);
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let (started, held) = mpsc::channel();
-    let (release, wait) = mpsc::channel::<()>();
-    let server = std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(15);
-        for (index, model) in ["cached-model", "refreshed-model"].into_iter().enumerate() {
-            let mut socket = loop {
-                match listener.accept() {
-                    Ok((socket, _)) => break socket,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        assert!(Instant::now() < deadline, "model discovery never connected");
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(error) => panic!("model discovery connection failed: {error}"),
-                }
-            };
-            socket.set_nonblocking(false).unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            socket
-                .set_write_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut reader = BufReader::new(&socket);
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            assert!(line.starts_with("GET /v1/models HTTP/1.1"));
-            loop {
-                line.clear();
-                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
-                if line == "\r\n" {
-                    break;
-                }
-            }
-            if index == 1 {
-                started.send(()).unwrap();
-                wait.recv_timeout(Duration::from_secs(10)).unwrap();
-            }
-            let body = format!(r#"{{"data":[{{"id":"{model}"}}]}}"#);
-            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
-        }
-    });
+    let (endpoint, stop_server, requests, server) =
+        mock_model_catalog_server(r#"{"data":[{"id":"cached-model"}]}"#);
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let config = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"local","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"base-model"}]});
@@ -256,27 +237,23 @@ async fn reopened_model_menu_keeps_cached_rows_during_discovery(
         |items| has_choice(items, "cached-model") && has_choice(items, "base-model"),
     )
     .await;
-    held.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(
         base_is_selected(window),
-        "the held refresh must retain the selection"
+        "reopening keeps the saved selection"
     );
-    release.send(()).unwrap();
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        Duration::from_secs(5),
-        |items| {
-            has_choice(items, "refreshed-model")
-                && has_choice(items, "base-model")
-                && !has_choice(items, "cached-model")
-        },
-    )
-    .await;
-    assert!(
-        base_is_selected(window),
-        "the completed refresh must retain the selection"
-    );
+    window.update(|_, cx| {
+        assert!(
+            picker.read(cx).status.is_none(),
+            "reopening cached rows does not report a failed live refresh"
+        );
+    });
+    stop_server.send(()).unwrap();
     server.join().unwrap();
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        1,
+        "reopening reuses the complete cache without a second provider request"
+    );
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
@@ -299,35 +276,79 @@ fn offered_models_server() -> (String, std::thread::JoinHandle<()>) {
     (endpoint, server)
 }
 
-fn mock_chat_models_server(request_count: usize) -> (String, std::thread::JoinHandle<()>) {
+fn mock_model_catalog_server(
+    body: &'static str,
+) -> (
+    String,
+    mpsc::Sender<()>,
+    Arc<AtomicUsize>,
+    std::thread::JoinHandle<()>,
+) {
     use std::io::{Read, Write};
     use std::net::TcpListener;
+    use std::time::Duration;
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (stop, stopped) = mpsc::channel();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let server_requests = requests.clone();
     let server = std::thread::spawn(move || {
-        let body = r#"{"object":"list","data":[{"id":"mock-chat","object":"model"},{"id":"mock-chat-large","object":"model"},{"id":"mock-chat-mini","object":"model"}]}"#;
-        for _ in 0..request_count {
-            let (mut socket, _) = listener.accept().unwrap();
+        loop {
+            if matches!(
+                stopped.try_recv(),
+                Ok(()) | Err(mpsc::TryRecvError::Disconnected)
+            ) {
+                break;
+            }
+            let (mut socket, _) = match listener.accept() {
+                Ok(connection) => connection,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    match stopped.recv_timeout(Duration::from_millis(5)) {
+                        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    }
+                }
+                Err(error) => panic!("catalog fixture accept failed: {error}"),
+            };
+            server_requests.fetch_add(1, Ordering::SeqCst);
+            socket.set_nonblocking(false).unwrap();
             socket
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
             let mut request = Vec::new();
             let mut buffer = [0; 1024];
             loop {
                 let count = socket.read(&mut buffer).unwrap();
-                assert_ne!(count, 0, "provider request ended before its headers");
+                if count == 0 {
+                    break;
+                }
                 request.extend_from_slice(&buffer[..count]);
                 if request.windows(4).any(|window| window == b"\r\n\r\n") {
                     break;
                 }
             }
+            if request.is_empty() {
+                continue;
+            }
             assert!(String::from_utf8_lossy(&request).starts_with("GET /v1/models HTTP/1.1"));
-            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
-            socket.flush().unwrap();
+            if let Err(error) = write!(
+                socket,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            ) {
+                assert!(
+                    matches!(
+                        error.kind(),
+                        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+                    ),
+                    "catalog fixture response failed: {error}"
+                );
+            }
         }
     });
-    (endpoint, server)
+    (endpoint, stop, requests, server)
 }
 
 #[gpui::test]
@@ -1592,7 +1613,9 @@ async fn remount_after_multiple_catalog_selections_keeps_offered_models_availabl
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let (endpoint, server) = mock_chat_models_server(6);
+    let (endpoint, stop_server, _requests, server) = mock_model_catalog_server(
+        r#"{"object":"list","data":[{"id":"mock-chat","object":"model"},{"id":"mock-chat-large","object":"model"},{"id":"mock-chat-mini","object":"model"}]}"#,
+    );
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -1621,6 +1644,7 @@ async fn remount_after_multiple_catalog_selections_keeps_offered_models_availabl
     select_catalog_model_for_remount(test_cx, data.clone(), target, seat, "mock-chat-mini").await;
     let seat = saved_catalog_seat(&runtime, &executor, target);
     assert_remounted_catalog_choices(test_cx, data, target, seat, "mock-chat-mini").await;
+    stop_server.send(()).unwrap();
     server.join().unwrap();
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

@@ -101,7 +101,14 @@ async fn model_discovery_uses_the_connected_route_credentials_and_returns_offere
     let request = received.recv().expect("provider request captured");
     server.join().expect("fixture joins");
 
-    assert_eq!(models.model_ids, ["gpt-offered", "gpt-next"]);
+    assert_eq!(
+        models
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["gpt-offered", "gpt-next"]
+    );
     assert_eq!(
         models.completeness,
         crate::ModelListCompleteness::Incomplete
@@ -115,8 +122,8 @@ async fn model_discovery_uses_the_connected_route_credentials_and_returns_offere
 }
 
 #[tokio::test]
-async fn subscription_model_discovery_uses_the_session_token_on_its_route() {
-    let body = r#"{"data":[{"id":"gpt-account-model"}]}"#;
+async fn subscription_model_discovery_uses_session_and_filters_unrelated_models() {
+    let body = r#"{"data":[{"id":"gpt-account-model"},{"id":"gpt-embedding-3"},{"id":"other-family-new"},{"id":"gpt-hidden","visibility":"hidden"}]}"#;
     let (endpoint, received, server) = fixture("200 OK", "", body);
     let (sessions, reference) = super::super::openai_siwc::tests::catalog_session();
     let adapter = OpenAiAdapter::with_optional_timeouts(
@@ -139,7 +146,14 @@ async fn subscription_model_discovery_uses_the_session_token_on_its_route() {
         .unwrap();
     let request = received.recv().unwrap();
     server.join().unwrap();
-    assert_eq!(models.model_ids, ["gpt-account-model"]);
+    assert_eq!(
+        models
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["gpt-account-model", "other-family-new"]
+    );
     assert!(request.starts_with("GET /v1/models HTTP/1.1"));
     assert!(
         request
@@ -172,7 +186,7 @@ async fn model_discovery_distinguishes_empty_from_malformed_catalogs() {
         server.join().expect("fixture joins");
         if valid {
             let catalog = result.expect("empty catalog is valid");
-            assert!(catalog.model_ids.is_empty());
+            assert!(catalog.models.is_empty());
             assert_eq!(
                 catalog.completeness,
                 crate::ModelListCompleteness::Incomplete
@@ -200,7 +214,14 @@ async fn model_discovery_does_not_claim_a_partial_response_is_complete() {
         .await
         .expect("partial catalog is explicit");
     server.join().expect("fixture joins");
-    assert_eq!(catalog.model_ids, ["gpt-test"]);
+    assert_eq!(
+        catalog
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["gpt-test"]
+    );
     assert_eq!(
         catalog.completeness,
         crate::ModelListCompleteness::Incomplete
