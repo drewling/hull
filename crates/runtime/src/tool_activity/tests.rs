@@ -14,7 +14,7 @@ async fn fast_skill_request_waits_for_expected_view_attachment() {
     let pending = {
         let registry = registry.clone();
         tokio::spawn(async move {
-            drop(started.send(()));
+            started.send(()).unwrap();
             registry
                 .present_skill_install(
                     run,
@@ -47,7 +47,7 @@ async fn unattached_skill_presenter_is_released_without_a_write() {
     let pending = {
         let registry = registry.clone();
         tokio::spawn(async move {
-            drop(started.send(()));
+            started.send(()).unwrap();
             registry
                 .present_skill_install(
                     run,
