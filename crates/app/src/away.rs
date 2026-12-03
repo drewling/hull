@@ -145,7 +145,6 @@ impl AwayView {
         self.focus_done_pending = true;
         if let Some(failure) = &self.page_failure
             && !self.page_failure_dismissed
-            && !window.has_toast::<AwayPageNotice>(cx)
         {
             cx.emit(AwayEvent::BriefingPageFailed(failure.clone()));
         }

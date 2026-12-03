@@ -49,6 +49,8 @@ async fn away_page_notice_clears_on_departure_without_erasing_rapid_return(
         shell.update(cx, |shell, cx| shell.dismiss_away_briefing(window, cx));
     });
     window.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
     window.update(|window, cx| {
         assert!(!window.has_toast::<AwayPageNotice>(cx));
         shell.update(cx, |shell, cx| {
