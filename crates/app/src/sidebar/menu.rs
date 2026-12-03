@@ -5,7 +5,7 @@ use gpui::{
 use gpui_component::button::Button;
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::{
-    Disableable, FocusableExt as _, Icon, IconName, Selectable, Sizable, h_flex, popover::Popover,
+    Disableable, FocusableExt as _, Icon, IconName, Selectable, h_flex, popover::Popover,
 };
 
 mod switcher;
