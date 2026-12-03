@@ -578,8 +578,8 @@ async fn project_navigation_from_open_model_menu_keeps_hidden_composer_unfocused
         assert!(!view.read(cx).composer_contains_focus(window, cx));
         window.draw(cx).clear(cx);
     });
-    window.simulate_next_frame();
     window.update(|window, cx| {
+        window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         assert_eq!(shell.read(cx).destination, AppDestination::ProjectHome);
         assert!(shell.read(cx).focus_handle.is_focused(window));
