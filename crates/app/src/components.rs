@@ -558,8 +558,12 @@ mod tests {
         });
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            host.read(cx).focus.focus(window, cx);
+            window.focus_next(cx);
             window.draw(cx).clear(cx);
+            assert!(
+                host.read(cx).focus.is_focused(window),
+                "Tab focuses the supplied handle"
+            );
         });
         for key in ["enter", "space"] {
             window.simulate_keystrokes(key);
