@@ -410,11 +410,11 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
     });
     eprintln!("max-scroll row={max_row:?} shelf={shelf:?}");
     assert!(
-        row.bottom() + gpui_kit::px(12.) <= shelf.top(),
+        row.top() >= shelf.bottom() + gpui_kit::px(12.),
         "focused row clears shelf"
     );
     assert!(
-        max_row.bottom() + gpui_kit::px(12.) <= shelf.top(),
+        max_row.top() >= shelf.bottom() + gpui_kit::px(12.),
         "last row can clear shelf at max scroll"
     );
 

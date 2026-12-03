@@ -16,13 +16,9 @@ impl ToastLayer {
         let width = (content.size.width - px(2. * spacing::LG))
             .max(px(0.))
             .min(px(WIDE_TOAST_WIDTH));
-        let mut cap = if content.size.height <= px(COMPACT_SHELF_MAX_HEIGHT) {
-            px(TOAST_HEIGHT).min(content.size.height)
-        } else {
-            (content.size.height / 2.)
-                .max(px(TOAST_HEIGHT))
-                .min(content.size.height)
-        };
+        let mut cap = (content.size.height / 2.)
+            .max(px(TOAST_HEIGHT))
+            .min(content.size.height);
         let count = layer.top.notices.iter().count();
         let height =
             px(TOAST_HEIGHT * count as f32 + spacing::XS * count.saturating_sub(1) as f32).min(cap);
