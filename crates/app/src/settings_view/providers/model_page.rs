@@ -172,7 +172,7 @@ pub(super) struct ModelPage {
     pub(super) loading: bool,
     pub(super) load_error: Option<Rc<str>>,
     pub(super) discovery_retryable: bool,
-    discovery_refusal: Option<hull_runtime::CatalogRequestIdentity>,
+    discovery_blocked: Option<hull_runtime::CatalogRequestIdentity>,
     model_visit: Rc<()>,
     pub(super) discovery_dismissed: bool,
     discovery_incomplete: bool,
@@ -196,7 +196,7 @@ impl ProviderProfiles {
             if matches {
                 page.cancellation.cancel();
                 page.loading = false;
-                page.discovery_refusal = None;
+                page.discovery_blocked = None;
                 page.discovery_retryable = true;
             }
         }
@@ -240,10 +240,10 @@ impl ProviderProfiles {
                 .flatten()
         });
         if let Some(page) = self.model_drafts.get_mut(&base) {
-            if let (Some(refused), Some(current)) = (&page.discovery_refusal, &current_identity)
-                && refused != current
+            if let (Some(blocked), Some(current)) = (&page.discovery_blocked, &current_identity)
+                && blocked != current
             {
-                page.discovery_refusal = None;
+                page.discovery_blocked = None;
             }
             page.model_visit = Rc::new(());
             if page.loading {
@@ -252,7 +252,7 @@ impl ProviderProfiles {
             }
             let refresh = !page.has_save_failure()
                 && (page.load_error.is_none()
-                    || (page.discovery_refusal.is_none() && !page.discovery_retryable));
+                    || (page.discovery_blocked.is_none() && !page.discovery_retryable));
             self.model_page = Some(base);
             if !refresh {
                 self.refresh_model_toast(window, cx);
@@ -318,7 +318,7 @@ impl ProviderProfiles {
                 loading: false,
                 load_error: None,
                 discovery_retryable: true,
-                discovery_refusal: None,
+                discovery_blocked: None,
                 model_visit: Rc::new(()),
                 discovery_dismissed: false,
                 discovery_incomplete: false,
@@ -342,11 +342,11 @@ impl ProviderProfiles {
         let Some(current) = data.catalog_request_identity(&page.route).ok().flatten() else {
             return;
         };
-        if let Some(refused) = &page.discovery_refusal {
-            if current == *refused {
+        if let Some(blocked) = &page.discovery_blocked {
+            if current == *blocked {
                 return;
             }
-            page.discovery_refusal = None;
+            page.discovery_blocked = None;
         }
         page.cancellation.cancel();
         page.cancellation = CancellationToken::new();
@@ -378,8 +378,20 @@ impl ProviderProfiles {
                             page.discovery_retryable = current.is_some();
                             return Err("Provider settings changed.".to_owned());
                         }
-                        if identified.refused {
-                            page.discovery_refusal = identified.identity.clone();
+                        if identified.refused || identified.credential_denied {
+                            page.discovery_blocked = identified.identity.clone();
+                        }
+                        if identified.credential_denied {
+                            page.discovery_retryable = false;
+                            if page.source == Some(ModelCatalogSource::BuiltIn) {
+                                page.source = None;
+                                let selected = &page.selected;
+                                let default_model = &page.default_model;
+                                page.models.retain(|model| {
+                                    selected.contains(&model.id)
+                                        || default_model.as_ref() == Some(&model.id)
+                                });
+                            }
                         }
                         Ok(identified)
                     });
@@ -388,6 +400,9 @@ impl ProviderProfiles {
                         Ok(RouteModelDiscovery::Incomplete { .. })
                     );
                     match result {
+                        Ok(identified) if identified.credential_denied => {
+                            page.load_error = Some("Credential access was denied.".into());
+                        }
                         Ok(identified) => match identified.outcome {
                             RouteModelDiscovery::Complete { models }
                             | RouteModelDiscovery::Incomplete { models } => {
