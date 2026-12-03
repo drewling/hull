@@ -530,28 +530,43 @@ async fn project_navigation_from_open_model_menu_keeps_hidden_composer_unfocused
     let provider = std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![]));
     let (_runtime, data, _target, seat, _) =
         crate::seat_view::tests::catalog::scripted_model_fixture(root.path(), &executor, provider);
+    let host = data.host_data();
+    let project = seat.project;
     let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(480.)));
     let view = window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             mount_seat_project(shell, data, seat, window, cx);
+            shell
+                .sidebar
+                .update(cx, |sidebar, cx| sidebar.reload(host, cx));
             shell.set_destination(AppDestination::Seats, cx);
             shell.selected_index = Some(0);
             shell.sync_seat_view(window, cx);
             shell.active_seat_view(cx).unwrap().clone()
         })
     });
+    let sidebar = window.update(|_, cx| shell.read(cx).sidebar.clone());
+    window
+        .condition(&sidebar, |sidebar, _| {
+            sidebar.projects().iter().any(|item| item.id == project)
+        })
+        .await;
     window.update(|window, cx| {
         window.activate_window();
         view.update(cx, |view, cx| view.focus_composer(window, cx));
         window.draw(cx).clear(cx);
     });
-    let project = window.update(|window, cx| {
+    let project_row = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.visible() && item.label() == Some("Project Project"))
-            .expect("visible Project sidebar row")
+            .find(|item| {
+                item.visible()
+                    && item.role() == Some(gpui::Role::Button)
+                    && item.label() == Some("Project Project")
+            })
+            .expect("visible Project sidebar button")
             .bounds()
     });
     let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
@@ -570,8 +585,21 @@ async fn project_navigation_from_open_model_menu_keeps_hidden_composer_unfocused
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots.iter().any(|item| {
+                item.focused() == Some(true)
+                    && item
+                        .label()
+                        .is_some_and(|label| label.starts_with("Search models."))
+            }),
+            "ModelMenu search holds focus"
+        );
+        assert!(!shell.read(cx).focus_handle.is_focused(window));
+        assert!(!view.read(cx).composer_contains_focus(window, cx));
     });
-    window.simulate_click(project.center(), Modifiers::default());
+
+    window.simulate_click(project_row.center(), Modifiers::default());
     window.update(|window, cx| {
         assert_eq!(shell.read(cx).destination, AppDestination::ProjectHome);
         assert!(shell.read(cx).focus_handle.is_focused(window));
