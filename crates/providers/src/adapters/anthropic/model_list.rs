@@ -60,12 +60,19 @@ pub(super) async fn list_models(
     let mut cursors = HashSet::new();
     let mut models = Vec::new();
     let mut after_id = None;
+    let mut body_budget = super::super::model_list::MAX_CATALOG_BYTES;
     loop {
         if cancellation.is_cancelled() {
             return Err(ProviderError::Cancelled);
         }
-        let page = request_models_page(adapter, &secret, oauth, after_id.as_deref(), &cancellation)
-            .await?;
+        let page = request_models_page(
+            adapter,
+            &secret,
+            oauth,
+            (after_id.as_deref(), &mut body_budget),
+            &cancellation,
+        )
+        .await?;
         models.extend(page.models);
         let Some(next_cursor) = page.next_cursor else {
             models.retain(|model| super::super::model_list::is_chat_model(&model.id));
@@ -85,7 +92,7 @@ pub(super) async fn request_models_page(
     adapter: &AnthropicAdapter,
     secret: &Secret,
     oauth: bool,
-    after_id: Option<&str>,
+    (after_id, body_budget): (Option<&str>, &mut usize),
     cancellation: &CancellationToken,
 ) -> Result<ModelListPage, ProviderError> {
     let client = adapter.client.clone()?;
@@ -114,9 +121,11 @@ pub(super) async fn request_models_page(
         request.header("x-api-key", secret.expose())
     };
     let response = super::super::shared::send_cancellable(request, cancellation).await?;
-    let value = super::super::shared::response_json_bounded(
+    let value = super::super::shared::response_json_with_budget(
         super::super::shared::checked_response(response, cancellation).await?,
         cancellation,
+        body_budget,
+        || ProviderError::ModelCatalogLimit,
     )
     .await?;
     let page = value
