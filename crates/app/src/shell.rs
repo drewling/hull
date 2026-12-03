@@ -286,6 +286,18 @@ impl AppShell {
             self.pending_data_reset_notice = Some("Previous data saved as backup.".to_owned());
         }
         self.runtime_host = Some(host);
+        #[cfg(feature = "offscreen-capture")]
+        if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+            && std::env::var("HULL_CAPTURE_STARTUP_FAILURE").as_deref() == Ok("1")
+            && provider_data
+                .data_dir()
+                .is_some_and(crate::offscreen_capture::is_marked_scratch)
+        {
+            self.runtime_startup_error = Some(
+                "Hull couldn’t prepare your environment. Check your account settings, then retry."
+                    .into(),
+            );
+        }
         self.start_run_change_consumer(&provider_data, cx);
         if let Some(view) = &self.settings_view {
             view.update(cx, |view, cx| {
