@@ -1424,6 +1424,43 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         }
     });
 
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    let results = window.update(|_, cx| shell.read(cx).completed_results.clone().unwrap());
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection
+        .execute(
+            "UPDATE tasks SET accepted_at = 'invalid' WHERE id = ?1",
+            [task.to_string()],
+        )
+        .unwrap();
+    window.update(|_, cx| results.update(cx, |results, cx| results.load_page(0, cx)));
+    window
+        .real_condition(
+            &results,
+            "retained result page read failure",
+            |results, _| results.task.is_none(),
+        )
+        .await;
+    window.run_until_parked();
+    assert!(window.debug_bounds("project-home-accept").is_some());
+    let retry = window
+        .debug_bounds("retry-completed-results")
+        .expect("failed retained page offers read-only Retry");
+    connection
+        .execute(
+            "UPDATE tasks SET accepted_at = NULL WHERE id = ?1",
+            [task.to_string()],
+        )
+        .unwrap();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .real_condition(&results, "retained result page retry", |results, _| {
+            results.task.is_none()
+                && matches!(&results.items, CompletedResultsPage::Ready(page) if page.items.iter().any(|item| item.task == task))
+        })
+        .await;
+    drop(connection);
+
     let button = window
         .debug_bounds("project-home-accept")
         .expect("completed result renders its Accept button");
