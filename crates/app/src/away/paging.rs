@@ -58,7 +58,7 @@ impl AwayView {
                         }),
                 );
             }
-            if window.has_toast::<AwayPageNotice>(cx) {
+            if !self.page_failure_dismissed && window.has_toast::<AwayPageNotice>(cx) {
                 return None;
             }
             let focus = window.use_keyed_state("away-more-reveal", cx, |_, cx| {
@@ -112,6 +112,17 @@ impl AwayView {
             self.focus_done_when_pending(&region, window, cx);
         }
         None
+    }
+
+    pub(crate) fn dismiss_page_failure(&mut self, failure: &Rc<()>, cx: &mut Context<Self>) {
+        if self
+            .page_failure
+            .as_ref()
+            .is_some_and(|current| Rc::ptr_eq(current, failure))
+        {
+            self.page_failure_dismissed = true;
+            cx.notify();
+        }
     }
 
     pub(crate) fn retry_page(&mut self, failure: &Rc<()>, cx: &mut Context<Self>) -> bool {
