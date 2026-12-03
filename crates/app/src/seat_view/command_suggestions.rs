@@ -23,7 +23,7 @@ pub(crate) fn command_footer_bindings() -> [gpui::KeyBinding; 2] {
         gpui::KeyBinding::new(
             "escape",
             gpui_component::input::Escape,
-            Some("CommandSuggestionFooter"),
+            Some("CommandSuggestions"),
         ),
         gpui::KeyBinding::new(
             "enter",
@@ -350,6 +350,20 @@ impl SeatView {
         let rendered_draft = text.to_string();
         Some(
             crate::components::composer_menu_shell("seat-command-suggestions", cx)
+                .key_context("CommandSuggestions")
+                .on_action(
+                    cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
+                        if this.handle_command_suggestion_action(
+                            CommandSuggestionKeyAction::Escape,
+                            window,
+                            cx,
+                        ) {
+                            this.focus_composer(window, cx);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }),
+                )
                 .max_h(height_limit)
                 .map(|shell| {
                     crate::components::popup_fallback_scroll(shell, &self.command_fallback)
@@ -376,19 +390,6 @@ impl SeatView {
                         .child(
                             manage_skills
                                 .key_context("CommandSuggestionFooter")
-                                .on_action(cx.listener(
-                                    |this, _: &gpui_component::input::Escape, window, cx| {
-                                        if this.handle_command_suggestion_action(
-                                            CommandSuggestionKeyAction::Escape,
-                                            window,
-                                            cx,
-                                        ) {
-                                            this.focus_composer(window, cx);
-                                            window.prevent_default();
-                                            cx.stop_propagation();
-                                        }
-                                    },
-                                ))
                                 .accessibility_label("Manage skills")
                                 .menu_row_style(cx)
                                 .focus_ring(false)
