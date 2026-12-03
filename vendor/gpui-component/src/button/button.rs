@@ -203,6 +203,7 @@ pub struct Button {
     accessibility_label: Option<SharedString>,
     children: Vec<AnyElement>,
     disabled: bool,
+    glass: bool,
     pub(crate) selected: bool,
     /// Held by the popover, menu or dropdown this button triggers, for as long
     /// as it is open. Kept apart from `selected` because the two states mean
@@ -259,6 +260,7 @@ impl Button {
             accessibility_label: None,
             children: Vec::new(),
             disabled: false,
+            glass: false,
             selected: false,
             open: false,
             toggled: None,
@@ -294,6 +296,12 @@ impl Button {
             tab_index: 0,
             tab_stop: true,
         }
+    }
+
+    /// Draw native glass beneath this button when the host supports it.
+    pub fn glass(mut self) -> Self {
+        self.glass = true;
+        self
     }
 
     /// Set border colors and surfaces for the hover and pressed states.
@@ -649,7 +657,6 @@ impl RenderOnce for Button {
         let pointer_border = self.pointer_border;
         let mut base = self.base;
         let children = self.children;
-        let instance_style = base.style().clone();
         let normal_style = style.normal(self.outline, cx);
         let selected_style = style.selected(self.outline, cx);
         let disabled_style = style.disabled(self.outline, cx);
@@ -687,6 +694,24 @@ impl RenderOnce for Button {
             ButtonRounded::None => Pixels::ZERO,
         };
 
+        let glass = self.glass.then(|| {
+            cx.try_global::<super::ButtonGlass>().and_then(|surface| {
+                (surface.0)(
+                    window,
+                    format!("button-glass-{:?}", self.id),
+                    rounding,
+                    normal_style.bg.as_solid().unwrap_or_else(gpui::transparent_black),
+                )
+            })
+        }).flatten();
+        let has_glass = glass.is_some();
+        if has_glass {
+            base = base
+                .relative()
+                .group("button-glass")
+                .bg(gpui::transparent_black());
+        }
+        let instance_style = base.style().clone();
         let root = base
             .cursor_default()
             .flex()
@@ -940,6 +965,20 @@ impl RenderOnce for Button {
         .track_focus(&focus_handle)
         .tab_index(self.tab_index)
         .tab_stop(self.tab_stop)
+        .when_some(glass, gpui::ParentElement::child)
+        .when(has_glass && interactive && !selected, |root| {
+            let hover = style.hovered(self.outline, cx).bg.opacity(0.2);
+            let active = style.active(self.outline, cx).bg.opacity(0.35);
+            root.child(
+                div()
+                    .id("glass-feedback")
+                    .absolute()
+                    .inset_0()
+                    .rounded(rounding)
+                    .group_hover("button-glass", |overlay| overlay.bg(hover))
+                    .group_active("button-glass", |overlay| overlay.bg(active)),
+            )
+        })
         .child(content)
         // Fade the whole button while loading, so every variant is dimmed by
         // the same amount. Fading `bg`, `border` and `fg` one by one instead

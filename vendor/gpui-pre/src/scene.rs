@@ -535,6 +535,9 @@ impl PrimitiveBatch {
 pub struct Quad {
     pub order: DrawOrder,
     pub border_style: BorderStyle,
+    /// Clear the existing scene within this quad before painting later content.
+    #[cfg(target_os = "macos")]
+    pub clear: PaddedBool32,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub background: Background,
