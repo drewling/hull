@@ -11,6 +11,28 @@ fn server_names_drop_control_and_bidi_characters() {
     assert_eq!(safe_server_name(Some(" \u{200e} ")), "Unnamed server");
 }
 
+#[test]
+fn editing_json_creates_private_file_and_rejects_symlinks_without_overwriting() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("mcp.json");
+    actions::prepare_mcp_json(&path).unwrap();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"{\"mcpServers\": {}}\n");
+    std::fs::write(&path, b"existing configuration").unwrap();
+    actions::prepare_mcp_json(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"existing configuration");
+    let target = root.path().join("target.json");
+    std::fs::write(&target, b"do not change").unwrap();
+    std::fs::remove_file(&path).unwrap();
+    symlink(&target, &path).unwrap();
+    assert!(actions::prepare_mcp_json(&path).is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), b"do not change");
+}
+
 #[gpui::test]
 async fn adding_a_basic_server_preserves_existing_configuration(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
