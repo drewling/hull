@@ -718,6 +718,27 @@ fn sidebar_project_failure_requires_explicit_toast_retry(test_cx: &mut gpui::Tes
             .bounds()
             .center()
     });
+    window.update(|_, cx| {
+        sidebar.update(cx, |sidebar, _| sidebar.project_failure = Some(Rc::new(())))
+    });
+    window.simulate_click(retry, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        assert!(
+            sidebar.read(cx).loading_offset.is_none(),
+            "stale Retry must not load a replacement failure"
+        );
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
     window.simulate_click(retry, gpui::Modifiers::default());
     window.update(|_, cx| assert_eq!(sidebar.read(cx).loading_offset, Some(4)));
 }
