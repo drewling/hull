@@ -2,5 +2,5 @@
 cmd+,
 wait-for-button Add provider
 click:65,326
-wait-for-button Edit Context7
+wait-for-button Remove Context7
 shot mcp-managed-rows
