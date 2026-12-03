@@ -1244,7 +1244,7 @@ pub(crate) async fn mount_compact_seat_shell(
 }
 
 #[gpui::test]
-async fn compact_chat_notice_shelf_keeps_transcript_and_composer_stable(
+async fn compact_chat_notice_overlay_keeps_transcript_and_composer_stable(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
@@ -1255,11 +1255,13 @@ async fn compact_chat_notice_shelf_keeps_transcript_and_composer_stable(
     let executor = tokio::runtime::Runtime::new().unwrap();
     let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
     let (_view, window, _shell_root) = mount_compact_seat_shell(cx, data, seat).await;
-    let shelf = window.debug_bounds("compact-chat-notice-shelf").unwrap();
-    assert_eq!(shelf.size.height, px(72.));
+    let overlay = window
+        .debug_bounds("compact-chat-notice-overlay")
+        .expect("compact notice overlay is mounted");
+    assert_eq!(overlay.size.height, px(0.));
     let transcript = window.debug_bounds("transcript-view").unwrap();
     let composer = window.debug_bounds("composer-surface").unwrap();
-    assert!(transcript.top() >= shelf.bottom());
+    assert!(transcript.top() >= overlay.bottom());
     window.update(|window, cx| {
         window.push_toast(
             Notice::default()
@@ -1272,14 +1274,17 @@ async fn compact_chat_notice_shelf_keeps_transcript_and_composer_stable(
         window.draw(cx).clear(cx);
     });
     assert_eq!(
-        window.debug_bounds("compact-chat-notice-shelf"),
-        Some(shelf)
+        window.debug_bounds("compact-chat-notice-overlay"),
+        Some(overlay)
     );
     assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
     assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
     let toast = window.debug_bounds("hull-toast-pill").unwrap();
-    assert!(toast.top() >= shelf.top() + px(12.));
-    assert!(toast.bottom() + px(12.) <= transcript.top());
+    assert!(toast.top() >= overlay.top() + px(12.));
+    assert!(
+        toast.bottom() + px(12.) <= composer.top(),
+        "notice overlaps composer: {toast:?}, {composer:?}"
+    );
     let dismiss = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
@@ -1294,26 +1299,28 @@ async fn compact_chat_notice_shelf_keeps_transcript_and_composer_stable(
         window.draw(cx).clear(cx);
     });
     assert_eq!(
-        window.debug_bounds("compact-chat-notice-shelf"),
-        Some(shelf)
+        window.debug_bounds("compact-chat-notice-overlay"),
+        Some(overlay)
     );
     assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
     assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
     window.simulate_resize(size(px(1280.), px(800.)));
-    assert!(window.debug_bounds("compact-chat-notice-shelf").is_none());
+    assert!(window.debug_bounds("compact-chat-notice-overlay").is_none());
     window.simulate_resize(size(px(760.), px(480.)));
     assert_eq!(
         window
-            .debug_bounds("compact-chat-notice-shelf")
+            .debug_bounds("compact-chat-notice-overlay")
             .unwrap()
             .size
             .height,
-        px(72.)
+        px(0.)
     );
 }
 
 #[gpui::test]
-async fn compact_chat_notice_shelf_keeps_multiple_actions_reachable(cx: &mut gpui::TestAppContext) {
+async fn compact_chat_notice_overlay_keeps_multiple_actions_reachable(
+    cx: &mut gpui::TestAppContext,
+) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use std::time::Duration;
 
