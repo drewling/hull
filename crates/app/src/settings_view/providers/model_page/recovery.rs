@@ -269,16 +269,7 @@ impl ProviderProfiles {
             crate::toast_stack::Notice::error()
                 .id::<ProviderProfiles>()
                 .with_dismiss("dismiss-provider-model-save")
-                .content(move || {
-                    div()
-                        .id("provider-model-error-message")
-                        .text_size(px(BODY_SIZE))
-                        .role(gpui::Role::Label)
-                        .aria_label(message.clone())
-                        .child(message.clone())
-                        .test_support()
-                        .into_any_element()
-                })
+                .message(message)
                 .action(move |_, _| {
                     let route = route.clone();
                     let failure = failure.clone();
