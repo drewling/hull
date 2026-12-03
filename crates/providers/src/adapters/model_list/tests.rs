@@ -31,21 +31,25 @@ fn fixture(pages: Vec<(&'static str, &'static str)>) -> (String, thread::JoinHan
 }
 
 #[tokio::test]
-async fn openrouter_exhausts_pages_without_returning_a_partial_catalog() {
-    let (endpoint, server) = fixture(vec![
-        (
-            "GET /v1/models?limit=100 ",
-            r#"{"data":[{"id":"a/one"}],"total_count":2,"links":{"next":"/v1/models?offset=100&limit=100"}}"#,
-        ),
-        (
-            "GET /v1/models?offset=100&limit=100 ",
-            r#"{"data":[{"id":"b/two"}],"total_count":2,"links":{"next":null}}"#,
-        ),
-    ]);
+async fn openrouter_lists_the_models_available_to_the_key() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let request = read_request(&mut socket);
+        assert!(request.starts_with("GET /v1/models/user "));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer fixture-key\r\n")
+        );
+        let body = r#"{"data":[{"id":"a/one"},{"id":"b/two"}]}"#;
+        write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+    });
     let result = list_compatible_models(
         &Client::new(),
         &endpoint,
-        None,
+        Some(&Secret::new("fixture-key")),
         true,
         &CancellationToken::new(),
     )
