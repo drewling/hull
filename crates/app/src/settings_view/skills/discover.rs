@@ -177,6 +177,7 @@ impl DiscoverSkillsView {
                 {
                     context.cancel();
                     view.discover = None;
+                    view.sync_agent_install_toast(cx);
                     cx.notify();
                 }
             })
