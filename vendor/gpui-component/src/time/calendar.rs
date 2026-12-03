@@ -115,6 +115,9 @@ impl RenderOnce for Calendar {
                     Size::Large => this.size_10().rounded(cx.theme().radius * 2.),
                     _ => this.size_8().rounded(cx.theme().radius),
                 })
+                .when(state.kind() == CalendarItemKind::Day, |this| {
+                    this.rounded_full()
+                })
                 .flex()
                 .items_center()
                 .justify_center()
