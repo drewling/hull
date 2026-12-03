@@ -141,7 +141,7 @@ impl Render for EffortMenu {
                                     row.child(
                                         Icon::new(IconName::Check)
                                             .with_size(px(INLINE_ICON_SIZE))
-                                            .text_color(theme.text_muted),
+                                            .text_color(theme.text),
                                     )
                                 }),
                             )
