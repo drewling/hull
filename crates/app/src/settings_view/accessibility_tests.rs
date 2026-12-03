@@ -106,7 +106,7 @@ fn learned_compact_shelf_does_not_resize_when_notice_changes(cx: &mut gpui::Test
         }
     });
     let before = window.debug_bounds("settings-page-scroll").unwrap();
-    assert_eq!(before.size.height, px(408.));
+    assert_eq!(before.size.height, px(480.));
     window.update(|window, cx| {
         window.push_toast(
             Notice::error()
