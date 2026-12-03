@@ -311,7 +311,7 @@ fn notice_shelf_avoids_an_opted_in_popup_without_moving_it(cx: &mut gpui::TestAp
         assert!(window.popup_obstructions().next().is_none());
     });
     let restored = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    assert_eq!(restored.bottom(), px(444.));
+    assert_eq!(restored.top(), px(12.));
 }
 
 struct OverlappingPopover {

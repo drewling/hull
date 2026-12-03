@@ -493,7 +493,7 @@ fn toast_does_not_move_settings_content(test_cx: &mut gpui::TestAppContext) {
             .content_bounds()
             .unwrap()
     });
-    assert_eq!(shelf.bottom(), content.bottom() - px(36.));
+    assert_eq!(shelf.top(), content.top() + px(12.));
     assert_eq!(shelf.center().x, content.center().x);
 }
 
@@ -715,7 +715,7 @@ fn toast_shelf_avoids_current_owner_and_clears_stale_geometry(test_cx: &mut gpui
         window.draw(cx).clear(cx);
     });
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    assert_eq!(shelf.bottom(), px(764.));
+    assert_eq!(shelf.top(), px(12.));
     window.update(|window, cx| {
         probe.update(cx, |probe, cx| {
             probe.obstruction = Some((400., true));
@@ -756,7 +756,7 @@ fn toast_shelf_avoids_current_owner_and_clears_stale_geometry(test_cx: &mut gpui
 }
 
 #[gpui::test]
-fn notices_share_the_bottom_shelf_as_it_resizes(test_cx: &mut gpui::TestAppContext) {
+fn notices_share_the_top_stack_as_it_resizes(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{px, size};
     use std::time::Duration;
@@ -802,7 +802,9 @@ fn notices_share_the_bottom_shelf_as_it_resizes(test_cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
-fn compact_learned_shelf_scrolls_without_covering_content(test_cx: &mut gpui::TestAppContext) {
+fn compact_learned_notice_stack_remains_scrollable_and_keyboard_reachable(
+    test_cx: &mut gpui::TestAppContext,
+) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{px, size};
     use std::time::Duration;
@@ -851,7 +853,7 @@ fn compact_learned_shelf_scrolls_without_covering_content(test_cx: &mut gpui::Te
     });
     let viewport = window.debug_bounds("settings-page-scroll").unwrap();
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    assert!(shelf.top() >= viewport.bottom() + px(12.));
+    assert_eq!(shelf.top(), viewport.top() + px(12.));
     assert_eq!(shelf.size.height, px(48.));
     let before = window.debug_bounds("hull-toast-content").unwrap();
     window.simulate_mouse_move(shelf.center(), None, Modifiers::default());
@@ -2730,13 +2732,10 @@ async fn startup_toast_clears_the_welcome_hero_and_composer(test_cx: &mut gpui::
         let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
         let root = root.read(cx);
         let (obstruction, _) = root.content_obstruction().unwrap();
-        assert_eq!(
-            toast.bottom(),
-            root.content_bounds().unwrap().bottom() - px(36.)
-        );
         assert!(
-            obstruction.bottom() + px(12.) <= toast.top(),
-            "bottom shelf {toast:?} must clear the hero and composer {obstruction:?}"
+            toast.bottom() + px(12.) <= obstruction.top()
+                || obstruction.bottom() + px(12.) <= toast.top(),
+            "top stack {toast:?} must clear the hero and composer {obstruction:?}"
         );
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
