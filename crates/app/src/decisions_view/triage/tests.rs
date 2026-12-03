@@ -271,7 +271,27 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
         focus
     });
     window.run_until_parked();
-    let (requester, dismiss, content, (top, bottom)) = window.update(|window, cx| {
+    let dismiss = (0..12)
+        .find_map(|_| {
+            window.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+                let shelf = window.toast_shelf_bounds(cx)?;
+                gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|item| {
+                        item.visible()
+                            && item.label() == Some("Dismiss")
+                            && item
+                                .path()
+                                .contains(&gpui::ElementId::from("switcher-notice-dismiss"))
+                            && shelf.contains(&item.bounds().center())
+                    })
+                    .map(|item| item.bounds())
+            })
+        })
+        .expect("notice Dismiss settles inside the flow shelf");
+    let (requester, content, (top, bottom)) = window.update(|window, cx| {
         for _ in 0..4 {
             window.draw(cx).clear(cx);
             window.simulate_next_frame(cx);
@@ -282,17 +302,6 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
             .find(|item| item.label() == Some("Open Requester"))
             .expect("requester metadata remains visible")
             .bounds();
-        let dismiss = gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| {
-                item.visible()
-                    && item.label() == Some("Dismiss")
-                    && item
-                        .path()
-                        .contains(&gpui::ElementId::from("switcher-notice-dismiss"))
-            })
-            .expect("notice Dismiss remains reachable")
-            .bounds();
         let content = window
             .root::<Root>()
             .flatten()
@@ -300,12 +309,7 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
             .read(cx)
             .content_bounds()
             .expect("shell content bounds");
-        (
-            requester,
-            dismiss,
-            content,
-            ToastLayer::content_insets(window, cx),
-        )
+        (requester, content, ToastLayer::content_insets(window, cx))
     });
     assert_eq!(window.debug_bounds("project-switcher-menu"), Some(popup));
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
