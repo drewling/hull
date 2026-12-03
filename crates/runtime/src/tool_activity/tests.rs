@@ -34,7 +34,7 @@ async fn fast_skill_request_waits_for_expected_view_attachment() {
     let request = presentations.recv().await.unwrap();
     assert!(!pending.is_finished());
     request.acknowledge();
-    assert!(pending.await.unwrap().is_some());
+    assert!(pending.await.unwrap());
 }
 
 #[tokio::test]
@@ -63,7 +63,7 @@ async fn unavailable_or_cancelled_expected_presenter_does_not_wait_for_a_view() 
         } else {
             presenter.set_available(false);
         }
-        assert!(pending.await.unwrap().is_none());
+        assert!(!pending.await.unwrap());
     }
 }
 
@@ -89,7 +89,7 @@ async fn unattached_skill_presenter_is_released_without_a_write() {
     };
     started_rx.await.unwrap();
     drop(subscription);
-    assert!(pending.await.unwrap().is_none());
+    assert!(!pending.await.unwrap());
 }
 
 #[tokio::test]
@@ -98,19 +98,17 @@ async fn skill_destination_requires_a_live_presenter_and_render_acknowledgement(
     let run = RunId::new();
     let cancellation = tokio_util::sync::CancellationToken::new();
     assert!(
-        registry
+        !registry
             .present_skill_install(run, "/scratch/skill".into(), &cancellation)
             .await
-            .is_none()
     );
     let mut subscription = registry.prepare(run).unwrap();
     let presenter = subscription.skill_install_presenter();
     let mut presentations = subscription.take_skill_install_presentations().unwrap();
     assert!(
-        registry
+        !registry
             .present_skill_install(run, "/scratch/skill".into(), &cancellation)
             .await
-            .is_none()
     );
     presenter.set_available(true);
     let pending = {
@@ -126,17 +124,13 @@ async fn skill_destination_requires_a_live_presenter_and_render_acknowledgement(
     assert_eq!(request.destination(), "/scratch/skill");
     assert!(!pending.is_finished());
     assert!(
-        registry
+        !registry
             .present_skill_install(run, "/scratch/other".into(), &cancellation)
             .await
-            .is_none()
     );
     request.acknowledge();
-    let guard = pending.await.unwrap().expect("acknowledged frame");
-    assert!(!guard.is_revoked());
+    assert!(pending.await.unwrap(), "acknowledged frame is retained");
     presenter.set_available(false);
-    assert!(guard.is_revoked());
-    drop(guard);
     presenter.set_available(true);
     let pending = {
         let registry = registry.clone();
@@ -151,7 +145,7 @@ async fn skill_destination_requires_a_live_presenter_and_render_acknowledgement(
     presenter.set_available(false);
     request.acknowledge();
     assert!(
-        pending.await.unwrap().is_none(),
+        !pending.await.unwrap(),
         "revocation wins over acknowledgement"
     );
     presenter.set_available(true);
@@ -167,10 +161,7 @@ async fn skill_destination_requires_a_live_presenter_and_render_acknowledgement(
     };
     let request = presentations.recv().await.unwrap();
     cancel_pending.cancel();
-    assert!(
-        pending.await.unwrap().is_none(),
-        "cancellation releases the wait"
-    );
+    assert!(!pending.await.unwrap(), "cancellation releases the wait");
     drop(request);
     let pending = {
         let registry = registry.clone();
@@ -184,7 +175,7 @@ async fn skill_destination_requires_a_live_presenter_and_render_acknowledgement(
     let request = presentations.recv().await.unwrap();
     drop(subscription);
     assert!(
-        pending.await.unwrap().is_none(),
+        !pending.await.unwrap(),
         "closing the observer revokes presentation"
     );
     drop(request);

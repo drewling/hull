@@ -322,20 +322,20 @@ impl ToolActivityRegistry {
         run: RunId,
         destination: String,
         cancellation: &CancellationToken,
-    ) -> Option<SkillPresentationGuard> {
+    ) -> bool {
         let Some(session) = self.session(run) else {
-            return None;
+            return false;
         };
         let mut ready = session.presenter_ready.subscribe();
         loop {
             match *ready.borrow_and_update() {
                 Some(true) => break,
-                Some(false) => return None,
+                Some(false) => return false,
                 None => {}
             }
             tokio::select! {
-                _ = cancellation.cancelled() => return None,
-                result = ready.changed() => if result.is_err() { return None; },
+                _ = cancellation.cancelled() => return false,
+                result = ready.changed() => if result.is_err() { return false; },
             }
         }
         let (acknowledged, result) = oneshot::channel();
@@ -343,7 +343,7 @@ impl ToolActivityRegistry {
         {
             let mut state = lock_state(&session.state);
             if !state.presenter_available || state.pending_presentation.is_some() {
-                return None;
+                return false;
             }
             if session
                 .skill_presentations
@@ -353,18 +353,17 @@ impl ToolActivityRegistry {
                 })
                 .is_err()
             {
-                return None;
+                return false;
             }
             state.pending_presentation = Some(revoked.clone());
         }
         let pending = SkillPresentationGuard { session, revoked };
-        let presented = tokio::select! {
+        tokio::select! {
             biased;
             _ = cancellation.cancelled() => false,
             _ = pending.revoked.cancelled() => false,
             result = result => result.is_ok() && !pending.revoked.is_cancelled() && !cancellation.is_cancelled(),
-        };
-        presented.then_some(pending)
+        }
     }
 
     pub(crate) fn set_attempt(&self, run: RunId, attempt: AttemptId) {
@@ -406,15 +405,9 @@ impl ToolActivityRegistry {
     }
 }
 
-pub(crate) struct SkillPresentationGuard {
+struct SkillPresentationGuard {
     session: Arc<ActivitySession>,
     revoked: CancellationToken,
-}
-
-impl SkillPresentationGuard {
-    pub(crate) fn is_revoked(&self) -> bool {
-        self.revoked.is_cancelled()
-    }
 }
 
 impl Drop for SkillPresentationGuard {
