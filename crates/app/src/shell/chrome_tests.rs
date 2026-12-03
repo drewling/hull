@@ -1137,6 +1137,7 @@ pub(crate) async fn mount_compact_seat_shell(
     window.simulate_resize(size(px(760.), px(480.)));
     let view = window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
+            shell.runtime_host = None;
             mount_seat_project(shell, data, seat, window, cx);
             shell.set_destination(AppDestination::Seats, cx);
             shell.selected_index = Some(0);
