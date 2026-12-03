@@ -682,7 +682,10 @@ mod tests {
     fn tab_reveals_last_control_in_a_tall_shared_dialog(cx: &mut gpui::TestAppContext) {
         use gpui::{AppContext as _, size};
         use gpui_component::WindowExt as _;
-        cx.update(crate::theme::init_test_app);
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(true);
+        });
         let (_, window) = cx.add_window_view(|window, cx| {
             let content = cx.new(|_| gpui::EmptyView);
             gpui_component::Root::new(content, window, cx)
