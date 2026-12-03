@@ -228,13 +228,23 @@ impl RuntimeHostData {
 
     pub(crate) async fn builtin_tool_names(&self) -> Result<Vec<String>, String> {
         #[cfg(feature = "offscreen-capture")]
-        if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
-            && std::env::var("HULL_CAPTURE_TOOLS_CATALOG_ERROR").as_deref() == Ok("1")
-            && self
-                .data_dir()
-                .is_some_and(crate::offscreen_capture::is_marked_scratch)
         {
-            return Err("Could not read built-in tools: scratch catalog fault".to_owned());
+            let mode = std::env::var("HULL_CAPTURE_TOOLS_CATALOG_ERROR");
+            if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+                && matches!(mode.as_deref(), Ok("1" | "hold"))
+                && let Some(root) = self
+                    .data_dir()
+                    .filter(|path| crate::offscreen_capture::is_marked_scratch(path))
+            {
+                if mode.as_deref() == Ok("hold") {
+                    let marker = root.join(".hull-tools-catalog-failed");
+                    if marker.exists() {
+                        std::future::pending::<()>().await;
+                    }
+                    std::fs::write(marker, "").map_err(|error| error.to_string())?;
+                }
+                return Err("Could not read built-in tools: scratch catalog fault".to_owned());
+            }
         }
         let runtime = self.runtime.clone();
         self.executor
