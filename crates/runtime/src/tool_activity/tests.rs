@@ -129,8 +129,11 @@ async fn skill_destination_requires_a_live_presenter_and_render_acknowledgement(
             .await
     );
     request.acknowledge();
-    assert!(pending.await.unwrap(), "acknowledged frame is retained");
     presenter.set_available(false);
+    assert!(
+        pending.await.unwrap(),
+        "dismissal after the frame cannot undo acknowledgement"
+    );
     presenter.set_available(true);
     let pending = {
         let registry = registry.clone();
@@ -141,14 +144,30 @@ async fn skill_destination_requires_a_live_presenter_and_render_acknowledgement(
                 .await
         })
     };
-    let request = presentations.recv().await.unwrap();
+    let stale = presentations.recv().await.unwrap();
     presenter.set_available(false);
-    request.acknowledge();
     assert!(
         !pending.await.unwrap(),
-        "revocation wins over acknowledgement"
+        "revocation wins before acknowledgement"
     );
     presenter.set_available(true);
+    let pending = {
+        let registry = registry.clone();
+        let cancellation = cancellation.clone();
+        tokio::spawn(async move {
+            registry
+                .present_skill_install(run, "/scratch/other".into(), &cancellation)
+                .await
+        })
+    };
+    let current = presentations.recv().await.unwrap();
+    stale.acknowledge();
+    assert!(
+        !pending.is_finished(),
+        "a stale frame cannot acknowledge a newer request"
+    );
+    current.acknowledge();
+    assert!(pending.await.unwrap());
     let cancel_pending = tokio_util::sync::CancellationToken::new();
     let pending = {
         let registry = registry.clone();

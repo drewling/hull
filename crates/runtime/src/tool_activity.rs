@@ -34,7 +34,13 @@ struct ActivityState {
     snapshot: ToolActivitySnapshot,
     active_calls: HashMap<ToolCallId, Option<String>>,
     presenter_available: bool,
-    pending_presentation: Option<CancellationToken>,
+    pending_presentation: Option<PendingSkillPresentation>,
+}
+
+struct PendingSkillPresentation {
+    identity: Arc<()>,
+    revoked: CancellationToken,
+    acknowledged: bool,
 }
 
 struct ActivitySession {
@@ -144,8 +150,10 @@ impl ActivitySession {
         }
         state.presenter_available = false;
         self.presenter_ready.send_replace(Some(false));
-        if let Some(pending) = &state.pending_presentation {
-            pending.cancel();
+        if let Some(pending) = &state.pending_presentation
+            && !pending.acknowledged
+        {
+            pending.revoked.cancel();
         }
         state.active_calls.clear();
         state.snapshot.active_call_count = 0;
@@ -197,6 +205,8 @@ pub struct ToolActivitySubscription {
 pub struct SkillInstallPresentation {
     destination: String,
     acknowledged: oneshot::Sender<()>,
+    session: Weak<ActivitySession>,
+    identity: Arc<()>,
 }
 
 impl SkillInstallPresentation {
@@ -206,8 +216,17 @@ impl SkillInstallPresentation {
     }
 
     pub fn acknowledge(self) {
-        // The caller may have cancelled before the frame completed.
-        let _ = self.acknowledged.send(());
+        if let Some(session) = self.session.upgrade() {
+            let mut state = lock_state(&session.state);
+            if let Some(pending) = &mut state.pending_presentation
+                && Arc::ptr_eq(&pending.identity, &self.identity)
+                && !pending.revoked.is_cancelled()
+            {
+                pending.acknowledged = true;
+                // The caller may have cancelled before the frame completed.
+                let _ = self.acknowledged.send(());
+            }
+        }
     }
 }
 
@@ -221,8 +240,11 @@ impl SkillInstallPresenter {
             let mut state = lock_state(&session.state);
             state.presenter_available = available;
             session.presenter_ready.send_replace(Some(available));
-            if !available && let Some(pending) = &state.pending_presentation {
-                pending.cancel();
+            if !available
+                && let Some(pending) = &state.pending_presentation
+                && !pending.acknowledged
+            {
+                pending.revoked.cancel();
             }
         }
     }
@@ -340,6 +362,7 @@ impl ToolActivityRegistry {
         }
         let (acknowledged, result) = oneshot::channel();
         let revoked = CancellationToken::new();
+        let identity = Arc::new(());
         {
             let mut state = lock_state(&session.state);
             if !state.presenter_available || state.pending_presentation.is_some() {
@@ -350,12 +373,18 @@ impl ToolActivityRegistry {
                 .try_send(SkillInstallPresentation {
                     destination,
                     acknowledged,
+                    session: Arc::downgrade(&session),
+                    identity: identity.clone(),
                 })
                 .is_err()
             {
                 return false;
             }
-            state.pending_presentation = Some(revoked.clone());
+            state.pending_presentation = Some(PendingSkillPresentation {
+                identity,
+                revoked: revoked.clone(),
+                acknowledged: false,
+            });
         }
         let pending = SkillPresentationGuard { session, revoked };
         tokio::select! {
