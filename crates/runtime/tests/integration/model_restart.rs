@@ -925,7 +925,13 @@ async fn runtime_discovers_models_from_a_configured_provider_route() {
     assert_eq!(
         discovered.outcome,
         hull_runtime::RouteModelDiscovery::Complete {
-            model_ids: vec!["scripted-model".to_owned()]
+            models: vec![hull_providers::ProviderModel {
+                id: "scripted-model".to_owned(),
+                display_name: None,
+                context_window_tokens: None,
+                max_output_tokens: None,
+                pricing: None,
+            }]
         }
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -951,7 +957,7 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
             let response = if server_fail.load(Ordering::Acquire) {
                 "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
             } else {
-                let body = r#"{"data":[{"id":"live-older"},{"id":"live-new"}]}"#;
+                let body = r#"{"data":[{"id":"live-older","name":"Older model","context_length":32768,"max_tokens":4096,"pricing":{"prompt":"0.000001"}},{"id":"live-new"}]}"#;
                 format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
@@ -991,7 +997,14 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
         .await
         .unwrap();
     assert!(
-        matches!(&live.outcome, hull_runtime::RouteModelDiscovery::Incomplete { model_ids } if model_ids == &["live-older", "live-new"])
+        matches!(&live.outcome, hull_runtime::RouteModelDiscovery::Incomplete { models } if models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>() == ["live-older", "live-new"])
+    );
+    assert!(
+        matches!(&live.outcome, hull_runtime::RouteModelDiscovery::Incomplete { models }
+        if models[0].display_name.as_deref() == Some("Older model")
+        && models[0].context_window_tokens == Some(32768)
+        && models[0].max_output_tokens == Some(4096)
+        && models[0].pricing.as_ref().and_then(|price| price.input.as_deref()) == Some("0.000001"))
     );
     runtime
         .cache_route_models(root.path(), route.clone(), &live)
@@ -1060,7 +1073,13 @@ async fn runtime_preserves_incomplete_model_list_status() {
     assert_eq!(
         discovered,
         hull_runtime::RouteModelDiscovery::Incomplete {
-            model_ids: vec!["first-page-model".to_owned()]
+            models: vec![hull_providers::ProviderModel {
+                id: "first-page-model".to_owned(),
+                display_name: None,
+                context_window_tokens: None,
+                max_output_tokens: None,
+                pricing: None,
+            }]
         }
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -1352,7 +1371,13 @@ async fn transient_authentication_failure_does_not_permanently_block_catalog() {
                     ))
                 } else {
                     Ok(hull_providers::ProviderModelList {
-                        model_ids: vec!["recovered".into()],
+                        models: vec![hull_providers::ProviderModel {
+                            id: "recovered".into(),
+                            display_name: None,
+                            context_window_tokens: None,
+                            max_output_tokens: None,
+                            pricing: None,
+                        }],
                         completeness: hull_providers::ModelListCompleteness::Complete,
                     })
                 }
