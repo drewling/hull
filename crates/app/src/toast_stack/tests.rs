@@ -662,34 +662,32 @@ fn notices_keep_one_line_and_fixed_action_insets(cx: &mut gpui::TestAppContext) 
         gpui_kit::base::Root::new(content, window, cx)
     });
     window.simulate_resize(size(px(600.), px(400.)));
-    for message in ["Short"] {
-        window.update(|window, cx| {
-            window.push_toast(
-                Notice::error()
-                    .id::<Empty>()
-                    .message(message)
-                    .with_dismiss("dismiss-test"),
-                cx,
-            );
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-        });
-        let pill = window.debug_bounds("hull-toast-pill").unwrap();
-        let message_bounds = window.debug_bounds("hull-toast-message").unwrap();
-        assert_eq!(message_bounds.left() - pill.left(), px(20.));
-        assert!(message_bounds.size.height <= px(18.));
-        let button = window.update(|window, _| {
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .find(|item| item.label() == Some("Dismiss"))
-                .unwrap()
-                .bounds()
-        });
-        assert_eq!(pill.size.height, px(48.));
-        assert_eq!(button.top() - pill.top(), px(10.));
-        assert_eq!(pill.right() - button.right(), px(10.));
-        assert_eq!(pill.bottom() - button.bottom(), px(10.));
-    }
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .id::<Empty>()
+                .message("Short")
+                .with_dismiss("dismiss-test"),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let pill = window.debug_bounds("hull-toast-pill").unwrap();
+    let message_bounds = window.debug_bounds("hull-toast-message").unwrap();
+    assert_eq!(message_bounds.left() - pill.left(), px(20.));
+    assert!(message_bounds.size.height <= px(18.));
+    let button = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    assert_eq!(pill.size.height, px(48.));
+    assert_eq!(button.top() - pill.top(), px(10.));
+    assert_eq!(pill.right() - button.right(), px(10.));
+    assert_eq!(pill.bottom() - button.bottom(), px(10.));
 }
 
 #[gpui::test]

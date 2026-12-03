@@ -131,6 +131,7 @@ impl ToastLayer {
         window: &Window,
         cx: &App,
     ) -> impl gpui::IntoElement + use<> {
+        let top = px(TOAST_OBSTRUCTION_GAP) - Self::content_inset(window, cx);
         let content = if Self::flow_host(window, cx) {
             Self::get(window, cx).and_then(|layer| {
                 let layer = layer.read(cx);
@@ -151,7 +152,7 @@ impl ToastLayer {
                     gpui::deferred(
                         div()
                             .absolute()
-                            .top(px(TOAST_OBSTRUCTION_GAP))
+                            .top(top)
                             .left(left - bounds.origin.x)
                             .w(width)
                             .flex()
