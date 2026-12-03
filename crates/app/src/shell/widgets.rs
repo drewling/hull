@@ -40,7 +40,7 @@ pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
 }
 
 pub(super) fn sidebar_overlay(
-    sidebar: Entity<Sidebar>,
+    sidebar: gpui::AnyElement,
     focus_handle: &FocusHandle,
     shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,

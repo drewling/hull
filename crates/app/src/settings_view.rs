@@ -86,6 +86,7 @@ pub(crate) enum SettingsEvent {
     ProviderChanged,
     ProviderCredentialsChanged(hull_runtime::RouteId),
     ReturnToContext,
+    PageSelected,
     AppearanceChanged(Option<gpui::WindowAppearance>),
     ContrastChanged(bool),
 }
@@ -125,9 +126,9 @@ pub(crate) struct SettingsView {
     visible: bool,
     appearance: Option<gpui::WindowAppearance>,
     appearance_failure: Option<std::rc::Rc<std::cell::Cell<bool>>>,
-    inline_nav: bool,
     nav_focus: Vec<FocusHandle>,
     back_focus: FocusHandle,
+    nav_scroll: gpui::ScrollHandle,
 }
 
 impl SettingsView {
@@ -198,9 +199,9 @@ impl SettingsView {
             visible: false,
             appearance: None,
             appearance_failure: None,
-            inline_nav: false,
             nav_focus,
             back_focus: cx.focus_handle().tab_stop(true),
+            nav_scroll: gpui::ScrollHandle::new(),
         }
     }
 
@@ -389,7 +390,7 @@ impl SettingsView {
             SettingsPage::Appearance => self.render_appearance(cx).into_any_element(),
             SettingsPage::Learned => self.render_learned(
                 cx,
-                !self.inline_nav && window.bounds().size.width >= px(NARROW_WINDOW_BREAKPOINT),
+                window.bounds().size.width >= px(NARROW_WINDOW_BREAKPOINT),
             ),
             SettingsPage::Skills => self.skills.as_ref().map_or_else(
                 || {
@@ -484,7 +485,6 @@ impl Render for SettingsView {
                     .flex_col()
                     .gap(px(spacing::MD))
                     .when(self.page == SettingsPage::Learned, |page| page.min_h_full())
-                    .when(self.inline_nav, |page| page.child(self.inline_nav_row(cx)))
                     .child(
                         div()
                             .w_full()

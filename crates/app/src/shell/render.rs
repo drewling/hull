@@ -444,21 +444,12 @@ impl AppShell {
             })
             .on_drag_move(cx.listener(AppShell::resize_sidebar));
 
-        // Wide windows swap the app sidebar for the Settings pages; narrow or collapsed layouts keep
-        // the app sidebar or rail and Settings shows its pages as a row above the content.
+        // Settings uses the sidebar in wide layouts and the existing overlay in compact layouts.
         let settings_sidebar = self.destination == AppDestination::Settings
             && layout.sidebar_visible
             && !layout.sidebar_collapsed
             && (!layout.narrow
                 || window.bounds().size.width >= px(NARROW_SETTINGS_SIDEBAR_MIN_WIDTH));
-        if let Some(settings) = self.settings_view.clone() {
-            settings.update(cx, |view, cx| {
-                view.set_inline_nav(
-                    self.destination == AppDestination::Settings && !settings_sidebar,
-                    cx,
-                );
-            });
-        }
         if settings_sidebar && let Some(settings) = self.settings_view.clone() {
             let width = if layout.narrow {
                 NARROW_SETTINGS_SIDEBAR_WIDTH
@@ -732,8 +723,20 @@ impl AppShell {
             });
         body = body.child(main_panel);
         if layout.narrow && self.ui.roster.sidebar_overlay {
+            let sidebar = if self.destination == AppDestination::Settings {
+                self.settings_view
+                    .as_ref()
+                    .map(|settings| {
+                        settings.update(cx, |view, cx| {
+                            view.render_sidebar(NARROW_SETTINGS_SIDEBAR_WIDTH, true, cx)
+                        })
+                    })
+                    .unwrap_or_else(|| self.sidebar.clone().into_any_element())
+            } else {
+                self.sidebar.clone().into_any_element()
+            };
             body = body.child(sidebar_overlay(
-                self.sidebar.clone(),
+                sidebar,
                 &self.overlay_focus_handle,
                 &cx.entity().downgrade(),
                 cx,

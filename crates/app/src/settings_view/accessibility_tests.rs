@@ -7,6 +7,27 @@ use super::*;
 
 pub(super) struct ShelfHost(pub(super) gpui::Entity<SettingsView>);
 
+struct SettingsNavHost(gpui::Entity<SettingsView>);
+
+impl gpui::Render for SettingsNavHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sidebar = self
+            .0
+            .update(cx, |view, cx| view.render_sidebar(200., true, cx));
+        let settings = self.0.clone();
+        div()
+            .size_full()
+            .flex()
+            .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                settings.update(cx, |view, cx| {
+                    view.handle_nav_key(event, window, cx);
+                });
+            })
+            .child(sidebar)
+            .child(self.0.clone())
+    }
+}
+
 impl gpui::Render for ShelfHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::base::{ElementExt as _, Root};
@@ -196,7 +217,6 @@ async fn learned_loaded_focus_and_scroll_survive_notice(test_cx: &mut gpui::Test
         let settings = cx.new(|cx| {
             let mut settings = SettingsView::new(window, cx);
             settings.set_runtime_state(Some(data.host_data()), false, cx);
-            settings.set_inline_nav(true, cx);
             settings
         });
         *capture.borrow_mut() = Some(settings.clone());
@@ -205,14 +225,18 @@ async fn learned_loaded_focus_and_scroll_survive_notice(test_cx: &mut gpui::Test
     });
     let settings = slot.borrow().clone().unwrap();
     window.simulate_resize(gpui::size(px(760.), px(480.)));
-    let learned = window.debug_bounds("settings-nav-Learned").unwrap();
-    window.simulate_click(learned.center(), gpui::Modifiers::default());
+    window
+        .update(|window, cx| settings.update(cx, |settings, cx| settings.show_learned(window, cx)));
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
         |items| items.iter().any(|item| item.label() == Some("Forget")),
     )
     .await;
+    window.update(|window, cx| {
+        let focus = settings.read(cx).focus.clone();
+        focus.focus(window, cx);
+    });
     let mut focused = false;
     for _ in 0..30 {
         window.simulate_keystrokes("tab");
@@ -313,18 +337,17 @@ async fn learned_tab_order_reaches_actions_and_returns_to_switch(
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(window, cx);
             view.set_runtime_state(Some(data.host_data()), false, cx);
-            view.set_inline_nav(true, cx);
             view
         });
         *slot.borrow_mut() = Some(settings.clone());
-        gpui_kit::base::Root::new(settings, window, cx)
+        let host = cx.new(|_| SettingsNavHost(settings));
+        gpui_kit::base::Root::new(host, window, cx)
     });
     let settings = mounted.borrow().clone().expect("mounted Settings view");
-    // The shared nav row must carry focus into Learned from the initial Providers page.
+    // The Settings sidebar carries focus into Learned from the initial Providers page.
     window.simulate_resize(gpui::size(gpui::px(TALL_WINDOW.0), gpui::px(TALL_WINDOW.1)));
     window.update(|window, cx| {
         assert_eq!(settings.read(cx).page, SettingsPage::Providers);
-        assert!(settings.read(cx).inline_nav);
         window.draw(cx).clear(cx);
     });
     let learned = window
@@ -487,8 +510,10 @@ async fn selecting_a_settings_page_shows_only_that_page(test_cx: &mut gpui::Test
             root.path(),
         )));
     });
-    let (settings, window) = test_cx.add_window_view(SettingsView::new);
-    window.update(|_, cx| settings.update(cx, |view, cx| view.set_inline_nav(true, cx)));
+    let (_, window) = test_cx.add_window_view(|window, cx| {
+        let settings = cx.new(|cx| SettingsView::new(window, cx));
+        SettingsNavHost(settings)
+    });
     let has = |label: &'static str| {
         move |items: &[gpui_kit::base::test_support::ElementSnapshot]| {
             items.iter().any(|item| item.label() == Some(label))
@@ -500,7 +525,7 @@ async fn selecting_a_settings_page_shows_only_that_page(test_cx: &mut gpui::Test
         has("Reconnect"),
     )
     .await;
-    // The narrow layout is one row of entries, side by side.
+    // Settings destinations stay in a vertical sidebar.
     let entries = [
         window.debug_bounds("settings-nav-Providers"),
         window.debug_bounds("settings-nav-Learned"),
@@ -509,10 +534,10 @@ async fn selecting_a_settings_page_shows_only_that_page(test_cx: &mut gpui::Test
     ]
     .map(|bounds| bounds.expect("entry is laid out"));
     for pair in entries.windows(2) {
-        assert_eq!(pair[0].top(), pair[1].top(), "entries share one row");
+        assert_eq!(pair[0].left(), pair[1].left(), "entries share a left edge");
         assert!(
-            pair[1].left() >= pair[0].right(),
-            "entries sit side by side"
+            pair[1].top() >= pair[0].bottom(),
+            "entries stack vertically"
         );
     }
     let voice = window.debug_bounds("settings-nav-Voice").unwrap();
@@ -591,10 +616,16 @@ async fn arrow_keys_move_between_settings_pages(test_cx: &mut gpui::TestAppConte
         crate::theme::init_test_app(cx);
         cx.set_global(crate::keymap::KeymapState::default());
     });
-    let (settings, window) = test_cx.add_window_view(SettingsView::new);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let settings = cx.new(|cx| SettingsView::new(window, cx));
+        *capture.borrow_mut() = Some(settings.clone());
+        SettingsNavHost(settings)
+    });
+    let settings = slot.borrow().as_ref().unwrap().clone();
     window.update(|window, cx| {
         settings.update(cx, |view, cx| {
-            view.set_inline_nav(true, cx);
             window.focus(&view.nav_focus[0], cx);
         });
         window.draw(cx).clear(cx);
