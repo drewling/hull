@@ -1086,10 +1086,17 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
     let project = open_test_project(&executor, &runtime, root.path(), "Results retry");
     let data = runtime_data(runtime.clone(), &executor, project, "Results retry");
     test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *capture.borrow_mut() = Some(harness.clone());
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let harness = slot.borrow().clone().unwrap();
     wait_for_shell_restore(&harness, window).await;
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
-    window.update(|window, cx| {
+    window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {
             shell.runtime_data = Some(data);
