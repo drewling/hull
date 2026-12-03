@@ -8,10 +8,10 @@ sleep:550
 click:500,450
 text:Retain this synthetic effort draft.
 wait-for-button Send message
-click:635,555
+click-button Effort: Medium
 sleep:300
 fail-effort-save
-click:622,524
+click:590,524
 wait-for-button Dismiss
 shot effort-save-error
 click-button Dismiss
