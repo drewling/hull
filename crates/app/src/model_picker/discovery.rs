@@ -42,17 +42,6 @@ struct ReloadRequest {
     window: Option<AnyWindowHandle>,
 }
 
-pub(super) async fn complete_before_timeout<F, T, Timer>(future: F, timer: Timer) -> Result<T, ()>
-where
-    F: Future<Output = T>,
-    Timer: Future<Output = ()>,
-{
-    tokio::select! {
-        result = future => Ok(result),
-        () = timer => Err(()),
-    }
-}
-
 impl ModelPicker {
     pub(super) fn reload_selection(
         &mut self,
@@ -411,7 +400,11 @@ where
                 denied_routes,
             );
         }
-        match complete_before_timeout(list_route(route.clone()), budget()).await {
+        let result = tokio::select! {
+            result = list_route(route.clone()) => Ok(result),
+            () = budget() => Err(()),
+        };
+        match result {
             Ok(Ok(identified)) => {
                 if identified.credential_denied {
                     denied_routes.push(route.clone());
