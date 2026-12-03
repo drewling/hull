@@ -16,6 +16,17 @@ use crate::{
 const MAX_CATALOG_PAGES: usize = 10_000;
 const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
 
+pub(super) fn is_visible(model: &Value) -> bool {
+    !model
+        .get("visibility")
+        .and_then(Value::as_str)
+        .is_some_and(|visibility| {
+            ["hide", "hidden", "none"]
+                .iter()
+                .any(|hidden| visibility.eq_ignore_ascii_case(hidden))
+        })
+}
+
 pub(super) fn is_chat_model(id: &str) -> bool {
     const NON_CHAT: &[&str] = &[
         "embed",
@@ -156,6 +167,9 @@ pub(super) async fn list_compatible_models(
             .and_then(Value::as_array)
             .ok_or(ProviderError::Protocol)?;
         for model in data {
+            if !is_visible(model) {
+                continue;
+            }
             let model = parse_model(model)?;
             bytes = bytes
                 .checked_add(model.id.len())
