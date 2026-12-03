@@ -321,10 +321,6 @@ impl Render for AppShell {
         {
             root = root.child(palette.clone());
         }
-        #[cfg(target_os = "macos")]
-        if crate::sidebar_material_enabled() {
-            root = root.relative().child(crate::glass_panes::commit(theme.bg));
-        }
         root.on_action(
             cx.listener(|this, _: &crate::decisions_view::ShowInbox, window, cx| {
                 this.enter_inbox(window, cx);
