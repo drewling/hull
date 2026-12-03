@@ -190,6 +190,7 @@ impl DecisionsView {
             .filter(|_| self.failed_load.is_none() && self.state.status == InboxStatus::Ready);
         let handling = self.state.handling_next.filter(|_| {
             self.state.status == InboxStatus::Ready
+                && self.state.filter == InboxTab::NeedsYou
                 && self.state.handling_expanded
                 && !self.state.handling_load.error
                 && !self.state.handling_load.loading
@@ -221,6 +222,7 @@ impl DecisionsView {
                                 }
                             } else if let Some(cursor) = handling
                                 && view.state.status == InboxStatus::Ready
+                                && view.state.filter == InboxTab::NeedsYou
                                 && view.state.handling_expanded
                                 && view.state.handling_next == Some(cursor)
                                 && !view.state.handling_load.error

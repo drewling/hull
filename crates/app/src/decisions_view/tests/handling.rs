@@ -290,6 +290,17 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
             view.state.handling_expanded = true;
             view.state.handling_rows = page.decisions;
             view.state.handling_next = Some(cursor);
+            view.state.filter = InboxTab::Answered;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| {
+            assert!(!view.state.handling_load.loading);
+            assert_eq!(view.state.handling_next, Some(cursor));
+            assert_eq!(view.state.handling_rows.len(), 100);
+            view.state.filter = InboxTab::NeedsYou;
             cx.notify();
         });
         window.draw(cx).clear(cx);
