@@ -22,30 +22,29 @@ impl ToastLayer {
         let count = layer.top.notices.iter().count();
         let height =
             px(TOAST_HEIGHT * count as f32 + spacing::XS * count.saturating_sub(1) as f32).min(cap);
-        let mut bottom = px(TOAST_BOTTOM_MARGIN);
+        let mut top = px(TOAST_OBSTRUCTION_GAP);
         let left = content.origin.x + (content.size.width - width) / 2.;
         let right = left + width;
         let minimum = px(TOAST_HEIGHT).min(content.size.height);
-        if let Some((obstruction, anchor_above)) = root.content_obstruction() {
-            let shelf_bottom = content.bottom() - bottom;
-            let shelf_top = shelf_bottom - height;
-            let overlaps_horizontal = obstruction.left() < right && obstruction.right() > left;
-            let overlaps_vertical = obstruction.top() < shelf_bottom + px(TOAST_OBSTRUCTION_GAP)
-                && obstruction.bottom() > shelf_top - px(TOAST_OBSTRUCTION_GAP);
-            if overlaps_horizontal && (anchor_above || overlaps_vertical) {
-                let above = obstruction.top() - px(TOAST_OBSTRUCTION_GAP) - content.top();
-                let below = content.bottom() - obstruction.bottom() - px(TOAST_OBSTRUCTION_GAP);
-                if above >= minimum {
-                    bottom = bottom.max(content.size.height - above);
-                } else if below >= minimum {
-                    bottom = px(TOAST_OBSTRUCTION_GAP).min((below - minimum).max(px(0.)));
-                    cap = cap.min(below - bottom);
+        if let Some((obstruction, _)) = root.content_obstruction() {
+            let shelf_top = content.top() + top;
+            if obstruction.left() < right
+                && obstruction.right() > left
+                && obstruction.top() < shelf_top + height + px(TOAST_OBSTRUCTION_GAP)
+                && obstruction.bottom() > shelf_top - px(TOAST_OBSTRUCTION_GAP)
+            {
+                let below = obstruction.bottom() + px(TOAST_OBSTRUCTION_GAP) - content.top();
+                if content.size.height - below >= minimum {
+                    top = below;
                 } else {
-                    bottom = (content.size.height - minimum).max(px(0.));
+                    let above = obstruction.top() - content.top() - top;
+                    if above >= minimum {
+                        cap = cap.min(above);
+                    }
                 }
             }
         }
-        bottom = bottom.min((content.size.height - px(TOAST_HEIGHT)).max(px(0.)));
+        top = top.min((content.size.height - minimum).max(px(0.)));
         let mut popups = window.popup_obstructions().peekable();
         if popups.peek().is_some() {
             let mut gaps = vec![(content.top(), content.bottom())];
@@ -67,7 +66,7 @@ impl ToastLayer {
                     })
                     .collect();
             }
-            let preferred = content.bottom() - bottom;
+            let preferred = content.top() + top;
             let mut choice = None;
             for (start, end) in gaps {
                 let available = end - start;
@@ -75,18 +74,18 @@ impl ToastLayer {
                     continue;
                 }
                 let shelf_height = height.min(available);
-                let shelf_bottom = preferred.max(start + shelf_height).min(end);
-                let distance = (shelf_bottom - preferred).abs();
+                let shelf_top = preferred.max(start).min(end - shelf_height);
+                let distance = (shelf_top - preferred).abs();
                 if choice.is_none_or(|(best, _, _)| distance < best) {
-                    choice = Some((distance, shelf_bottom, available));
+                    choice = Some((distance, shelf_top, available));
                 }
             }
-            if let Some((_, shelf_bottom, available)) = choice {
-                bottom = content.bottom() - shelf_bottom;
+            if let Some((_, shelf_top, available)) = choice {
+                top = shelf_top - content.top();
                 cap = cap.min(available);
             }
         }
-        let max_height = cap.min((content.size.height - bottom).max(px(0.)));
+        let max_height = cap.min((content.size.height - top).max(px(0.)));
         let scroll = &layer.top.flow_scroll;
         if scroll.bounds().size.height > max_height
             && scroll.offset().y <= -scroll.max_offset().y
@@ -98,7 +97,7 @@ impl ToastLayer {
             div()
                 .id("hull-toasts-flow")
                 .absolute()
-                .bottom(bottom)
+                .top(top)
                 .left_0()
                 .right_0()
                 .w_full()

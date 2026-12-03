@@ -223,10 +223,11 @@ fn reveal_bounds(
                 && shelf.top() > viewport.top()
                 && shelf.bottom() < viewport.bottom()
             {
-                bounds.size.height += (viewport.bottom() - shelf.top()
-                    + px(crate::theme::spacing::SM))
-                .max(px(FOCUS_REVEAL_INSET))
+                let clearance = (shelf.bottom() - viewport.top() + px(crate::theme::spacing::SM))
+                    .max(px(FOCUS_REVEAL_INSET))
                     - px(FOCUS_REVEAL_INSET);
+                bounds.origin.y -= clearance;
+                bounds.size.height += clearance;
             }
             if gpui_kit::base::reveal_scroll_bounds(scroll, bounds, px(FOCUS_REVEAL_INSET), false) {
                 cx.refresh_windows();
