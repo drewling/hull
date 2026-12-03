@@ -1758,9 +1758,7 @@ async fn reopened_model_page_keeps_replacement_catalog_after_late_response(
 }
 
 #[gpui::test]
-async fn failed_model_retry_keeps_original_selection_after_switch_and_draft_edit(
-    test_cx: &mut TestAppContext,
-) {
+async fn failed_model_save_after_switch_never_retries_old_selection(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (root, runtime, executor, project_data) =
@@ -1844,22 +1842,11 @@ async fn failed_model_retry_keeps_original_selection_after_switch_and_draft_edit
     let pipe = route_path.clone();
     let writer =
         std::thread::spawn(move || std::fs::write(pipe, b"invalid provider config").unwrap());
-    wait_for_route_management_state(
-        &mut window,
-        &settings,
-        "first provider save fails after opening B",
-        |view| {
-            view.provider_profiles
-                .model_drafts
-                .values()
-                .any(|page| page.failed_models.is_some())
-        },
-    )
-    .await;
     writer.join().unwrap();
+    window.run_until_parked();
     std::fs::remove_file(&route_path).unwrap();
     assert!(
-        rendered_labels(&mut window)
+        !rendered_labels(&mut window)
             .iter()
             .any(|label| label.starts_with("Couldn’t save OpenAI-compatible 1 models."))
     );
@@ -1867,14 +1854,17 @@ async fn failed_model_retry_keeps_original_selection_after_switch_and_draft_edit
     click_label(&mut window, "Model B2");
     std::fs::write(&route_path, b"invalid provider config").unwrap();
     click_label(&mut window, "Save");
-    wait_for_route_management_state(&mut window, &settings, "both provider saves fail", |view| {
-        view.provider_profiles
-            .model_drafts
-            .values()
-            .filter(|page| page.failed_models.is_some())
-            .count()
-            == 2
-    })
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "current provider save fails",
+        |view| {
+            view.provider_profiles
+                .model_drafts
+                .get(&hull_runtime::RouteId::from("b"))
+                .is_some_and(|page| page.failed_models.is_some())
+        },
+    )
     .await;
     let labels = rendered_labels(&mut window);
     assert!(
@@ -1916,17 +1906,17 @@ async fn failed_model_retry_keeps_original_selection_after_switch_and_draft_edit
     })
     .await;
     assert!(
-        rendered_labels(&mut window)
+        !rendered_labels(&mut window)
             .iter()
             .any(|label| label.starts_with("Couldn’t save OpenAI-compatible 1 models."))
     );
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     click_label(&mut window, "Model A2");
-    click_toast_retry(&mut window).await;
+    click_label(&mut window, "Save");
     wait_for_route_management_state(
         &mut window,
         &settings,
-        "first provider retry succeeds",
+        "first provider explicit save succeeds",
         |view| {
             view.provider_profiles
                 .model_drafts
@@ -1941,7 +1931,7 @@ async fn failed_model_retry_keeps_original_selection_after_switch_and_draft_edit
                         settings
                             .route_summaries
                             .iter()
-                            .any(|route| route.id.as_str() == "a2" && !route.enabled)
+                            .any(|route| route.id.as_str() == "a2" && route.enabled)
                     })
         },
     )
@@ -1964,7 +1954,7 @@ async fn failed_model_retry_keeps_original_selection_after_switch_and_draft_edit
     let routes = saved["routes"].as_array().unwrap();
     assert_eq!(
         routes.iter().find(|route| route["id"] == "a2").unwrap()["enabled"],
-        false
+        true
     );
     assert_eq!(
         routes.iter().find(|route| route["id"] == "b2").unwrap()["enabled"],
