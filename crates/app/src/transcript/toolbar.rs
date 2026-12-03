@@ -1,5 +1,7 @@
 //! Stable conversation controls and truthful in-flight status.
 
+use std::sync::Arc;
+
 use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE};
 use gpui::{Context, div, prelude::*, px};
 use gpui_component::tooltip::ManagedTooltipExt as _;
@@ -44,7 +46,7 @@ impl TranscriptView {
         if self
             .dismissed_error
             .as_ref()
-            .is_some_and(|id| std::sync::Arc::ptr_eq(id, &self.error_owner))
+            .is_some_and(|id| Arc::ptr_eq(id, &self.error_owner))
         {
             return;
         }
@@ -60,10 +62,9 @@ impl TranscriptView {
                 .with_dismiss("transcript-error-dismiss")
                 .on_dismiss(move |_, cx| {
                     dismiss
-                        .update(cx, |view, cx| {
-                            if std::sync::Arc::ptr_eq(&view.error_owner, &dismissed) {
+                        .update(cx, |view, _| {
+                            if Arc::ptr_eq(&view.error_owner, &dismissed) {
                                 view.dismissed_error = Some(dismissed.clone());
-                                cx.notify();
                             }
                         })
                         .ok();
@@ -78,7 +79,7 @@ impl TranscriptView {
                                     || view.target != target
                                     || view.run != run
                                     || view.error != Some(error)
-                                    || !std::sync::Arc::ptr_eq(&view.error_owner, &identity)
+                                    || !Arc::ptr_eq(&view.error_owner, &identity)
                                 {
                                     return;
                                 }
@@ -221,7 +222,6 @@ impl TranscriptView {
     }
 
     fn append_toolbar_controls(&self, mut toolbar: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = cx.hull_theme();
         if let Some(cursor) = self.current_cursor()
             && !self.current_page_state().is_loading()
             && self.error.is_none()
