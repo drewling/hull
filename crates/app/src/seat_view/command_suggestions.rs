@@ -266,6 +266,7 @@ impl SeatView {
                                     .role(gpui::Role::Heading)
                                     .aria_label(source)
                                     .pl(px(spacing::COMPACT))
+                                    .when(found, |heading| heading.mt(px(spacing::COMPACT)))
                                     .text_size(px(crate::theme::LABEL_SIZE))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(cx.hull_theme().text_faint)
