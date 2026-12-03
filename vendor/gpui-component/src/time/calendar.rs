@@ -186,8 +186,12 @@ impl RenderOnce for Calendar {
                         && state.kind() != CalendarItemKind::Weekday,
                     |this| {
                         this.hover(|this| {
-                            this.bg(cx.theme().tokens.secondary_hover)
-                                .text_color(cx.theme().foreground)
+                            this.bg(if single_date && state.kind() == CalendarItemKind::Day {
+                                cx.theme().list_hover
+                            } else {
+                                cx.theme().tokens.secondary_hover
+                            })
+                            .text_color(cx.theme().foreground)
                         })
                     },
                 )
