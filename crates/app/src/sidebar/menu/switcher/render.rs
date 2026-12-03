@@ -40,12 +40,9 @@ impl SwitcherMenu {
         let selected = matches!(choice, Choice::Project(id) if self.data.selected == Some(id));
         let enabled = choice != Choice::Add || self.data.add == AddState::Ready;
         let is_project = matches!(choice, Choice::Project(_));
-        let host = matches!(
-            choice,
-            Choice::Project(_) | Choice::Retry(_) | Choice::LoadMore(_)
-        )
-        .then(|| self.data.host.clone())
-        .flatten();
+        let host = matches!(choice, Choice::Project(_) | Choice::Retry(_))
+            .then(|| self.data.host.clone())
+            .flatten();
         let hover_host = host.clone();
         let row = gpui_kit::base::Button::new(format!("project-switcher-{choice:?}"))
             .role(if is_project {
@@ -56,7 +53,6 @@ impl SwitcherMenu {
             .when(is_project, |row| row.aria_toggled(selected.into()))
             .accessibility_label(match choice {
                 Choice::Retry(_) => "Retry loading projects".to_owned(),
-                Choice::LoadMore(_) => "Load more projects".to_owned(),
                 _ => label.clone(),
             })
             .disabled(!enabled)
@@ -213,53 +209,48 @@ impl SwitcherMenu {
                     self.scroll.clone()
                 };
                 let menu = cx.weak_entity();
-                status.child(
-                    div()
-                        .h(px(spacing::XS))
-                        .on_prepaint(move |bounds, window, cx| {
-                            let viewport = scroll.bounds();
-                            if viewport.size.height <= px(0.)
-                                || bounds.top() > viewport.bottom() + px(spacing::LG)
+                status.child(div().h(px(spacing::XS)).on_prepaint(move |bounds, _, cx| {
+                    let viewport = scroll.bounds();
+                    if viewport.size.height <= px(0.)
+                        || bounds.top() > viewport.bottom() + px(spacing::LG)
+                    {
+                        return;
+                    }
+                    let Some(offset) = offset else { return };
+                    let menu = menu.clone();
+                    let rendered_host = rendered_host.clone();
+                    cx.defer(move |cx| {
+                        // The menu, host or cursor may have changed since prepaint.
+                        menu.update(cx, |menu, cx| {
+                            if menu.data.status != ProjectStatus::Ready
+                                || menu.data.next_offset != Some(offset)
+                                || !menu.host_matches(rendered_host.as_ref(), cx)
                             {
                                 return;
                             }
-                            let Some(offset) = offset else { return };
-                            let keyboard = window.last_input_was_keyboard();
-                            let menu = menu.clone();
-                            let rendered_host = rendered_host.clone();
-                            cx.defer(move |cx| {
-                                // The menu, host or cursor may have changed since prepaint.
-                                menu.update(cx, |menu, cx| {
-                                    if menu.data.status != ProjectStatus::Ready
-                                        || menu.data.next_offset != Some(offset)
-                                        || !menu.host_matches(rendered_host.as_ref(), cx)
+                            let count = menu.data.projects.len();
+                            let started = menu
+                                .sidebar
+                                .update(cx, |sidebar, cx| {
+                                    if sidebar.error
+                                        || sidebar.next_offset != Some(offset)
+                                        || sidebar.loading
+                                        || sidebar.refreshing
+                                        || sidebar.loading_offset.is_some()
                                     {
-                                        return;
+                                        return false;
                                     }
-                                    let count = menu.data.projects.len();
-                                    let started = menu
-                                        .sidebar
-                                        .update(cx, |sidebar, cx| {
-                                            if sidebar.error
-                                                || sidebar.next_offset != Some(offset)
-                                                || sidebar.loading
-                                                || sidebar.refreshing
-                                                || sidebar.loading_offset.is_some()
-                                            {
-                                                return false;
-                                            }
-                                            sidebar.load_more(cx);
-                                            sidebar.loading_offset == Some(offset)
-                                        })
-                                        .unwrap_or(false);
-                                    if started {
-                                        menu.pending_page = Some((count, keyboard, offset));
-                                    }
+                                    sidebar.load_more(cx);
+                                    sidebar.loading_offset == Some(offset)
                                 })
-                                .ok();
-                            });
-                        }),
-                )
+                                .unwrap_or(false);
+                            if started {
+                                menu.pending_page = Some((count, false, offset));
+                            }
+                        })
+                        .ok();
+                    });
+                }))
             }
             ProjectStatus::Ready if self.data.projects.is_empty() => status.child(
                 div()
