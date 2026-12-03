@@ -771,18 +771,19 @@ async fn incomplete_scan_shows_one_toast_and_retains_candidates(cx: &mut gpui::T
         window.draw(cx).clear(cx);
     });
     window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(window.toasts(cx).len(), 1);
         assert!(
             snapshots
                 .iter()
                 .any(|item| item.label() == Some("Some skills may be missing."))
         );
         assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
-        assert!(
-            snapshots
-                .iter()
-                .any(|item| item.label() == Some("example-skill"))
+        assert_eq!(
+            view.read(cx).filtered_candidates("").first().unwrap().name,
+            "example-skill"
         );
         assert!(!snapshots.iter().any(|item| {
             item.label()
