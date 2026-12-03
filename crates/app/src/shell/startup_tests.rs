@@ -2574,6 +2574,10 @@ async fn retained_startup_details_does_not_expand_a_new_failure_or_pending_retry
 }
 
 #[gpui::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GPUI animation uses wall-clock time"
+)]
 async fn retained_startup_retry_does_not_retry_a_replacement_failure(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -2606,6 +2610,8 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
                     .center()
             });
             window.simulate_click(details, Modifiers::default());
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            std::thread::sleep(std::time::Duration::from_millis(400));
             let dismiss = window.update(|window, cx| {
                 window.draw(cx).clear(cx);
                 gpui_kit::base::test_support::snapshots(window)
@@ -2618,6 +2624,9 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
             window.simulate_click(dismiss, Modifiers::default());
             clock.advance_clock(std::time::Duration::from_secs(1));
             window.run_until_parked();
+            window.update(|window, cx| {
+                assert!(!gpui_component::WindowExt::has_active_dialog(window, cx));
+            });
         }
         let id = gpui::ElementId::from(id);
         let items = crate::notification_test_support::wait_for_rendered_view(
