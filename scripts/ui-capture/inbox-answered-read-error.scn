@@ -1,0 +1,8 @@
+# 1280x800, HULL_CAPTURE_INBOX_ANSWER_ERROR=1; synthetic scratch data only.
+cmd+i
+wait-for-button Answered
+click-button Answered
+wait-for-visible Should we merge now or wait for cost data?
+wait-for-button Retry
+shot inbox-answered-read-error
+# Do not activate Retry or submit an answer.

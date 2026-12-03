@@ -25,6 +25,7 @@ Use `1280x1000` for the checked page scenarios below. Each waits for a button sp
 | Inbox retained refresh error | `inbox-retained-refresh.scn` | `HULL_CAPTURE_INBOX_REFRESH_FAILURE=1` |
 | Inbox next-page error | `inbox-page-failure.scn` | `HULL_AWAY_CAPTURE=long HULL_CAPTURE_INBOX_PAGE_ERROR=1` |
 | Inbox next-page Retry | `inbox-page-retry-success.scn` | `HULL_AWAY_CAPTURE=long HULL_CAPTURE_INBOX_PAGE_ERROR=once` |
+| Inbox Answered detail read error | `inbox-answered-read-error.scn` | `HULL_CAPTURE_INBOX_ANSWER_ERROR=1` |
 | Project Home | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1` |
 | Project Home, folder not saved | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1 HULL_CAPTURE_PROJECT_HOME_STATE=missing-without-saved-path` |
 | Away briefing | `away-briefing.scn` | `HULL_AWAY_CAPTURE=rows` |
@@ -106,6 +107,8 @@ For effort-save recovery, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` and use `eff
 For Settings provider models, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` and use `providers-catalog-search.scn` at 1280×800 for the populated loopback catalog filtered to `mini`. It waits for the catalog to finish and for a matching row without saving. Set `HULL_CAPTURE_MODEL_RESPONSE=500` and use `providers-catalog-error.scn` for the failure and Retry; the scenario does not activate Retry. Both use only scratch data and the loopback provider.
 
 For an Inbox read failure, set `HULL_CAPTURE_INBOX_READ_ERROR=1` and use `inbox-read-error.scn` at 760×480. The runner preserves one seeded user-held decision's original route in its scratch data, then substitutes an invalid route shape. The scenario waits for Retry but does not activate it; a successful capture must still be inspected to distinguish the Inbox error from another notice.
+
+For an Answered detail read error, set `HULL_CAPTURE_INBOX_ANSWER_ERROR=1` with `inbox-answered-read-error.scn`. The seed creates one synthetic answered decision through the Store and corrupts its answer record in the private scratch database. The scenario does not submit an answer or activate Retry.
 
 For a durable backup notice alongside a transient provider error, use `toast-backup-catalog-error.scn` at 1280×480 with `HULL_CAPTURE_BACKUP_NOTICE=1`, `HULL_CAPTURE_CONFIGURED_MODEL=ready` and `HULL_CAPTURE_MODEL_RESPONSE=500`. The runner marks only its newly seeded scratch database as an old schema. Inspect both notices and the space between them; the scenario does not activate Retry, Save or Dismiss. A single short notice at this viewport does not by itself exercise shelf overflow.
 

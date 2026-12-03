@@ -174,6 +174,7 @@ shot|recording)
     unset HULL_CAPTURE_ROUTINE_RESULT
     unset HULL_CAPTURE_ROUTINE_PAGE_FAILURE
     [[ ${HULL_CAPTURE_INBOX_HANDLING_FIXTURE:-} == 1 ]] && FIXTURES+=(--inbox-handling-fixture)
+    [[ ${HULL_CAPTURE_INBOX_ANSWER_ERROR:-} == 1 ]] && FIXTURES+=(--inbox-answered-fixture)
     case "${HULL_AWAY_CAPTURE:-}" in
       long) FIXTURES+=(--away-long-fixture) ;;
       empty) FIXTURES+=(--away-empty-fixture) ;;
@@ -280,6 +281,19 @@ with sqlite3.connect(path) as db:
 PYTHON
     fi
     unset HULL_CAPTURE_INBOX_READ_ERROR
+    if [[ ${HULL_CAPTURE_INBOX_ANSWER_ERROR:-} == 1 ]]; then
+      python3 - "$DATA/hull.sqlite" <<'PYTHON'
+import sqlite3, sys
+from pathlib import Path
+path = Path(sys.argv[1]).resolve(strict=True)
+with sqlite3.connect(path) as db:
+    row = db.execute("SELECT decision_id FROM decisions WHERE state='answered' LIMIT 1").fetchone()
+    if row is None:
+        raise SystemExit("Inbox answer-error fixture requires a synthetic answered decision")
+    db.execute("UPDATE decisions SET answer_command_json='{}' WHERE decision_id=?", (row[0],))
+PYTHON
+    fi
+    unset HULL_CAPTURE_INBOX_ANSWER_ERROR
     if [[ ${HULL_CAPTURE_RENAME_FAILURE:-} == 1 ]]; then
       if [[ ${HULL_CAPTURE_PROJECT_HOME_FIXTURE:-} != 1 ]]; then
         echo 'rename failure requires the Project Home scratch fixture' >&2
