@@ -171,11 +171,16 @@ impl Composer {
 
     pub(super) fn error_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let theme = cx.hull_theme();
-        let error = self.status.error.clone().or_else(|| {
-            self.dictation
-                .as_ref()
-                .and_then(|dictation| dictation.read(cx).message().map(str::to_owned))
-        })?;
+        let (error, color) = if let Some(error) = &self.status.error {
+            (error.clone(), theme.status_error)
+        } else {
+            (
+                self.dictation
+                    .as_ref()
+                    .and_then(|dictation| dictation.read(cx).message().map(str::to_owned))?,
+                theme.text_muted,
+            )
+        };
         let id_prefix = self.config.id_prefix;
         let retry_id = format!("{id_prefix}.retry");
         let action = self.status.error_action_identity.clone();
@@ -201,7 +206,7 @@ impl Composer {
                 .items_start()
                 .gap(px(spacing::XS))
                 .text_size(px(META_SIZE))
-                .text_color(theme.status_error)
+                .text_color(color)
                 .child(
                     div()
                         .w_full()
