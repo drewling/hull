@@ -624,6 +624,20 @@ fn failed_work_plan_page_waits_for_explicit_toast_retry(test_cx: &mut gpui::Test
             "scroll must not retry a failed page"
         );
         assert_eq!(window.toasts(cx).len(), 1);
+        view.update(cx, |view, cx| view.set_popup_open(false, window, cx));
+        assert!(view.read(cx).load_task.is_none(), "closing must not retry");
+        view.update(cx, |view, cx| view.set_popup_open(true, window, cx));
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            window.toasts(cx).len(),
+            1,
+            "reopening restores guarded Retry"
+        );
+        assert!(
+            view.read(cx).load_task.is_none(),
+            "reopening must not retry"
+        );
     });
     let retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
