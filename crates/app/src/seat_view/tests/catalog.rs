@@ -49,7 +49,11 @@ async fn discovery_refresh_survives_the_real_menu_dismissal(test_cx: &mut gpui::
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
     let selected_label = window.update(|_, cx| picker.read(cx).label());
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        let focus = view.read(cx).composer.read(cx).focus.model.clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
     let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
     window.simulate_click(trigger.center(), Modifiers::default());
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
