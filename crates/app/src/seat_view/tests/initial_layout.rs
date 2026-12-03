@@ -673,9 +673,20 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
         project: None,
         seat: data.host_data().hull_seat_id(),
     };
-    let (harness, window) = cx.add_window_view(|_, _| DeferredChat {
-        view: None,
-        settings_opened: false,
+    let (root_view, window) = cx.add_window_view(|window, cx| {
+        let harness = cx.new(|_| DeferredChat {
+            view: None,
+            settings_opened: false,
+        });
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let harness = window.update(|_, cx| {
+        root_view
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<DeferredChat>()
+            .unwrap()
     });
     let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
     let view = window.update(|window, cx| {
