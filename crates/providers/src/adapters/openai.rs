@@ -192,7 +192,10 @@ impl Provider for OpenAiAdapter {
                 format!("{base_url}/v1/models")
             };
             let response = super::shared::send_cancellable(
-                client?.get(url).bearer_auth(secret.expose()),
+                client?
+                    .get(url)
+                    .timeout(Duration::from_secs(15))
+                    .bearer_auth(secret.expose()),
                 &cancellation,
             )
             .await?;
