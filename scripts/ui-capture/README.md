@@ -34,6 +34,7 @@ Use `1280x1000` for the checked page scenarios below. Each waits for a button sp
 | Routine result | Open the single Routine's Result menu | `HULL_CAPTURE_ROUTINE_RESULT=1` |
 | Open Work Plan | `work-plan.scn` | `HULL_CAPTURE_WORK_PLAN=working` |
 | Voice Cancelling (760×800) | `voice-cancelling.scn` | `HULL_CAPTURE_VOICE_PROGRESS=cancelling` |
+| Voice install failure (1280×800) | `voice-install-failed.scn` | `HULL_CAPTURE_VOICE_PROGRESS=failed` |
 | Seat draft save failure (760×800) | `draft-save-error.scn` | `HULL_CAPTURE_DRAFT_SAVE_ERROR=1` |
 | Markdown preview and project tree | `file-viewer-browser.scn` | `HULL_CAPTURE_VIEWER=1` |
 

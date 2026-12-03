@@ -441,7 +441,7 @@ PYTHON
     : > "$DATA/.hull-capture-scratch"
     case ${HULL_CAPTURE_VOICE_PROGRESS:-} in
       1) : > "$DATA/.hull-capture-voice-progress" ;;
-      verifying|cancelling) printf %s "$HULL_CAPTURE_VOICE_PROGRESS" > "$DATA/.hull-capture-voice-progress" ;;
+      verifying|cancelling|failed) printf %s "$HULL_CAPTURE_VOICE_PROGRESS" > "$DATA/.hull-capture-voice-progress" ;;
     esac
     set -- --data-dir "$DATA" "${APP_ARGS[@]}"
   fi
