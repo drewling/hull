@@ -59,6 +59,8 @@ pub(crate) struct RoutinesView {
     data: RuntimeProjectData,
     window_handle: gpui::AnyWindowHandle,
     paging_visible: bool,
+    list_scroll: gpui::ScrollHandle,
+    list_focus: FocusHandle,
     selection: ProjectSelection,
     state: RoutinesViewState,
     seat_names: HashMap<SeatId, (String, Option<String>)>,
@@ -473,6 +475,8 @@ impl RoutinesView {
             data,
             window_handle: window.window_handle(),
             paging_visible: true,
+            list_scroll: gpui::ScrollHandle::new(),
+            list_focus: cx.focus_handle().tab_stop(true),
             selection,
             state: RoutinesViewState::default(),
             seat_names,
@@ -560,6 +564,7 @@ impl RoutinesView {
             self.instruction_load_task = None;
             self.instruction_failure = None;
             self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
+            self.list_scroll = gpui::ScrollHandle::new();
             self.state = RoutinesViewState::default();
             self.pending_command = None;
             self.accepted_runs.clear();

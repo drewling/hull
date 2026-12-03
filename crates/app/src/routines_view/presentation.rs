@@ -326,9 +326,6 @@ impl RoutinesView {
         } else if !self.state.rows.is_empty() {
             content = content.child(self.render_rows(cx));
         }
-        if let Some(control) = self.render_page_control(cx) {
-            content = content.child(h_flex().w_full().mt(px(spacing::XS)).child(control));
-        }
         if let Some(notice) = self.revision_conflict {
             content = content.child(self.render_revision_conflict_notice(notice, cx));
         } else if let Some(error) = self.mutation_error.clone()
@@ -612,10 +609,48 @@ impl Render for RoutinesView {
         let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let header = self.render_page_header(cx);
         let content = self.render_content(window, cx);
+        let scroll = self.list_scroll.clone();
+        let next = self
+            .state
+            .request()
+            .zip(self.state.next_offset)
+            .filter(|_| {
+                self.paging_visible
+                    && !self.state.loading
+                    && self.state.paging_state == RoutinePagingState::Idle
+            });
+        let selection = self.selection;
+        let view = cx.weak_entity();
 
         div()
+            .on_children_prepainted(move |_, window, _| {
+                if let Some((request, offset)) = next
+                    && scroll.max_offset().y + scroll.offset().y <= px(64.)
+                {
+                    let view = view.clone();
+                    let scroll = scroll.clone();
+                    window.on_next_frame(move |_, cx| {
+                        view.update(cx, |view, cx| {
+                            if view.paging_visible
+                                && view.selection == selection
+                                && view.state.request() == Some(request)
+                                && view.state.next_offset == Some(offset)
+                                && !view.state.loading
+                                && view.state.paging_state == RoutinePagingState::Idle
+                                && scroll.max_offset().y + scroll.offset().y <= px(64.)
+                            {
+                                view.load_more_routines(cx);
+                            }
+                        })
+                        .ok();
+                    });
+                }
+            })
             .id("routines-view")
             .size_full()
+            .track_scroll(&self.list_scroll)
+            .track_focus(&self.list_focus)
+            .tab_stop(true)
             .overflow_y_scroll()
             .bg(theme.bg)
             .text_color(theme.text)
