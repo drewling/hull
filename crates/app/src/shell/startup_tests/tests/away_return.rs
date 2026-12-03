@@ -19,6 +19,62 @@ fn question_provider(
 }
 
 #[gpui::test]
+async fn away_page_notice_clears_on_departure_without_erasing_rapid_return(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::away::{AwayEvent, AwayPageNotice};
+    use crate::toast_stack::ToastWindowExt as _;
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(cx, launch);
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window
+        .condition(&shell, |shell, _| shell.destination_restore_finished)
+        .await;
+    let failure = std::rc::Rc::new(());
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_away_briefing(window, cx);
+            let away = shell.away.clone();
+            shell.on_away_event(
+                &away,
+                &AwayEvent::BriefingPageFailed(failure.clone()),
+                window,
+                cx,
+            );
+        });
+        assert!(window.has_toast::<AwayPageNotice>(cx));
+        shell.update(cx, |shell, cx| shell.dismiss_away_briefing(window, cx));
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert!(!window.has_toast::<AwayPageNotice>(cx));
+        shell.update(cx, |shell, cx| {
+            shell.open_away_briefing(window, cx);
+            let away = shell.away.clone();
+            shell.on_away_event(
+                &away,
+                &AwayEvent::BriefingPageFailed(failure.clone()),
+                window,
+                cx,
+            );
+            shell.dismiss_away_briefing(window, cx);
+            shell.open_away_briefing(window, cx);
+            shell.on_away_event(
+                &away,
+                &AwayEvent::BriefingPageFailed(failure.clone()),
+                window,
+                cx,
+            );
+        });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| assert!(window.has_toast::<AwayPageNotice>(cx)));
+}
+
+#[gpui::test]
 async fn reopening_failed_briefing_keeps_retry_after_toast_expiry(cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::ToastWindowExt as _;
     let clock = cx.executor();
