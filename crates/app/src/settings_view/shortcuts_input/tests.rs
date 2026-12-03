@@ -5,7 +5,7 @@ use crate::settings_view::{SettingsPage, SettingsView};
 fn invalid_keymap_notice_can_be_dismissed_and_reopened_without_changing_the_file(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::AppContext as _;
+    use gpui::{AppContext as _, InputEvent as _};
     use std::{cell::RefCell, rc::Rc};
 
     let clock = test_cx.executor();
@@ -30,6 +30,9 @@ fn invalid_keymap_notice_can_be_dismissed_and_reopened_without_changing_the_file
         settings.update(cx, |view, cx| {
             view.select_page(SettingsPage::Shortcuts, cx);
             view.enter(cx);
+            view.filter.update(cx, |input, cx| {
+                input.set_value("search persists", window, cx);
+            });
         });
         window.draw(cx).clear(cx);
     });
@@ -74,6 +77,7 @@ fn invalid_keymap_notice_can_be_dismissed_and_reopened_without_changing_the_file
             |item| item.label() == Some("Keymap error. Defaults active; reopen after fixing.")
         ));
         assert!(cx.global::<KeymapState>().file_error_line.is_some());
+        assert_eq!(settings.read(cx).filter.read(cx).value(), "search persists");
     });
     assert_eq!(std::fs::read_to_string(path).unwrap(), "{");
 }
