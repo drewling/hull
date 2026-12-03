@@ -576,6 +576,70 @@ async fn scrolling_work_plan_loads_next_page_without_a_button(test_cx: &mut gpui
 }
 
 #[gpui::test]
+fn failed_work_plan_page_waits_for_explicit_toast_retry(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::ToastWindowExt as _;
+    use std::{cell::RefCell, rc::Rc};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let seat = hull_core::SeatId::new();
+    let target = SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let saved = Rc::new(RefCell::new(None));
+    let saved_view = saved.clone();
+    let (_, window) = test_cx.add_window_view(|window, cx| {
+        let view = cx
+            .new(|cx| SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx));
+        *saved_view.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = saved.borrow().as_ref().unwrap().clone();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task.take();
+            view.expanded = true;
+            view.state = TodoPlanLoadState::Ready(TodoPlanPages {
+                items: Vec::new(),
+                total_items: 1,
+                next_cursor: Some(hull_core::TodoPlanCursor {
+                    project: None,
+                    seat,
+                    revision: 1,
+                    offset: 1,
+                }),
+                loading_more: false,
+                continuation_error: Some(Rc::new(())),
+            });
+            view.set_popup_open(true, window, cx);
+        });
+        for _ in 0..3 {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        }
+        assert!(
+            view.read(cx).load_task.is_none(),
+            "scroll must not retry a failed page"
+        );
+        assert_eq!(window.toasts(cx).len(), 1);
+    });
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(retry, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert!(matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan) if plan.loading_more))
+    });
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Runs two real plan revisions around the mounted cursor read."
