@@ -14,7 +14,7 @@ Use `hover:x,y` to move the pointer without clicking before a `shot`. Coordinate
 
 Use `HULL_CAPTURE_EMPTY_HULL=1 HULL_CAPTURE_SWITCHER_INITIAL_ERROR=1` with `switcher-initial-error.scn` at 1280×800 to fail the first project-list page after startup. The scenario checks the switcher-specific Retry and error without activating Retry.
 
-Use `HULL_CAPTURE_TOOLS_CATALOG_ERROR=1` with `tools-catalog-error.scn` at 760×480 to show the initial built-in Tools catalog error without activating Retry or running a tool.
+Use `HULL_CAPTURE_TOOLS_CATALOG_ERROR=1` with `tools-catalog-error.scn` at 760×480 to show the initial built-in Tools catalog error without activating Retry or running a tool. Use `HULL_CAPTURE_TOOLS_CATALOG_ERROR=hold` with `tools-catalog-checking.scn` to hold the scratch retry in Checking; the fixture never runs a tool.
 
 Use `1280x1000` for the checked page scenarios below. Each waits for a button specific to the target view before saving its image.
 
