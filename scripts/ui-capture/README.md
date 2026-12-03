@@ -14,7 +14,7 @@ Use `hover:x,y` to move the pointer without clicking before a `shot`. Coordinate
 
 Use `HULL_CAPTURE_EMPTY_HULL=1 HULL_CAPTURE_SWITCHER_INITIAL_ERROR=1` with `switcher-initial-error.scn` at 1280×800 to fail the first project-list page after startup. The scenario checks the switcher-specific Retry and error without activating Retry.
 
-Use `HULL_CAPTURE_EMPTY_HULL=1 HULL_CAPTURE_STARTUP_FAILURE=1` with `startup-details-two-card.scn` at 760×800 to show a synthetic startup failure over the no-route welcome. The scenario opens and closes Details without Retry, Dismiss or a provider request.
+Use `HULL_CAPTURE_EMPTY_HULL=1 HULL_CAPTURE_STARTUP_FAILURE=1` with `startup-details-two-card.scn` at 760×800 to show a synthetic startup failure over the no-route welcome. Use `HULL_CAPTURE_STARTUP_FAILURE=long` with `startup-details-long.scn` at 760×480 to inspect scrolling Details. Both scenarios open and close Details without Retry, Dismiss or a provider request.
 
 Use `HULL_CAPTURE_TOOLS_CATALOG_ERROR=1` with `tools-catalog-error.scn` at 760×480 to show the initial built-in Tools catalog error without activating Retry or running a tool. Use `HULL_CAPTURE_TOOLS_CATALOG_ERROR=hold` with `tools-catalog-checking.scn` to hold the scratch retry in Checking; the fixture never runs a tool.
 
