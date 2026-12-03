@@ -187,7 +187,7 @@ impl RenderOnce for Calendar {
                     |this| {
                         this.hover(|this| {
                             this.bg(if single_date && state.kind() == CalendarItemKind::Day {
-                                cx.theme().list_hover
+                                cx.theme().list_hover.into()
                             } else {
                                 cx.theme().tokens.secondary_hover
                             })
