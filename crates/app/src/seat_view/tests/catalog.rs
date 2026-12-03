@@ -5,7 +5,7 @@ use super::*;
     clippy::too_many_lines,
     reason = "Exercise the real menu, failure and Retry together."
 )]
-async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::TestAppContext) {
+async fn discovery_refresh_survives_the_real_menu_dismissal(test_cx: &mut gpui::TestAppContext) {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     test_cx.executor().allow_parking();
@@ -53,37 +53,23 @@ async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::Te
         |snapshots| {
             snapshots
                 .iter()
-                .any(|snapshot| snapshot.label() == Some("Couldn’t load models."))
-                && snapshots.iter().any(|snapshot| {
-                    snapshot.label() == Some("Retry") && snapshot.bounds().origin.y >= gpui::px(24.)
-                })
+                .any(|snapshot| snapshot.label() == Some("Refresh models"))
         },
     )
     .await;
-    let retry_bounds = snapshots
-        .iter()
-        .find(|snapshot| snapshot.label() == Some("Retry"))
-        .unwrap()
-        .bounds();
-    let dismiss = snapshots
-        .iter()
-        .find(|snapshot| snapshot.label() == Some("Dismiss"))
-        .unwrap();
-    window.simulate_click(dismiss.bounds().center(), Modifiers::default());
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window.simulate_click(retry_bounds.center(), Modifiers::default());
+    assert!(
+        !snapshots
+            .iter()
+            .any(|snapshot| snapshot.label() == Some("Couldn’t load models."))
+    );
+    window.simulate_keystrokes("escape");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(
-            !picker.read(cx).is_loading(),
-            "dismissed toast cannot retry while fading"
-        );
+        assert!(!picker.read(cx).open);
     });
-    if !window.update(|_, cx| picker.read(cx).open) {
-        let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
-        window.simulate_click(trigger.center(), Modifiers::default());
-    }
-    let retry = window.update(|window, cx| {
+    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    let refresh = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(
             !picker.read(cx).is_loading(),
@@ -91,11 +77,11 @@ async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::Te
         );
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|snapshot| snapshot.label() == Some("Retry model discovery"))
+            .find(|snapshot| snapshot.label() == Some("Refresh models"))
             .unwrap()
             .bounds()
     });
-    window.simulate_click(retry.center(), Modifiers::default());
+    window.simulate_click(refresh.center(), Modifiers::default());
     window
         .condition(&picker, |picker, _| {
             !picker.open
