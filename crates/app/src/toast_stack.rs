@@ -222,10 +222,12 @@ impl Render for Notice {
         let theme = cx.hull_theme();
         let entity_id = cx.entity_id();
         let key = self.key.clone().unwrap_or(Key::Unique(entity_id));
-        let action = self
-            .action
-            .as_ref()
-            .map(|build| build(window, cx).text_size(px(META_SIZE)).flex_shrink_0());
+        let action = self.action.as_ref().map(|build| {
+            build(window, cx)
+                .h(px(crate::theme::CONTROL_HEIGHT))
+                .text_size(px(META_SIZE))
+                .flex_shrink_0()
+        });
         let pill_bounds = self.pill_bounds.clone();
         let secondary_action = self
             .secondary_action
@@ -366,7 +368,8 @@ impl Render for Notice {
                             .debug_selector(|| "hull-toast-message".to_owned())
                             .min_w_0()
                             .max_h(px(36.))
-                            .overflow_hidden()
+                            .whitespace_normal()
+                            .line_clamp(2)
                             .text_ellipsis()
                             .children(self.message.clone())
                             .children(content),
