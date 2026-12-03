@@ -2,6 +2,79 @@ use crate::keymap::{ActionId, KeymapState};
 use crate::settings_view::{SettingsPage, SettingsView};
 
 #[gpui::test]
+fn invalid_keymap_notice_can_be_dismissed_and_reopened_without_changing_the_file(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use std::{cell::RefCell, rc::Rc};
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("keymap.json");
+    std::fs::write(&path, "{").unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::load_from_path(path.clone()));
+    });
+    let slot = Rc::new(RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let settings = cx.new(|cx| SettingsView::new(window, cx));
+        *mounted.borrow_mut() = Some(settings.clone());
+        gpui_kit::base::Root::new(settings, window, cx)
+    });
+    let settings = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(800.)));
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.select_page(SettingsPage::Shortcuts, cx);
+            view.enter(cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    let dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(items.iter().any(
+            |item| item.label() == Some("Keymap error. Defaults active; reopen after fixing.")
+        ));
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Show keymap file in Finder"))
+        );
+        assert!(!items.iter().any(|item| item.label() == Some("Retry")));
+        items
+            .iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+    let reopen = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(!items.iter().any(|item| item.label()
+            == Some("Keymap error. Defaults active; reopen after fixing.")
+            && item.visible()));
+        items
+            .iter()
+            .find(|item| item.label() == Some("Keymap error"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(reopen.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(gpui_kit::base::test_support::snapshots(window).iter().any(
+            |item| item.label() == Some("Keymap error. Defaults active; reopen after fixing.")
+        ));
+        assert!(cx.global::<KeymapState>().file_error_line.is_some());
+    });
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "{");
+}
+
+#[gpui::test]
 fn shortcut_group_spacing_stays_compact_while_recording(test_cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
     use std::{cell::RefCell, rc::Rc};

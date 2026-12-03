@@ -145,6 +145,7 @@ impl SettingsView {
     pub(super) fn sync_learned_active(&self, cx: &mut Context<Self>) {
         super::providers::schedule_feedback_toasts(cx);
         Self::schedule_tools_toast(cx);
+        Self::schedule_keymap_error_toast(cx);
         self.mcp.update(cx, |view, cx| {
             view.set_active(self.visible && self.page == SettingsPage::Mcp, cx);
         });
