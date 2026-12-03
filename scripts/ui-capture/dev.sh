@@ -179,7 +179,7 @@ shot|recording)
       empty) FIXTURES+=(--away-empty-fixture) ;;
       rows|updates|partial|failed|loading) FIXTURES+=(--away-fixture) ;;
     esac
-    if [[ ${HULL_CAPTURE_STARTUP_FAILURE:-} == 1 ]] && [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} || ${HULL_CAPTURE_PROVIDER_CHECK_FAILURE:-} == 1 ]]; then
+    if [[ ${HULL_CAPTURE_STARTUP_FAILURE:-} == 1 || ${HULL_CAPTURE_STARTUP_FAILURE:-} == long ]] && [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} || ${HULL_CAPTURE_PROVIDER_CHECK_FAILURE:-} == 1 ]]; then
       echo 'Startup failure requires an unconfigured scratch provider' >&2
       exit 2
     fi
@@ -528,9 +528,9 @@ PYTHON
     [[ $MODE == shot ]] || { echo 'Tools catalog error requires an offscreen scratch shot' >&2; exit 2; }
     ENV_ARGS+=("HULL_CAPTURE_TOOLS_CATALOG_ERROR=$HULL_CAPTURE_TOOLS_CATALOG_ERROR")
   fi
-  if [[ ${HULL_CAPTURE_STARTUP_FAILURE:-} == 1 ]]; then
+  if [[ ${HULL_CAPTURE_STARTUP_FAILURE:-} == 1 || ${HULL_CAPTURE_STARTUP_FAILURE:-} == long ]]; then
     [[ $MODE == shot && ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] || { echo 'Startup failure requires an offscreen empty Hull scratch shot' >&2; exit 2; }
-    ENV_ARGS+=("HULL_CAPTURE_STARTUP_FAILURE=1")
+    ENV_ARGS+=("HULL_CAPTURE_STARTUP_FAILURE=$HULL_CAPTURE_STARTUP_FAILURE")
   fi
   if [[ ${HULL_CAPTURE_SWITCHER_INITIAL_ERROR:-} == 1 ]]; then
     [[ $MODE == shot && ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] || { echo 'Switcher initial error requires an offscreen empty Hull scratch shot' >&2; exit 2; }
