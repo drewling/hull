@@ -740,7 +740,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 cx,
             );
             assert!(picker.discovered_models.iter().any(|model| {
-                model.model.id == "fallback" && model.source == ModelCatalogSource::BuiltIn
+                model.model.id == "fallback-model" && model.source == ModelCatalogSource::BuiltIn
             }));
             assert!(picker.status.is_none());
             assert!(picker.menu_status().is_none());
