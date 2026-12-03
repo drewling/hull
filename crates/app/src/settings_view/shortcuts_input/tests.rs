@@ -5,7 +5,7 @@ use crate::settings_view::{SettingsPage, SettingsView};
 fn invalid_keymap_notice_can_be_dismissed_and_reopened_without_changing_the_file(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::{AppContext as _, InputEvent as _};
+    use gpui::AppContext as _;
     use std::{cell::RefCell, rc::Rc};
 
     let clock = test_cx.executor();
