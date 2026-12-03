@@ -707,7 +707,7 @@ fn setup_title(provider: ProviderRouteSetupKind) -> &'static str {
     match provider {
         ProviderRouteSetupKind::OpenAiApiKey => "Add OpenAI with an API key",
         ProviderRouteSetupKind::AnthropicApiKey => "Add Anthropic with an API key",
-        ProviderRouteSetupKind::OpenRouterApiKey => "Add OpenRouter with an API key",
+        ProviderRouteSetupKind::OpenRouterApiKey => "Add OpenRouter",
         ProviderRouteSetupKind::OpenAiCompatible => "Add OpenAI-compatible provider",
     }
 }
