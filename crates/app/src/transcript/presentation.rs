@@ -207,7 +207,13 @@ impl TranscriptView {
                 .justify_center()
                 .gap_2()
                 .text_color(theme.text_muted)
-                .child(div().id("transcript-no-run-error").child(error));
+                .child(div().id("transcript-no-run-error").child(
+                    if self.history_lookup_allowed {
+                        "Transcript unavailable."
+                    } else {
+                        error
+                    },
+                ));
         }
         div()
     }
@@ -271,13 +277,17 @@ impl TranscriptView {
 
     fn render_empty_content(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let message = self.error.unwrap_or(if self.fragment_progress().is_some() {
+        let message = if self.error.is_some() && self.history_lookup_allowed {
+            "Transcript unavailable."
+        } else if let Some(error) = self.error {
+            error
+        } else if self.fragment_progress().is_some() {
             "A large transcript message is incomplete. Use Load next chunk to continue."
         } else if self.target.project.is_none() {
             "Start a conversation with Hull."
         } else {
             "No messages yet."
-        });
+        };
         div()
             .flex_1()
             .flex()
