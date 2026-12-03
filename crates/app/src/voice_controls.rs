@@ -82,10 +82,15 @@ pub(crate) struct VoiceControlProps<'a> {
     pub window: Option<&'a Window>,
 }
 
+enum ButtonContent {
+    Icon(Icon),
+    Element(AnyElement),
+}
+
 struct ButtonSpec {
     suffix: &'static str,
     label: &'static str,
-    icon: Icon,
+    content: ButtonContent,
     handler: Option<Listener>,
     focus: Option<FocusHandle>,
     tooltip: String,
@@ -206,7 +211,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         (Some(reason), "voice-record") => format!("{} unavailable: {reason}", spec.label),
         _ => spec.label.to_owned(),
     };
-    let round = matches!(spec.suffix, "voice-record" | "voice-stop");
+    let round = matches!(spec.suffix, "voice-record" | "voice-stop" | "voice-cancel");
     let mut control = crate::components::action_button(
         id.clone(),
         if round {
@@ -219,13 +224,9 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     .debug_selector(move || selector)
     .accessibility_id(id.clone())
     .accessibility_label(accessibility_label)
-    .map(|button| {
-        if spec.suffix == "voice-stop" {
-            // Button::icon overrides the glyph size; this child keeps the 16 pt artboard.
-            button.child(spec.icon.with_size(px(ICON_SIZE))).p_0()
-        } else {
-            button.icon(spec.icon)
-        }
+    .map(|button| match spec.content {
+        ButtonContent::Icon(icon) => button.icon(icon),
+        ButtonContent::Element(child) => button.child(child).p_0(),
     })
     .size(px(CONTROL_HEIGHT))
     .border_1()
@@ -397,20 +398,6 @@ pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<Any
             render_discard(props).into_iter().collect()
         }
     };
-    if props.state == VoiceControlState::Transcribing {
-        children.push(
-            div()
-                .id(format!("{}.voice-transcribing-indicator", props.id_prefix))
-                .flex_shrink_0()
-                .text_color(props.cx.hull_theme().text_muted)
-                .child(crate::hull_spinner::hull_spinner(
-                    HULL_SPINNER_INLINE_SIZE,
-                    true,
-                    props.cx,
-                ))
-                .into_any_element(),
-        );
-    }
     if let Some(status) = status.filter(|text| !text.is_empty()) {
         children.push(status_element(
             status,
@@ -491,7 +478,7 @@ fn render_ready_control(
         ButtonSpec {
             suffix: "voice-record",
             label: "Dictate",
-            icon: Icon::new(IconName::Mic),
+            content: ButtonContent::Icon(Icon::new(IconName::Mic)),
             handler,
             focus: props
                 .action_focus
@@ -511,18 +498,27 @@ fn render_ready_control(
 }
 
 fn render_cancel_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
+    let label = if props.state == VoiceControlState::Starting {
+        "Preparing · Esc to cancel"
+    } else {
+        "Transcribing · Esc to cancel"
+    };
     render_button(
         props,
         ButtonSpec {
             suffix: "voice-cancel",
-            label: "Cancel voice capture",
-            icon: Icon::new(IconName::Close),
+            label,
+            content: ButtonContent::Element(crate::hull_spinner::hull_spinner(
+                HULL_SPINNER_INLINE_SIZE,
+                true,
+                props.cx,
+            )),
             handler: props.handlers.cancel.clone(),
             focus: props
                 .action_focus
                 .cloned()
                 .or_else(|| props.focus_handles.map(|handles| handles.voice.clone())),
-            tooltip: "Cancel voice capture (Esc)".into(),
+            tooltip: label.into(),
             show_shortcut: false,
             variant: ButtonVariant::Ghost,
             pointer_started: None,
@@ -541,7 +537,12 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
         ButtonSpec {
             suffix: "voice-stop",
             label: "Stop and transcribe",
-            icon: Icon::empty().path("icons/recording-stop.svg"),
+            content: ButtonContent::Element(
+                Icon::empty()
+                    .path("icons/recording-stop.svg")
+                    .with_size(px(ICON_SIZE))
+                    .into_any_element(),
+            ),
             handler: props.handlers.stop.clone(),
             focus: props
                 .action_focus
