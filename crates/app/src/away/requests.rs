@@ -217,7 +217,7 @@ impl AwayView {
                                 == Some(hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor)
                     );
                     let page = page.ok();
-                    Self::apply(&this, &data, cx, |view, _| {
+                    Self::apply(&this, &data, cx, |view, cx| {
                         if view.page_loading
                             && view.interval.as_ref().map(|value| value.id) == Some(interval)
                             && view.next_cursor.as_deref() == Some(cursor.as_str())
@@ -230,8 +230,10 @@ impl AwayView {
                                 view.next_cursor = page.next_cursor;
                                 view.page_identity = Rc::new(());
                             } else {
-                                view.page_failure = Some(Rc::new(()));
+                                let failure = Rc::new(());
+                                view.page_failure = Some(failure.clone());
                                 view.page_refresh_required = invalid_cursor;
+                                cx.emit(AwayEvent::BriefingPageFailed(failure));
                             }
                         }
                         None

@@ -45,11 +45,14 @@ pub(crate) fn status_badge(cx: &gpui::App) -> impl IntoElement {
         .test_support()
 }
 
+pub(crate) struct AwayPageNotice;
+
 /// What the shell does for the view: show it, close it, or open what a row points at.
 pub(crate) enum AwayEvent {
     ShowBriefing,
     Dismissed,
     BriefingFailed(Rc<()>),
+    BriefingPageFailed(Rc<()>),
     OpenDecision {
         project: Option<ProjectId>,
         decision: DecisionId,
@@ -139,6 +142,11 @@ impl AwayView {
         use crate::toast_stack::ToastWindowExt as _;
 
         self.focus_done_pending = true;
+        if let Some(failure) = &self.page_failure
+            && !window.has_toast::<AwayPageNotice>(cx)
+        {
+            cx.emit(AwayEvent::BriefingPageFailed(failure.clone()));
+        }
         if let Some(failure) = &self.briefing_failure
             && !window.has_toast::<Self>(cx)
         {
