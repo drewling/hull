@@ -13,6 +13,25 @@ impl TranscriptView {
         run: RunId,
         cx: &mut Context<Self>,
     ) {
+        self.skill_install_presenter = Some(activity.skill_install_presenter());
+        if let Some(mut presentations) = activity.take_skill_install_presentations() {
+            self.skill_install_presentation_task = Some(cx.spawn(async move |_, _| {
+                while let Some(presentation) = presentations.recv().await {
+                    // No rendered-fit evidence is available until the shared notice API lands.
+                    drop(presentation);
+                }
+            }));
+        }
+        let window = self.window;
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    weak.update(cx, |view, _| view.sync_skill_install_presenter(window))
+                        .ok();
+                })
+                .ok();
+        });
         self.tool_activity_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 if activity.receiver_mut().changed().await.is_err() {
@@ -36,6 +55,13 @@ impl TranscriptView {
                 }
             }
         }));
+    }
+
+    pub(super) fn sync_skill_install_presenter(&self, window: &gpui::Window) {
+        if let Some(presenter) = &self.skill_install_presenter {
+            presenter
+                .set_available(self.active && window.is_visible() && window.is_window_active());
+        }
     }
 
     pub(super) fn clear_tool_activity(
