@@ -2776,7 +2776,7 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
         if !refresh_first {
             window.simulate_event(gpui::ScrollWheelEvent {
                 position: scroll_position,
-                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100000.))),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100000.))),
                 ..Default::default()
             });
             window.update(|window, cx| {

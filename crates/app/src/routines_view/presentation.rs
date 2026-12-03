@@ -623,12 +623,6 @@ impl Render for RoutinesView {
         let view = cx.weak_entity();
 
         div()
-            .id("routines-view")
-            .size_full()
-            .track_scroll(&self.list_scroll)
-            .track_focus(&self.list_focus)
-            .tab_stop(true)
-            .overflow_y_scroll()
             .on_children_prepainted(move |_, window, _| {
                 if let Some((request, offset)) = next
                     && scroll.max_offset().y + scroll.offset().y <= px(64.)
@@ -652,6 +646,12 @@ impl Render for RoutinesView {
                     });
                 }
             })
+            .id("routines-view")
+            .size_full()
+            .track_scroll(&self.list_scroll)
+            .track_focus(&self.list_focus)
+            .tab_stop(true)
+            .overflow_y_scroll()
             .bg(theme.bg)
             .text_color(theme.text)
             .relative()
