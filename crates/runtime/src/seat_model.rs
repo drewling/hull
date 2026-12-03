@@ -112,6 +112,8 @@ impl std::fmt::Debug for CatalogRequestIdentity {
 pub struct IdentifiedRouteModelDiscovery {
     pub identity: Option<CatalogRequestIdentity>,
     pub outcome: RouteModelDiscovery,
+    /// True when model IDs come from Hull's built-in catalog, not the provider.
+    pub built_in: bool,
     /// True only when the provider explicitly refused this catalog request or its token refresh.
     pub refused: bool,
 }
@@ -200,6 +202,7 @@ impl Runtime {
         let Some(route) = registry.routes.get(&route_id) else {
             return Ok(IdentifiedRouteModelDiscovery {
                 identity: None,
+                built_in: false,
                 refused: false,
                 outcome: RouteModelDiscovery::Failed {
                     reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
@@ -210,6 +213,7 @@ impl Runtime {
         let Some(adapter) = registry.providers.get(&route.provider) else {
             return Ok(IdentifiedRouteModelDiscovery {
                 identity: None,
+                built_in: false,
                 refused: false,
                 outcome: RouteModelDiscovery::Failed {
                     reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
@@ -220,9 +224,10 @@ impl Runtime {
         let Some(key) = catalog_key(&registry, &route_id) else {
             return Err(RuntimeError::StoreWorkerFailed);
         };
-        let identified = |outcome, refused| IdentifiedRouteModelDiscovery {
+        let identified = |outcome, refused, built_in| IdentifiedRouteModelDiscovery {
             identity: Some(CatalogRequestIdentity(key.clone())),
             outcome,
+            built_in,
             refused,
         };
         let gate = {
@@ -257,16 +262,17 @@ impl Runtime {
                     retryable: true,
                 },
                 false,
+                false,
             ));
         }
         if gate.refused.load(std::sync::atomic::Ordering::Acquire) {
             if let Some(fallback) = key.built_in_models() {
-                return Ok(identified(fallback, true));
+                return Ok(identified(fallback, true, true));
             }
             return Ok(identified(RouteModelDiscovery::Failed {
                 reason: "The provider denied access. Check the credentials and permissions, then try again.".to_owned(),
                 retryable: false,
-            }, true));
+            }, true, false));
         }
         let result = adapter
             .adapter
@@ -294,7 +300,7 @@ impl Runtime {
             }) | Err(ProviderError::Protocol)
         ) && let Some(fallback) = key.built_in_models()
         {
-            return Ok(identified(fallback, refused));
+            return Ok(identified(fallback, refused, true));
         }
         match result {
             Ok(models) => Ok(match models.completeness {
@@ -337,7 +343,7 @@ impl Runtime {
                 }
                 .to_owned(),
             }),
-        }.map(|outcome| identified(outcome, refused))
+        }.map(|outcome| identified(outcome, refused, false))
     }
 
     /// Creates or reuses the catalog route, refreshes configuration, and saves the seat selection.
