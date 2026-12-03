@@ -944,13 +944,13 @@ mod tests {
             assert!(window.focused(cx).is_some());
         });
         for (key, expected_clicks) in [("enter", 1), ("space", 2)] {
-            let keystroke = Keystroke::parse(key).unwrap();
-            cx.simulate_event(KeyDownEvent {
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            cx.simulate_event(gpui::KeyDownEvent {
                 keystroke: keystroke.clone(),
                 is_held: false,
                 prefer_character_input: false,
             });
-            cx.simulate_event(KeyUpEvent { keystroke });
+            cx.simulate_event(gpui::KeyUpEvent { keystroke });
             assert_eq!(keyboard_clicks.get(), expected_clicks, "{key} activation fires once");
             assert_eq!(opens.get(), 1, "keyboard click remains owned by the button");
         }
