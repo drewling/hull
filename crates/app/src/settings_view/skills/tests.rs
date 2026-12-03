@@ -1115,13 +1115,18 @@ async fn stale_permission_read_retry_does_not_become_a_write(cx: &mut gpui::Test
             view.agent_install_enabled == Some(false)
         })
         .await;
-    let retry = window.update(|window, cx| {
+    window.update(|_, cx| {
         view.update(cx, |view, cx| {
+            view.set_active(true, cx);
             view.agent_install_enabled = None;
             view.agent_install_error = Some("Couldn’t load the setting.".into());
             view.agent_install_retry = None;
+            view.sync_agent_install_toast(cx);
             cx.notify();
         });
+    });
+    window.run_until_parked();
+    let retry = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .iter()
