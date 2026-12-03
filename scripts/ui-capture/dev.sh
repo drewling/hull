@@ -183,6 +183,10 @@ shot|recording)
       empty) FIXTURES+=(--away-empty-fixture) ;;
       rows|partial|failed|loading) FIXTURES+=(--away-fixture) ;;
     esac
+    if [[ ${HULL_CAPTURE_STARTUP_FAILURE:-} == 1 ]] && [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} || ${HULL_CAPTURE_PROVIDER_CHECK_FAILURE:-} == 1 ]]; then
+      echo 'Startup failure requires an unconfigured scratch provider' >&2
+      exit 2
+    fi
     if [[ ${HULL_CAPTURE_SIWC_SETTINGS:-} == 1 ]] && [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} != siwc-catalog ]]; then
       echo 'SIWC Settings capture requires the synthetic SIWC catalog fixture' >&2
       exit 2
