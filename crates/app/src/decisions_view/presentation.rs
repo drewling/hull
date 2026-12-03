@@ -161,17 +161,9 @@ impl DecisionsView {
                     button = button.bg(theme.raised);
                 }
             }
-            #[cfg(target_os = "macos")]
             let button = button.when(
                 selected && !self.state.answer_in_flight && glass,
-                |button| {
-                    button
-                        .relative()
-                        .child(crate::composer_pill::control_glass::backplate(
-                            format!("inbox-segment-glass-{index}"),
-                            CONTROL_HEIGHT / 2.,
-                        ))
-                },
+                |button| button.glass(),
             );
             segments = segments.child(button.tooltip("Switch tabs · ←/→"));
         }
