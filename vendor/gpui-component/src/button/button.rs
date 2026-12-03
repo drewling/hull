@@ -704,8 +704,12 @@ impl RenderOnce for Button {
                 )
             })
         }).flatten();
-        if glass.is_some() {
-            base = base.relative().bg(gpui::transparent_black());
+        let has_glass = glass.is_some();
+        if has_glass {
+            base = base
+                .relative()
+                .group("button-glass")
+                .bg(gpui::transparent_black());
         }
         let instance_style = base.style().clone();
         let root = base
@@ -962,6 +966,18 @@ impl RenderOnce for Button {
         .tab_index(self.tab_index)
         .tab_stop(self.tab_stop)
         .when_some(glass, gpui::ParentElement::child)
+        .when(has_glass && interactive && !selected, |root| {
+            let hover = style.hovered(self.outline, cx).bg.opacity(0.2);
+            let active = style.active(self.outline, cx).bg.opacity(0.35);
+            root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(rounding)
+                    .group_hover("button-glass", |overlay| overlay.bg(hover))
+                    .group_active("button-glass", |overlay| overlay.bg(active)),
+            )
+        })
         .child(content)
         // Fade the whole button while loading, so every variant is dimmed by
         // the same amount. Fading `bg`, `border` and `fg` one by one instead
