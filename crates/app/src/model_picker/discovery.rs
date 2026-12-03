@@ -485,6 +485,40 @@ async fn discover_models(
     request: &ReloadRequest,
     cx: &mut AsyncApp,
 ) -> (DiscoveryResult, Vec<CatalogDiscoveryAttempt>) {
+    #[cfg(feature = "offscreen-capture")]
+    if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+        && std::env::var("HULL_CAPTURE_COMPLETE_MODEL_CATALOG").as_deref() == Ok("1")
+        && request
+            .data
+            .data_dir()
+            .is_some_and(crate::offscreen_capture::is_marked_scratch)
+    {
+        let models = request
+            .discovery_routes
+            .iter()
+            .map(|route| super::DiscoveredModel {
+                route_id: route.clone(),
+                model: hull_runtime::ProviderModel {
+                    id: "claude-haiku-4-5".to_owned(),
+                    display_name: None,
+                    context_window_tokens: None,
+                    max_output_tokens: None,
+                    pricing: None,
+                },
+                source: super::ModelCatalogSource::Live,
+            })
+            .collect();
+        return (
+            (
+                models,
+                Ok(DiscoveryStatus::Complete),
+                Vec::new(),
+                request.discovery_routes.clone(),
+                Vec::new(),
+            ),
+            Vec::new(),
+        );
+    }
     let deadline = Instant::now() + DISCOVERY_TIMEOUT;
     let denials = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let listed = list_routes_until(
