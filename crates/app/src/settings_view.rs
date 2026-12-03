@@ -3,7 +3,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use gpui_kit::{TestSupportExt as _, base::ElementExt as _};
+use gpui_kit::TestSupportExt as _;
 
 use crate::components::settings_section;
 use crate::theme::ActiveHullTheme as _;
