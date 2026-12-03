@@ -202,20 +202,21 @@ async fn compatible_errors_hide_authenticated_echoes_and_keep_keyless_guidance()
                 keyed.then(|| crate::CredentialRef::from("fixture")),
             );
             let error = if catalog {
-                adapter
-                    .list_models(&route, CancellationToken::new())
-                    .await
-                    .err()
-                    .expect("catalog error")
+                let Err(error) = adapter.list_models(&route, CancellationToken::new()).await else {
+                    panic!("expected catalog error");
+                };
+                error
             } else {
-                adapter
+                let Err(error) = adapter
                     .stream(
                         request_with_route(route, vec![text_message(Role::User, "hi")], vec![]),
                         CancellationToken::new(),
                     )
                     .await
-                    .err()
-                    .expect("stream error")
+                else {
+                    panic!("expected stream error");
+                };
+                error
             };
             server.join().unwrap();
             let request = captured.recv().unwrap();
