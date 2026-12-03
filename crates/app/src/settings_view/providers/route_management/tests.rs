@@ -1071,20 +1071,22 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
 }
 
 #[gpui::test]
-async fn subscription_model_discovery_offers_builtin_models_and_keeps_saved_selection(
+async fn model_discovery_keeps_saved_selection_when_live_list_changes(
     test_cx: &mut TestAppContext,
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
+    let (endpoint, server) = model_list_server(&[r#"{"data":[{"id":"gpt-new"}]}"#]);
+    let routes = serde_json::json!({"default_route":"main","routes":[{
+        "id":"main", "provider_id":"local-main", "provider":"chat_completions",
+        "preset":"lmstudio", "endpoint":endpoint, "model":"gpt-6"
+    }]});
     std::fs::write(
         hull_runtime::host_provider_routes_path(root.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
-    ).unwrap();
-    std::fs::write(
-        root.path().join("provider-auth.json"),
-        r#"{"version":1,"profiles":{"main":{"provider":"openai","credential_ref":"synthetic-reference"}}}"#,
-    ).unwrap();
+        serde_json::to_vec(&routes).unwrap(),
+    )
+    .unwrap();
     let mut host =
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let (settings, mut window) = open_provider_settings(test_cx, host.data());
@@ -1098,18 +1100,11 @@ async fn subscription_model_discovery_offers_builtin_models_and_keeps_saved_sele
                 .open_models(hull_runtime::RouteId::from("main"), window, cx);
         });
     });
-    wait_for_route_management_state(&mut window, &settings, "built-in models load", |view| {
+    wait_for_route_management_state(&mut window, &settings, "live models load", |view| {
         view.provider_profiles
             .model_drafts
             .get(&hull_runtime::RouteId::from("main"))
-            .is_some_and(|page| {
-                !page.loading
-                    && page.models.iter().any(|model| {
-                        hull_runtime::catalog_models("openai")
-                            .iter()
-                            .any(|known| known.id == model)
-                    })
-            })
+            .is_some_and(|page| !page.loading && page.models.iter().any(|model| model == "gpt-new"))
     })
     .await;
     window.update(|window, cx| {
@@ -1122,6 +1117,7 @@ async fn subscription_model_discovery_offers_builtin_models_and_keeps_saved_sele
         );
     });
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    server.join().unwrap();
 }
 
 #[gpui::test]
