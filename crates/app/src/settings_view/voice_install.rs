@@ -450,7 +450,7 @@ impl Render for VoiceInstall {
             .child(self.render_text(status, cx).children(inline_detail))
             .when_some(action, |row, label| {
                 use crate::components::{ActionSize, ActionVariant};
-                use crate::theme::{CONTROL_HEIGHT_SM, WIDE_RETRY_WIDTH};
+                use crate::theme::WIDE_RETRY_WIDTH;
                 let (variant, size) = match (failed, active) {
                     (true, _) => (ActionVariant::Primary, ActionSize::Default),
                     (false, true) => (ActionVariant::Outline, ActionSize::Default),
@@ -459,9 +459,6 @@ impl Render for VoiceInstall {
                 row.child(
                     crate::components::action_button(ACTION_ID, variant, size)
                         .when(failed, |button| button.w(px(WIDE_RETRY_WIDTH)).max_w_full())
-                        .when(!failed && !active, |button| {
-                            button.mt(px((ICON_TILE - CONTROL_HEIGHT_SM) / 2.0))
-                        })
                         .when(label == "Download voice model", |button| {
                             button.w(px(162.0)).max_w_full()
                         })
