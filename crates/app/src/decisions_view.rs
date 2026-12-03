@@ -97,8 +97,10 @@ const INBOX_ANSWER_INPUT_HEIGHT: f32 = 56.0;
 fn join_question_punctuation(question: String) -> String {
     let mut joined = String::with_capacity(question.len());
     let mut previous = None;
-    for character in question.chars() {
-        if matches!(character, '?' | '!' | '.' | ':' | ';')
+    let mut characters = question.chars().peekable();
+    while let Some(character) = characters.next() {
+        if (character == '?'
+            || (characters.peek().is_none() && matches!(character, '!' | '.' | ':' | ';')))
             && previous
                 .is_some_and(|previous: char| !previous.is_whitespace() && previous != '\u{2060}')
         {
