@@ -203,6 +203,49 @@ async fn revoked_presenter_never_writes_the_pinned_destination() {
 }
 
 #[tokio::test]
+async fn cancelling_while_destination_is_unacknowledged_never_writes() {
+    let scratch = TempDir::new().unwrap();
+    let fixture = enabled_install_fixture(&scratch).await;
+    let context = install_context(&fixture);
+    let call = install_call(&fixture);
+    let mut activity = fixture
+        .runtime
+        .inner
+        .tool_activity
+        .prepare(context.run)
+        .unwrap();
+    let presenter = activity.skill_install_presenter();
+    let mut presentations = activity.take_skill_install_presentations().unwrap();
+    presenter.set_available(true);
+    let cancellation = CancellationToken::new();
+    let task = {
+        let runtime = fixture.runtime.clone();
+        let cancellation = cancellation.clone();
+        tokio::spawn(async move {
+            dispatch(
+                &runtime,
+                &context,
+                hull_core::AttemptId::FIRST,
+                &call,
+                cancellation,
+            )
+            .await
+        })
+    };
+    let request = tokio::time::timeout(std::time::Duration::from_secs(5), presentations.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!fixture.target_root.join("example").exists());
+    assert!(!task.is_finished());
+    cancellation.cancel();
+    request.acknowledge();
+    assert!(matches!(task.await.unwrap(), ToolOutcome::Cancelled));
+    assert!(!fixture.target_root.join("example").exists());
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn deceptive_destination_is_rejected_without_writing() {
     let scratch = tempfile::Builder::new()
         .prefix("hull-\u{202e}")
