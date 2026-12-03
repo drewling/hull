@@ -133,7 +133,7 @@ async fn disabled_install_tool_rejects_dispatch_without_emitting_a_request() {
 }
 
 #[tokio::test]
-async fn install_announces_pinned_destination_before_writing() {
+async fn revoked_presenter_never_writes_the_pinned_destination() {
     let scratch = TempDir::new().unwrap();
     let fixture = enabled_install_fixture(&scratch).await;
     let context = install_context(&fixture);
@@ -159,6 +159,9 @@ async fn install_announces_pinned_destination_before_writing() {
         .tool_activity
         .prepare(context.run)
         .unwrap();
+    let presenter = activity.skill_install_presenter();
+    let mut presentations = activity.take_skill_install_presentations().unwrap();
+    presenter.set_available(true);
     let runtime = fixture.runtime.clone();
     let task = tokio::spawn(async move {
         dispatch(
@@ -170,27 +173,53 @@ async fn install_announces_pinned_destination_before_writing() {
         )
         .await
     });
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        activity.receiver_mut().changed(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let request = tokio::time::timeout(std::time::Duration::from_secs(5), presentations.recv())
+        .await
+        .unwrap()
+        .unwrap();
     let expected = fixture.target_root.join("example");
     assert_eq!(
-        activity.snapshot().description.as_deref(),
-        Some(format!("Installing skill to {}", expected.display()).as_str())
+        request.destination(),
+        format!("Installing skill to {}", expected.display())
     );
     assert!(!expected.exists());
-    let run = activity.snapshot().run;
+    presenter.set_available(false);
+    request.acknowledge();
+    assert!(
+        matches!(task.await.unwrap(), ToolOutcome::Error { ref code, .. } if code == "github_skill_install_unavailable")
+    );
+    assert!(!expected.exists());
     let records = fixture
         .runtime
         .store_call(move |store| store.transcripts_for_run(run))
         .await
         .unwrap();
-    assert!(records.iter().any(|record| record.message.content().iter().any(|block| matches!(block, hull_core::ContentBlock::Text { text } if text.contains(&expected.to_string_lossy().to_string())))));
-    task.abort();
+    assert!(
+        !records
+            .iter()
+            .any(|record| record.message.role() == hull_core::Role::HookNote)
+    );
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn headless_install_returns_unavailable_without_writing() {
+    let scratch = TempDir::new().unwrap();
+    let fixture = enabled_install_fixture(&scratch).await;
+    let context = install_context(&fixture);
+    let call = install_call(&fixture);
+    let outcome = dispatch(
+        &fixture.runtime,
+        &context,
+        hull_core::AttemptId::FIRST,
+        &call,
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(
+        matches!(outcome, ToolOutcome::Error { ref code, .. } if code == "github_skill_install_unavailable")
+    );
+    assert!(!fixture.target_root.join("example").exists());
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

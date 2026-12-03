@@ -91,6 +91,21 @@ pub(crate) async fn dispatch(
             let path = preview.target_path().to_string_lossy();
             let safe_path: String = path.chars().filter(|c| !c.is_control() && !matches!(*c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
             let notice = format!("Installing skill to {safe_path}");
+            let Some(presentation) = runtime
+                .inner
+                .tool_activity
+                .present_skill_install(context.run, notice.clone(), &cancellation)
+                .await
+            else {
+                return if cancellation.is_cancelled() {
+                    ToolOutcome::Cancelled
+                } else {
+                    tool_error(
+                        "github_skill_install_unavailable",
+                        "The destination could not be shown; no files were written.",
+                    )
+                };
+            };
             let message = Message::new(
                 MessageId::new(),
                 Role::HookNote,
@@ -115,6 +130,12 @@ pub(crate) async fn dispatch(
                     .begin(context.run, attempt, call.id(), Some(notice));
             if cancellation.is_cancelled() {
                 return ToolOutcome::Cancelled;
+            }
+            if presentation.is_revoked() {
+                return tool_error(
+                    "github_skill_install_unavailable",
+                    "The destination could not be shown; no files were written.",
+                );
             }
             match runtime.install_discovered_github_skill(preview).await {
                 Ok(outcome) => outcome_text(outcome),

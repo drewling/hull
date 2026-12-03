@@ -2,6 +2,70 @@ use super::{ToolActivityPhase, ToolActivityRegistry};
 use hull_core::{AttemptId, RunId, ToolCallId};
 use std::sync::Arc;
 
+#[tokio::test]
+async fn skill_destination_requires_a_live_presenter_and_render_acknowledgement() {
+    let registry = Arc::new(ToolActivityRegistry::default());
+    let run = RunId::new();
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    assert!(
+        registry
+            .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+            .await
+            .is_none()
+    );
+    let mut subscription = registry.prepare(run).unwrap();
+    let presenter = subscription.skill_install_presenter();
+    let mut presentations = subscription.take_skill_install_presentations().unwrap();
+    assert!(
+        registry
+            .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+            .await
+            .is_none()
+    );
+    presenter.set_available(true);
+    let pending = {
+        let registry = registry.clone();
+        let cancellation = cancellation.clone();
+        tokio::spawn(async move {
+            registry
+                .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+                .await
+        })
+    };
+    let request = presentations.recv().await.unwrap();
+    assert_eq!(request.destination(), "/scratch/skill");
+    assert!(!pending.is_finished());
+    assert!(
+        registry
+            .present_skill_install(run, "/scratch/other".into(), &cancellation)
+            .await
+            .is_none()
+    );
+    request.acknowledge();
+    let guard = pending.await.unwrap().expect("acknowledged frame");
+    assert!(!guard.is_revoked());
+    presenter.set_available(false);
+    assert!(guard.is_revoked());
+    drop(guard);
+    presenter.set_available(true);
+    let pending = {
+        let registry = registry.clone();
+        let cancellation = cancellation.clone();
+        tokio::spawn(async move {
+            registry
+                .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+                .await
+        })
+    };
+    let request = presentations.recv().await.unwrap();
+    presenter.set_available(false);
+    request.acknowledge();
+    assert!(
+        pending.await.unwrap().is_none(),
+        "revocation wins over acknowledgement"
+    );
+}
+
 #[test]
 fn descriptions_are_fixed_and_unknown_names_are_redacted() {
     assert_eq!(
