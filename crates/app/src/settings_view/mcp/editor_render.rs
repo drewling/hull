@@ -1,6 +1,7 @@
 use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement, Styled, WeakEntity,
-    Window, div, px,
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement,
+    StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{
     Disableable as _,
