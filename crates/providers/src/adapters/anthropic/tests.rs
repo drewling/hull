@@ -175,7 +175,14 @@ async fn model_discovery_follows_anthropic_model_list_pages() {
         .await
         .expect("all pages are discovered");
 
-    assert_eq!(models.model_ids, ["claude-first", "claude-second"]);
+    assert_eq!(
+        models
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["claude-first", "claude-second"]
+    );
     assert_eq!(models.completeness, crate::ModelListCompleteness::Complete);
     server.join().expect("fixture joins");
 }
@@ -269,7 +276,13 @@ async fn oauth_model_page_preserves_beta_query_and_authorization() {
     .await
     .expect("subscription page is discovered");
 
-    assert_eq!(page.models, ["claude-subscription"]);
+    assert_eq!(
+        page.models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["claude-subscription"]
+    );
     assert_eq!(page.next_cursor, None);
     server.join().expect("fixture joins");
 }

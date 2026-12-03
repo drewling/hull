@@ -417,7 +417,14 @@ async fn subscription_catalog_uses_bearer_and_returns_all_account_pages() {
         crate::Provider::list_models(&adapter, &route, tokio_util::sync::CancellationToken::new())
             .await
             .unwrap();
-    assert_eq!(catalog.model_ids, ["model-first", "model-second"]);
+    assert_eq!(
+        catalog
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["model-first", "model-second"]
+    );
     assert_eq!(catalog.completeness, crate::ModelListCompleteness::Complete);
     server.await.unwrap();
 }
