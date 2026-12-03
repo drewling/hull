@@ -407,20 +407,26 @@ impl AppShell {
             .min_h_0()
             .min_w_0()
             .h_full()
-            .pt(toast_top_inset)
-            .pb(toast_bottom_inset)
             .bg(theme.bg)
             .flex()
             .flex_col()
             .track_focus(&self.main_content_focus)
             .tab_group()
             .tab_stop(false);
+        let mut content_panel = div()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .pt(toast_top_inset)
+            .pb(toast_bottom_inset)
+            .flex()
+            .flex_col();
         for (id, failure) in [
             ("last-screen-read-error", &self.destination_read_error),
             ("last-screen-restore-error", &self.destination_restore_error),
         ] {
             if let Some(message) = failure {
-                main_panel = main_panel.child(
+                content_panel = content_panel.child(
                     crate::components::empty_state_note(message.clone(), cx)
                         .id(id)
                         .role(gpui::Role::Status)
@@ -437,7 +443,7 @@ impl AppShell {
                 .as_ref()
                 .is_none_or(tokio::sync::watch::Sender::is_closed)
                 || self.current_saved_destination().is_none();
-            main_panel = main_panel.child(
+            content_panel = content_panel.child(
                 crate::components::error_row(
                     div()
                         .id("last-screen-write-error")
@@ -486,7 +492,7 @@ impl AppShell {
         }
         if !notices.is_empty() {
             let message = notices.join("\n");
-            main_panel = main_panel.child(
+            content_panel = content_panel.child(
                 crate::components::empty_state_note(message.clone(), cx)
                     .id("new-work-notice")
                     .role(gpui::Role::Status)
@@ -550,7 +556,7 @@ impl AppShell {
                     }),
                 ),
             );
-            main_panel = main_panel.child(
+            content_panel = content_panel.child(
                 div()
                     .w_full()
                     .flex_shrink_0()
@@ -584,7 +590,7 @@ impl AppShell {
                     .cloned(),
                 _ => None,
             };
-            main_panel = main_panel.child(detail_header(
+            content_panel = content_panel.child(detail_header(
                 seat,
                 pod,
                 DetailLayout {
@@ -601,7 +607,7 @@ impl AppShell {
             ));
         }
         if self.destination != AppDestination::HullConversation && self.away.read(cx).is_away() {
-            main_panel = main_panel.child(
+            content_panel = content_panel.child(
                 div()
                     .w_full()
                     .px(px(spacing::MD))
@@ -609,8 +615,9 @@ impl AppShell {
                     .child(crate::away::status_badge(cx)),
             );
         }
+        content_panel = content_panel.child(content);
         main_panel = main_panel
-            .child(content)
+            .child(content_panel)
             .on_prepaint(|_, window, cx| {
                 if let Some(root) = window.root::<gpui_kit::base::Root>().flatten() {
                     root.update(cx, |root, cx| root.finish_content_obstruction(cx));
