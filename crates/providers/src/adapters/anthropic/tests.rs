@@ -270,11 +270,12 @@ async fn oauth_model_page_preserves_beta_query_and_authorization() {
         endpoint,
         Arc::new(FixtureCredentials),
     );
+    let mut budget = super::super::model_list::MAX_CATALOG_BYTES;
     let page = super::model_list::request_models_page(
         &adapter,
         &super::super::Secret::new("fixture-token"),
         true,
-        Some("cursor-one"),
+        (Some("cursor-one"), &mut budget),
         &CancellationToken::new(),
     )
     .await
