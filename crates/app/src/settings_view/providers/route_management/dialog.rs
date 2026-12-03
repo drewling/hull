@@ -48,6 +48,7 @@ pub(in crate::settings_view::providers) fn render_add_dialog(
         crate::components::ActionSize::Default,
     )
     .label("Add provider")
+    .glass()
     .w(px(PROVIDER_ADD_WIDTH))
     .disabled(!enabled)
     .on_click(move |event, window, app| {

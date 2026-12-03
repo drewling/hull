@@ -20,7 +20,7 @@ bool hull_control_glass_available(void *native_view) {
     return false;
 }
 
-void *hull_control_glass_create(void *native_view, float radius) {
+void *hull_control_glass_create(void *native_view, float radius, bool below) {
 #if __has_include(<AppKit/NSGlassEffectView.h>)
     if (@available(macOS 26.0, *)) {
         NSView *view = (__bridge NSView *)native_view;
@@ -35,11 +35,21 @@ void *hull_control_glass_create(void *native_view, float radius) {
         glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         [overlay addSubview:glass];
         [overlay setAccessibilityElement:NO];
-        [view.superview addSubview:overlay positioned:NSWindowAbove relativeTo:view];
+        [view.superview addSubview:overlay positioned:below ? NSWindowBelow : NSWindowAbove relativeTo:view];
         return (__bridge_retained void *)overlay;
     }
 #endif
     return NULL;
+}
+
+void hull_control_glass_tint(void *handle, float red, float green, float blue, float alpha) {
+#if __has_include(<AppKit/NSGlassEffectView.h>)
+    if (@available(macOS 26.0, *)) {
+        NSView *overlay = (__bridge NSView *)handle;
+        NSGlassEffectView *glass = (NSGlassEffectView *)overlay.subviews.firstObject;
+        glass.tintColor = [NSColor colorWithSRGBRed:red green:green blue:blue alpha:alpha];
+    }
+#endif
 }
 
 void hull_control_glass_frame(void *handle, void *native_view, float x, float y, float width, float height, bool visible, float opacity) {
