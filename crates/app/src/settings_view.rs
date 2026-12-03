@@ -104,6 +104,7 @@ pub(crate) struct SettingsView {
     /// A message and the shortcut row it is about; `None` means it concerns the page, not a row.
     notice: Option<(Option<ActionId>, String)>,
     shortcut_save_failure: Option<std::rc::Rc<shortcuts_input::ShortcutSaveFailure>>,
+    keymap_error_shown: bool,
     provider_profiles: providers::ProviderProfiles,
     window_handle: gpui::AnyWindowHandle,
     runtime_starting: bool,
@@ -173,6 +174,7 @@ impl SettingsView {
             selected: None,
             notice: None,
             shortcut_save_failure: None,
+            keymap_error_shown: false,
             provider_profiles,
             window_handle,
             runtime_starting: false,
