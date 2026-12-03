@@ -4704,6 +4704,26 @@ impl Window {
         }
     }
 
+    /// Clears the scene within a rounded rectangle so native material below can show through.
+    #[cfg(target_os = "macos")]
+    pub fn paint_glass_cutout(&mut self, bounds: Bounds<Pixels>, radius: Pixels) {
+        self.invalidator.debug_assert_paint();
+        let bounds = self.snap_bounds(bounds);
+        let content_mask = self.snapped_content_mask();
+        let corner_radii = Corners::all(radius).scale(self.scale_factor());
+        self.next_frame.scene.insert_primitive(Quad {
+            order: 0,
+            clear: true.into(),
+            border_style: BorderStyle::Solid,
+            bounds,
+            content_mask,
+            background: crate::white().into(),
+            border_color: transparent_black(),
+            corner_radii,
+            border_widths: Edges::default(),
+        });
+    }
+
     /// Paint one or more quads into the scene for the next frame at the current stacking context.
     /// Quads are colored rectangular regions with an optional background, border, and corner radius.
     /// see [`fill`], [`outline`], and [`quad`] to construct this type.
@@ -4721,6 +4741,8 @@ impl Window {
         let snapped_border_widths = self.snap_border_widths(quad.border_widths);
         let quad = Quad {
             order: 0,
+            #[cfg(target_os = "macos")]
+            clear: false.into(),
             bounds: snapped_bounds,
             content_mask: self.snapped_content_mask(),
             background: quad.background.opacity(opacity),
