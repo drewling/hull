@@ -58,10 +58,16 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
                 picker.open
                     && !picker.is_loading()
                     && picker.menu.borrow().is_some()
-                    && picker
-                        .choices()
-                        .iter()
-                        .any(|choice| choice.target.is_some() && !choice.disabled)
+                    && picker.choices().iter().any(|choice| {
+                        !choice.disabled
+                            && matches!(
+                                choice.target.as_ref(),
+                                Some(
+                                    crate::composer_pill::ModelChoiceTarget::Configured(_)
+                                        | crate::composer_pill::ModelChoiceTarget::Catalog { .. }
+                                )
+                            )
+                    })
             },
         )
         .await;
