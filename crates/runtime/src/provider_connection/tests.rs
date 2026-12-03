@@ -337,6 +337,85 @@ async fn builtin_catalog_survives_list_failures_without_repeating_refusals() {
 }
 
 #[tokio::test]
+async fn incomplete_keyless_catalogs_refresh_and_complete_catalogs_are_cached() {
+    for first_models in [vec![], vec!["partial".into()]] {
+        let directory = tempfile::tempdir().unwrap();
+        let config = serde_json::json!({"default_route":"local","routes":[
+            {"id":"local","provider_id":"local","provider":"chat_completions","preset":"lmstudio","endpoint":"http://127.0.0.1:1234/v1","model":"model-a"}
+        ]});
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .unwrap();
+        let runtime = Runtime::open_local(directory.path()).await.unwrap();
+        runtime
+            .refresh_host_provider_routes(directory.path())
+            .unwrap();
+        let route = RouteId::from("local");
+        {
+            let mut registry = runtime.inner.route_registry.write().unwrap();
+            let provider = registry.routes.get(&route).unwrap().provider.clone();
+            registry.providers.get_mut(&provider).unwrap().adapter = Arc::new(
+                crate::testing::ScriptedProvider::new(vec![]).with_model_list(
+                    first_models,
+                    hull_providers::ModelListCompleteness::Incomplete,
+                ),
+            );
+        }
+        let first = runtime
+            .discover_route_models_identified(
+                route.clone(),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            first.outcome,
+            crate::RouteModelDiscovery::Incomplete { .. }
+        ));
+        {
+            let mut registry = runtime.inner.route_registry.write().unwrap();
+            let provider = registry.routes.get(&route).unwrap().provider.clone();
+            registry.providers.get_mut(&provider).unwrap().adapter = Arc::new(
+                crate::testing::ScriptedProvider::new(vec![]).with_model_list(
+                    vec!["fresh".into()],
+                    hull_providers::ModelListCompleteness::Complete,
+                ),
+            );
+        }
+        let refreshed = runtime
+            .discover_route_models_identified(
+                route.clone(),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(!refreshed.cached);
+        assert!(
+            matches!(refreshed.outcome, crate::RouteModelDiscovery::Complete { models } if models.iter().any(|model| model.id == "fresh"))
+        );
+        {
+            let mut registry = runtime.inner.route_registry.write().unwrap();
+            let provider = registry.routes.get(&route).unwrap().provider.clone();
+            registry.providers.get_mut(&provider).unwrap().adapter = Arc::new(
+                crate::testing::ScriptedProvider::new(vec![])
+                    .with_model_list_error(hull_providers::ProviderError::Protocol),
+            );
+        }
+        let cached = runtime
+            .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(cached.cached);
+        assert!(
+            matches!(cached.outcome, crate::RouteModelDiscovery::Complete { models } if models.iter().any(|model| model.id == "fresh"))
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn explicit_keychain_denial_blocks_repeated_catalog_access_without_provider_refusal() {
     let directory = tempfile::tempdir().unwrap();
     initialize_host_provider_routes(directory.path()).unwrap();
