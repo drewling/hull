@@ -63,7 +63,7 @@ impl SettingsPage {
             Self::Skills => Icon::new(gpui_kit::assets::IconName::Sparkles),
             Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),
             Self::Voice => Icon::new(IconName::Mic),
-            Self::Mcp => Icon::new(gpui_kit::assets::IconName::Plug),
+            Self::Mcp => Icon::new(gpui_kit::assets::IconName::Server),
             Self::Tools => Icon::new(gpui_kit::assets::IconName::Hammer),
         }
     }
@@ -278,7 +278,7 @@ impl SettingsView {
             .px(px(SIDEBAR_ROW_PAD_X))
             .rounded(px(CONTROL_RADIUS))
             .text_size(px(BODY_SIZE))
-            .text_color(theme.text_muted)
+            .text_color(theme.text)
             .accessibility_label(if self.page == page {
                 // Native accessibility adapters do not expose "selected" on a button, so say it.
                 format!("{}, current page", page.label())
