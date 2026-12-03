@@ -95,9 +95,15 @@ impl PartialEq for CatalogKey {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CatalogDenial {
+    Provider,
+    Credential,
+}
+
 pub(crate) struct CatalogGate {
     pub(crate) admission: std::sync::Arc<tokio::sync::Semaphore>,
-    pub(crate) refused: std::sync::atomic::AtomicBool,
+    pub(crate) denial: std::sync::Mutex<Option<CatalogDenial>>,
     pub(crate) recent:
         std::sync::Mutex<Option<(std::time::Instant, IdentifiedRouteModelDiscovery)>>,
 }
@@ -134,6 +140,8 @@ pub struct IdentifiedRouteModelDiscovery {
     pub built_in: bool,
     /// True when this result was reused rather than fetched for this request.
     pub cached: bool,
+    /// True when the operating system explicitly denied credential access.
+    pub credential_denied: bool,
     /// True only when the provider explicitly refused this catalog request or its token refresh.
     pub refused: bool,
 }
@@ -231,6 +239,7 @@ impl Runtime {
                 identity: None,
                 built_in: false,
                 cached: false,
+                credential_denied: false,
                 refused: false,
                 outcome: RouteModelDiscovery::Failed {
                     reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
@@ -243,6 +252,7 @@ impl Runtime {
                 identity: None,
                 built_in: false,
                 cached: false,
+                credential_denied: false,
                 refused: false,
                 outcome: RouteModelDiscovery::Failed {
                     reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
@@ -258,6 +268,7 @@ impl Runtime {
             outcome,
             built_in,
             cached: false,
+            credential_denied: false,
             refused,
         };
         let gate = {
@@ -271,7 +282,7 @@ impl Runtime {
             } else {
                 let gate = std::sync::Arc::new(CatalogGate {
                     admission: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
-                    refused: std::sync::atomic::AtomicBool::new(false),
+                    denial: std::sync::Mutex::new(None),
                     recent: std::sync::Mutex::new(None),
                 });
                 gates.push((key.clone(), gate.clone()));
@@ -296,14 +307,22 @@ impl Runtime {
                 false,
             ));
         }
-        if gate.refused.load(std::sync::atomic::Ordering::Acquire) {
-            if let Some(fallback) = key.built_in_models() {
+        let denial = *gate
+            .denial
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        if let Some(denial) = denial {
+            if denial == CatalogDenial::Provider
+                && let Some(fallback) = key.built_in_models()
+            {
                 return Ok(identified(fallback, true, true));
             }
-            return Ok(identified(RouteModelDiscovery::Failed {
-                reason: "The provider denied access. Check the credentials and permissions, then try again.".to_owned(),
+            let mut result = identified(RouteModelDiscovery::Failed {
+                reason: if denial == CatalogDenial::Credential { "Credential access was denied." } else { "The provider denied access. Check the credentials and permissions, then try again." }.to_owned(),
                 retryable: false,
-            }, true, false));
+            }, denial == CatalogDenial::Provider, false);
+            result.credential_denied = denial == CatalogDenial::Credential;
+            return Ok(result);
         }
         if key.keyless() {
             let recent = gate
@@ -329,9 +348,16 @@ impl Runtime {
                 ..
             }) | Err(ProviderError::Refused)
         );
-        if refused {
-            gate.refused
-                .store(true, std::sync::atomic::Ordering::Release);
+        let credential_denied = matches!(&result, Err(ProviderError::KeychainAccessDenied));
+        if refused || credential_denied {
+            *gate
+                .denial
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)? = Some(if refused {
+                CatalogDenial::Provider
+            } else {
+                CatalogDenial::Credential
+            });
         }
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
@@ -354,6 +380,10 @@ impl Runtime {
                 },
             }),
             Err(ProviderError::Cancelled) => Err(RuntimeError::Provider(ProviderError::Cancelled)),
+            Err(ProviderError::KeychainAccessDenied) => Ok(RouteModelDiscovery::Failed {
+                reason: "Credential access was denied.".to_owned(),
+                retryable: false,
+            }),
             Err(ProviderError::ModelCatalogLimit) => Ok(RouteModelDiscovery::Failed {
                 reason: ProviderError::ModelCatalogLimit.to_string(),
                 retryable: true,
@@ -385,7 +415,11 @@ impl Runtime {
                 }
                 .to_owned(),
             }),
-        }.map(|outcome| identified(outcome, refused, false))?;
+        }.map(|outcome| {
+            let mut result = identified(outcome, refused, false);
+            result.credential_denied = credential_denied;
+            result
+        })?;
         if key.keyless() {
             *gate
                 .recent

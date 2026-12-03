@@ -147,7 +147,6 @@ async fn metadata_retry_saves_the_same_reference_without_sign_in() {
 
 #[tokio::test]
 async fn saved_reconnect_refresh_failure_and_replay_never_clear_a_newer_refusal() {
-    use std::sync::atomic::Ordering;
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path();
     initialize_host_provider_routes(data_dir).unwrap();
@@ -158,7 +157,7 @@ async fn saved_reconnect_refresh_failure_and_replay_never_clear_a_newer_refusal(
         .unwrap();
     let gate = Arc::new(crate::seat_model::CatalogGate {
         admission: Arc::new(tokio::sync::Semaphore::new(1)),
-        refused: std::sync::atomic::AtomicBool::new(true),
+        denial: std::sync::Mutex::new(Some(crate::seat_model::CatalogDenial::Provider)),
         recent: std::sync::Mutex::new(None),
     });
     runtime
@@ -192,27 +191,26 @@ async fn saved_reconnect_refresh_failure_and_replay_never_clear_a_newer_refusal(
             .await
             .is_err()
     );
-    assert!(gate.refused.load(Ordering::Acquire));
+    assert!(*gate.denial.lock().unwrap() == Some(crate::seat_model::CatalogDenial::Provider));
     fs::write(&path, original).unwrap();
     runtime
         .retry_saved_reconnect(data_dir, &receipt)
         .await
         .unwrap();
-    assert!(!gate.refused.load(Ordering::Acquire));
-    gate.refused.store(true, Ordering::Release);
+    assert!(gate.denial.lock().unwrap().is_none());
+    *gate.denial.lock().unwrap() = Some(crate::seat_model::CatalogDenial::Provider);
     assert!(
         runtime
             .retry_saved_reconnect(data_dir, &receipt)
             .await
             .is_err()
     );
-    assert!(gate.refused.load(Ordering::Acquire));
+    assert!(*gate.denial.lock().unwrap() == Some(crate::seat_model::CatalogDenial::Provider));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
 async fn reconnect_to_new_identity_does_not_clear_a_denied_new_catalog() {
-    use std::sync::atomic::Ordering;
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path();
     initialize_host_provider_routes(data_dir).unwrap();
@@ -245,7 +243,7 @@ async fn reconnect_to_new_identity_does_not_clear_a_denied_new_catalog() {
         .clone();
     let denied = Arc::new(crate::seat_model::CatalogGate {
         admission: Arc::new(tokio::sync::Semaphore::new(1)),
-        refused: std::sync::atomic::AtomicBool::new(true),
+        denial: std::sync::Mutex::new(Some(crate::seat_model::CatalogDenial::Provider)),
         recent: std::sync::Mutex::new(None),
     });
     runtime.inner.catalog_refusals.lock().unwrap().push((
@@ -258,7 +256,7 @@ async fn reconnect_to_new_identity_does_not_clear_a_denied_new_catalog() {
             .await
             .unwrap()
     );
-    assert!(denied.refused.load(Ordering::Acquire));
+    assert!(*denied.denial.lock().unwrap() == Some(crate::seat_model::CatalogDenial::Provider));
     let result = runtime
         .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
         .await
@@ -266,10 +264,10 @@ async fn reconnect_to_new_identity_does_not_clear_a_denied_new_catalog() {
         .outcome;
     assert!(matches!(
         result,
-        crate::RouteModelDiscovery::Incomplete { model_ids }
-            if model_ids.iter().any(|id| id == hull_providers::DEFAULT_ANTHROPIC_MODEL)
+        crate::RouteModelDiscovery::Incomplete { models }
+            if models.iter().any(|model| model.id == hull_providers::DEFAULT_ANTHROPIC_MODEL)
     ));
-    assert!(denied.refused.load(Ordering::Acquire));
+    assert!(*denied.denial.lock().unwrap() == Some(crate::seat_model::CatalogDenial::Provider));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
@@ -310,8 +308,8 @@ async fn builtin_catalog_survives_list_failures_without_repeating_refusals() {
             .unwrap();
         assert_eq!(result.refused, matches!(status, Some(401 | 403)));
         assert!(
-            matches!(result.outcome, crate::RouteModelDiscovery::Incomplete { model_ids }
-            if model_ids.iter().any(|id| id == hull_providers::DEFAULT_ANTHROPIC_MODEL))
+            matches!(result.outcome, crate::RouteModelDiscovery::Incomplete { models }
+            if models.iter().any(|model| model.id == hull_providers::DEFAULT_ANTHROPIC_MODEL))
         );
         if result.refused {
             {
@@ -330,12 +328,66 @@ async fn builtin_catalog_survives_list_failures_without_repeating_refusals() {
                 .unwrap();
             assert!(again.refused);
             assert!(
-                matches!(again.outcome, crate::RouteModelDiscovery::Incomplete { model_ids }
-                if model_ids.iter().any(|id| id == hull_providers::DEFAULT_ANTHROPIC_MODEL))
+                matches!(again.outcome, crate::RouteModelDiscovery::Incomplete { models }
+                if models.iter().any(|model| model.id == hull_providers::DEFAULT_ANTHROPIC_MODEL))
             );
         }
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn explicit_keychain_denial_blocks_repeated_catalog_access_without_provider_refusal() {
+    let directory = tempfile::tempdir().unwrap();
+    initialize_host_provider_routes(directory.path()).unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
+    runtime
+        .refresh_host_provider_routes(directory.path())
+        .unwrap();
+    let route = RouteId::from("anthropic_subscription_oauth");
+    {
+        let mut registry = runtime.inner.route_registry.write().unwrap();
+        let provider = registry.routes.get(&route).unwrap().provider.clone();
+        registry.providers.get_mut(&provider).unwrap().adapter = Arc::new(
+            crate::testing::ScriptedProvider::new(vec![])
+                .with_model_list_error(hull_providers::ProviderError::KeychainAccessDenied),
+        );
+    }
+    let first = runtime
+        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(first.credential_denied && !first.refused && !first.built_in);
+    assert!(matches!(
+        first.outcome,
+        crate::RouteModelDiscovery::Failed {
+            retryable: false,
+            ..
+        }
+    ));
+    {
+        let mut registry = runtime.inner.route_registry.write().unwrap();
+        let provider = registry.routes.get(&route).unwrap().provider.clone();
+        registry.providers.get_mut(&provider).unwrap().adapter = Arc::new(
+            crate::testing::ScriptedProvider::new(vec![]).with_model_list(
+                vec!["must-not-dispatch".into()],
+                hull_providers::ModelListCompleteness::Complete,
+            ),
+        );
+    }
+    let again = runtime
+        .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(again.credential_denied && !again.refused && !again.built_in);
+    assert!(matches!(
+        again.outcome,
+        crate::RouteModelDiscovery::Failed {
+            retryable: false,
+            ..
+        }
+    ));
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
 async fn concurrent_fixture(
