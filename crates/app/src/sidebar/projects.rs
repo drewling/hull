@@ -19,6 +19,33 @@ enum Refresh {
 }
 
 impl Sidebar {
+    pub(super) fn reveal_project_failure(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::toast_stack::ToastWindowExt as _;
+        if self.error && !window.has_toast1::<Sidebar>("sidebar-projects", cx) {
+            self.announced_project_failure = None;
+            cx.notify();
+        }
+    }
+
+    fn matches_project_failure(
+        &self,
+        host: Option<&RuntimeHostData>,
+        offset: usize,
+        failure: &std::rc::Rc<()>,
+    ) -> bool {
+        self.error
+            && self.failed_offset == Some(offset)
+            && self.matches_rendered_host(host)
+            && self
+                .project_failure
+                .as_ref()
+                .is_some_and(|current| std::rc::Rc::ptr_eq(current, failure))
+    }
+
     pub(super) fn show_project_failure(
         &mut self,
         window: &mut gpui::Window,
@@ -42,67 +69,15 @@ impl Sidebar {
             return;
         };
         let host = self.data.clone();
-        let more = !self.projects.is_empty();
         self.announced_project_failure = Some(failure.clone());
         cx.on_next_frame(window, move |sidebar, window, cx| {
             use crate::toast_stack::ToastWindowExt as _;
-            if !sidebar.error
-                || sidebar.failed_offset != Some(offset)
-                || !sidebar.matches_rendered_host(host.as_ref())
-                || !sidebar
-                    .project_failure
-                    .as_ref()
-                    .is_some_and(|current| std::rc::Rc::ptr_eq(current, &failure))
-            {
-                return;
+            if sidebar.matches_project_failure(host.as_ref(), offset, &failure) {
+                window.push_toast(
+                    project_failure_notice(cx.weak_entity(), host, offset, failure),
+                    cx,
+                );
             }
-            let weak = cx.weak_entity();
-            let dismissed = std::rc::Rc::new(std::cell::Cell::new(false));
-            let dismissal = dismissed.clone();
-            window.push_toast(
-                crate::toast_stack::Notice::error()
-                    .id1::<Sidebar>("sidebar-projects")
-                    .message(if more {
-                        "Could not load more projects."
-                    } else {
-                        "Could not load projects."
-                    })
-                    .persistent()
-                    .with_dismiss("dismiss-sidebar-project-failure")
-                    .on_dismiss(move |_, _| dismissal.set(true))
-                    .action(move |_, _| {
-                        let weak = weak.clone();
-                        let host = host.clone();
-                        let failure = failure.clone();
-                        let dismissed = dismissed.clone();
-                        crate::theme::toast_retry("retry-sidebar-projects").on_click(
-                            move |_, window, cx| {
-                                if dismissed.get() {
-                                    return;
-                                }
-                                let started = weak
-                                    .update(cx, |sidebar, cx| {
-                                        if !sidebar.error
-                                            || sidebar.failed_offset != Some(offset)
-                                            || !sidebar.matches_rendered_host(host.as_ref())
-                                            || !sidebar.project_failure.as_ref().is_some_and(
-                                                |current| std::rc::Rc::ptr_eq(current, &failure),
-                                            )
-                                        {
-                                            return false;
-                                        }
-                                        sidebar.retry(cx);
-                                        true
-                                    })
-                                    .unwrap_or(false);
-                                if started {
-                                    window.remove_toast1::<Sidebar>("sidebar-projects", cx);
-                                }
-                            },
-                        )
-                    }),
-                cx,
-            );
         });
     }
 
@@ -236,6 +211,50 @@ impl Sidebar {
             }
         }));
     }
+}
+
+fn project_failure_notice(
+    view: gpui::WeakEntity<Sidebar>,
+    host: Option<RuntimeHostData>,
+    offset: usize,
+    failure: std::rc::Rc<()>,
+) -> crate::toast_stack::Notice {
+    let dismissed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let dismissal = dismissed.clone();
+    crate::toast_stack::Notice::error()
+        .id1::<Sidebar>("sidebar-projects")
+        .message(if offset > 0 {
+            "Could not load more projects."
+        } else {
+            "Could not load projects."
+        })
+        .persistent()
+        .with_dismiss("dismiss-sidebar-project-failure")
+        .on_dismiss(move |_, _| dismissal.set(true))
+        .action(move |_, _| {
+            let view = view.clone();
+            let host = host.clone();
+            let failure = failure.clone();
+            let dismissed = dismissed.clone();
+            crate::theme::toast_retry("retry-sidebar-projects").on_click(move |_, window, cx| {
+                use crate::toast_stack::ToastWindowExt as _;
+                if dismissed.get() {
+                    return;
+                }
+                let started = view
+                    .update(cx, |sidebar, cx| {
+                        if !sidebar.matches_project_failure(host.as_ref(), offset, &failure) {
+                            return false;
+                        }
+                        sidebar.retry(cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if started {
+                    window.remove_toast1::<Sidebar>("sidebar-projects", cx);
+                }
+            })
+        })
 }
 
 async fn refresh_list(

@@ -84,11 +84,10 @@ impl Sidebar {
             .w_full()
             .overflow_y_scroll()
             .on_scroll_wheel(cx.listener(|sidebar, _, window, cx| {
-                use crate::toast_stack::ToastWindowExt as _;
-                if sidebar.error && !window.has_toast1::<Sidebar>("sidebar-projects", cx) {
-                    sidebar.announced_project_failure = None;
-                    cx.notify();
-                }
+                sidebar.reveal_project_failure(window, cx);
+            }))
+            .on_key_down(cx.listener(|sidebar, _, window, cx| {
+                sidebar.reveal_project_failure(window, cx);
             }))
             .track_scroll(&self.list_scroll)
             .flex()
