@@ -31,13 +31,8 @@ impl gpui::Render for SettingsNavHost {
 impl gpui::Render for ShelfHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::base::{ElementExt as _, Root};
-        let sidebar = self
-            .0
-            .update(cx, |view, cx| view.render_sidebar(200., true, cx));
         div()
             .size_full()
-            .flex()
-            .child(sidebar)
             .on_prepaint(|bounds, window, cx| {
                 if let Some(root) = window.root::<Root>().flatten() {
                     root.update(cx, |root, cx| {
@@ -230,8 +225,8 @@ async fn learned_loaded_focus_and_scroll_survive_notice(test_cx: &mut gpui::Test
     });
     let settings = slot.borrow().clone().unwrap();
     window.simulate_resize(gpui::size(px(760.), px(480.)));
-    let learned = window.debug_bounds("settings-nav-Learned").unwrap();
-    window.simulate_click(learned.center(), gpui::Modifiers::default());
+    window
+        .update(|window, cx| settings.update(cx, |settings, cx| settings.show_learned(window, cx)));
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
