@@ -204,24 +204,63 @@ impl SwitcherMenu {
                     .failed_offset
                     .map(|offset| self.row(Choice::Retry(offset), "Retry".into(), cx)),
             ),
-            ProjectStatus::Ready if self.data.next_offset.is_some() => status
-                .when(self.data.projects.is_empty(), |status| {
-                    status.child(
-                        div()
-                            .px(px(spacing::XS))
-                            .h(px(ROW_HEIGHT))
-                            .flex()
-                            .items_center()
-                            .text_size(px(BODY_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("No active projects on this page"),
-                    )
-                })
-                .children(
-                    self.data
-                        .next_offset
-                        .map(|offset| self.row(Choice::LoadMore(offset), "Load more".into(), cx)),
-                ),
+            ProjectStatus::Ready if self.data.next_offset.is_some() => {
+                let offset = self.data.next_offset;
+                let rendered_host = self.data.host.clone();
+                let scroll = if self.fallback_scroll.1.get() {
+                    self.fallback_scroll.0.clone()
+                } else {
+                    self.scroll.clone()
+                };
+                let menu = cx.weak_entity();
+                status.child(
+                    div()
+                        .h(px(spacing::XS))
+                        .on_prepaint(move |bounds, window, cx| {
+                            let viewport = scroll.bounds();
+                            if viewport.size.height <= px(0.)
+                                || bounds.top() > viewport.bottom() + px(spacing::LG)
+                            {
+                                return;
+                            }
+                            let Some(offset) = offset else { return };
+                            let keyboard = window.last_input_was_keyboard();
+                            let menu = menu.clone();
+                            let rendered_host = rendered_host.clone();
+                            cx.defer(move |cx| {
+                                // The menu, host or cursor may have changed since prepaint.
+                                menu.update(cx, |menu, cx| {
+                                    if menu.data.status != ProjectStatus::Ready
+                                        || menu.data.next_offset != Some(offset)
+                                        || !menu.host_matches(rendered_host.as_ref(), cx)
+                                    {
+                                        return;
+                                    }
+                                    let count = menu.data.projects.len();
+                                    let started = menu
+                                        .sidebar
+                                        .update(cx, |sidebar, cx| {
+                                            if sidebar.error
+                                                || sidebar.next_offset != Some(offset)
+                                                || sidebar.loading
+                                                || sidebar.refreshing
+                                                || sidebar.loading_offset.is_some()
+                                            {
+                                                return false;
+                                            }
+                                            sidebar.load_more(cx);
+                                            sidebar.loading_offset == Some(offset)
+                                        })
+                                        .unwrap_or(false);
+                                    if started {
+                                        menu.pending_page = Some((count, keyboard, offset));
+                                    }
+                                })
+                                .ok();
+                            });
+                        }),
+                )
+            }
             ProjectStatus::Ready if self.data.projects.is_empty() => status.child(
                 div()
                     .px(px(spacing::XS))
