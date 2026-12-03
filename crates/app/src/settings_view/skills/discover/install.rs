@@ -79,17 +79,20 @@ pub(super) fn render_candidate_install_dialog(
             }
         });
     let candidate = candidate.clone();
-    gpui_kit::base::DialogTrigger::new(trigger)
-        .on_open(move |window, app| {
-            open_install_dialog(
-                window,
-                app,
-                weak.clone(),
-                candidate.clone(),
-                candidate_key.clone(),
-            );
-        })
-        .into_any_element()
+    gpui_kit::base::DialogTrigger::new(
+        gpui::ElementId::from(format!("skill-install-{candidate_key}")),
+        trigger,
+    )
+    .on_open(move |window, app| {
+        open_install_dialog(
+            window,
+            app,
+            weak.clone(),
+            candidate.clone(),
+            candidate_key.clone(),
+        );
+    })
+    .into_any_element()
 }
 
 fn open_install_dialog(

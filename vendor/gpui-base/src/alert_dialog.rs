@@ -1,6 +1,6 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
+    App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, ParentElement,
     Pixels, RenderOnce, Role, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
     div,
 };
@@ -62,13 +62,16 @@ alert_part!(AlertDialogDescription, "alert-dialog-description");
 
 #[derive(IntoElement)]
 pub struct AlertDialogTrigger {
+    id: gpui::ElementId,
     trigger: gpui::AnyElement,
     open: std::rc::Rc<dyn Fn(&mut Window, &mut App)>,
     handle: Option<DialogHandle>,
 }
 impl AlertDialogTrigger {
-    pub fn new(trigger: impl IntoElement) -> Self {
+    /// The ID must remain stable and unique among simultaneously rendered triggers.
+    pub fn new(id: impl Into<gpui::ElementId>, trigger: impl IntoElement) -> Self {
         Self {
+            id: id.into(),
             trigger: trigger.into_any_element(),
             open: std::rc::Rc::new(|_, _| {}),
             handle: None,
@@ -85,15 +88,25 @@ impl AlertDialogTrigger {
 }
 impl RenderOnce for AlertDialogTrigger {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            trigger,
+            open,
+            handle,
+        } = self;
         div()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                if let Some(handle) = self.handle.as_ref() {
+            .id(id)
+            .on_click(move |event, window, cx| {
+                if !matches!(event, ClickEvent::Mouse(_)) {
+                    return;
+                }
+                if let Some(handle) = handle.as_ref() {
                     handle.set_open(true, DialogChangeReason::TriggerPress, window, cx);
                 }
-                (self.open)(window, cx);
+                (open)(window, cx);
                 cx.stop_propagation();
             })
-            .child(self.trigger)
+            .child(trigger)
     }
 }
 
@@ -310,6 +323,42 @@ mod tests {
                 .request_close(move |_, _, _| close_requested.set(true))
                 .backdrop(div().size(px(200.)))
         }
+    }
+
+    #[gpui::test]
+    fn alert_trigger_opens_only_after_release_inside(cx: &mut gpui::TestAppContext) {
+        struct TriggerHarness {
+            opens: Rc<Cell<usize>>,
+        }
+        impl Render for TriggerHarness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let opens = self.opens.clone();
+                AlertDialogTrigger::new("alert-dialog-trigger", div().size(px(100.)))
+                    .on_open(move |_, _| opens.set(opens.get() + 1))
+            }
+        }
+
+        let opens = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let opens = opens.clone();
+            move |_, _| TriggerHarness { opens }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let inside = point(px(20.), px(20.));
+        let outside = point(px(200.), px(200.));
+        cx.simulate_mouse_down(inside, gpui::MouseButton::Left, Default::default());
+        assert_eq!(opens.get(), 0);
+        cx.simulate_mouse_move(
+            outside,
+            Some(gpui::MouseButton::Left),
+            Default::default(),
+        );
+        cx.simulate_mouse_up(outside, gpui::MouseButton::Left, Default::default());
+        assert_eq!(opens.get(), 0);
+
+        cx.simulate_click(inside, Default::default());
+        assert_eq!(opens.get(), 1);
     }
 
     #[gpui::test]
