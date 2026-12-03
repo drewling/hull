@@ -621,7 +621,7 @@ async fn arrow_keys_move_between_settings_pages(test_cx: &mut gpui::TestAppConte
     });
     let settings = slot.borrow().as_ref().unwrap().clone();
     window.update(|window, cx| {
-        settings.update(cx, |view, _| {
+        settings.update(cx, |view, cx| {
             window.focus(&view.nav_focus[0], cx);
         });
         window.draw(cx).clear(cx);
