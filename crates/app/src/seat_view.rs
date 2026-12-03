@@ -900,16 +900,30 @@ impl SeatView {
         self.active = active;
         self.transcript
             .update(cx, |transcript, cx| transcript.set_active(active, cx));
-        if let Some(picker) = &self.model_picker {
-            picker.update(cx, |picker, cx| {
-                picker.set_discovery_active(active, self.window_handle, cx);
-            });
-        }
         if active {
             self.unread = false;
             self.restore_effort_retry_toast(cx);
             self.update_command_suggestions(cx);
         } else {
+            if let Some(picker) = self.model_picker.clone() {
+                let view = cx.weak_entity();
+                let window = self.window_handle;
+                cx.defer(move |cx| {
+                    if !view
+                        .read_with(cx, |view, _| {
+                            !view.active && view.model_picker.as_ref() == Some(&picker)
+                        })
+                        .unwrap_or(false)
+                    {
+                        return;
+                    }
+                    window
+                        .update(cx, |_, window, cx| {
+                            picker.update(cx, |picker, cx| picker.deactivate(window, cx));
+                        })
+                        .ok();
+                });
+            }
             self.todo_open = false;
             self.todo_popup_focus = None;
             if let Some(todo) = self.todo_view.clone() {

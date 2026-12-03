@@ -270,6 +270,14 @@ impl ModelPicker {
                 .is_some_and(|token| token == failure)
     }
 
+    pub(crate) fn deactivate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open {
+            self.set_open(false, window, cx);
+        } else {
+            self.cancel_discovery();
+        }
+    }
+
     pub(crate) fn retry_discovery(
         &mut self,
         failure: &CancellationToken,
