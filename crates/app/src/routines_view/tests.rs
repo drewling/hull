@@ -2654,9 +2654,6 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
 async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::AppContext as _;
-    use std::{cell::RefCell, collections::HashMap, rc::Rc};
-
     use hull_core::CreateRoutineInput;
     use hull_core::{
         MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
@@ -2726,21 +2723,8 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
         project,
         "Routine pagination test",
     );
-    let slot = Rc::new(RefCell::new(None));
-    let capture = slot.clone();
-    let (_, window) = test_cx.add_window_view(move |window, cx| {
-        let view = cx.new(|cx| {
-            super::RoutinesView::new(
-                data,
-                HashMap::from([(seat, ("Worker".to_owned(), None))]),
-                window,
-                cx,
-            )
-        });
-        *capture.borrow_mut() = Some(view.clone());
-        gpui_kit::base::Root::new(view, window, cx)
-    });
-    let view = slot.borrow().clone().expect("mounted routines view");
+    let (view, window, _shell_root) =
+        crate::shell::chrome_tests::mount_routines_toast_shell(test_cx, data, seat).await;
     window.update(|window, cx| window.draw(cx).clear(cx));
 
     wait_for_routine_rows(
