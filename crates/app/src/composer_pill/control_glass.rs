@@ -14,6 +14,10 @@ unsafe extern "C" {
         y: f32,
         width: f32,
         height: f32,
+        clip_x: f32,
+        clip_y: f32,
+        clip_width: f32,
+        clip_height: f32,
         visible: bool,
         opacity: f32,
     );
@@ -77,11 +81,18 @@ fn surface(id: String, radius: f32, opacity: f32, tint: Option<gpui::Rgba>) -> i
                 }))
             });
             if let Some(glass) = glass.read(cx).0 {
-                let visible = bounds.intersect(&window.content_mask().bounds) == bounds;
+                let clip = bounds.intersect(&window.content_mask().bounds);
+                let visible = clip.size.width > gpui::px(0.) && clip.size.height > gpui::px(0.);
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
                 unsafe {
                     if let Some(tint) = tint {
-                        hull_control_glass_tint(glass.0, tint.r, tint.g, tint.b, tint.a * 0.65);
+                        hull_control_glass_tint(
+                            glass.as_ptr(),
+                            tint.r,
+                            tint.g,
+                            tint.b,
+                            tint.a * 0.65,
+                        );
                     }
                     hull_control_glass_frame(
                         glass.as_ptr(),
@@ -90,6 +101,10 @@ fn surface(id: String, radius: f32, opacity: f32, tint: Option<gpui::Rgba>) -> i
                         bounds.origin.y.into(),
                         bounds.size.width.into(),
                         bounds.size.height.into(),
+                        clip.origin.x.into(),
+                        clip.origin.y.into(),
+                        clip.size.width.into(),
+                        clip.size.height.into(),
                         visible,
                         opacity,
                     );
