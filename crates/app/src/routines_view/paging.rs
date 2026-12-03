@@ -1,17 +1,31 @@
 use super::*;
-use crate::{
-    components::{ActionSize, ActionVariant, action_button},
-    toast_stack::{Notice, ToastWindowExt as _},
-};
-use gpui::App;
+use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 pub(super) const TOAST_ID: &str = "routine-load-more";
 
 impl RoutinesView {
-    pub(crate) fn set_paging_visible(&mut self, visible: bool, window: &mut Window, cx: &mut App) {
+    pub(crate) fn set_paging_visible(
+        &mut self,
+        visible: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.paging_visible = visible;
         if !visible {
             window.remove_toast1::<Self>(TOAST_ID, cx);
+        } else if let (Some(request), Some(offset), RoutinePagingState::Error(failure)) = (
+            self.state.request(),
+            self.state.next_offset,
+            &self.state.paging_state,
+        ) {
+            window.push_toast(
+                page_failure_notice(
+                    cx.weak_entity(),
+                    self.selection,
+                    (request, offset, failure.clone()),
+                ),
+                cx,
+            );
         }
     }
 
@@ -27,34 +41,6 @@ impl RoutinesView {
                     .ok();
             });
         }
-    }
-
-    pub(super) fn render_page_control(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let offset = self.state.next_offset?;
-        let request = self.state.request()?;
-        let selection = self.selection;
-        let loading = self.state.paging_state == RoutinePagingState::Loading;
-        Some(
-            action_button(TOAST_ID, ActionVariant::Outline, ActionSize::Default)
-                .label(if loading {
-                    "Loading more routines…"
-                } else {
-                    "Load more"
-                })
-                .loading(loading)
-                .disabled(self.state.loading)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if view.selection == selection
-                        && view.state.request() == Some(request)
-                        && view.state.next_offset == Some(offset)
-                        && !view.state.loading
-                        && view.state.paging_state != RoutinePagingState::Loading
-                    {
-                        window.remove_toast1::<Self>(TOAST_ID, cx);
-                        view.load_more_routines(cx);
-                    }
-                })),
-        )
     }
 
     pub(super) fn load_more_routines(&mut self, cx: &mut Context<Self>) {
