@@ -157,6 +157,10 @@ shot|recording)
       large) FIXTURES+=(--large-code-block-fixture) ;;
     esac
     [[ ${HULL_CAPTURE_MARKDOWN_QUOTE:-} == 1 ]] && FIXTURES+=(--markdown-quote-fixture)
+    if [[ ${HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED:-} == 1 ]]; then
+      [[ ${HULL_CAPTURE_FAILED_IMAGE:-} == 1 ]] || { echo 'seeded failed-image Edit requires the scripted image fixture' >&2; exit 2; }
+      FIXTURES+=(--failed-image-edit-fixture)
+    fi
     [[ ${HULL_CAPTURE_HOST_DELEGATION:-} == 1 ]] && FIXTURES+=(--host-delegation-fixture)
     [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]] && FIXTURES+=(--delegation-fixture)
     [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] && FIXTURES+=(--empty-hull-fixture)
@@ -187,7 +191,7 @@ shot|recording)
       echo "capture fixtures are mutually exclusive; choose one of: ${FIXTURES[*]}" >&2
       exit 2
     fi
-    if [[ ${HULL_CAPTURE_FAILED_IMAGE:-} == 1 ]] && { (( ${#FIXTURES[@]} || ${#APP_ARGS[@]} )) || [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} || -n ${HULL_CAPTURE_VIEWER:-} ]]; }; then
+    if [[ ${HULL_CAPTURE_FAILED_IMAGE:-} == 1 ]] && { { (( ${#FIXTURES[@]} )) && [[ ${FIXTURES[0]} != --failed-image-edit-fixture ]]; } || (( ${#APP_ARGS[@]} )) || [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} || -n ${HULL_CAPTURE_VIEWER:-} ]]; }; then
       echo 'failed-image capture requires its isolated scripted fixture' >&2
       exit 2
     fi
@@ -490,7 +494,7 @@ PYTHON
     echo 'capture: choose either attachment picker failure or read failure' >&2
     exit 2
   fi
-  for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_CAPTURE_FAILED_IMAGE HULL_CAPTURE_WORK_PLAN HULL_CAPTURE_ATTACHMENT_READ_ERROR HULL_CAPTURE_ATTACHMENT_PICKER_ERROR HULL_CAPTURE_MODEL_SAVED_NEXT_TURN HULL_AWAY_CAPTURE HULL_INBOX_CAPTURE_STALE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
+  for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_CAPTURE_FAILED_IMAGE HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED HULL_CAPTURE_WORK_PLAN HULL_CAPTURE_ATTACHMENT_READ_ERROR HULL_CAPTURE_ATTACHMENT_PICKER_ERROR HULL_CAPTURE_MODEL_SAVED_NEXT_TURN HULL_AWAY_CAPTURE HULL_INBOX_CAPTURE_STALE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
     if [[ $name == HULL_AWAY_CAPTURE ]]; then
       case "${HULL_AWAY_CAPTURE:-}" in
         rows|empty|none|long) continue ;;
