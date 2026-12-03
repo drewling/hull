@@ -31,6 +31,7 @@ enum CaptureFixture {
     MarkdownQuote,
     ToolRows,
     SkillActivity,
+    FailedImageEdit,
     QueuedMessage,
     InboxHandling,
     ProjectHome,
@@ -231,6 +232,10 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ("--markdown-quote-fixture", CaptureFixture::MarkdownQuote),
     ("--tool-row-fixture", CaptureFixture::ToolRows),
     ("--skill-activity-fixture", CaptureFixture::SkillActivity),
+    (
+        "--failed-image-edit-fixture",
+        CaptureFixture::FailedImageEdit,
+    ),
     ("--queued-message-fixture", CaptureFixture::QueuedMessage),
     ("--inbox-handling-fixture", CaptureFixture::InboxHandling),
     ("--project-home-fixture", CaptureFixture::ProjectHome),
@@ -285,7 +290,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--queued-message-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -424,6 +429,18 @@ async fn seed(
     } else {
         None
     };
+    let failed_image = if fixture == CaptureFixture::FailedImageEdit {
+        Some(
+            runtime
+                .write_image_attachment(
+                    include_bytes!("../../../../scripts/ui-capture/failed-image.png").to_vec(),
+                    "image/png".into(),
+                )
+                .await?,
+        )
+    } else {
+        None
+    };
     runtime.shutdown(ShutdownMode::Drain).await?;
     let store = Store::open(root.join("hull.sqlite"))?;
     let mut transcript_seat = None;
@@ -447,6 +464,32 @@ async fn seed(
     };
     let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
     seed_transcript(&store, project, seat, task, fixture)?;
+    if let Some(artifact) = failed_image {
+        let run = RunId::new();
+        store.begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat,
+            route_id: "capture-image-route".to_owned(),
+            model: "scripted-model".to_owned(),
+        })?;
+        store.append_transcript(
+            run,
+            AttemptId::FIRST,
+            &Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![
+                    ContentBlock::Text {
+                        text: "Review this image.".into(),
+                    },
+                    ContentBlock::Image { artifact },
+                ],
+            ),
+        )?;
+        store.finish_run(run, RunState::Failed, seat, None)?;
+        fs::write(root.join("failed-image-run-id"), run.as_uuid().to_string())?;
+    }
     if let Some(lead) = lead {
         let lead_task = TaskId::new();
         store.create_task(project, lead_task, "Review release notes", lead)?;
@@ -938,7 +981,9 @@ fn seed_transcript(
         expected_revision: 0,
         content: TodoPlanContent { items },
     })?;
-    if matches!(
+    if fixture == CaptureFixture::FailedImageEdit {
+        store.finish_run(run, RunState::Interrupted, seat, None)?;
+    } else if matches!(
         fixture,
         CaptureFixture::ToolRows | CaptureFixture::SkillActivity | CaptureFixture::QueuedMessage
     ) {
