@@ -99,6 +99,7 @@ impl VoiceInstall {
                     })),
                     Ok(b"verifying") => Some(InstallState::Installing(InstallPhase::Verifying)),
                     Ok(b"cancelling") => Some(InstallState::Cancelling),
+                    Ok(b"failed") => Some(InstallState::Failed(Arc::new(()), "Not installed")),
                     _ => None,
                 }
             })
