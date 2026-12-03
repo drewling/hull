@@ -251,31 +251,29 @@ fn render_agent_install_setting(view: &SkillsView, cx: &mut Context<SkillsView>)
         .py(px(spacing::MD))
         .border_t_1()
         .border_color(theme.border)
-        .child(render_agent_install_copy(theme))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXS))
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("Allow Hull and teammates to install skills"),
+                )
+                .child(
+                    div()
+                        .id("skill-install-setting-message")
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Only from repositories you add, to an authorised destination."),
+                ),
+        )
         .child(switch)
         .into_any_element()
-}
-
-fn render_agent_install_copy(theme: crate::theme::Theme) -> impl IntoElement {
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XXS))
-        .child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("Allow Hull and teammates to install skills"),
-        )
-        .child(
-            div()
-                .id("skill-install-setting-message")
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Only from repositories you add, to an authorised destination."),
-        )
 }
 
 fn render_agent_install_switch(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {

@@ -14,8 +14,6 @@ use crate::{
 use std::collections::HashMap;
 
 const COLUMN_SHIFT: f32 = 13.0;
-const HEADER_TITLE_TOP_SHIFT: f32 = -1.0;
-const HEADER_TITLE_LEFT_SHIFT: f32 = 1.0;
 const FOOTER_BOTTOM_INSET: f32 = 43.0;
 
 actions!(
@@ -106,6 +104,7 @@ pub(crate) struct SettingsView {
     /// A message and the shortcut row it is about; `None` means it concerns the page, not a row.
     notice: Option<(Option<ActionId>, String)>,
     shortcut_save_failure: Option<std::rc::Rc<shortcuts_input::ShortcutSaveFailure>>,
+    keymap_error_shown: bool,
     provider_profiles: providers::ProviderProfiles,
     window_handle: gpui::AnyWindowHandle,
     runtime_starting: bool,
@@ -175,6 +174,7 @@ impl SettingsView {
             selected: None,
             notice: None,
             shortcut_save_failure: None,
+            keymap_error_shown: false,
             provider_profiles,
             window_handle,
             runtime_starting: false,
@@ -330,15 +330,8 @@ impl SettingsView {
 impl SettingsView {
     fn render_learned(&self, cx: &mut Context<Self>, wide_sidebar: bool) -> gpui::AnyElement {
         settings_section(
-            div()
-                .relative()
-                .top(px(-HEADER_TITLE_TOP_SHIFT))
-                .left(px(HEADER_TITLE_LEFT_SHIFT))
-                .child("What Hull has learned"),
-            div()
-                .relative()
-                .top(px(-spacing::XXS))
-                .child("A global profile learned from your answers and overrides."),
+            "What Hull has learned",
+            "A global profile learned from your answers and overrides.",
             None,
             self.learned.as_ref().map_or_else(
                 || {

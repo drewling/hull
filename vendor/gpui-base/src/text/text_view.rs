@@ -166,6 +166,7 @@ pub struct TextView {
     code_block_highlighter: Option<Arc<CodeBlockHighlighterFn>>,
     table_actions: Option<Arc<TableActionsFn>>,
     link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+    muted_links: bool,
     image_source: Option<Arc<ImageSourceFn>>,
     reveal_handler: Option<Rc<RevealHandlerFn>>,
     markdown_extensions: Arc<MarkdownExtensions>,
@@ -213,6 +214,7 @@ impl TextView {
             code_block_highlighter: None,
             table_actions: None,
             link_click_handler: None,
+            muted_links: false,
             image_source: None,
             reveal_handler: None,
             markdown_extensions: Arc::default(),
@@ -237,6 +239,7 @@ impl TextView {
             code_block_highlighter: None,
             table_actions: None,
             link_click_handler: None,
+            muted_links: false,
             image_source: None,
             reveal_handler: None,
             markdown_extensions: Arc::default(),
@@ -261,6 +264,7 @@ impl TextView {
             code_block_highlighter: None,
             table_actions: None,
             link_click_handler: None,
+            muted_links: false,
             image_source: None,
             reveal_handler: None,
             markdown_extensions: Arc::default(),
@@ -278,6 +282,12 @@ impl TextView {
         F: Fn(&gpui::SharedUri) -> gpui::ImageSource + Send + Sync + 'static,
     {
         self.image_source = Some(Arc::new(resolver));
+        self
+    }
+
+    /// Present links as ordinary text when the surrounding content cannot yet activate them.
+    pub fn muted_links(mut self, muted: bool) -> Self {
+        self.muted_links = muted;
         self
     }
 
@@ -672,6 +682,11 @@ impl Element for TextView {
                 surface_style = text_view_style.on_text_color(color);
                 text_view_style = &surface_style;
             }
+        }
+        let muted_style;
+        if self.muted_links {
+            muted_style = text_view_style.clone().without_link_emphasis();
+            text_view_style = &muted_style;
         }
         let foreground = text_view_style.foreground();
         let text_view_style = (*state.read(cx).text_view_style != *text_view_style)

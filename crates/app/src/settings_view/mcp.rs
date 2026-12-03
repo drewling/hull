@@ -367,11 +367,10 @@ impl McpSettingsView {
 
 impl Render for McpSettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let add = action_button("mcp-add", ActionVariant::Primary, ActionSize::Default)
+        let add = action_button("mcp-add", ActionVariant::Outline, ActionSize::Default)
             .label("Add server")
             .disabled(self.data.is_none() || self.busy)
-            .on_click(cx.listener(|view, _, window, cx| view.open_editor(window, cx)))
-            .into_any_element();
+            .on_click(cx.listener(|view, _, window, cx| view.open_editor(window, cx)));
         let edit_json = action_button("mcp-edit-json", ActionVariant::Outline, ActionSize::Default)
             .label("Edit in mcp.json")
             .disabled(self.data.is_none() || self.busy)
@@ -380,8 +379,17 @@ impl Render for McpSettingsView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::SM))
-            .child(edit_json)
+            .gap(px(spacing::LG))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(px(20.))
+                    .child(edit_json)
+                    .child(add),
+            )
             .when_some(self.notice.as_ref(), |body, message| {
                 body.child(
                     empty_state_note(message.clone(), cx)
@@ -440,8 +448,8 @@ impl Render for McpSettingsView {
             );
         settings_section(
             "MCP servers",
-            "Available to all seats.",
-            Some(add),
+            "Available to every seat. Status is last recorded.",
+            None,
             content,
             cx,
         )

@@ -183,7 +183,58 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let theme = cx.hull_theme();
+        let scroll = self.list_scroll.clone();
+        let next = self
+            .state
+            .next
+            .filter(|_| self.failed_load.is_none() && self.state.status == InboxStatus::Ready);
+        let handling = self.state.handling_next.filter(|_| {
+            self.state.status == InboxStatus::Ready
+                && self.state.filter == InboxTab::NeedsYou
+                && self.state.handling_expanded
+                && !self.state.handling_load.error
+                && !self.state.handling_load.loading
+        });
+        let scope = self.project_scope;
+        let filter = self.state.filter;
+        let view = cx.weak_entity();
         let mut list = div()
+            .on_children_prepainted(move |_, window, _| {
+                if (next.is_some() || handling.is_some())
+                    && scroll.max_offset().y + scroll.offset().y <= px(64.)
+                {
+                    let view = view.clone();
+                    let scroll = scroll.clone();
+                    window.on_next_frame(move |_, cx| {
+                        view.update(cx, |view, cx| {
+                            if view.project_scope != scope
+                                || view.state.filter != filter
+                                || scroll.max_offset().y + scroll.offset().y > px(64.)
+                            {
+                                return;
+                            }
+                            if let Some(cursor) = next {
+                                if view.state.next == Some(cursor)
+                                    && view.state.status == InboxStatus::Ready
+                                    && view.failed_load.is_none()
+                                {
+                                    view.reload(true, cx);
+                                }
+                            } else if let Some(cursor) = handling
+                                && view.state.status == InboxStatus::Ready
+                                && view.state.filter == InboxTab::NeedsYou
+                                && view.state.handling_expanded
+                                && view.state.handling_next == Some(cursor)
+                                && !view.state.handling_load.error
+                                && !view.state.handling_load.loading
+                            {
+                                view.load_more_handling(cx);
+                            }
+                        })
+                        .ok();
+                    });
+                }
+            })
             .w(px(INBOX_LIST_WIDTH))
             .min_w(px(INBOX_LIST_MIN_WIDTH))
             .h_full()
@@ -307,26 +358,6 @@ impl DecisionsView {
                 cx.listener(move |this, _, _, cx| this.retry_list_load(request, cx)),
                 cx,
             ));
-        } else if let Some(cursor) = self.state.next
-            && self.failed_load.is_none()
-        {
-            let filter = self.state.filter;
-            let scope = self.project_scope;
-            list = list.child(
-                action_button("more-decisions", ActionVariant::Ghost, ActionSize::Small)
-                    .label("Load more")
-                    .disabled(self.state.status != InboxStatus::Ready)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.project_scope == scope
-                            && this.state.filter == filter
-                            && this.state.next == Some(cursor)
-                            && this.state.status == InboxStatus::Ready
-                            && this.failed_load.is_none()
-                        {
-                            this.reload(true, cx);
-                        }
-                    })),
-            );
         }
         list
     }
@@ -421,26 +452,6 @@ impl DecisionsView {
                     }),
                     cx,
                 )
-                .into_any_element(),
-            );
-        } else if self.state.handling_next.is_some() && !self.state.handling_load.error {
-            rows.push(
-                action_button(
-                    "more-handling-inbox",
-                    ActionVariant::Ghost,
-                    ActionSize::Small,
-                )
-                .label("Load more")
-                .disabled(self.state.handling_load.loading)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.project_scope == scope
-                        && this.state.handling_expanded
-                        && this.state.handling_next == cursor
-                        && !this.state.handling_load.error
-                    {
-                        this.load_more_handling(cx);
-                    }
-                }))
                 .into_any_element(),
             );
         }

@@ -63,7 +63,7 @@ impl SettingsPage {
             Self::Skills => Icon::new(gpui_kit::assets::IconName::Sparkles),
             Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),
             Self::Voice => Icon::new(IconName::Mic),
-            Self::Mcp => Icon::new(gpui_kit::assets::IconName::Plug),
+            Self::Mcp => Icon::new(gpui_kit::assets::IconName::Server),
             Self::Tools => Icon::new(gpui_kit::assets::IconName::Hammer),
         }
     }
@@ -145,6 +145,7 @@ impl SettingsView {
     pub(super) fn sync_learned_active(&self, cx: &mut Context<Self>) {
         super::providers::schedule_feedback_toasts(cx);
         Self::schedule_tools_toast(cx);
+        Self::schedule_keymap_error_toast(cx);
         self.mcp.update(cx, |view, cx| {
             view.set_active(self.visible && self.page == SettingsPage::Mcp, cx);
         });
@@ -278,7 +279,7 @@ impl SettingsView {
             .px(px(SIDEBAR_ROW_PAD_X))
             .rounded(px(CONTROL_RADIUS))
             .text_size(px(BODY_SIZE))
-            .text_color(theme.text_muted)
+            .text_color(theme.text)
             .accessibility_label(if self.page == page {
                 // Native accessibility adapters do not expose "selected" on a button, so say it.
                 format!("{}, current page", page.label())

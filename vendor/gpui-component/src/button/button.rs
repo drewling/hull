@@ -513,6 +513,12 @@ impl Button {
         self
     }
 
+    /// Use the caller's focus handle for this button's focus and activation.
+    pub fn track_focus(mut self, focus_handle: &gpui::FocusHandle) -> Self {
+        self.focus_handle = Some(focus_handle.clone());
+        self
+    }
+
     /// Set the tab index of the button, it will be used to focus the button by tab key.
     ///
     /// Default is 0.
@@ -657,9 +663,9 @@ impl RenderOnce for Button {
         let pointer_border = self.pointer_border;
         let mut base = self.base;
         let children = self.children;
-        let normal_style = style.normal(self.outline, cx);
-        let selected_style = style.selected(self.outline, cx);
-        let disabled_style = style.disabled(self.outline, cx);
+        let mut normal_style = style.normal(self.outline, cx);
+        let mut selected_style = style.selected(self.outline, cx);
+        let mut disabled_style = style.disabled(self.outline, cx);
         let icon_size = self.icon_size.unwrap_or_else(|| match self.size {
             Size::Size(v) => Size::Size(v * 0.75),
             _ => self.size,
@@ -694,18 +700,36 @@ impl RenderOnce for Button {
             ButtonRounded::None => Pixels::ZERO,
         };
 
+        let glass_rounding = base
+            .style()
+            .corner_radii
+            .top_left
+            .map(|radius| radius.to_pixels(window.rem_size()))
+            .unwrap_or(rounding);
         let glass = self.glass.then(|| {
+            let background = if disabled {
+                disabled_style.bg
+            } else if selected {
+                selected_style.bg
+            } else {
+                normal_style.bg
+            };
             cx.try_global::<super::ButtonGlass>().and_then(|surface| {
                 (surface.0)(
                     window,
                     format!("button-glass-{:?}", self.id),
-                    rounding,
-                    normal_style.bg.as_solid().unwrap_or_else(gpui::transparent_black),
+                    glass_rounding,
+                    background.as_solid().unwrap_or_else(gpui::transparent_black),
                 )
             })
         }).flatten();
         let has_glass = glass.is_some();
         if has_glass {
+            if style.is_ghost() {
+                normal_style.fg = cx.theme().foreground;
+                selected_style.fg = cx.theme().foreground;
+                disabled_style.fg = cx.theme().foreground.opacity(0.5);
+            }
             base = base
                 .relative()
                 .group("button-glass")
@@ -798,7 +822,11 @@ impl RenderOnce for Button {
                             let this = this
                                 .bg(active_style.bg)
                                 .border_color(active_style.border)
-                                .text_color(active_style.fg);
+                                .text_color(if has_glass && style.is_ghost() {
+                                    cx.theme().foreground
+                                } else {
+                                    active_style.fg
+                                });
                             if let Some((_, pressed, _, surface, placement)) =
                                 pointer_border.filter(|_| !keyboard_focus)
                             {
@@ -854,7 +882,11 @@ impl RenderOnce for Button {
                 let this = this
                     .bg(hover_style.bg)
                     .border_color(hover_style.border)
-                    .text_color(hover_style.fg);
+                    .text_color(if has_glass && style.is_ghost() {
+                        cx.theme().foreground
+                    } else {
+                        hover_style.fg
+                    });
                 if let Some((hover, _, surface, _, placement)) =
                     pointer_border.filter(|_| !keyboard_focus)
                 {
@@ -974,7 +1006,7 @@ impl RenderOnce for Button {
                     .id("glass-feedback")
                     .absolute()
                     .inset_0()
-                    .rounded(rounding)
+                    .rounded(glass_rounding)
                     .group_hover("button-glass", |overlay| overlay.bg(hover))
                     .group_active("button-glass", |overlay| overlay.bg(active)),
             )
