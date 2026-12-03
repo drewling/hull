@@ -4,9 +4,7 @@ use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, prelude::*, px,
 };
-use gpui_component::ElementExt as _;
 use gpui_component::scroll::ScrollableElement;
-use std::rc::Rc;
 
 pub(super) fn render_expanded_plan(
     view: &SeatTodoView,
@@ -21,8 +19,35 @@ pub(super) fn render_expanded_plan(
     let has_more_steps = steps_below(scroll);
     let measured_scroll = scroll.clone();
     let weak = cx.weak_entity();
+    let next_cursor = plan
+        .next_cursor
+        .clone()
+        .filter(|_| !plan.loading_more && plan.continuation_error.is_none());
+    let target = view.target;
     div()
         .on_children_prepainted(move |_, window, _| {
+            if let Some(cursor) = next_cursor.as_ref()
+                && measured_scroll.max_offset().y + measured_scroll.offset().y <= px(64.)
+            {
+                let weak = weak.clone();
+                let cursor = cursor.clone();
+                let scroll = measured_scroll.clone();
+                window.on_next_frame(move |window, cx| {
+                    weak.update(cx, |view, cx| {
+                        if view.popup_open
+                            && view.expanded
+                            && view.target == target
+                            && scroll.max_offset().y + scroll.offset().y <= px(64.)
+                            && matches!(&view.state, TodoPlanLoadState::Ready(plan)
+                                if plan.next_cursor.as_ref() == Some(&cursor)
+                                    && !plan.loading_more && plan.continuation_error.is_none())
+                        {
+                            view.load_more(window, cx);
+                        }
+                    })
+                    .ok();
+                });
+            }
             // Focus reveal and the fallback viewport can scroll without dispatching to the list.
             if steps_below(&measured_scroll) != has_more_steps {
                 let weak = weak.clone();
@@ -38,7 +63,7 @@ pub(super) fn render_expanded_plan(
         .mx_auto()
         .flex()
         .flex_col()
-        .child(render_ready_plan(view, plan, scroll, cx))
+        .child(render_ready_plan(view, plan, cx))
         .when(has_more_steps, |content| {
             content.child(
                 div()
@@ -58,23 +83,11 @@ fn steps_below(scroll: &gpui::ScrollHandle) -> bool {
 fn render_ready_plan(
     view: &SeatTodoView,
     plan: &TodoPlanPages,
-    scroll: &gpui::ScrollHandle,
     cx: &mut Context<SeatTodoView>,
 ) -> gpui::AnyElement {
-    let continuation = render_plan_continuation(view, plan, cx).map(|control| {
-        div()
-            .p(px(crate::components::FOCUS_REVEAL_INSET))
-            .track_focus(&view.continuation_focus)
-            .on_prepaint(crate::components::reveal_focused(
-                scroll.clone(),
-                view.continuation_focus.clone(),
-                view.continuation_was_focused.clone(),
-            ))
-            .tab_stop(false)
-            .child(control)
-    });
     div()
         .id("seat-todo-plan-scroll")
+        .debug_selector(|| "seat-todo-plan-scroll".into())
         .relative()
         .flex()
         .flex_col()
@@ -92,74 +105,10 @@ fn render_ready_plan(
             super::seat_needs_restart(view.attention),
             cx,
         ))
-        .children(continuation)
         .when(!view.fallback_scroll.1.get(), |list| {
             list.vertical_scrollbar(&view.plan_scroll)
         })
         .into_any_element()
-}
-
-fn render_plan_continuation(
-    view: &SeatTodoView,
-    plan: &TodoPlanPages,
-    cx: &mut Context<SeatTodoView>,
-) -> Option<gpui::AnyElement> {
-    let cursor = plan.next_cursor.clone()?;
-    let target = view.target;
-    let failure = plan.continuation_error.clone();
-    let action = crate::components::action_button(
-        "seat-todo-plan-continuation",
-        crate::components::ActionVariant::Ghost,
-        crate::components::ActionSize::Small,
-    )
-    .on_click(cx.listener(move |this, _, window, cx| {
-        if this.target != target
-            || !matches!(
-                &this.state,
-                TodoPlanLoadState::Ready(current)
-                    if current.next_cursor.as_ref() == Some(&cursor)
-                        && match (&current.continuation_error, &failure) {
-                            (None, None) => true,
-                            (Some(current), Some(failure)) => Rc::ptr_eq(current, failure),
-                            _ => false,
-                        }
-                        && !current.loading_more
-            )
-        {
-            return;
-        }
-        this.load_more(window, cx);
-    }));
-    if plan.continuation_error.is_some() {
-        if view.feedback_visible {
-            return None;
-        }
-        return Some(
-            action
-                .label("Retry loading more saved steps")
-                .accessibility_label("Retry loading more saved steps")
-                .into_any_element(),
-        );
-    }
-    Some(
-        action
-            .label(if plan.loading_more {
-                "Loading more saved steps…".to_owned()
-            } else {
-                format!(
-                    "Load more steps ({} of {})",
-                    plan.items.len(),
-                    plan.total_items
-                )
-            })
-            .accessibility_label(if plan.loading_more {
-                "Loading more saved steps…"
-            } else {
-                "Load more saved steps"
-            })
-            .when(plan.loading_more, |action| action.role(gpui::Role::Status))
-            .into_any_element(),
-    )
 }
 
 fn render_plan(
