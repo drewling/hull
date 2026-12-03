@@ -40,6 +40,7 @@ struct ActivityState {
 struct ActivitySession {
     sender: watch::Sender<ToolActivitySnapshot>,
     skill_presentations: mpsc::Sender<SkillInstallPresentation>,
+    presenter_ready: watch::Sender<Option<bool>>,
     state: Mutex<ActivityState>,
 }
 
@@ -55,10 +56,12 @@ impl ActivitySession {
         };
         let (sender, _) = watch::channel(snapshot.clone());
         let (skill_presentations, receiver) = mpsc::channel(1);
+        let (presenter_ready, _) = watch::channel(Some(false));
         (
             Self {
                 sender,
                 skill_presentations,
+                presenter_ready,
                 state: Mutex::new(ActivityState {
                     snapshot,
                     active_calls: HashMap::new(),
@@ -140,6 +143,7 @@ impl ActivitySession {
             return;
         }
         state.presenter_available = false;
+        self.presenter_ready.send_replace(Some(false));
         if let Some(pending) = &state.pending_presentation {
             pending.cancel();
         }
@@ -216,6 +220,7 @@ impl SkillInstallPresenter {
         if let Some(session) = self.0.upgrade() {
             let mut state = lock_state(&session.state);
             state.presenter_available = available;
+            session.presenter_ready.send_replace(Some(available));
             if !available && let Some(pending) = &state.pending_presentation {
                 pending.cancel();
             }
@@ -224,6 +229,13 @@ impl SkillInstallPresenter {
 }
 
 impl ToolActivitySubscription {
+    /// The app calls this before dispatch when it will attach the run to a view.
+    pub fn expect_skill_install_presenter(&self) {
+        if let Some(session) = self.session.upgrade() {
+            session.presenter_ready.send_replace(None);
+        }
+    }
+
     #[must_use]
     pub fn skill_install_presenter(&self) -> SkillInstallPresenter {
         SkillInstallPresenter(self.session.clone())
@@ -314,6 +326,18 @@ impl ToolActivityRegistry {
         let Some(session) = self.session(run) else {
             return None;
         };
+        let mut ready = session.presenter_ready.subscribe();
+        loop {
+            match *ready.borrow_and_update() {
+                Some(true) => break,
+                Some(false) => return None,
+                None => {}
+            }
+            tokio::select! {
+                _ = cancellation.cancelled() => return None,
+                result = ready.changed() => if result.is_err() { return None; },
+            }
+        }
         let (acknowledged, result) = oneshot::channel();
         let revoked = CancellationToken::new();
         {

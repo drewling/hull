@@ -3,6 +3,66 @@ use hull_core::{AttemptId, RunId, ToolCallId};
 use std::sync::Arc;
 
 #[tokio::test]
+async fn fast_skill_request_waits_for_expected_view_attachment() {
+    let registry = Arc::new(ToolActivityRegistry::default());
+    let run = RunId::new();
+    let mut subscription = registry.prepare(run).unwrap();
+    subscription.expect_skill_install_presenter();
+    let presenter = subscription.skill_install_presenter();
+    let mut presentations = subscription.take_skill_install_presentations().unwrap();
+    let (started, started_rx) = tokio::sync::oneshot::channel();
+    let pending = {
+        let registry = registry.clone();
+        tokio::spawn(async move {
+            drop(started.send(()));
+            registry
+                .present_skill_install(
+                    run,
+                    "/scratch/skill".into(),
+                    &tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+        })
+    };
+    started_rx.await.unwrap();
+    tokio::task::yield_now().await;
+    assert!(
+        !pending.is_finished(),
+        "dispatch waits for the expected view, not a timer"
+    );
+    presenter.set_available(true);
+    let request = presentations.recv().await.unwrap();
+    assert!(!pending.is_finished());
+    request.acknowledge();
+    assert!(pending.await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn unattached_skill_presenter_is_released_without_a_write() {
+    let registry = Arc::new(ToolActivityRegistry::default());
+    let run = RunId::new();
+    let subscription = registry.prepare(run).unwrap();
+    subscription.expect_skill_install_presenter();
+    let (started, started_rx) = tokio::sync::oneshot::channel();
+    let pending = {
+        let registry = registry.clone();
+        tokio::spawn(async move {
+            drop(started.send(()));
+            registry
+                .present_skill_install(
+                    run,
+                    "/scratch/skill".into(),
+                    &tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+        })
+    };
+    started_rx.await.unwrap();
+    drop(subscription);
+    assert!(pending.await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn skill_destination_requires_a_live_presenter_and_render_acknowledgement() {
     let registry = Arc::new(ToolActivityRegistry::default());
     let run = RunId::new();
