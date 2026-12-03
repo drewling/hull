@@ -24,9 +24,13 @@ impl AwayView {
                     div()
                         .pt(px(spacing::SM))
                         .when(loading, |page| {
-                            page.role(gpui::Role::Status)
-                                .aria_label("Loading more…")
-                                .child("Loading more…")
+                            page.child(
+                                div()
+                                    .id("away-page-loading")
+                                    .role(gpui::Role::Status)
+                                    .aria_label("Loading more…")
+                                    .child("Loading more…"),
+                            )
                         })
                         .on_prepaint(move |bounds, _, cx| {
                             let viewport = scroll.bounds();
