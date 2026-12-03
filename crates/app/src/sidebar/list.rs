@@ -13,7 +13,7 @@ use hull_core::SeatView;
 use super::menu::{ProjectMenu, project_actions_button, project_actions_menu};
 use super::rail::seat_avatar;
 use super::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps};
-use crate::components::{empty_state_note, error_state_with_button};
+use crate::components::empty_state_note;
 use crate::hull_row::HullRow;
 use crate::sidebar::{
     PROJECT_LIST_ROW_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
@@ -41,7 +41,7 @@ impl Sidebar {
         let (width, ring) = layout;
         let weak = cx.weak_entity();
         let loading = (self.loading && !self.refreshing) || (props.screen_loading && !self.error);
-        let empty = self.empty_project_rows(loading, &weak, cx);
+        let empty = self.empty_project_rows(loading, cx);
         let mut before = 1 + empty.len();
         let mut focus = None;
         let scroll = self.list_scroll.clone();
@@ -124,18 +124,13 @@ impl Sidebar {
         {
             self.list_scroll.scroll_to_item(row);
         }
-        rows = rows.children(self.project_list_tail(props, loading, &weak, cx));
+        rows = rows.children(self.project_list_tail(props, loading, cx));
         #[cfg(test)]
         let rows = rows.debug_selector(|| "sidebar-list".to_owned());
         rows
     }
 
-    fn empty_project_rows(
-        &self,
-        loading: bool,
-        weak: &WeakEntity<Self>,
-        cx: &gpui::App,
-    ) -> Vec<AnyElement> {
+    fn empty_project_rows(&self, loading: bool, cx: &gpui::App) -> Vec<AnyElement> {
         if !self.projects.is_empty() {
             return Vec::new();
         }
@@ -159,10 +154,7 @@ impl Sidebar {
                 .collect();
         }
         if self.error {
-            vec![
-                self.retry_line("Could not load projects", "retry-project-list", weak, cx)
-                    .into_any_element(),
-            ]
+            Vec::new()
         } else {
             vec![status_line("No projects yet", cx).into_any_element()]
         }
@@ -172,24 +164,13 @@ impl Sidebar {
         &self,
         props: &SidebarProps,
         loading: bool,
-        weak: &WeakEntity<Self>,
         cx: &gpui::App,
     ) -> Vec<AnyElement> {
         let mut rows = Vec::new();
         if let Some(notice) = &props.notice {
             rows.push(status_line(notice, cx).into_any_element());
         }
-        if self.error && !self.projects.is_empty() {
-            rows.push(
-                self.retry_line(
-                    "Could not load more projects",
-                    "retry-project-page",
-                    weak,
-                    cx,
-                )
-                .into_any_element(),
-            );
-        } else if loading && !self.projects.is_empty() {
+        if loading && !self.projects.is_empty() {
             rows.push(status_line("Loading more…", cx).into_any_element());
         }
         if props.no_seats && !self.projects.is_empty() {
@@ -207,46 +188,6 @@ impl Sidebar {
             );
         }
         rows
-    }
-
-    fn retry_line(
-        &self,
-        message: &'static str,
-        id: &'static str,
-        weak: &WeakEntity<Self>,
-        cx: &gpui::App,
-    ) -> impl IntoElement {
-        let retry = weak.clone();
-        let failed_offset = self.failed_offset;
-        let host = self.data.clone();
-        error_state_with_button(
-            id.into(),
-            message,
-            crate::components::action_button(
-                id,
-                crate::components::ActionVariant::Ghost,
-                crate::components::ActionSize::Small,
-            )
-            .label("Retry")
-            .on_click(move |_, _, cx| {
-                // The view or window may already be closed.
-                retry
-                    .update(cx, |sidebar, cx| {
-                        if sidebar.error
-                            && failed_offset.is_some()
-                            && sidebar.failed_offset == failed_offset
-                            && sidebar.matches_rendered_host(host.as_ref())
-                        {
-                            sidebar.retry(cx);
-                        }
-                    })
-                    .ok();
-            }),
-            cx,
-        )
-        .px(px(spacing::MD))
-        .py(px(spacing::XS))
-        .text_size(px(META_SIZE))
     }
 
     fn project_row(

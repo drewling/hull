@@ -137,6 +137,8 @@ pub(crate) struct Sidebar {
     loading: bool,
     refreshing: bool,
     error: bool,
+    project_failure: Option<Rc<()>>,
+    announced_project_failure: Option<Rc<()>>,
     page_task: Option<Task<()>>,
     loading_offset: Option<usize>,
     failed_offset: Option<usize>,
@@ -162,6 +164,8 @@ impl Sidebar {
             loading: false,
             refreshing: false,
             error: false,
+            project_failure: None,
+            announced_project_failure: None,
             page_task: None,
             loading_offset: None,
             failed_offset: None,
@@ -287,6 +291,7 @@ fn sidebar_surface(overlay: bool, cx: &App) -> gpui::Rgba {
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.show_project_failure(window, cx);
         let Some(props) = self.props.clone() else {
             return div().into_any_element();
         };

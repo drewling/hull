@@ -19,6 +19,93 @@ enum Refresh {
 }
 
 impl Sidebar {
+    pub(super) fn show_project_failure(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(failure) = self.project_failure.clone() else {
+            if self.announced_project_failure.take().is_some() {
+                use crate::toast_stack::ToastWindowExt as _;
+                window.remove_toast1::<Sidebar>("sidebar-projects", cx);
+            }
+            return;
+        };
+        if self
+            .announced_project_failure
+            .as_ref()
+            .is_some_and(|seen| std::rc::Rc::ptr_eq(seen, &failure))
+        {
+            return;
+        }
+        let Some(offset) = self.failed_offset else {
+            return;
+        };
+        let host = self.data.clone();
+        let more = !self.projects.is_empty();
+        self.announced_project_failure = Some(failure.clone());
+        cx.on_next_frame(window, move |sidebar, window, cx| {
+            use crate::toast_stack::ToastWindowExt as _;
+            if !sidebar.error
+                || sidebar.failed_offset != Some(offset)
+                || !sidebar.matches_rendered_host(host.as_ref())
+                || !sidebar
+                    .project_failure
+                    .as_ref()
+                    .is_some_and(|current| std::rc::Rc::ptr_eq(current, &failure))
+            {
+                return;
+            }
+            let weak = cx.weak_entity();
+            let dismissed = std::rc::Rc::new(std::cell::Cell::new(false));
+            let dismissal = dismissed.clone();
+            window.push_toast(
+                crate::toast_stack::Notice::error()
+                    .id1::<Sidebar>("sidebar-projects")
+                    .message(if more {
+                        "Could not load more projects."
+                    } else {
+                        "Could not load projects."
+                    })
+                    .persistent()
+                    .with_dismiss("dismiss-sidebar-project-failure")
+                    .on_dismiss(move |_, _| dismissal.set(true))
+                    .action(move |_, _| {
+                        let weak = weak.clone();
+                        let host = host.clone();
+                        let failure = failure.clone();
+                        let dismissed = dismissed.clone();
+                        crate::theme::toast_retry("retry-sidebar-projects").on_click(
+                            move |_, window, cx| {
+                                if dismissed.get() {
+                                    return;
+                                }
+                                let started = weak
+                                    .update(cx, |sidebar, cx| {
+                                        if !sidebar.error
+                                            || sidebar.failed_offset != Some(offset)
+                                            || !sidebar.matches_rendered_host(host.as_ref())
+                                            || !sidebar.project_failure.as_ref().is_some_and(
+                                                |current| std::rc::Rc::ptr_eq(current, &failure),
+                                            )
+                                        {
+                                            return false;
+                                        }
+                                        sidebar.retry(cx);
+                                        true
+                                    })
+                                    .unwrap_or(false);
+                                if started {
+                                    window.remove_toast1::<Sidebar>("sidebar-projects", cx);
+                                }
+                            },
+                        )
+                    }),
+                cx,
+            );
+        });
+    }
+
     /// Reads the first page again and keeps following the project list from there.
     pub(crate) fn reload(&mut self, data: RuntimeHostData, cx: &mut Context<Self>) {
         // An earlier page or refresh may still be reading from the previous host.
@@ -50,6 +137,7 @@ impl Sidebar {
         self.loading = true;
         self.loading_offset = Some(offset);
         self.error = false;
+        self.project_failure = None;
         self.page_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_projects(offset, PROJECT_PAGE_SIZE).await;
             // The view or window may already be closed.
@@ -90,6 +178,7 @@ impl Sidebar {
             Err(_) => {
                 self.failed_offset = Some(offset);
                 self.error = true;
+                self.project_failure = Some(std::rc::Rc::new(()));
                 cx.emit(SidebarEvent::ProjectListFailed);
             }
         }
@@ -116,6 +205,7 @@ impl Sidebar {
                         this.update(cx, |sidebar, cx| {
                             sidebar.failed_offset = Some(0);
                             sidebar.error = true;
+                            sidebar.project_failure = Some(std::rc::Rc::new(()));
                             cx.emit(SidebarEvent::ProjectListFailed);
                             cx.notify();
                         })
@@ -194,6 +284,7 @@ async fn refresh_list(
         }
         sidebar.failed_offset = (!applied).then_some(0);
         sidebar.error = !applied;
+        sidebar.project_failure = (!applied).then(|| std::rc::Rc::new(()));
         cx.notify();
         applied
     });

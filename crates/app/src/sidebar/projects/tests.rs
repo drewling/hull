@@ -668,6 +668,47 @@ fn sidebar_scroll_cannot_page_a_new_host_or_offset(test_cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
+fn sidebar_project_failure_requires_explicit_toast_retry(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::ToastWindowExt as _;
+    use std::{cell::RefCell, rc::Rc};
+    crate::theme::prepare_test_app_context(test_cx);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|_| {
+            let mut sidebar = Sidebar::new(Vec::new());
+            sidebar.data = Some(data.host_data());
+            sidebar.error = true;
+            sidebar.failed_offset = Some(4);
+            sidebar.project_failure = Some(Rc::new(()));
+            sidebar
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let sidebar = slot.borrow().as_ref().unwrap().clone();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert_eq!(window.toasts(cx).len(), 1);
+        assert!(sidebar.read(cx).loading_offset.is_none());
+    });
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(retry, gpui::Modifiers::default());
+    window.update(|_, cx| assert_eq!(sidebar.read(cx).loading_offset, Some(4)));
+}
+
+#[gpui::test]
 fn empty_project_sidebar_has_one_empty_state_and_a_named_add_control(
     test_cx: &mut gpui::TestAppContext,
 ) {
