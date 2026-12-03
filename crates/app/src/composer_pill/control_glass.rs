@@ -20,6 +20,7 @@ unsafe extern "C" {
         clip_height: f32,
         visible: bool,
         opacity: f32,
+        radius: f32,
     );
     fn hull_control_glass_tint(glass: *mut c_void, red: f32, green: f32, blue: f32, alpha: f32);
     fn hull_control_glass_destroy(glass: *mut c_void);
@@ -71,8 +72,10 @@ fn surface(id: String, radius: f32, opacity: f32, tint: Option<gpui::Rgba>) -> i
     let below = tint.is_some();
     canvas(
         move |bounds, window, cx| {
+            let diameter: f32 = bounds.size.width.min(bounds.size.height).into();
+            let radius = radius.min(diameter / 2.);
             let Some(view) = native_view(window) else {
-                return false;
+                return (false, radius);
             };
             let glass = window.use_keyed_state(id, cx, |_, _| {
                 // SAFETY: The NSView handle is live; the shim returns an owned reference.
@@ -107,14 +110,15 @@ fn surface(id: String, radius: f32, opacity: f32, tint: Option<gpui::Rgba>) -> i
                         clip.size.height.into(),
                         visible,
                         opacity,
+                        radius,
                     );
                 }
-                visible
+                (visible, radius)
             } else {
-                false
+                (false, radius)
             }
         },
-        move |bounds, visible, window, _| {
+        move |bounds, (visible, radius), window, _| {
             if below && visible {
                 window.paint_glass_cutout(bounds, gpui::px(radius));
             }

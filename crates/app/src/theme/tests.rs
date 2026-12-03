@@ -42,6 +42,7 @@ fn list_row_hover_covers_its_full_width_without_a_real_pointer(cx: &mut gpui::Te
 
 thread_local! {
     static GLASS_TINTS: RefCell<Vec<(String, gpui::Hsla)>> = const { RefCell::new(Vec::new()) };
+    static GLASS_RADII: RefCell<Vec<(String, gpui::Pixels)>> = const { RefCell::new(Vec::new()) };
 }
 
 struct GlassStateHarness {
@@ -149,6 +150,56 @@ fn native_glass_uses_disabled_and_selected_material_roles(cx: &mut gpui::TestApp
             selected, enabled,
             "selected material must use its selected role"
         );
+    });
+}
+
+#[gpui::test]
+fn glass_backing_uses_the_button_instance_radius(cx: &mut gpui::TestAppContext) {
+    use crate::components::{ActionSize, ActionVariant, action_button};
+
+    struct Harness;
+    impl Render for Harness {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .child(action_button("attach", ActionVariant::Icon, ActionSize::Small).glass())
+                .child(action_button("mic", ActionVariant::Icon, ActionSize::Default).glass())
+                .child(
+                    action_button("send", ActionVariant::Primary, ActionSize::Default)
+                        .size(px(28.))
+                        .rounded_full()
+                        .glass(),
+                )
+                .child(
+                    action_button("square", ActionVariant::IconSquare, ActionSize::Default).glass(),
+                )
+                .child(
+                    action_button("pill", ActionVariant::Primary, ActionSize::Default)
+                        .label("Connect")
+                        .glass(),
+                )
+        }
+    }
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(gpui_component::button::ButtonGlass(|_, id, radius, _| {
+            GLASS_RADII.with_borrow_mut(|radii| radii.push((id, radius)));
+            Some(div().into_any_element())
+        }));
+    });
+    GLASS_RADII.with_borrow_mut(Vec::clear);
+    let (_, window) = cx.add_window_view(|_, _| Harness);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    GLASS_RADII.with_borrow(|radii| {
+        let radius = |name: &str| radii.iter().find(|(id, _)| id.contains(name)).unwrap().1;
+        assert!(radius("attach") >= px(12.));
+        assert!(radius("mic") >= px(14.));
+        assert!(radius("send") >= px(14.));
+        assert_eq!(radius("square"), px(crate::theme::CONTROL_RADIUS));
+        assert_eq!(radius("pill"), px(crate::theme::CONTROL_HEIGHT / 2.));
     });
 }
 
