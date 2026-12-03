@@ -656,9 +656,23 @@ impl SeatView {
                                 if restore {
                                     let composer = this.composer.downgrade();
                                     let picker = picker.downgrade();
+                                    let shell_focus = window
+                                        .root::<gpui_kit::base::Root>()
+                                        .flatten()
+                                        .and_then(|root| {
+                                            root.read(cx)
+                                                .view()
+                                                .clone()
+                                                .downcast::<crate::shell::AppShell>()
+                                                .ok()
+                                        })
+                                        .map(|shell| shell.read(cx).focus_handle.clone());
                                     window.on_next_frame(move |window, cx| {
+                                        let current_focus = window.focused(cx);
                                         if window.is_window_active()
-                                            && window.focused(cx) == focused
+                                            && (current_focus == focused
+                                                || (shell_focus.is_some()
+                                                    && current_focus == shell_focus))
                                             && picker
                                                 .upgrade()
                                                 .is_some_and(|picker| !picker.read(cx).open)
