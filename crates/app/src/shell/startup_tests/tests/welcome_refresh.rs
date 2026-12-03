@@ -129,10 +129,13 @@ async fn welcome_examples_hide_during_refresh_without_hiding_existing_projects(
     .await
     .unwrap();
     drop(guards);
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        Duration::from_secs(5),
-        |items| {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let ready = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            let items = gpui_kit::base::test_support::snapshots(window);
             items.iter().any(|item| item.label() == Some("Retry"))
                 && items
                     .iter()
@@ -140,7 +143,15 @@ async fn welcome_examples_hide_during_refresh_without_hiding_existing_projects(
                 && !items
                     .iter()
                     .any(|item| item.label() == Some("Review priorities: What needs my attention?"))
-        },
-    )
-    .await;
+        });
+        if ready {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "retained project and Retry toast did not appear"
+        );
+        window.run_until_parked();
+        window.executor().timer(Duration::from_millis(16)).await;
+    }
 }
