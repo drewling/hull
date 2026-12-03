@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use super::*;
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 use hull_runtime::skills::discovery::GitHubSkillScanStatus;
@@ -36,6 +38,86 @@ impl ScanSource {
                 Ok(capture::scan(&root, repository))
             }
         }
+    }
+}
+
+impl SkillsView {
+    pub(in crate::settings_view::skills) fn sync_discover_read_toast(
+        &self,
+        cx: &mut Context<Self>,
+    ) {
+        let window = self.window_handle;
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    weak.update(cx, |view, cx| view.show_discover_read_toast(window, cx))
+                        .ok();
+                })
+                .ok();
+        });
+    }
+
+    fn show_discover_read_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = ("discover-read", cx.entity_id());
+        window.remove_toast1::<Self>(key, cx);
+        let Some(discover) = self.discover.as_ref().filter(|_| self.active) else {
+            return;
+        };
+        let Some(identity) = discover.read(cx).read_error.clone() else {
+            return;
+        };
+        if discover
+            .read(cx)
+            .dismissed_read_error
+            .as_ref()
+            .is_some_and(|dismissed| Rc::ptr_eq(dismissed, &identity))
+        {
+            return;
+        }
+        let discover_id = discover.entity_id();
+        let dismiss = discover.downgrade();
+        let dismissed = identity.clone();
+        let weak = cx.weak_entity();
+        window.push_toast(
+            Notice::error()
+                .id1::<Self>(key)
+                .message("Couldn’t load skill discovery.")
+                .persistent()
+                .with_dismiss("discover-read-dismiss")
+                .on_dismiss(move |_, cx| {
+                    dismiss
+                        .update(cx, |discover, _| {
+                            if discover.is_current_read_error(&dismissed) {
+                                discover.dismissed_read_error = Some(dismissed.clone());
+                            }
+                        })
+                        .ok();
+                })
+                .action(move |_, _| {
+                    let weak = weak.clone();
+                    let identity = identity.clone();
+                    crate::theme::toast_retry("discover-read-retry").on_click(move |_, _, cx| {
+                        weak.update(cx, |view, cx| {
+                            if let Some(discover) = view
+                                .discover
+                                .as_ref()
+                                .filter(|item| view.active && item.entity_id() == discover_id)
+                            {
+                                discover.update(cx, |discover, cx| {
+                                    if !discover.loading
+                                        && discover.is_current_read_error(&identity)
+                                    {
+                                        discover.refresh(cx);
+                                    }
+                                });
+                            }
+                        })
+                        .ok();
+                    })
+                }),
+            cx,
+        );
     }
 }
 
