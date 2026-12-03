@@ -68,7 +68,7 @@ impl DiscoverSkillsView {
         window.push_toast(
             Notice::error()
                 .id1::<PartialSkillScan>(key)
-                .message("Some sources couldn’t load.")
+                .message("Some skills may be missing.")
                 .action(move |_, cx| {
                     let notice = cx.weak_entity();
                     let view = view.clone();

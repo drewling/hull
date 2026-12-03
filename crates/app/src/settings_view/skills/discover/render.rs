@@ -3,8 +3,8 @@ use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, Render, Styled, WeakEntity, Window, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable, WindowExt as _,
@@ -14,13 +14,13 @@ use gpui_component::{
 };
 use hull_runtime::skills::discovery::{
     GitHubSkillCandidate, GitHubSkillRepository, GitHubSkillRepositoryId, GitHubSkillScan,
-    GitHubSkillScanIssue, GitHubSkillScanStatus,
+    GitHubSkillScanStatus,
 };
 
 const ADD_AND_SCAN_WIDTH: f32 = 132.0;
 
 impl Render for DiscoverSkillsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.filter.read(cx).value().to_string();
         let candidates = self.filtered_candidates(&query);
         let no_sources = self
@@ -60,8 +60,7 @@ impl Render for DiscoverSkillsView {
                 |page| page.child(render_no_scans(cx)),
             )
             .when(has_scans, |page| {
-                page.child(render_scan_statuses(self, window, cx))
-                    .child(render_candidates(self, candidates, &self.scans, cx))
+                page.child(render_candidates(self, candidates, &self.scans, cx))
             })
             .into_any_element()
     }
@@ -268,78 +267,6 @@ fn render_no_scans(cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
                 .text_color(theme.text_muted)
                 .child("Use Manage repositories to scan a repository when you are ready."),
         )
-}
-
-fn render_scan_statuses(
-    view: &DiscoverSkillsView,
-    window: &Window,
-    cx: &Context<DiscoverSkillsView>,
-) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    let incomplete = view
-        .scans
-        .iter()
-        .filter_map(|scan| match scan.status {
-            GitHubSkillScanStatus::Complete => None,
-            GitHubSkillScanStatus::Incomplete(issue) => Some((scan, issue)),
-        })
-        .collect::<Vec<_>>();
-    if incomplete.is_empty() {
-        return div().into_any_element();
-    }
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XS))
-        .children(incomplete.into_iter().map(|(scan, issue)| {
-            use crate::toast_stack::ToastWindowExt as _;
-            let repository = scan.repository.id.clone();
-            let context = view.install_context.clone();
-            let key = format!("{}/{}", repository.owner, repository.repo);
-            let show_retry =
-                !window.has_toast1::<super::scan_feedback::PartialSkillScan>(key.clone(), cx);
-            let message = format!(
-                "{} scan incomplete: {} Returned candidates are available; more skills may exist.",
-                repository_label(&scan.repository),
-                scan_issue_text(issue),
-            );
-            div()
-                .text_color(theme.status_waiting)
-                .child(
-                    div()
-                        .id(format!("incomplete-scan-status-{key}"))
-                        .role(gpui::Role::Status)
-                        .aria_label(message.clone())
-                        .child(message),
-                )
-                .when(show_retry, |row| {
-                    row.child(
-                        crate::components::action_button(
-                            format!("retry-incomplete-scan-{key}"),
-                            crate::components::ActionVariant::Outline,
-                            crate::components::ActionSize::Small,
-                        )
-                        .label("Retry")
-                        .disabled(view.busy)
-                        .on_click(cx.listener(
-                            move |view, _, window, cx| {
-                                if !context.is_cancelled()
-                                    && !view.busy
-                                    && !window.has_toast1::<super::scan_feedback::PartialSkillScan>(
-                                        key.clone(),
-                                        cx,
-                                    )
-                                    && view.has_incomplete_scan(&repository)
-                                {
-                                    view.scan_repository(repository.clone(), window, cx);
-                                }
-                            },
-                        )),
-                    )
-                })
-        }))
-        .into_any_element()
 }
 
 fn render_candidates(
@@ -699,34 +626,8 @@ fn repository_label(repository: &GitHubSkillRepository) -> String {
 fn scan_status_text(scan: &GitHubSkillScan) -> String {
     match scan.status {
         GitHubSkillScanStatus::Complete => format!("Complete · {} skills", scan.candidates.len()),
-        GitHubSkillScanStatus::Incomplete(issue) => format!(
-            "Incomplete · {} returned · {}",
-            scan.candidates.len(),
-            scan_issue_text(issue)
-        ),
-    }
-}
-
-fn scan_issue_text(issue: GitHubSkillScanIssue) -> &'static str {
-    match issue {
-        GitHubSkillScanIssue::SourceNotAdded => "repository is no longer registered.",
-        GitHubSkillScanIssue::NotFoundOrUnavailable => {
-            "repository was not found or is unavailable."
+        GitHubSkillScanStatus::Incomplete(_) => {
+            format!("Incomplete · {} returned", scan.candidates.len())
         }
-        GitHubSkillScanIssue::AccessDenied => "GitHub denied access.",
-        GitHubSkillScanIssue::RateLimited => "GitHub rate-limited the request; try again later.",
-        GitHubSkillScanIssue::ServiceUnavailable => "GitHub is temporarily unavailable.",
-        GitHubSkillScanIssue::NetworkUnavailable => "the network is unavailable.",
-        GitHubSkillScanIssue::RequestTimedOut => "the GitHub request timed out.",
-        GitHubSkillScanIssue::InvalidResponse => "GitHub returned an invalid response.",
-        GitHubSkillScanIssue::ResponseTooLarge => "the response exceeded the scan limit.",
-        GitHubSkillScanIssue::TreeTruncated => "the repository file tree was truncated.",
-        GitHubSkillScanIssue::SkillEntryLimitExceeded => "the skill entry limit was reached.",
-        GitHubSkillScanIssue::MetadataLimitExceeded => "the metadata size limit was reached.",
-        GitHubSkillScanIssue::UnsafeRepositoryPath => "an unsafe repository path was found.",
-        GitHubSkillScanIssue::SkillDefinitionInvalid => "a skill definition was invalid.",
-        GitHubSkillScanIssue::UnsafePackage => "a candidate package contains unsafe paths.",
-        GitHubSkillScanIssue::PackageLimitExceeded => "a candidate package exceeded size limits.",
-        GitHubSkillScanIssue::BlobMismatch => "a candidate changed during scanning.",
     }
 }
