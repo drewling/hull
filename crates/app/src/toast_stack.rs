@@ -543,35 +543,6 @@ impl ToastLayer {
         })
     }
 
-    pub(crate) fn content_inset(window: &Window, cx: &App) -> gpui::Pixels {
-        let Some(layer) = Self::get(window, cx) else {
-            return px(0.);
-        };
-        let layer = layer.read(cx);
-        if layer.top.notices.is_empty() {
-            return px(0.);
-        }
-        let content = window
-            .root::<Root>()
-            .flatten()
-            .and_then(|root| root.read(cx).content_bounds())
-            .unwrap_or(gpui::Bounds {
-                origin: gpui::point(px(0.), px(0.)),
-                size: window.viewport_size(),
-            });
-        let cap = (content.size.height / 2.)
-            .max(px(TOAST_MAX_HEIGHT))
-            .min(content.size.height);
-        let shelf = layer.top.flow_scroll.bounds();
-        let shelf_height = shelf.size.height.max(px(TOAST_MAX_HEIGHT)).min(cap);
-        let inset = if shelf.size.height > px(0.) {
-            shelf.bottom() - content.top() + px(TOAST_OBSTRUCTION_GAP)
-        } else {
-            shelf_height + px(2. * TOAST_OBSTRUCTION_GAP)
-        };
-        inset.max(px(0.)).min(content.size.height)
-    }
-
     fn start_timer(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.advancing {
             return;

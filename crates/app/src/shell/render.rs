@@ -390,7 +390,8 @@ impl AppShell {
             AppDestination::Seats => self.active_seat_view(cx).is_some(),
             _ => false,
         };
-        let toast_inset = crate::toast_stack::ToastLayer::content_inset(window, cx);
+        let (toast_top_inset, toast_bottom_inset) =
+            crate::toast_stack::ToastLayer::content_insets(window, cx);
         let mut main_panel = div()
             .debug_selector(|| "shell-main-content".to_owned())
             .relative()
@@ -406,7 +407,8 @@ impl AppShell {
             .min_h_0()
             .min_w_0()
             .h_full()
-            .pt(toast_inset)
+            .pt(toast_top_inset)
+            .pb(toast_bottom_inset)
             .bg(theme.bg)
             .flex()
             .flex_col()
