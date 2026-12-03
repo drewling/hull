@@ -346,6 +346,17 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
             "loading has enough side room"
         );
     });
+    let panel = window
+        .debug_bounds("seat-work-plan-panel")
+        .expect("open work plan panel");
+    assert!(
+        window.update(|window, _| {
+            window
+                .popup_obstructions()
+                .any(|bounds| bounds.intersects(&panel))
+        }),
+        "work plan must report its bounds to compact notice placement"
+    );
     let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection
         .execute(

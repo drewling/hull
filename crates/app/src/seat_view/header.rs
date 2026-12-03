@@ -183,6 +183,7 @@ impl SeatView {
             .associated_focus(scope.focus())
             .outside_interaction(move |event, window, _| hit_scope.contains(event, window))
             .constrain_height(true)
+            .notice_obstruction()
             .minimum_chrome_height(px(open_content.read(cx).minimum_chrome_height()))
             .fallback_active(open_content.read(cx).fallback_scroll.1.clone())
             .appearance(false)
