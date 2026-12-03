@@ -342,6 +342,7 @@ impl Composer {
         .when(!presentation.send_disabled || glass, |button| {
             button.bg(send_fill).text_color(send_text)
         })
+        .when(glass, |button| button.glass())
         .disabled(presentation.send_disabled)
         .tab_stop(false)
         .on_click(move |event, window, cx| click_handler(event, window, cx))
@@ -377,18 +378,10 @@ impl Composer {
             Self::focusable_control(ring, &handler).into_any_element()
         };
         let selector = format!("{}.send", config.id_prefix);
-        let control = div()
-            .relative()
+        div()
             .debug_selector(move || selector.clone())
-            .child(send_button);
-        #[cfg(target_os = "macos")]
-        let control = control.when(glass, |control| {
-            control.child(super::control_glass::backplate(
-                format!("{}.send-glass", config.id_prefix),
-                CONTROL_HEIGHT / 2.0,
-            ))
-        });
-        control.into_any_element()
+            .child(send_button)
+            .into_any_element()
     }
 
     fn voice_control_group(
@@ -428,34 +421,24 @@ impl Composer {
                 .flatten(),
             hold_release: voice(|dictation, _, cx| dictation.hold_button_release(cx)),
         };
-        #[cfg(target_os = "macos")]
-        let ready_backplate = (!missing && super::control_glass::enabled(window)).then(|| {
-            super::control_glass::backplate(id("dictate-glass"), CONTROL_HEIGHT / 2.)
-                .into_any_element()
-        });
-        #[cfg(not(target_os = "macos"))]
-        let ready_backplate = None;
-        render_voice_controls(
-            &crate::voice_controls::VoiceControlProps {
-                id_prefix: &id("voice"),
-                state: self.voice_state(cx),
-                status: None,
-                disabled_reason: missing
-                    .then(|| crate::voice_controls::MODEL_MISSING_TOOLTIP.to_owned()),
-                shortcut,
-                handlers: &handlers,
-                record_enabled: crate::voice_controls::voice_record_enabled(missing),
-                model_missing: self
-                    .dictation
-                    .as_ref()
-                    .is_some_and(|dictation| dictation.read(cx).model_confirmed_missing()),
-                interactions_disabled: false,
-                focus_handles: Some(&self.focus),
-                action_focus: None,
-                cx,
-                window: Some(window),
-            },
-            ready_backplate,
-        )
+        render_voice_controls(&crate::voice_controls::VoiceControlProps {
+            id_prefix: &id("voice"),
+            state: self.voice_state(cx),
+            status: None,
+            disabled_reason: missing
+                .then(|| crate::voice_controls::MODEL_MISSING_TOOLTIP.to_owned()),
+            shortcut,
+            handlers: &handlers,
+            record_enabled: crate::voice_controls::voice_record_enabled(missing),
+            model_missing: self
+                .dictation
+                .as_ref()
+                .is_some_and(|dictation| dictation.read(cx).model_confirmed_missing()),
+            interactions_disabled: false,
+            focus_handles: Some(&self.focus),
+            action_focus: None,
+            cx,
+            window: Some(window),
+        })
     }
 }

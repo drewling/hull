@@ -259,6 +259,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
             button.bg(props.cx.hull_theme().status_error).border_0()
         },
     );
+    control = control.when(spec.suffix == "voice-record", |button| button.glass());
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);
     }
@@ -382,10 +383,7 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     ))
 }
 
-pub(crate) fn render_voice_controls(
-    props: &VoiceControlProps<'_>,
-    ready_backplate: Option<AnyElement>,
-) -> Option<AnyElement> {
+pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     if props.state == VoiceControlState::Hidden {
         return None;
     }
@@ -396,17 +394,6 @@ pub(crate) fn render_voice_controls(
         VoiceControlState::Hidden => return None,
         VoiceControlState::Ready => {
             render_ready_control(props, pointer_started.clone(), hold_click_pending.clone())
-                .map(|button| {
-                    if let Some(backplate) = ready_backplate {
-                        div()
-                            .relative()
-                            .child(button)
-                            .child(backplate)
-                            .into_any_element()
-                    } else {
-                        button
-                    }
-                })
                 .into_iter()
                 .collect()
         }

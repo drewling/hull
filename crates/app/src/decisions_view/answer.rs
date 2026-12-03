@@ -81,32 +81,29 @@ impl DecisionsView {
                 |controls| controls.opacity(INBOX_PENDING_VOICE_OPACITY),
             )
             .child(
-                render_voice_controls(
-                    &VoiceControlProps {
-                        id_prefix: "inbox",
-                        state,
-                        status,
-                        disabled_reason: if !can_record {
-                            Some("Voice input is unavailable for this question".to_owned())
-                        } else if confirmed_missing {
-                            Some(crate::voice_controls::MODEL_MISSING_MESSAGE.to_owned())
-                        } else if self.dictation.read(cx).model_missing() {
-                            Some("Voice model is unavailable.".to_owned())
-                        } else {
-                            None
-                        },
-                        shortcut,
-                        handlers: &handlers,
-                        record_enabled: can_record && !self.dictation.read(cx).model_missing(),
-                        model_missing: confirmed_missing,
-                        interactions_disabled: !can_record,
-                        focus_handles: None,
-                        action_focus: Some(&self.voice_focus_handle),
-                        cx,
-                        window: Some(window),
+                render_voice_controls(&VoiceControlProps {
+                    id_prefix: "inbox",
+                    state,
+                    status,
+                    disabled_reason: if !can_record {
+                        Some("Voice input is unavailable for this question".to_owned())
+                    } else if confirmed_missing {
+                        Some(crate::voice_controls::MODEL_MISSING_MESSAGE.to_owned())
+                    } else if self.dictation.read(cx).model_missing() {
+                        Some("Voice model is unavailable.".to_owned())
+                    } else {
+                        None
                     },
-                    None,
-                )
+                    shortcut,
+                    handlers: &handlers,
+                    record_enabled: can_record && !self.dictation.read(cx).model_missing(),
+                    model_missing: confirmed_missing,
+                    interactions_disabled: !can_record,
+                    focus_handles: None,
+                    action_focus: Some(&self.voice_focus_handle),
+                    cx,
+                    window: Some(window),
+                })
                 .unwrap_or_else(|| div().into_any_element()),
             )
     }
