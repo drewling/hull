@@ -17,6 +17,41 @@ fn detail_question_keeps_final_question_mark_with_word_at_supported_widths(
 }
 
 #[gpui::test]
+fn question_mark_before_suffix_does_not_start_a_wrapped_line(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let original = "Which support channel should launch first? (batch 10)";
+        let text = join_question_punctuation(original.to_owned());
+        assert_eq!(text.replace('\u{2060}', ""), original);
+        assert_eq!(
+            join_question_punctuation("Read notes.txt: next step".to_owned()),
+            "Read notes.txt: next step"
+        );
+        let unicode = "¿Listo? (東京) 你好!";
+        assert_eq!(
+            join_question_punctuation(unicode.to_owned()).replace('\u{2060}', ""),
+            unicode
+        );
+        let mut wrapper = cx
+            .text_system()
+            .line_wrapper(gpui::font("Helvetica"), gpui::px(13.));
+        for width in 80..=352 {
+            for boundary in wrapper.wrap_line(
+                &[gpui::LineFragment::text(&text)],
+                gpui::px(width as f32),
+                gpui::IndentAdjustment::NoIndent,
+            ) {
+                assert!(
+                    !text[boundary.ix..]
+                        .trim_start_matches([' ', '\u{2060}'])
+                        .starts_with('?'),
+                    "question mark orphaned at {width}pt"
+                );
+            }
+        }
+    });
+}
+
+#[gpui::test]
 fn question_punctuation_stays_with_its_final_word_when_it_fits(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         let text_system = gpui::WindowTextSystem::new(cx.text_system().clone());
