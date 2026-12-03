@@ -130,6 +130,7 @@ impl<T: DropdownMenu> DropdownMenuPopover<T> {
             window.use_keyed_state(self.id.clone(), cx, |_, _| DropdownMenuState::default());
 
         Popover::new(SharedString::from(format!("popover:{}", self.id)))
+            .toggle_on_click()
             .appearance(false)
             .overlay_closable(false)
             .trigger(self.trigger)
@@ -388,6 +389,17 @@ mod tests {
             Default::default(),
         );
         cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(gpui_base::test_support::snapshots(window)
+                .iter()
+                .all(|item| item.role() != Some(gpui::Role::Menu)));
+        });
+        cx.simulate_mouse_up(
+            point(px(10.), px(10.)),
+            MouseButton::Left,
+            Default::default(),
+        );
+        cx.update(|window, cx| {
             window.simulate_next_frame(cx);
             window.draw(cx).clear(cx);
             let snapshots = gpui_base::test_support::snapshots(window);
@@ -441,11 +453,7 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
 
             // Click the trigger; the menu opens and is left open.
-            cx.simulate_mouse_down(
-                point(px(10.), px(10.)),
-                MouseButton::Left,
-                Default::default(),
-            );
+            cx.simulate_click(point(px(10.), px(10.)), Default::default());
             cx.run_until_parked();
             assert!(
                 menu.borrow()
@@ -488,9 +496,13 @@ mod tests {
         });
         // The popup host captures its trigger bounds on the first frame.
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let frames_before_open = frames.get();
-
         cx.simulate_mouse_down(
+            point(px(10.), px(10.)),
+            MouseButton::Left,
+            Default::default(),
+        );
+        let frames_before_open = frames.get();
+        cx.simulate_mouse_up(
             point(px(10.), px(10.)),
             MouseButton::Left,
             Default::default(),
