@@ -112,6 +112,68 @@ async fn openrouter_lists_the_models_available_to_the_key() {
 }
 
 #[tokio::test]
+async fn account_catalog_accepts_a_large_bounded_model_list() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let request = read_request(&mut socket);
+        assert!(request.starts_with("GET /v1/models/user "));
+        let entries: Vec<_> = (0..1200).map(|index| serde_json::json!({"id":format!("vendor/model-{index}"),"description":"x".repeat(1000)})).collect();
+        let body = serde_json::json!({"data":entries}).to_string();
+        assert!(body.len() > 1024 * 1024);
+        let _ = write!(
+            socket,
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+    });
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        Some(&Secret::new("fixture-key")),
+        true,
+        &CancellationToken::new(),
+    )
+    .await;
+    server.join().unwrap();
+    assert_eq!(result.unwrap().models.len(), 1200);
+}
+
+#[tokio::test]
+async fn catalog_response_budget_applies_across_pages() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        for page in 1..=2 {
+            let (mut socket, _) = listener.accept().unwrap();
+            read_request(&mut socket);
+            let next = if page == 1 {
+                serde_json::json!("/v1/models?offset=1")
+            } else {
+                serde_json::Value::Null
+            };
+            let body = serde_json::json!({"data":[{"id":"vendor/model", "description":"x".repeat(9 * 1024 * 1024)}], "links":{"next":next}}).to_string();
+            let _ = write!(
+                socket,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .await;
+    server.join().unwrap();
+    assert!(matches!(result, Err(ProviderError::ModelCatalogLimit)));
+}
+
+#[tokio::test]
 async fn compatible_catalogs_keep_full_empty_and_cursor_responses() {
     let (endpoint, server) = fixture(vec![
         (

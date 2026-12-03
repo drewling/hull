@@ -277,12 +277,25 @@ pub(crate) async fn response_json_bounded(
     response: Response,
     cancellation: &CancellationToken,
 ) -> Result<Value, ProviderError> {
+    let mut budget = MAX_PROVIDER_RESPONSE_BYTES;
+    response_json_with_budget(response, cancellation, &mut budget, || {
+        ProviderError::Protocol
+    })
+    .await
+}
+
+pub(crate) async fn response_json_with_budget(
+    response: Response,
+    cancellation: &CancellationToken,
+    budget: &mut usize,
+    limit_error: impl Fn() -> ProviderError,
+) -> Result<Value, ProviderError> {
     let mut response = response;
     if response
         .content_length()
-        .is_some_and(|length| length > MAX_PROVIDER_RESPONSE_BYTES as u64)
+        .is_some_and(|length| length > *budget as u64)
     {
-        return Err(ProviderError::Protocol);
+        return Err(limit_error());
     }
     let mut bytes = Vec::new();
     loop {
@@ -293,11 +306,12 @@ pub(crate) async fn response_json_bounded(
         let Some(chunk) = chunk else {
             break;
         };
-        if bytes.len().saturating_add(chunk.len()) > MAX_PROVIDER_RESPONSE_BYTES {
-            return Err(ProviderError::Protocol);
+        if bytes.len().saturating_add(chunk.len()) > *budget {
+            return Err(limit_error());
         }
         bytes.extend_from_slice(&chunk);
     }
+    *budget -= bytes.len();
     serde_json::from_slice(&bytes).map_err(|_| ProviderError::Protocol)
 }
 

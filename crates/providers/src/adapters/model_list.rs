@@ -14,7 +14,7 @@ use crate::{
 };
 
 const MAX_CATALOG_PAGES: usize = 10_000;
-const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
 
 pub(super) fn is_visible(model: &Value) -> bool {
     !model
@@ -133,6 +133,7 @@ pub(super) async fn list_compatible_models(
     let mut visited = HashSet::new();
     let mut models = Vec::new();
     let mut bytes = 0_usize;
+    let mut body_budget = MAX_CATALOG_BYTES;
     let mut expect_links = false;
     let mut expect_cursor = false;
     loop {
@@ -152,9 +153,11 @@ pub(super) async fn list_compatible_models(
             request = request.bearer_auth(secret.expose());
         }
         let response = shared::send_cancellable(request, cancellation).await?;
-        let value = shared::response_json_bounded(
+        let value = shared::response_json_with_budget(
             shared::checked_response(response, cancellation).await?,
             cancellation,
+            &mut body_budget,
+            || ProviderError::ModelCatalogLimit,
         )
         .await?;
         if (expect_links && value.get("links").is_none())
