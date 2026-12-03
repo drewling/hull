@@ -23,7 +23,7 @@ impl AttachmentError {
         match self {
             Self::ImageTooLarge => "Image exceeds 5 MiB.",
             Self::FileTooLarge => "File exceeds 5 MiB.",
-            Self::ReadFailed => "Couldn’t read the file.",
+            Self::ReadFailed => "Couldn’t read file. Try again.",
         }
     }
 }
@@ -249,6 +249,7 @@ impl SeatView {
         }
         let note = crate::toast_stack::Notice::error()
             .id1::<Self>(("attachment", cx.entity_id()))
+            .with_dismiss("attachment-error-dismiss")
             .content(move || {
                 div()
                     .id("attachment-error-message")

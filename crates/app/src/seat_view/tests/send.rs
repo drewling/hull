@@ -2119,7 +2119,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         |snapshots| {
             snapshots
                 .iter()
-                .any(|snapshot| snapshot.label() == Some("Couldn’t read the file."))
+                .any(|snapshot| snapshot.label() == Some("Couldn’t read file. Try again."))
         },
     )
     .await;
@@ -2465,7 +2465,7 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         |snapshots| {
             snapshots
                 .iter()
-                .any(|item| item.label() == Some("Couldn’t read the file."))
+                .any(|item| item.label() == Some("Couldn’t read file. Try again."))
         },
     )
     .await;
@@ -2487,7 +2487,9 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         assert_eq!(
             snapshots
                 .iter()
-                .filter(|item| item.visible() && item.label() == Some("Couldn’t read the file."))
+                .filter(
+                    |item| item.visible() && item.label() == Some("Couldn’t read file. Try again.")
+                )
                 .count(),
             1
         );
@@ -2497,6 +2499,21 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
                 .any(|item| item.visible() && item.label() == Some("Retry"))
         );
     });
+    let dismiss = window
+        .debug_bounds("attachment-error-dismiss")
+        .expect("attachment read error has a Dismiss action");
+    window.simulate_click(dismiss.center(), Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |snapshots| {
+            !snapshots.iter().any(|item| {
+                item.visible() && item.label() == Some("Couldn’t read file. Try again.")
+            })
+        },
+    )
+    .await;
+    window.update(|_, cx| assert!(draft_matches(view.read(cx), cx)));
     assert_eq!(fixture.provider.request_count(), 0);
     let send = window
         .debug_bounds("seat-chat.send")
