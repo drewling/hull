@@ -97,6 +97,8 @@ pub(crate) struct TranscriptView {
     active_run_waiting: bool,
     tool_activity: Option<hull_runtime::ToolActivitySnapshot>,
     tool_activity_task: Option<Task<()>>,
+    skill_install_presenter: Option<hull_runtime::SkillInstallPresenter>,
+    skill_install_presentation_task: Option<Task<()>>,
     find: Option<find::FindState>,
 }
 
@@ -532,8 +534,18 @@ impl TranscriptView {
             active_run_waiting: false,
             tool_activity: None,
             tool_activity_task: None,
+            skill_install_presenter: None,
+            skill_install_presentation_task: None,
             find: None,
         };
+        cx.observe_window_activation(window, |view, window, _| {
+            view.sync_skill_install_presenter(window);
+        })
+        .detach();
+        cx.observe_window_visibility(window, |view, _, window, _| {
+            view.sync_skill_install_presenter(window);
+        })
+        .detach();
         view.list.set_follow_mode(FollowMode::Tail);
         let weak = cx.entity().downgrade();
         let scroll_motion = view.scroll_motion.clone();
@@ -620,6 +632,8 @@ impl TranscriptView {
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
+        self.skill_install_presenter = None;
+        self.skill_install_presentation_task = None;
         self.load_history(cx);
         self.sync_error_toast(cx);
         cx.notify();
@@ -723,6 +737,8 @@ impl TranscriptView {
         self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
         self.tool_activity_task = None;
+        self.skill_install_presenter = None;
+        self.skill_install_presentation_task = None;
         self.tool_activity = initial_activity;
         self.active_run_waiting = self
             .tool_activity
@@ -975,6 +991,8 @@ impl TranscriptView {
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
+        self.skill_install_presenter = None;
+        self.skill_install_presentation_task = None;
         self.provisional_text.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = None;
