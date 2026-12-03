@@ -97,7 +97,7 @@ impl Render for SeatViewFocusHarness {
     }
 }
 
-pub(super) mod catalog;
+pub(crate) mod catalog;
 mod commands;
 mod drafts;
 mod file_tree;
