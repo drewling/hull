@@ -46,7 +46,10 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         );
         window.draw(cx).clear(cx);
     });
-    let shelf = window.debug_bounds("compact-chat-notice-shelf").unwrap();
+    let overlay = window
+        .debug_bounds("compact-chat-notice-overlay")
+        .expect("compact notice overlay is mounted");
+    assert_eq!(overlay.size.height, px(0.));
     let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
     window.simulate_click(trigger.center(), Modifiers::default());
     window
@@ -83,15 +86,14 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
             .filter(|item| item.visible() && item.label() == Some("Saved notice"))
             .collect();
         assert_eq!(notices.len(), 1, "the AppShell renders one notice");
-        assert!(notices[0].bounds().top() >= shelf.top());
-        assert!(notices[0].bounds().bottom() <= shelf.bottom());
-        let dismiss = snapshots
+        snapshots
             .iter()
             .find(|item| item.visible() && item.label() == Some("Dismiss"))
             .expect("the notice action stays reachable");
-        assert!(dismiss.bounds().top() >= shelf.top());
-        assert!(dismiss.bounds().bottom() <= shelf.bottom());
     });
+    let notice = window
+        .debug_bounds("hull-toast-pill")
+        .expect("saved notice is visible");
     let old_menu = window.update(|_, cx| picker.read(cx).menu.borrow().as_ref().unwrap().clone());
     let menu_id = old_menu.entity_id();
     let search = window
@@ -99,8 +101,8 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         .expect("search is visible");
     let composer = window.debug_bounds("composer-surface").unwrap();
     assert!(
-        search.top() >= shelf.bottom(),
-        "menu search overlaps shelf: {search:?}, {shelf:?}"
+        !notice.intersects(&search),
+        "saved notice obscures model-menu search: {notice:?}, {search:?}"
     );
     assert!(
         search.bottom() <= composer.top(),
@@ -120,7 +122,11 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
             .find(|item| item.label() == Some("Manage providers…"))
             .expect("provider footer remains reachable");
         assert!(footer.visible());
-        assert!(footer.bounds().top() >= shelf.bottom());
+        assert!(
+            !notice.intersects(&footer.bounds()),
+            "saved notice obscures provider footer: {notice:?}, {:?}",
+            footer.bounds()
+        );
         assert!(footer.bounds().bottom() <= composer.top());
     });
     window.simulate_resize(size(px(1280.), px(800.)));
