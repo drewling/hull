@@ -214,16 +214,9 @@ impl Provider for OpenAiAdapter {
                 Some(_) => return Err(ProviderError::Protocol),
             };
             Ok(crate::ProviderModelList {
-                model_ids: models
+                models: models
                     .iter()
-                    .map(|model| {
-                        model
-                            .get("id")
-                            .and_then(serde_json::Value::as_str)
-                            .filter(|id| !id.is_empty())
-                            .map(str::to_owned)
-                            .ok_or(ProviderError::Protocol)
-                    })
+                    .map(super::model_list::parse_model)
                     .collect::<Result<Vec<_>, _>>()?,
                 completeness: if base_url == "https://api.openai.com/v1" && !has_more {
                     crate::ModelListCompleteness::Complete

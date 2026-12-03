@@ -30,6 +30,23 @@ fn fixture(pages: Vec<(&'static str, &'static str)>) -> (String, thread::JoinHan
     (endpoint, server)
 }
 
+#[test]
+fn provider_model_keeps_reported_names_limits_and_exact_prices() {
+    let model = parse_model(&serde_json::json!({
+        "id": "vendor/new-model", "name": "New Model",
+        "top_provider": {"context_length": 200000, "max_completion_tokens": 8000},
+        "pricing": {"prompt": "0.00000015", "completion": "0.0000006", "input_cache_read": "-1"}
+    }))
+    .unwrap();
+    assert_eq!(model.display_name.as_deref(), Some("New Model"));
+    assert_eq!(model.context_window_tokens, Some(200000));
+    assert_eq!(model.max_output_tokens, Some(8000));
+    let pricing = model.pricing.unwrap();
+    assert_eq!(pricing.input.as_deref(), Some("0.00000015"));
+    assert_eq!(pricing.output.as_deref(), Some("0.0000006"));
+    assert_eq!(pricing.cache_read, None);
+}
+
 #[tokio::test]
 async fn openrouter_lists_the_models_available_to_the_key() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -56,7 +73,14 @@ async fn openrouter_lists_the_models_available_to_the_key() {
     .await
     .unwrap();
     server.join().unwrap();
-    assert_eq!(result.model_ids, ["a/one", "b/two"]);
+    assert_eq!(
+        result
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["a/one", "b/two"]
+    );
     assert_eq!(result.completeness, ModelListCompleteness::Complete);
 }
 
@@ -82,7 +106,14 @@ async fn compatible_catalogs_keep_full_empty_and_cursor_responses() {
     .await
     .unwrap();
     server.join().unwrap();
-    assert_eq!(result.model_ids, ["a", "b", "c"]);
+    assert_eq!(
+        result
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b", "c"]
+    );
     assert_eq!(result.completeness, ModelListCompleteness::Complete);
     let (endpoint, server) = fixture(vec![("GET /v1/models ", r#"{"data":[]}"#)]);
     let result = list_compatible_models(
@@ -95,7 +126,7 @@ async fn compatible_catalogs_keep_full_empty_and_cursor_responses() {
     .await
     .unwrap();
     server.join().unwrap();
-    assert!(result.model_ids.is_empty());
+    assert!(result.models.is_empty());
     assert_eq!(result.completeness, ModelListCompleteness::Incomplete);
 }
 
