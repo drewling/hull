@@ -22,6 +22,13 @@ fn cache_path(data_dir: &Path, key: &CatalogKey) -> Option<PathBuf> {
     let CatalogKey::Host(identity) = key else {
         return None;
     };
+    // Credentials can be replaced outside Hull without changing their reference.
+    if identity.provider != ProviderKind::ChatCompletions
+        || identity.api_key_env.is_some()
+        || identity.credential.is_some()
+    {
+        return None;
+    }
     let provider = match identity.provider {
         ProviderKind::Openai => "openai",
         ProviderKind::Anthropic => "anthropic",
@@ -47,10 +54,15 @@ fn cache_path(data_dir: &Path, key: &CatalogKey) -> Option<PathBuf> {
         hash.update((part.len() as u64).to_be_bytes());
         hash.update(part.as_bytes());
     }
+    let digest: String = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     Some(
         data_dir
             .join("model-catalogs")
-            .join(format!("{:x}.json", hash.finalize())),
+            .join(format!("{digest}.json")),
     )
 }
 
