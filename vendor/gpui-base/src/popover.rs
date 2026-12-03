@@ -206,6 +206,7 @@ pub struct Popover {
     trigger: Option<TriggerBuilder>,
     content: Option<ContentBuilder>,
     mouse_button: MouseButton,
+    toggle_on_click: bool,
     overlay_closable: bool,
     outside_interaction: Option<Box<dyn Fn(&gpui::MouseDownEvent, &Window, &App) -> bool>>,
     open_guard: Option<OpenGuard>,
@@ -235,6 +236,7 @@ impl Popover {
             trigger: None,
             content: None,
             mouse_button: MouseButton::Left,
+            toggle_on_click: false,
             overlay_closable: true,
             outside_interaction: None,
             open_guard: None,
@@ -303,6 +305,11 @@ impl Popover {
 
     pub fn mouse_button(mut self, mouse_button: MouseButton) -> Self {
         self.mouse_button = mouse_button;
+        self
+    }
+
+    pub fn toggle_on_click(mut self) -> Self {
+        self.toggle_on_click = true;
         self
     }
 
@@ -424,6 +431,24 @@ impl RenderOnce for Popover {
             return div().id("empty").into_any_element();
         };
         let parent_view_id = window.current_view();
+        let toggle = {
+            let state = state.clone();
+            let guard = self.open_guard.clone();
+            let fallback = self.open_fallback.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                if state.read(cx).is_open() == open
+                    && (open || guard.as_ref().is_none_or(|guard| guard(window, cx)))
+                {
+                    if !open && let Some(fallback) = &fallback {
+                        fallback(window, cx);
+                        return;
+                    }
+                    state.update(cx, |state, cx| state.toggle_open(window, cx));
+                    cx.notify(parent_view_id);
+                }
+            })
+        };
         let popup = Popup::new(self.id, trigger(open, window, cx))
             .refine_style(&self.style)
             .anchor(self.anchor)
@@ -468,23 +493,12 @@ impl RenderOnce for Popover {
                     cx.notify(parent_view_id);
                 }
             })
-            .on_mouse_down(self.mouse_button, {
-                let state = state.clone();
-                let guard = self.open_guard;
-                let fallback = self.open_fallback;
-                move |_, window, cx| {
-                    cx.stop_propagation();
-                    if state.read(cx).is_open() == open
-                        && (open || guard.as_ref().is_none_or(|guard| guard(window, cx)))
-                    {
-                        if !open && let Some(fallback) = &fallback {
-                            fallback(window, cx);
-                            return;
-                        }
-                        state.update(cx, |state, cx| state.toggle_open(window, cx));
-                        cx.notify(parent_view_id);
-                    }
-                }
+            .when(self.toggle_on_click, |popup| {
+                let toggle = toggle.clone();
+                popup.on_click(move |_, window, cx| toggle(window, cx))
+            })
+            .when(!self.toggle_on_click, |popup| {
+                popup.on_mouse_down(self.mouse_button, move |_, window, cx| toggle(window, cx))
             });
         if !open {
             return popup.into_any_element();

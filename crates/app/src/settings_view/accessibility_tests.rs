@@ -31,6 +31,62 @@ impl gpui::Render for ShelfHost {
 }
 
 #[gpui::test]
+fn appearance_menu_opens_on_release_not_press(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let settings = cx.new(|cx| {
+            let mut settings = SettingsView::new(window, cx);
+            settings.page = SettingsPage::Appearance;
+            settings
+        });
+        gpui_kit::base::Root::new(settings, window, cx)
+    });
+    window.simulate_resize(gpui::size(px(760.), px(800.)));
+    let trigger = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("System") && item.role() == Some(gpui::Role::Button))
+            .expect("appearance selector")
+            .bounds()
+            .center()
+    });
+    window.simulate_mouse_down(trigger, gpui::MouseButton::Left, Default::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .all(|item| item.role() != Some(gpui::Role::Menu))
+        );
+    });
+    window.simulate_mouse_up(trigger, gpui::MouseButton::Left, Default::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.role() == Some(gpui::Role::Menu))
+        );
+    });
+    window.simulate_keystrokes("escape");
+    window.simulate_mouse_down(trigger, gpui::MouseButton::Left, Default::default());
+    window.simulate_mouse_up(
+        gpui::point(px(740.), px(780.)),
+        gpui::MouseButton::Left,
+        Default::default(),
+    );
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .all(|item| item.role() != Some(gpui::Role::Menu))
+        );
+    });
+}
+
+#[gpui::test]
 fn learned_compact_shelf_does_not_resize_when_notice_changes(cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     cx.update(crate::theme::init_test_app);
