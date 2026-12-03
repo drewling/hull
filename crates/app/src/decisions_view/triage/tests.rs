@@ -210,6 +210,125 @@ async fn unrelated_toast_keeps_question_header_and_triage_action_clear(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises a popup and notice over a real Inbox."
+)]
+async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastLayer, ToastWindowExt as _};
+    use gpui_kit::base::Root;
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let (_root, _executor, data) = unconfirmed_questions(1);
+    let (view, window, _shell_root) =
+        crate::shell::chrome_tests::mount_inbox_toast_shell(cx, data).await;
+    window.simulate_resize(gpui::size(px(760.), px(800.)));
+    window
+        .condition(&view, |view, _| !view.state.rows.is_empty())
+        .await;
+    let trigger = window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.state.select(Some(view.state.rows[0].request.id));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.visible()
+                    && item
+                        .label()
+                        .is_some_and(|label| label.starts_with("Project switcher"))
+            })
+            .expect("project switcher is visible")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let popup = window
+        .debug_bounds("project-switcher-menu")
+        .expect("project switcher popup is open");
+    let focus = window.update(|window, cx| {
+        let focus = window.focused(cx);
+        window.push_toast(
+            Notice::error()
+                .message("Couldn’t load Inbox details.")
+                .with_dismiss("switcher-notice-dismiss")
+                .persistent(),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        }
+        focus
+    });
+    window.run_until_parked();
+    let (requester, dismiss, content, inset) = window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        }
+        assert_eq!(window.focused(cx), focus, "notice preserves popup focus");
+        let requester = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Open Requester"))
+            .expect("requester metadata remains visible")
+            .bounds();
+        let dismiss = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Dismiss"))
+            .expect("notice Dismiss remains reachable")
+            .bounds();
+        let content = window
+            .root::<Root>()
+            .flatten()
+            .expect("root")
+            .read(cx)
+            .content_bounds()
+            .expect("shell content bounds");
+        (
+            requester,
+            dismiss,
+            content,
+            ToastLayer::content_inset(window, cx),
+        )
+    });
+    assert_eq!(window.debug_bounds("project-switcher-menu"), Some(popup));
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let question = window.debug_bounds("inbox-detail-question").unwrap();
+    let triage = window.debug_bounds("inbox-triage-obstruction").unwrap();
+    assert!(
+        shelf.contains(&dismiss.center()),
+        "Dismiss stays inside the shelf"
+    );
+    assert!(
+        !shelf.intersects(&popup),
+        "notice covers popup: {shelf:?}, {popup:?}"
+    );
+    for (name, bounds) in [
+        ("question", question),
+        ("requester", requester),
+        ("triage", triage),
+    ] {
+        assert!(
+            shelf.bottom() + px(12.) <= bounds.top() || shelf.top() >= bounds.bottom() + px(12.),
+            "notice covers {name}: {shelf:?}, {bounds:?}"
+        );
+    }
+    assert!(
+        content.top() + inset >= shelf.bottom(),
+        "inset {inset:?} does not reserve shelf {shelf:?} from content {content:?}"
+    );
+}
+
+#[gpui::test]
 async fn triage_retry_returns_after_toast_without_hiding_another_question(
     cx: &mut gpui::TestAppContext,
 ) {
