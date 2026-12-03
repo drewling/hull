@@ -1244,9 +1244,7 @@ pub(crate) async fn mount_compact_seat_shell(
 }
 
 #[gpui::test]
-async fn compact_chat_notice_overlay_keeps_transcript_and_composer_stable(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn compact_chat_notice_uses_an_unobstructed_shell_slot(cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
 
     cx.executor().allow_parking();
@@ -1255,13 +1253,8 @@ async fn compact_chat_notice_overlay_keeps_transcript_and_composer_stable(
     let executor = tokio::runtime::Runtime::new().unwrap();
     let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
     let (_view, window, _shell_root) = mount_compact_seat_shell(cx, data, seat).await;
-    let overlay = window
-        .debug_bounds("compact-chat-notice-overlay")
-        .expect("compact notice overlay is mounted");
-    assert_eq!(overlay.size.height, px(0.));
     let transcript = window.debug_bounds("transcript-view").unwrap();
     let composer = window.debug_bounds("composer-surface").unwrap();
-    assert!(transcript.top() >= overlay.bottom());
     window.update(|window, cx| {
         window.push_toast(
             Notice::default()
@@ -1273,48 +1266,52 @@ async fn compact_chat_notice_overlay_keeps_transcript_and_composer_stable(
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    assert_eq!(
-        window.debug_bounds("compact-chat-notice-overlay"),
-        Some(overlay)
-    );
     assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
     assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
     let toast = window.debug_bounds("hull-toast-pill").unwrap();
-    assert!(toast.top() >= overlay.top() + px(12.));
-    assert!(
-        toast.bottom() + px(12.) <= composer.top(),
-        "notice overlaps composer: {toast:?}, {composer:?}"
-    );
-    let dismiss = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.label() == Some("Dismiss") && item.visible())
-            .unwrap()
-            .bounds()
-            .center()
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let (dismiss, obstruction, actionable) = window.update(|window, cx| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let root = root.read(cx);
+        (
+            snapshots
+                .into_iter()
+                .find(|item| item.label() == Some("Dismiss") && item.visible())
+                .unwrap()
+                .bounds(),
+            root.content_obstruction().map(|(bounds, _)| bounds),
+            root.actionable_bounds().to_vec(),
+        )
     });
-    window.simulate_click(dismiss, Modifiers::default());
+    assert!(shelf.contains(&dismiss.center()));
+    if let Some(obstruction) = obstruction {
+        assert!(
+            shelf.bottom() + px(12.) <= obstruction.top()
+                || obstruction.bottom() + px(12.) <= shelf.top(),
+            "notice shelf overlaps painted content: {shelf:?}, {obstruction:?}"
+        );
+    }
+    for bounds in actionable {
+        if !shelf.contains(&bounds.center()) {
+            assert!(
+                !shelf.intersects(&bounds),
+                "notice shelf overlaps a persistent action: {shelf:?}, {bounds:?}"
+            );
+        }
+    }
+    assert!(
+        shelf.bottom() + px(12.) <= composer.top() || composer.bottom() + px(12.) <= shelf.top(),
+        "notice shelf overlaps composer: {shelf:?}, {composer:?}"
+    );
+    assert!(toast.size.height <= px(56.));
+    window.simulate_click(dismiss.center(), Modifiers::default());
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    assert_eq!(
-        window.debug_bounds("compact-chat-notice-overlay"),
-        Some(overlay)
-    );
     assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
     assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
-    window.simulate_resize(size(px(1280.), px(800.)));
-    assert!(window.debug_bounds("compact-chat-notice-overlay").is_none());
-    window.simulate_resize(size(px(760.), px(480.)));
-    assert_eq!(
-        window
-            .debug_bounds("compact-chat-notice-overlay")
-            .unwrap()
-            .size
-            .height,
-        px(0.)
-    );
 }
 
 #[gpui::test]

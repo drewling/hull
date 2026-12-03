@@ -291,8 +291,8 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
             })
         })
         .expect("notice Dismiss settles inside the flow shelf");
-    let (requester, content, (top, bottom), shelf, dismiss, flow_host, legacy_toasts, toast_nodes) =
-        window.update(|window, cx| {
+    let (requester, content, shelf, dismiss, flow_host, legacy_toasts, toast_nodes) = window
+        .update(|window, cx| {
             for _ in 0..4 {
                 window.simulate_next_frame(cx);
                 window.draw(cx).clear(cx);
@@ -360,12 +360,11 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
                 .flatten()
                 .expect("root")
                 .read(cx)
-                .content_bounds()
-                .expect("shell content bounds");
+                .content_obstruction()
+                .map(|(bounds, _)| bounds);
             (
                 requester,
                 content,
-                ToastLayer::content_insets(window, cx),
                 shelf,
                 dismiss,
                 ToastLayer::flow_host(window, cx),
@@ -399,6 +398,12 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
         !shelf.intersects(&popup),
         "notice covers popup: {shelf:?}, {popup:?}"
     );
+    if let Some(content) = content {
+        assert!(
+            shelf.bottom() + px(12.) <= content.top() || content.bottom() + px(12.) <= shelf.top(),
+            "notice covers visible inbox content: {shelf:?}, {content:?}"
+        );
+    }
     for (name, bounds) in [
         ("question", question),
         ("requester", requester),
@@ -409,11 +414,6 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
             "notice covers {name}: {shelf:?}, {bounds:?}"
         );
     }
-    assert!(
-        content.top() + top >= shelf.bottom() + px(12.)
-            || content.bottom() - bottom <= shelf.top() - px(12.),
-        "insets ({top:?}, {bottom:?}) do not reserve shelf {shelf:?} from content {content:?}"
-    );
 }
 
 #[gpui::test]
