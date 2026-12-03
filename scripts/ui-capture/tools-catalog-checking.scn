@@ -1,0 +1,7 @@
+cmd+,
+wait-for-button Add provider
+click-button Tools
+wait-for-visible Couldn’t load built-in tools.
+click-button Retry
+wait-for-visible Checking…
+shot tools-catalog-checking
