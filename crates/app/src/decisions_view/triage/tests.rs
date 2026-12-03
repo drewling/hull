@@ -257,20 +257,12 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
         .expect("project switcher popup is open");
     let focus = window.update(|window, cx| {
         let focus = window.focused(cx);
-        eprintln!(
-            "popup notice diagnostic: toasts before={}",
-            window.toasts(cx).len()
-        );
         window.push_toast(
             Notice::error()
                 .message("Couldn’t load Inbox details.")
                 .with_dismiss("switcher-notice-dismiss")
                 .persistent(),
             cx,
-        );
-        eprintln!(
-            "popup notice diagnostic: toasts after={}",
-            window.toasts(cx).len()
         );
         for _ in 0..4 {
             window.draw(cx).clear(cx);
@@ -317,32 +309,6 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
     });
     assert_eq!(window.debug_bounds("project-switcher-menu"), Some(popup));
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    window.update(|window, cx| {
-        eprintln!(
-            "popup notice diagnostic: debug shelf={shelf:?}, toast_shelf_bounds={:?}",
-            window.toast_shelf_bounds(cx)
-        );
-        for item in gpui_kit::base::test_support::snapshots(window) {
-            let path = format!("{:?}", item.path());
-            if [
-                "hull-toasts-flow-scroll",
-                "hull-toast-content",
-                "hull-toast-pill",
-                "switcher-notice-dismiss",
-            ]
-            .iter()
-            .any(|needle| {
-                path.contains(needle) || item.label().is_some_and(|label| label.contains(needle))
-            }) {
-                eprintln!(
-                    "popup notice diagnostic: label={:?} path={path} bounds={:?} visible={}",
-                    item.label(),
-                    item.bounds(),
-                    item.visible()
-                );
-            }
-        }
-    });
     let question = window.debug_bounds("inbox-detail-question").unwrap();
     let triage = window.debug_bounds("inbox-triage-obstruction").unwrap();
     assert!(
