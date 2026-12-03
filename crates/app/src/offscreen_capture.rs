@@ -126,6 +126,7 @@ pub(crate) struct CaptureScenario {
     pub project_open_busy: bool,
     pub project_picker_error: bool,
     pub failed_image: bool,
+    pub failed_image_edit_seeded: bool,
     pub attachment_read_error: bool,
     pub attachment_picker_error: bool,
     pub attachment_basename: Option<&'static str>,
@@ -216,6 +217,8 @@ impl OffscreenCapture {
             project_picker_error: std::env::var("HULL_CAPTURE_PROJECT_PICKER_ERROR")
                 .is_ok_and(|value| value == "1"),
             failed_image: std::env::var("HULL_CAPTURE_FAILED_IMAGE")
+                .is_ok_and(|value| value == "1"),
+            failed_image_edit_seeded: std::env::var("HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED")
                 .is_ok_and(|value| value == "1"),
             attachment_read_error: matches!(attachment_capture.as_deref(), Ok("1")),
             attachment_picker_error,
