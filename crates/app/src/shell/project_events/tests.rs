@@ -759,8 +759,9 @@ async fn retry_failed_completed_page(
             cx,
         );
         let replacement = std::rc::Rc::new(());
-        results.update(cx, |results, _| {
+        results.update(cx, |results, cx| {
             results.items = CompletedResultsPage::Failed(replacement.clone());
+            results.sync_load_toast(cx);
         });
         let title_focus = shell.read(cx).project_home_title_focus.clone();
         title_focus.focus(window, cx);
@@ -781,6 +782,8 @@ async fn retry_failed_completed_page(
         );
         window.draw(cx).clear(cx);
     });
+    window.run_until_parked();
+    let retry = window.debug_bounds("retry-completed-results").unwrap();
     let (mut started, release) = hold_request(project, RequestKind::Page);
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     receive_with_window(&mut started, window).await;
