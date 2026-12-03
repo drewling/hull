@@ -65,6 +65,9 @@ pub(super) async fn list_models(
         if cancellation.is_cancelled() {
             return Err(ProviderError::Cancelled);
         }
+        if cursors.len() >= super::super::model_list::MAX_CATALOG_PAGES {
+            return Err(ProviderError::ModelCatalogLimit);
+        }
         let page = request_models_page(
             adapter,
             &secret,
@@ -149,7 +152,13 @@ pub(super) async fn request_models_page(
             value
                 .get("last_id")
                 .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
+                .filter(|id| super::super::model_list::safe_cursor(id, Some(secret)))
+                .filter(|id| {
+                    page.last()
+                        .and_then(|model| model.get("id"))
+                        .and_then(Value::as_str)
+                        == Some(*id)
+                })
                 .ok_or(ProviderError::Protocol)?
                 .to_owned(),
         )

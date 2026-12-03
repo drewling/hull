@@ -159,10 +159,10 @@ async fn model_discovery_follows_anthropic_model_list_pages() {
         vec![
             (
                 "get /v1/models?limit=1000 http/1.1",
-                r#"{"data":[{"id":"claude-first","display_name":"Claude First","max_input_tokens":200000,"max_tokens":8000}],"has_more":true,"first_id":"claude-first","last_id":"cursor-one"}"#,
+                r#"{"data":[{"id":"claude-first","display_name":"Claude First","max_input_tokens":200000,"max_tokens":8000}],"has_more":true,"first_id":"claude-first","last_id":"claude-first"}"#,
             ),
             (
-                "get /v1/models?limit=1000&after_id=cursor-one http/1.1",
+                "get /v1/models?limit=1000&after_id=claude-first http/1.1",
                 r#"{"data":[{"id":"claude-second"}],"has_more":false,"first_id":"claude-second","last_id":"claude-second"}"#,
             ),
         ],
@@ -201,11 +201,11 @@ async fn model_discovery_rejects_incomplete_pages_and_cursor_cycles() {
             ),
             (
                 "get /v1/models?limit=1000 http/1.1",
-                r#"{"data":[{"id":"claude-first"}],"has_more":true,"last_id":"cursor-one"}"#,
+                r#"{"data":[{"id":"claude-first"}],"has_more":true,"last_id":"claude-first"}"#,
             ),
             (
-                "get /v1/models?limit=1000&after_id=cursor-one http/1.1",
-                r#"{"data":[{"id":"claude-second"}],"has_more":true,"last_id":"cursor-one"}"#,
+                "get /v1/models?limit=1000&after_id=claude-first http/1.1",
+                r#"{"data":[{"id":"claude-first"}],"has_more":true,"last_id":"claude-first"}"#,
             ),
             (
                 "get /v1/models?limit=1000 http/1.1",
@@ -229,6 +229,35 @@ async fn model_discovery_rejects_incomplete_pages_and_cursor_cycles() {
 }
 
 #[tokio::test]
+async fn model_discovery_never_uses_echoed_credentials_as_cursor() {
+    let (endpoint, server) = fixture_server(
+        vec![
+            (
+                "get /v1/models?limit=1000 http/1.1",
+                r#"{"data":[{"id":"fixture-key"}],"has_more":true,"last_id":"fixture-key"}"#,
+            ),
+            (
+                "get /v1/models?limit=1000 http/1.1",
+                r#"{"data":[{"id":"Zml4dHVyZS1rZXk"}],"has_more":true,"last_id":"Zml4dHVyZS1rZXk"}"#,
+            ),
+            (
+                "get /v1/models?limit=1000 http/1.1",
+                r#"{"data":[{"id":"model-first"}],"has_more":true,"last_id":"different-cursor"}"#,
+            ),
+        ],
+        &["x-api-key: fixture-key"],
+    );
+    let (route, adapter) = fixture_route(&endpoint);
+    for _ in 0..3 {
+        assert!(matches!(
+            adapter.list_models(&route, CancellationToken::new()).await,
+            Err(ProviderError::Protocol)
+        ));
+    }
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn model_discovery_cancels_without_returning_partial_models() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture");
     let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
@@ -241,7 +270,7 @@ async fn model_discovery_cancels_without_returning_partial_models() {
         assert!(request.contains("x-api-key: fixture-key"));
         write_fixture_response(
             &mut socket,
-            r#"{"data":[{"id":"claude-first"}],"has_more":true,"last_id":"cursor-one"}"#,
+            r#"{"data":[{"id":"claude-first"}],"has_more":true,"last_id":"claude-first"}"#,
         );
         server_cancellation.cancel();
     });

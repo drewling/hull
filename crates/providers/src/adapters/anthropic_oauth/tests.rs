@@ -394,10 +394,10 @@ async fn subscription_catalog_uses_bearer_and_returns_all_account_pages() {
         for (cursor, body) in [
             (
                 None,
-                r#"{"data":[{"id":"model-first"}],"has_more":true,"last_id":"next"}"#,
+                r#"{"data":[{"id":"model-first"}],"has_more":true,"last_id":"model-first"}"#,
             ),
             (
-                Some("after_id=next"),
+                Some("after_id=model-first"),
                 r#"{"data":[{"id":"model-second"}],"has_more":false}"#,
             ),
         ] {
