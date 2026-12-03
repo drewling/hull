@@ -198,7 +198,9 @@ impl SeatTodoView {
                     )
                     .when_some(
                         match &self.state {
-                            TodoPlanLoadState::Ready(plan) if !plan.items.is_empty() => {
+                            TodoPlanLoadState::Ready(plan)
+                                if !plan.items.is_empty() && plan.next_cursor.is_none() =>
+                            {
                                 Some(plan_summary(plan))
                             }
                             _ => None,
@@ -206,11 +208,15 @@ impl SeatTodoView {
                         |header, summary| {
                             header.child(
                                 div()
+                                    .id("seat-work-plan-summary")
                                     .text_size(px(META_SIZE))
                                     .line_height(px(WORK_PLAN_COUNT_LINE_HEIGHT))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(cx.hull_theme().text_muted)
-                                    .child(summary),
+                                    .role(gpui::Role::Status)
+                                    .aria_label(summary.clone())
+                                    .child(summary)
+                                    .test_support(),
                             )
                         },
                     ),
@@ -392,13 +398,6 @@ fn plan_item_copy(item: &TodoItem, needs_restart: bool) -> (&str, Option<&str>) 
 }
 
 fn plan_summary(plan: &TodoPlanPages) -> String {
-    if plan.next_cursor.is_some() {
-        return format!(
-            "Showing {} of {} saved steps",
-            plan.items.len(),
-            plan.total_items
-        );
-    }
     let completed = plan
         .items
         .iter()
