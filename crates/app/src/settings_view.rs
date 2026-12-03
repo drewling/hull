@@ -421,9 +421,6 @@ impl Render for SettingsView {
         #[cfg(feature = "offscreen-capture")]
         self.capture_siwc_models(window, cx);
         let theme = cx.hull_theme();
-        let compact_height = (self.page == SettingsPage::Learned)
-            .then(|| crate::toast_stack::compact_shelf_viewport_height(window, cx))
-            .flatten();
         let bottom_padding = px(spacing::XL);
         let is_mcp_page = matches!(self.page, SettingsPage::Mcp);
         let page_body = self.render_page_body(window, cx);
@@ -448,11 +445,6 @@ impl Render for SettingsView {
             .track_focus(&self.focus)
             .flex_1()
             .h_full()
-            .when_some(compact_height, |page, height| {
-                page.max_h(height).on_prepaint(|bounds, window, cx| {
-                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-                })
-            })
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .when(

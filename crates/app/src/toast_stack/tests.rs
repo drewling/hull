@@ -388,7 +388,7 @@ fn owned_toast_action_receives_pointer_over_its_popover(cx: &mut gpui::TestAppCo
     let retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.label() == Some("Retry") && item.bounds().top() > px(200.))
+            .find(|item| item.label() == Some("Retry"))
             .unwrap()
             .bounds()
             .center()
