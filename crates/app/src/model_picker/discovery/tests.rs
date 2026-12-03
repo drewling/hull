@@ -190,10 +190,10 @@ fn retry_lists_only_retryable_routes_after_a_mixed_failure() {
         |id| match id.as_str() {
             "healthy" => models(&["m1"]),
             "denied" => Box::pin(async {
-                Ok(RouteModelDiscovery::Failed {
+                Ok(identified(RouteModelDiscovery::Failed {
                     reason: "refused".to_owned(),
                     retryable: false,
-                })
+                }))
             }),
             _ => failed_models(),
         },
@@ -229,10 +229,10 @@ fn denied_only_route_has_no_retry_target() {
         &[route("denied")],
         |_| {
             Box::pin(async {
-                Ok(RouteModelDiscovery::Failed {
+                Ok(identified(RouteModelDiscovery::Failed {
                     reason: "refused".to_owned(),
                     retryable: false,
-                })
+                }))
             })
         },
         budget_never,
@@ -364,11 +364,11 @@ async fn builtin_fallback_stays_visible_beside_a_saved_model_without_keychain(
                 name: "OpenAI".to_owned(),
                 adapter: Arc::new(
                     hull_runtime::testing::ScriptedProvider::new(vec![]).with_model_list_error(
-                        hull_providers::ProviderError::HttpResponse {
+                        hull_runtime::ProviderError::HttpResponse {
                             status: 403,
                             message: None,
-                            source: Box::new(hull_providers::ProviderError::with_source(
-                                hull_providers::FailureKind::Other,
+                            source: Box::new(hull_runtime::ProviderError::with_source(
+                                hull_runtime::FailureKind::Other,
                                 std::io::Error::other("fixture"),
                             )),
                         },
