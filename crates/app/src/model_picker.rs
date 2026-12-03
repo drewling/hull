@@ -259,8 +259,7 @@ impl ModelPicker {
     }
 
     fn can_retry_discovery(&self, failure: &CancellationToken) -> bool {
-        self.open
-            && !self.discovery_retry_routes.is_empty()
+        !self.discovery_retry_routes.is_empty()
             && !self.saving
             && !self.loading
             && self.discovery_cancellation.is_none()
@@ -284,7 +283,7 @@ impl ModelPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_retry_discovery(failure) {
+        if !self.open || !self.can_retry_discovery(failure) {
             return;
         }
         self.discovery_error = None;
