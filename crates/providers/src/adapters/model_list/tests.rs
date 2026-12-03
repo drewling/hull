@@ -135,11 +135,12 @@ async fn account_catalog_accepts_a_large_bounded_model_list() {
         let entries: Vec<_> = (0..1200).map(|index| serde_json::json!({"id":format!("vendor/model-{index}"),"description":"x".repeat(1000)})).collect();
         let body = serde_json::json!({"data":entries}).to_string();
         assert!(body.len() > 1024 * 1024);
-        let _ = write!(
+        write!(
             socket,
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
-        );
+        )
+        .expect("write catalog response");
     });
     let result = list_compatible_models(
         &Client::new(),
