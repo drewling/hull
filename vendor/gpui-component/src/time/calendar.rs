@@ -171,8 +171,10 @@ impl RenderOnce for Calendar {
                     },
                 )
                 .when(state.is_muted(), |this| {
-                    this.text_color(cx.theme().muted_foreground)
-                        .when(state.is_disabled(), |this| this.opacity(0.5))
+                    this.text_color(cx.theme().muted_foreground).when(
+                        state.is_disabled() && state.kind() != CalendarItemKind::Weekday,
+                        |this| this.opacity(0.5),
+                    )
                 })
                 .when(state.is_in_range(), |this| {
                     this.bg(cx.theme().accent)
