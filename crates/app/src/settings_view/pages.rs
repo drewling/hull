@@ -148,6 +148,11 @@ impl SettingsView {
         self.mcp.update(cx, |view, cx| {
             view.set_active(self.visible && self.page == SettingsPage::Mcp, cx);
         });
+        if let Some(view) = &self.skills {
+            view.update(cx, |view, cx| {
+                view.set_active(self.visible && self.page == SettingsPage::Skills, cx)
+            });
+        }
         #[cfg(feature = "voice")]
         if let Some(card) = &self.voice_install {
             card.update(cx, |card, cx| {

@@ -37,6 +37,7 @@ pub(super) struct SkillsView {
     data: Option<RuntimeHostData>,
     project: Option<ProjectId>,
     window_handle: gpui::AnyWindowHandle,
+    active: bool,
     filter: Entity<InputState>,
     pub(super) scroll: gpui::ScrollHandle,
     row_focus: HashMap<SkillDefinitionIdentity, (gpui::FocusHandle, Rc<Cell<bool>>)>,
@@ -88,6 +89,7 @@ impl SkillsView {
             data,
             project,
             window_handle: window.window_handle(),
+            active: false,
             filter,
             scroll: gpui::ScrollHandle::new(),
             row_focus: HashMap::new(),
@@ -123,6 +125,13 @@ impl SkillsView {
         view.refresh_agent_install_setting(cx);
         view.refresh(cx);
         view
+    }
+
+    pub(super) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.active != active {
+            self.active = active;
+            self.sync_agent_install_toast(cx);
+        }
     }
 
     pub(super) fn set_context(
@@ -163,6 +172,7 @@ impl SkillsView {
             self.agent_install_error = None;
             self.agent_install_retry = None;
             self.agent_install_busy = false;
+            self.sync_agent_install_toast(cx);
         }
         self.data = data.clone();
         if project_changed {
@@ -226,6 +236,7 @@ impl SkillsView {
                 Some(cx.new(|cx| {
                     discover::DiscoverSkillsView::new(data, project, parent, window, cx)
                 }));
+            self.sync_agent_install_toast(cx);
         }
         cx.notify();
     }
@@ -285,6 +296,73 @@ impl SkillsView {
         self.refresh_task = Some(task);
     }
 
+    fn sync_agent_install_toast(&self, cx: &mut Context<Self>) {
+        let window = self.window_handle;
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    weak.update(cx, |view, cx| view.show_agent_install_toast(window, cx))
+                        .ok();
+                })
+                .ok();
+        });
+    }
+
+    fn show_agent_install_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::toast_stack::ToastWindowExt as _;
+        let key = ("skill-install-setting", cx.entity_id());
+        window.remove_toast1::<Self>(key, cx);
+        if !self.active || self.discover.is_some() {
+            return;
+        }
+        let Some(failure) = self.agent_install_error.clone() else {
+            return;
+        };
+        let host = self.data.clone();
+        let retry_value = self.agent_install_retry;
+        let retry = cx.weak_entity();
+        window.push_toast(
+            crate::toast_stack::Notice::error()
+                .id1::<Self>(key)
+                .message(failure.to_string())
+                .persistent()
+                .action(move |_, _| {
+                    let weak = retry.clone();
+                    let failure = failure.clone();
+                    let host = host.clone();
+                    crate::theme::toast_retry("github-skill-agent-install-check").on_click(
+                        move |_, _, cx| {
+                            weak.update(cx, |view, cx| {
+                                if !view.active
+                                    || view.discover.is_some()
+                                    || view.agent_install_busy
+                                    || view.agent_install_read_task.is_some()
+                                    || view.agent_install_retry != retry_value
+                                    || !view
+                                        .agent_install_error
+                                        .as_ref()
+                                        .is_some_and(|current| Rc::ptr_eq(current, &failure))
+                                    || !view.data.as_ref().zip(host.as_ref()).is_some_and(
+                                        |(current, rendered)| current.same_host(rendered),
+                                    )
+                                {
+                                    return;
+                                }
+                                if let Some(enabled) = retry_value {
+                                    view.set_agent_install_enabled(enabled, cx);
+                                } else {
+                                    view.refresh_agent_install_setting(cx);
+                                }
+                            })
+                            .ok();
+                        },
+                    )
+                }),
+            cx,
+        );
+    }
+
     fn refresh_agent_install_setting(&mut self, cx: &mut Context<Self>) {
         self.agent_install_read_task.take();
         let Some(data) = self.data.clone() else {
@@ -297,6 +375,7 @@ impl SkillsView {
         }
         self.agent_install_enabled = None;
         self.agent_install_error = None;
+        self.sync_agent_install_toast(cx);
         let task = cx.spawn(async move |this, cx| {
             let result = data
                 .submit_project_command(|runtime| async move {
@@ -316,6 +395,7 @@ impl SkillsView {
                         view.agent_install_error = Some("Couldn’t load the setting.".into());
                     }
                 }
+                view.sync_agent_install_toast(cx);
                 cx.notify();
             })
             .ok();
@@ -333,6 +413,7 @@ impl SkillsView {
         self.agent_install_read_task.take();
         self.agent_install_busy = true;
         self.agent_install_error = None;
+        self.sync_agent_install_toast(cx);
         let task = cx.spawn(async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
@@ -355,6 +436,7 @@ impl SkillsView {
                         view.agent_install_error = Some("Couldn’t save the setting.".into());
                     }
                 }
+                view.sync_agent_install_toast(cx);
                 cx.notify();
             })
             .ok();
