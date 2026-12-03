@@ -21,12 +21,10 @@ pub(super) async fn list_compatible_models(
     openrouter: bool,
     cancellation: &CancellationToken,
 ) -> Result<ProviderModelList, ProviderError> {
-    let endpoint = Url::parse(&format!("{}/models", base_url.trim_end_matches('/')))
+    let path = if openrouter { "models/user" } else { "models" };
+    let endpoint = Url::parse(&format!("{}/{path}", base_url.trim_end_matches('/')))
         .map_err(|_| ProviderError::Protocol)?;
     let mut next = endpoint.clone();
-    if openrouter {
-        next.query_pairs_mut().append_pair("limit", "100");
-    }
     let mut visited = HashSet::new();
     let mut models = Vec::new();
     let mut bytes = 0_usize;
@@ -42,7 +40,9 @@ pub(super) async fn list_compatible_models(
         if !visited.insert(next.clone()) {
             return Err(ProviderError::Protocol);
         }
-        let mut request = client.get(next.clone());
+        let mut request = client
+            .get(next.clone())
+            .timeout(std::time::Duration::from_secs(15));
         if let Some(secret) = secret {
             request = request.bearer_auth(secret.expose());
         }
@@ -82,7 +82,7 @@ pub(super) async fn list_compatible_models(
                 Some(Value::String(link)) if !link.is_empty() => Some(link.as_str()),
                 _ => return Err(ProviderError::Protocol),
             },
-            None if !openrouter => None,
+            None => None,
             _ => return Err(ProviderError::Protocol),
         };
         if let Some(link) = next_link {
@@ -115,15 +115,6 @@ pub(super) async fn list_compatible_models(
             }
             None | Some(Value::Bool(false)) => {}
             _ => return Err(ProviderError::Protocol),
-        }
-        if openrouter {
-            let total = value
-                .get("total_count")
-                .and_then(Value::as_u64)
-                .ok_or(ProviderError::Protocol)?;
-            if u64::try_from(models.len()).ok() != Some(total) {
-                return Err(ProviderError::Protocol);
-            }
         }
         let completeness = if openrouter || links.is_some() || value.get("has_more").is_some() {
             ModelListCompleteness::Complete
