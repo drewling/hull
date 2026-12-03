@@ -5,7 +5,6 @@ use gpui::{
     div, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement;
-use gpui_kit::TestSupportExt as _;
 
 pub(super) fn render_expanded_plan(
     view: &SeatTodoView,
