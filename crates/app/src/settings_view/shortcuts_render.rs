@@ -1,7 +1,7 @@
 use gpui::{Context, FocusHandle, InteractiveElement, Keystroke, Window, div, prelude::*, px};
 use gpui_component::{
     ElementExt as _, Sizable,
-    button::Button,
+    button::{Button, ButtonVariants as _},
     input::{Input, InputState},
     kbd::Kbd,
 };
@@ -31,7 +31,59 @@ const SHORTCUT_FIELD_RADIUS: f32 = 5.0;
 const SHORTCUT_KEY_MIN_WIDTH: f32 = 34.0;
 const SHORTCUT_RECORDING_FIELD_WIDTH: f32 = 98.0;
 
+struct KeymapFileErrorToast;
+
 impl SettingsView {
+    pub(super) fn schedule_keymap_error_toast(cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            if let Some(view) = view.upgrade() {
+                let handle = view.read(cx).window_handle;
+                handle
+                    .update(cx, |_, window, cx| {
+                        view.update(cx, |view, cx| view.sync_keymap_error_toast(window, cx));
+                    })
+                    .ok();
+            }
+        });
+    }
+
+    fn sync_keymap_error_toast(&mut self, window: &Window, cx: &mut Context<Self>) {
+        use crate::toast_stack::ToastWindowExt as _;
+        let has_error = cx
+            .try_global::<KeymapState>()
+            .is_some_and(|keymap| keymap.file_error_line.is_some());
+        if !has_error {
+            self.keymap_error_shown = false;
+        }
+        if !has_error || !self.visible || self.page != super::SettingsPage::Shortcuts {
+            window.remove_toast::<KeymapFileErrorToast>(cx);
+        } else if !self.keymap_error_shown {
+            self.show_keymap_error_toast(window, cx);
+        }
+    }
+
+    fn show_keymap_error_toast(&mut self, window: &Window, cx: &mut Context<Self>) {
+        use crate::toast_stack::{Notice, ToastWindowExt as _};
+        if !self.visible
+            || self.page != super::SettingsPage::Shortcuts
+            || !cx
+                .try_global::<KeymapState>()
+                .is_some_and(|keymap| keymap.file_error_line.is_some())
+        {
+            return;
+        }
+        self.keymap_error_shown = true;
+        window.push_toast(
+            Notice::error()
+                .id::<KeymapFileErrorToast>()
+                .message("Keymap error. Defaults active; reopen after fixing.")
+                .persistent()
+                .with_dismiss("dismiss-keymap-file-error"),
+            cx,
+        );
+    }
+
     pub(super) fn render_shortcuts(
         &mut self,
         window: &mut Window,
@@ -50,20 +102,19 @@ impl SettingsView {
             .flex_col()
             .gap(px(spacing::MD))
             .when(keymap.file_error_line.is_some(), |content| {
-                let message = "Hull couldn’t load the keymap and is using defaults. Review and fix the file, then reopen Hull to load your changes.";
                 content.child(
-                    div()
-                        .id("keymap-error")
-                        .role(gpui::Role::Status)
-                        .aria_label(message)
-                        .text_size(px(BODY_SIZE))
-                        .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
-                        .text_color(cx.hull_theme().status_error)
-                        .child(message)
-                        .test_support(),
+                    Button::new("keymap-error-reopen")
+                        .text()
+                        .label("Keymap error")
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.show_keymap_error_toast(window, cx);
+                        })),
                 )
             })
-            .child(crate::components::settings_search_input(Input::new(&self.filter), cx))
+            .child(crate::components::settings_search_input(
+                Input::new(&self.filter),
+                cx,
+            ))
             .when_some(
                 self.shortcut_save_failure
                     .clone()
@@ -76,9 +127,11 @@ impl SettingsView {
                             crate::components::ActionSize::Small,
                         )
                         .label("Retry shortcut save")
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.retry_shortcut_save(&failure, window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                view.retry_shortcut_save(&failure, window, cx);
+                            },
+                        )),
                     )
                 },
             )
