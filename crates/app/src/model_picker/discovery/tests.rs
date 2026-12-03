@@ -330,6 +330,10 @@ fn a_timeout_keeps_the_routes_that_finished_before_it() {
     );
     assert_eq!(found, vec![(route("a"), "m1".to_owned())]);
     assert_eq!(status, Err(()));
+    assert_eq!(
+        discovery_status(status),
+        Some(super::super::MODEL_DISCOVERY_FAILED)
+    );
 }
 
 #[test]
