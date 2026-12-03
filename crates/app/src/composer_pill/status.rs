@@ -417,6 +417,7 @@ impl Composer {
                 .text_size(px(META_SIZE))
                 .flex_shrink_0()
                 .child(notice.action_label.clone())
+                .glass()
                 .into_any_element()
             };
             Some(button)
