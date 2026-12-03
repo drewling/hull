@@ -28,6 +28,7 @@ Use `1280x1000` for the checked page scenarios below. Each waits for a button sp
 | Project Home | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1` |
 | Project Home, folder not saved | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1 HULL_CAPTURE_PROJECT_HOME_STATE=missing-without-saved-path` |
 | Away briefing | `away-briefing.scn` | `HULL_AWAY_CAPTURE=rows` |
+| Away many Updates | `away-many-updates.scn` | `HULL_AWAY_CAPTURE=updates` |
 | Away continuation error | `away-page-failure.scn` | `HULL_AWAY_CAPTURE=long HULL_CAPTURE_AWAY_PAGE_ERROR=1` |
 | Away continuation Retry | `away-page-retry-success.scn` | `HULL_AWAY_CAPTURE=long HULL_CAPTURE_AWAY_PAGE_ERROR=once` |
 | Routine result | Open the single Routine's Result menu | `HULL_CAPTURE_ROUTINE_RESULT=1` |
@@ -53,7 +54,7 @@ HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE=1 scripts/ui-capture/dev.sh shot "$HOME/.j
 
 When changing offscreen-capture Rust code or fixtures, compile with `cargo check -p hull-app --features offscreen-capture`; the default app check does not include that code.
 
-For other Away briefing states, `HULL_AWAY_CAPTURE` also accepts `long`, `empty`, `partial`, `loading`, and `failed`.
+For other Away briefing states, `HULL_AWAY_CAPTURE` also accepts `long`, `empty`, `partial`, `loading`, and `failed`. The `updates` fixture adds 30 synthetic completed-work records only to the fresh scratch store; its scenario scrolls to the oldest update without opening any work.
 
 For a populated MCP registry, set `HULL_CAPTURE_MCP_ROWS=1` and use `mcp-managed-rows.scn`. It seeds one disabled synthetic HTTP server in the new scratch data directory; no server is contacted. Set `HULL_CAPTURE_MCP_ROWS=on` instead for an enabled server whose reserved loopback port has no listener. This never contacts an external service and does not establish a successful MCP connection.
 
