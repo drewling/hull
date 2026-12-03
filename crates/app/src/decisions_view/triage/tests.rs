@@ -229,8 +229,9 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
         .await;
     let trigger = window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.state.select(Some(view.state.rows[0].request.id));
-            cx.notify();
+            let decision = view.state.rows[0].request.id;
+            view.state.select(None);
+            view.select(decision, true, window, cx);
         });
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
