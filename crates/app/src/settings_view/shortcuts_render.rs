@@ -304,13 +304,16 @@ fn render_group(title: &str, rows: Vec<gpui::AnyElement>, cx: &gpui::App) -> gpu
         .gap(px(spacing::XS))
         .child(
             div()
+                .debug_selector(|| format!("shortcut-group-heading-{title}"))
                 .text_size(px(BODY_SIZE))
+                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
                 .child(title.to_owned()),
         )
         .child(
             crate::components::outlined_surface(div(), theme)
+                .debug_selector(|| format!("shortcut-group-rows-{title}"))
                 .overflow_hidden()
                 .children(rows),
         )
