@@ -385,9 +385,14 @@ impl AppShell {
         }
 
         let content = self.render_main_content(window, cx);
-        let conversation_hosts_notices = match self.destination {
-            AppDestination::HullConversation => self.hull_conversation.is_some(),
-            AppDestination::Seats => self.active_seat_view(cx).is_some(),
+        let conversation_hosts_compact_overlay = match self.destination {
+            AppDestination::HullConversation => self
+                .hull_conversation
+                .as_ref()
+                .is_some_and(|view| view.read(cx).uses_compact_toast_overlay(window, cx)),
+            AppDestination::Seats => self
+                .active_seat_view(cx)
+                .is_some_and(|view| view.read(cx).uses_compact_toast_overlay(window, cx)),
             _ => false,
         };
         let (toast_top_inset, toast_bottom_inset) =
@@ -623,7 +628,7 @@ impl AppShell {
                     root.update(cx, |root, cx| root.finish_content_obstruction(cx));
                 }
             })
-            .when(!conversation_hosts_notices, |panel| {
+            .when(!conversation_hosts_compact_overlay, |panel| {
                 panel.children(crate::toast_stack::ToastLayer::overlay(window, cx))
             });
         body = body.child(main_panel);

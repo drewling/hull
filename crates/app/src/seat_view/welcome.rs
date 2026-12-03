@@ -313,6 +313,20 @@ impl SeatView {
     }
 }
 
+impl SeatView {
+    pub(crate) fn uses_compact_toast_overlay(&self, window: &Window, cx: &gpui::App) -> bool {
+        let transcript = self.transcript.read(cx);
+        let welcome = transcript.is_empty_hull_chat() && !transcript.is_find_open();
+        let viewer_open = self.file_viewer.is_some();
+        let narrow = window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW);
+        let chat_visible = !narrow || !viewer_open;
+        chat_visible
+            && !welcome
+            && window.viewport_size().height
+                <= px(crate::shell::TITLEBAR_HEIGHT + crate::toast_stack::COMPACT_SHELF_MAX_HEIGHT)
+    }
+}
+
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let transcript = self.transcript.read(cx);
@@ -322,10 +336,7 @@ impl Render for SeatView {
         let viewer_open = self.file_viewer.is_some();
         let narrow = window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW);
         let chat_visible = !narrow || !viewer_open;
-        let compact_overlay = chat_visible
-            && !welcome
-            && window.viewport_size().height
-                <= px(crate::shell::TITLEBAR_HEIGHT + crate::toast_stack::COMPACT_SHELF_MAX_HEIGHT);
+        let compact_overlay = self.uses_compact_toast_overlay(window, cx);
         let chat = div()
             .key_context("SeatChat")
             .on_action(
@@ -468,10 +479,6 @@ impl Render for SeatView {
                     })
                 })
             })
-            .when(
-                !compact_overlay && crate::toast_stack::ToastLayer::flow_host(window, cx),
-                |view| view.children(crate::toast_stack::ToastLayer::overlay(window, cx)),
-            )
     }
 }
 
