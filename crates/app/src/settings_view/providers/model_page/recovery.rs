@@ -268,6 +268,7 @@ impl ProviderProfiles {
         window.push_toast(
             crate::toast_stack::Notice::error()
                 .id::<ProviderProfiles>()
+                .with_dismiss("dismiss-provider-model-save")
                 .content(move || {
                     div()
                         .id("provider-model-error-message")
