@@ -40,7 +40,9 @@ pub(super) async fn list_compatible_models(
         if !visited.insert(next.clone()) {
             return Err(ProviderError::Protocol);
         }
-        let mut request = client.get(next.clone());
+        let mut request = client
+            .get(next.clone())
+            .timeout(std::time::Duration::from_secs(15));
         if let Some(secret) = secret {
             request = request.bearer_auth(secret.expose());
         }
