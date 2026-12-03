@@ -284,7 +284,13 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
             .bounds();
         let dismiss = gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.visible() && item.label() == Some("Dismiss"))
+            .find(|item| {
+                item.visible()
+                    && item.label() == Some("Dismiss")
+                    && item
+                        .path()
+                        .contains(&gpui::ElementId::from("switcher-notice-dismiss"))
+            })
             .expect("notice Dismiss remains reachable")
             .bounds();
         let content = window
@@ -307,7 +313,7 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
     let triage = window.debug_bounds("inbox-triage-obstruction").unwrap();
     assert!(
         shelf.contains(&dismiss.center()),
-        "Dismiss stays inside the shelf"
+        "Dismiss {dismiss:?} stays inside the shelf {shelf:?}"
     );
     assert!(
         !shelf.intersects(&popup),
