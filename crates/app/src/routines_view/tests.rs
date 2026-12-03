@@ -2849,6 +2849,17 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
         );
         assert!(matches!(state.paging_state, RoutinePagingState::Error(_)));
     });
+    let list_viewport = window.update(|_, cx| view.read(cx).list_scroll.bounds());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: list_viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
     let retained_card = window
         .debug_bounds("routine-card")
         .expect("last retained card");
