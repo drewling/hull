@@ -16,6 +16,10 @@ impl SeatTodoView {
             self.sync_feedback(window, cx);
         } else {
             self.clear_feedback(window, cx);
+            if matches!(&self.state, TodoPlanLoadState::Ready(plan) if plan.continuation_error.is_some())
+            {
+                self.announced_failure = None;
+            }
         }
     }
 
