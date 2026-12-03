@@ -38,6 +38,36 @@ async fn fast_skill_request_waits_for_expected_view_attachment() {
 }
 
 #[tokio::test]
+async fn unavailable_or_cancelled_expected_presenter_does_not_wait_for_a_view() {
+    for cancel in [false, true] {
+        let registry = Arc::new(ToolActivityRegistry::default());
+        let run = RunId::new();
+        let subscription = registry.prepare(run).unwrap();
+        subscription.expect_skill_install_presenter();
+        let presenter = subscription.skill_install_presenter();
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        let (started, started_rx) = tokio::sync::oneshot::channel();
+        let pending = {
+            let registry = registry.clone();
+            let cancellation = cancellation.clone();
+            tokio::spawn(async move {
+                started.send(()).unwrap();
+                registry
+                    .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+                    .await
+            })
+        };
+        started_rx.await.unwrap();
+        if cancel {
+            cancellation.cancel();
+        } else {
+            presenter.set_available(false);
+        }
+        assert!(pending.await.unwrap().is_none());
+    }
+}
+
+#[tokio::test]
 async fn unattached_skill_presenter_is_released_without_a_write() {
     let registry = Arc::new(ToolActivityRegistry::default());
     let run = RunId::new();
