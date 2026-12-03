@@ -259,7 +259,7 @@ impl Composer {
         };
         if unavailable
             && !reserve
-            && let Some(sign_in) = self.provider_settings_control(window, false, cx)
+            && let Some(sign_in) = self.provider_settings_control(window, cx)
         {
             row = row.child(sign_in);
         }

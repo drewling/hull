@@ -98,6 +98,7 @@ fn model_trigger(
                 theme.border
             })
         })
+        .when(glass, |button| button.glass())
 }
 
 fn inactive_model_chip(
@@ -289,7 +290,7 @@ impl Composer {
             if self.status.model_chip_state == ModelChipState::Unavailable
                 && self.config.reserve_model_status_line
                 && !quiet
-                && let Some(sign_in) = self.provider_settings_control(window, true, cx)
+                && let Some(sign_in) = self.provider_settings_control(window, cx)
             {
                 row = row.child(sign_in);
             }
@@ -306,7 +307,7 @@ impl Composer {
         if self.status.model_chip_state == ModelChipState::Unavailable
             && self.config.reserve_model_status_line
             && !quiet
-            && let Some(sign_in) = self.provider_settings_control(window, true, cx)
+            && let Some(sign_in) = self.provider_settings_control(window, cx)
         {
             div()
                 .flex()
@@ -424,7 +425,6 @@ impl Composer {
         #[cfg(target_os = "macos")]
         let glass = self.status.glow == super::ComposerGlow::Hull
             && self.status.model_chip_state == ModelChipState::Ready
-            && label != crate::model_picker::NO_MODEL_SELECTED
             && can_open
             && super::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]
@@ -501,20 +501,6 @@ impl Composer {
                 )
             });
         let trigger = popover.into_any_element();
-        #[cfg(target_os = "macos")]
-        let trigger = if glass {
-            div()
-                .relative()
-                .min_w_0()
-                .child(trigger)
-                .child(super::control_glass::backplate(
-                    format!("{id}.glass"),
-                    CONTROL_HEIGHT_SM / 2.0,
-                ))
-                .into_any_element()
-        } else {
-            trigger
-        };
         self.model_menu_keyboard_wrapper(id, can_open, trigger, &focus, window, cx)
     }
 
@@ -564,10 +550,8 @@ impl Composer {
     pub(super) fn provider_settings_control(
         &self,
         window: &Window,
-        outline: bool,
         cx: &gpui::App,
     ) -> Option<AnyElement> {
-        let theme = cx.hull_theme();
         if !self.config.provider_sign_in {
             return None;
         }
@@ -578,21 +562,24 @@ impl Composer {
         let focus = &self.focus.provider_settings;
         let button_id = format!("{}.provider-sign-in", self.config.id_prefix);
         use crate::components::{ActionSize, ActionVariant, action_button};
+        #[cfg(target_os = "macos")]
+        let glass = super::control_glass::enabled(window);
+        #[cfg(not(target_os = "macos"))]
+        let glass = false;
 
-        let variant = if outline {
-            ActionVariant::Outline
-        } else {
-            ActionVariant::Ghost
-        };
-        let button = action_button(button_id.clone(), variant, ActionSize::Small)
-            .accessibility_id(button_id)
-            .debug_selector(|| "model-sign-in-button".to_owned())
-            .accessibility_label("Connect")
-            .label("Connect")
-            .text_size(px(META_SIZE))
-            .text_color(theme.text)
-            .tab_stop(false)
-            .on_click(move |event, window, cx| handler(event, window, cx));
+        let button = action_button(
+            button_id.clone(),
+            ActionVariant::Primary,
+            ActionSize::Default,
+        )
+        .accessibility_id(button_id)
+        .debug_selector(|| "model-sign-in-button".to_owned())
+        .accessibility_label("Connect")
+        .label("Connect")
+        .text_size(px(crate::theme::BODY_SIZE))
+        .when(glass, |button| button.glass())
+        .tab_stop(false)
+        .on_click(move |event, window, cx| handler(event, window, cx));
         Some(
             crate::theme::focus_ring(button, focus, window, cx)
                 .flex_shrink_0()
