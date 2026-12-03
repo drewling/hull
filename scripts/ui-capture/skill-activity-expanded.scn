@@ -1,0 +1,9 @@
+# Expand a seeded successful skill result; no skill is invoked.
+cmd+k
+text:Builder
+enter
+enter
+wait-for-button Show details for Loaded skill · project-review, status Done
+click-button Show details for Loaded skill · project-review, status Done
+wait-for-button Hide details for Loaded skill · project-review, status Done
+shot skill-activity-expanded

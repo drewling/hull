@@ -30,6 +30,7 @@ enum CaptureFixture {
     LargeCodeBlock,
     MarkdownQuote,
     ToolRows,
+    SkillActivity,
     QueuedMessage,
     InboxHandling,
     ProjectHome,
@@ -229,6 +230,7 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ("--large-code-block-fixture", CaptureFixture::LargeCodeBlock),
     ("--markdown-quote-fixture", CaptureFixture::MarkdownQuote),
     ("--tool-row-fixture", CaptureFixture::ToolRows),
+    ("--skill-activity-fixture", CaptureFixture::SkillActivity),
     ("--queued-message-fixture", CaptureFixture::QueuedMessage),
     ("--inbox-handling-fixture", CaptureFixture::InboxHandling),
     ("--project-home-fixture", CaptureFixture::ProjectHome),
@@ -283,7 +285,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--queued-message-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--queued-message-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -301,7 +303,10 @@ async fn seed(
     );
     let todo_fixture = matches!(
         fixture,
-        CaptureFixture::Sidebar | CaptureFixture::ToolRows | CaptureFixture::QueuedMessage
+        CaptureFixture::Sidebar
+            | CaptureFixture::ToolRows
+            | CaptureFixture::SkillActivity
+            | CaptureFixture::QueuedMessage
     );
     fs::create_dir_all(root)?;
     let requested_project = ProjectId::new();
@@ -607,6 +612,7 @@ fn format_seed_summary(
         TRANSCRIPT.len()
             + usize::from(matches!(fixture, CaptureFixture::BusySeatSend))
             + usize::from(fixture == CaptureFixture::ToolRows) * 11
+            + usize::from(fixture == CaptureFixture::SkillActivity) * 2
             + usize::from(fixture == CaptureFixture::QueuedMessage) * 2
             + usize::from(matches!(
                 fixture,
@@ -637,6 +643,8 @@ fn format_seed_summary(
             ", simulated post-send message to a busy seat"
         } else if fixture == CaptureFixture::ToolRows {
             ", synthetic Running, success, Failed, Denied, and long-title tool rows"
+        } else if fixture == CaptureFixture::SkillActivity {
+            ", synthetic loaded skill activity"
         } else if fixture == CaptureFixture::QueuedMessage {
             ", synthetic queued message activity"
         } else if matches!(fixture, CaptureFixture::Away) {
@@ -828,6 +836,31 @@ fn seed_transcript(
     if fixture == CaptureFixture::ToolRows {
         seed_tool_rows(store, run, attempt)?;
     }
+    if fixture == CaptureFixture::SkillActivity {
+        let call = ToolCall::new(
+            ToolCallId::new(),
+            "skill",
+            serde_json::json!({"name": "project-review"}),
+        )?;
+        let call_id = call.id();
+        commit_message(Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(call)],
+        ))?;
+        commit_message(Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                call_id,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: "# project-review\nSource: /scratch/project-review/SKILL.md\n\nReview changes and report the result.".into(),
+                    }],
+                },
+            ))],
+        ))?;
+    }
     if fixture == CaptureFixture::QueuedMessage {
         let call = ToolCall::new(
             ToolCallId::new(),
@@ -907,7 +940,7 @@ fn seed_transcript(
     })?;
     if matches!(
         fixture,
-        CaptureFixture::ToolRows | CaptureFixture::QueuedMessage
+        CaptureFixture::ToolRows | CaptureFixture::SkillActivity | CaptureFixture::QueuedMessage
     ) {
         store.finish_run(run, hull_core::RunState::Completed, seat, None)?;
     }
