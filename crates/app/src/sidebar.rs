@@ -288,24 +288,37 @@ impl Render for Sidebar {
         } else {
             self.render_expanded(&props, window, cx)
         };
-        if narrow || props.overlay {
-            return panel;
+        let panel = if narrow || props.overlay {
+            panel
+        } else {
+            let progress =
+                crate::interaction_motion::panel_progress("sidebar-split", !rail, window, cx);
+            if (rail && progress == 0.) || (!rail && progress == 1.) {
+                panel
+            } else {
+                let width = SIDEBAR_RAIL_WIDTH + (self.width - SIDEBAR_RAIL_WIDTH) * progress;
+                div()
+                    .w(px(width))
+                    .min_w_0()
+                    .h_full()
+                    .flex_none()
+                    .flex()
+                    .overflow_hidden()
+                    .child(panel)
+                    .into_any_element()
+            }
+        };
+        #[cfg(target_os = "macos")]
+        if !props.overlay && crate::sidebar_material_enabled() {
+            return div()
+                .relative()
+                .flex_none()
+                .h_full()
+                .child(panel)
+                .child(crate::glass_panes::sidebar())
+                .into_any_element();
         }
-        let progress =
-            crate::interaction_motion::panel_progress("sidebar-split", !rail, window, cx);
-        if (rail && progress == 0.) || (!rail && progress == 1.) {
-            return panel;
-        }
-        let width = SIDEBAR_RAIL_WIDTH + (self.width - SIDEBAR_RAIL_WIDTH) * progress;
-        div()
-            .w(px(width))
-            .min_w_0()
-            .h_full()
-            .flex_none()
-            .flex()
-            .overflow_hidden()
-            .child(panel)
-            .into_any_element()
+        panel
     }
 }
 
@@ -336,9 +349,7 @@ impl Sidebar {
             .px(px(SIDEBAR_ROW_INSET))
             .pt(px(SIDEBAR_ROW_INSET))
             .bg(if !props.overlay && crate::sidebar_material_enabled() {
-                theme
-                    .surface
-                    .opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
+                gpui::transparent_black().into()
             } else {
                 theme.surface
             })
@@ -409,13 +420,13 @@ impl Sidebar {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .bg(if crate::sidebar_material_enabled() {
-                theme
-                    .surface
-                    .opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
-            } else {
-                theme.surface
-            })
+            .bg(
+                if !props.overlay && !underlay && crate::sidebar_material_enabled() {
+                    gpui::transparent_black().into()
+                } else {
+                    theme.surface
+                },
+            )
             .pt(px(spacing::XS))
             .border_r_1()
             .border_color(theme.border)
