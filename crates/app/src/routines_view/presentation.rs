@@ -1,7 +1,7 @@
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::{ElementExt as _, tooltip::ManagedTooltipExt as _};
+use gpui_component::tooltip::ManagedTooltipExt as _;
 mod declared_result;
 mod editor;
 mod labels;
