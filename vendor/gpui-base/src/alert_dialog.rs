@@ -62,13 +62,18 @@ alert_part!(AlertDialogDescription, "alert-dialog-description");
 
 #[derive(IntoElement)]
 pub struct AlertDialogTrigger {
+    id: gpui::ElementId,
     trigger: gpui::AnyElement,
     open: std::rc::Rc<dyn Fn(&mut Window, &mut App)>,
     handle: Option<DialogHandle>,
 }
 impl AlertDialogTrigger {
+    #[track_caller]
     pub fn new(trigger: impl IntoElement) -> Self {
+        // The call site provides a stable key for GPUI's stateful click tracking.
+        let id = gpui::ElementId::from(std::panic::Location::caller());
         Self {
+            id,
             trigger: trigger.into_any_element(),
             open: std::rc::Rc::new(|_, _| {}),
             handle: None,
@@ -85,18 +90,25 @@ impl AlertDialogTrigger {
 }
 impl RenderOnce for AlertDialogTrigger {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            trigger,
+            open,
+            handle,
+        } = self;
         div()
+            .id(id)
             .on_click(move |event, window, cx| {
                 if !matches!(event, ClickEvent::Mouse(_)) {
                     return;
                 }
-                if let Some(handle) = self.handle.as_ref() {
+                if let Some(handle) = handle.as_ref() {
                     handle.set_open(true, DialogChangeReason::TriggerPress, window, cx);
                 }
-                (self.open)(window, cx);
+                (open)(window, cx);
                 cx.stop_propagation();
             })
-            .child(self.trigger)
+            .child(trigger)
     }
 }
 

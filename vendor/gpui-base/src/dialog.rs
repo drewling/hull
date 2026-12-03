@@ -5,7 +5,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyBinding,
     MouseButton, ParentElement, Pixels, RenderOnce, Role, StatefulInteractiveElement as _,
     StyleRefinement, Styled, Window, anchored, deferred, div, point, prelude::FluentBuilder as _,
     px,
@@ -146,14 +147,19 @@ pub struct Dialog {
 /// Unstyled trigger that opens a dialog after a pointer release inside its bounds.
 #[derive(IntoElement)]
 pub struct DialogTrigger {
+    id: ElementId,
     trigger: AnyElement,
     open: OpenRequest,
     handle: Option<DialogHandle>,
 }
 
 impl DialogTrigger {
+    #[track_caller]
     pub fn new(trigger: impl IntoElement) -> Self {
+        // The call site provides a stable key for GPUI's stateful click tracking.
+        let id = ElementId::from(std::panic::Location::caller());
         Self {
+            id,
             trigger: trigger.into_any_element(),
             open: Rc::new(|_, _| {}),
             handle: None,
@@ -172,18 +178,25 @@ impl DialogTrigger {
 
 impl RenderOnce for DialogTrigger {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            trigger,
+            open,
+            handle,
+        } = self;
         div()
+            .id(id)
             .on_click(move |event, window, cx| {
                 if !matches!(event, ClickEvent::Mouse(_)) {
                     return;
                 }
-                if let Some(handle) = self.handle.as_ref() {
+                if let Some(handle) = handle.as_ref() {
                     handle.set_open(true, DialogChangeReason::TriggerPress, window, cx);
                 }
-                (self.open)(window, cx);
+                (open)(window, cx);
                 cx.stop_propagation();
             })
-            .child(self.trigger)
+            .child(trigger)
     }
 }
 
