@@ -196,13 +196,15 @@ async fn oversized_catalog_fails_with_an_explicit_limit_instead_of_partial_model
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     let server = thread::spawn(move || {
-        let id = "a".repeat(1_000_000);
-        for page in 1..=17 {
+        let entry = format!(r#"{{"id":"{}"}}"#, "a".repeat(512));
+        let entries = std::iter::repeat_n(entry, 1000)
+            .collect::<Vec<_>>()
+            .join(",");
+        for page in 1..=33 {
             let (mut socket, _) = listener.accept().unwrap();
             read_request(&mut socket);
-            let body = format!(
-                r#"{{"data":[{{"id":"{id}"}}],"links":{{"next":"/v1/models?offset={page}"}}}}"#
-            );
+            let body =
+                format!(r#"{{"data":[{entries}],"links":{{"next":"/v1/models?offset={page}"}}}}"#);
             write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
     });
