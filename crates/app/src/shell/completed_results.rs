@@ -23,6 +23,7 @@ pub(super) struct CompletedResults {
     pub(super) focus: FocusHandle,
     window: gpui::AnyWindowHandle,
     dismissed_failure: Option<Rc<()>>,
+    failed_page: Option<(usize, Rc<()>)>,
     pub(super) action_context: tokio_util::sync::CancellationToken,
     pub(super) task: Option<Task<()>>,
     pub(super) refresh_pending: bool,
@@ -104,6 +105,7 @@ impl CompletedResults {
             focus: cx.focus_handle().tab_stop(true),
             window,
             dismissed_failure: None,
+            failed_page: None,
             action_context: tokio_util::sync::CancellationToken::new(),
             task: None,
             refresh_pending: false,
@@ -183,8 +185,10 @@ impl CompletedResults {
         use crate::toast_stack::ToastWindowExt as _;
         let key = ("completed-results-load", cx.entity_id());
         window.remove_toast1::<Self>(key, cx);
-        let CompletedResultsPage::Failed(failure) = &self.items else {
-            return;
+        let (target, failure) = match (&self.items, &self.failed_page) {
+            (CompletedResultsPage::Failed(failure), _) => (self.offset, failure),
+            (CompletedResultsPage::Ready(_), Some((target, failure))) => (*target, failure),
+            _ => return,
         };
         if self.action_context.is_cancelled()
             || self
@@ -204,7 +208,8 @@ impl CompletedResults {
             .with_dismiss("completed-results-dismiss")
             .on_dismiss(move |_, cx| {
                 dismiss.update(cx, |view, cx| {
-                    if matches!(&view.items, CompletedResultsPage::Failed(current) if Rc::ptr_eq(current, &dismiss_failure)) {
+                    if matches!(&view.items, CompletedResultsPage::Failed(current) if Rc::ptr_eq(current, &dismiss_failure))
+                        || matches!(&view.failed_page, Some((_, current)) if Rc::ptr_eq(current, &dismiss_failure)) {
                         view.dismissed_failure = Some(dismiss_failure.clone());
                         cx.notify();
                     }
@@ -218,11 +223,12 @@ impl CompletedResults {
                         weak.update(cx, |view, cx| {
                             if !view.action_context.is_cancelled() && view.offset == offset
                                 && view.loading_offset.is_none() && view.accepting.is_none()
-                                && matches!(&view.items, CompletedResultsPage::Failed(current) if Rc::ptr_eq(current, &failure))
+                                && (matches!(&view.items, CompletedResultsPage::Failed(current) if Rc::ptr_eq(current, &failure))
+                                    || matches!(&view.failed_page, Some((failed_target, current)) if *failed_target == target && Rc::ptr_eq(current, &failure)))
                                 && !view.dismissed_failure.as_ref().is_some_and(|dismissed| Rc::ptr_eq(dismissed, &failure)) {
                                 view.focus.focus(window, cx);
                                 view.notice = None;
-                                view.load_page(offset, cx);
+                                view.load_page(target, cx);
                             }
                         }).ok();
                     })
@@ -308,6 +314,7 @@ impl CompletedResults {
         self.evidence_artifact = None;
         self.details.clear();
         self.error = None;
+        self.failed_page = None;
         self.loading_offset = Some(offset);
         if !matches!(self.items, CompletedResultsPage::Ready(_)) {
             self.offset = offset;
@@ -339,9 +346,7 @@ impl CompletedResults {
                         view.error = None;
                     }
                     Err(_) if matches!(view.items, CompletedResultsPage::Ready(_)) => {
-                        view.error = Some(
-                            "Couldn't load results. The last loaded page is still shown.".into(),
-                        );
+                        view.failed_page = Some((offset, Rc::new(())));
                     }
                     Err(_) => view.items = CompletedResultsPage::Failed(Rc::new(())),
                 }

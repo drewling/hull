@@ -1373,7 +1373,15 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         .block_on(runtime.project_completed_work_page(project, 0))
         .expect("completed result loads");
     test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *capture.borrow_mut() = Some(harness.clone());
+        let shell = harness.read(cx).shell.clone();
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let harness = slot.borrow().clone().unwrap();
     wait_for_shell_restore(&harness, window).await;
     let original_size = window.update(|window, _| window.viewport_size());
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(900.)));
@@ -1423,6 +1431,43 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             );
         }
     });
+
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    let results = window.update(|_, cx| shell.read(cx).completed_results.clone().unwrap());
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection
+        .execute(
+            "UPDATE tasks SET accepted_at = 'invalid' WHERE id = ?1",
+            [task.to_string()],
+        )
+        .unwrap();
+    window.update(|_, cx| results.update(cx, |results, cx| results.load_page(0, cx)));
+    window
+        .real_condition(
+            &results,
+            "retained result page read failure",
+            |results, _| results.task.is_none(),
+        )
+        .await;
+    window.run_until_parked();
+    assert!(window.debug_bounds("project-home-accept").is_some());
+    let retry = window
+        .debug_bounds("retry-completed-results")
+        .expect("failed retained page offers read-only Retry");
+    connection
+        .execute(
+            "UPDATE tasks SET accepted_at = NULL WHERE id = ?1",
+            [task.to_string()],
+        )
+        .unwrap();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .real_condition(&results, "retained result page retry", |results, _| {
+            results.task.is_none()
+                && matches!(&results.items, CompletedResultsPage::Ready(page) if page.items.iter().any(|item| item.task == task))
+        })
+        .await;
+    drop(connection);
 
     let button = window
         .debug_bounds("project-home-accept")
