@@ -581,6 +581,135 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
 }
 
 #[gpui::test]
+async fn picker_reopen_replaces_incomplete_catalog_with_complete_live_results(
+    test_cx: &mut TestAppContext,
+) {
+    use crate::test_wait::RealCondition as _;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        time::Duration,
+    };
+
+    test_cx.executor().allow_parking();
+    crate::theme::prepare_test_app_context(test_cx);
+    let (root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for body in [
+            r#"{"data":[{"id":"model-a"},{"id":"obsolete"}]}"#,
+            r#"{"data":[{"id":"model-a"},{"id":"new-model"}],"has_more":false}"#,
+        ] {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut chunk = [0; 4096];
+            let mut request = Vec::new();
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let count = socket.read(&mut chunk).unwrap();
+                assert!(count > 0);
+                request.extend_from_slice(&chunk[..count]);
+            }
+            assert!(request.starts_with(b"GET /v1/models "));
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let config = serde_json::json!({"default_route":"a","routes":[
+        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
+    ]});
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let seat = hull_core::SeatId::new();
+    executor
+        .block_on(runtime.create_seat(
+            project_data.project(),
+            seat,
+            "Worker".into(),
+            "worker".into(),
+        ))
+        .unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project_data.project(),
+        "Test project",
+        root.path().to_path_buf(),
+    );
+    let picker = test_cx.update(|cx| {
+        let data = RuntimeModelData::new(data.host_data(), Some(data.project()));
+        cx.new(|_| ModelPicker::new(data))
+    });
+    let (_, window) = test_cx.add_window_view(|window, cx| {
+        let view = cx.new(|_| gpui::EmptyView);
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    window.update(|window, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.seat = Some(seat);
+            picker.include_catalog = true;
+            picker.set_open(true, window, cx);
+        })
+    });
+    window
+        .real_condition_for(
+            &picker,
+            Duration::from_secs(5),
+            "initial picker catalog",
+            |picker, _| {
+                !picker.loading
+                    && picker
+                        .discovered_models
+                        .iter()
+                        .any(|model| model.model.id == "obsolete")
+            },
+        )
+        .await;
+    window.update(|window, cx| {
+        picker.update(cx, |picker, cx| {
+            assert!(
+                picker
+                    .choices()
+                    .iter()
+                    .any(|choice| choice.label == "Obsolete")
+            );
+            picker.set_open(false, window, cx);
+            picker.set_open(true, window, cx);
+        })
+    });
+    window
+        .real_condition_for(
+            &picker,
+            Duration::from_secs(5),
+            "replacement picker catalog",
+            |picker, _| {
+                !picker.loading
+                    && picker
+                        .discovered_models
+                        .iter()
+                        .any(|model| model.model.id == "new-model")
+            },
+        )
+        .await;
+    window.update(|_, cx| {
+        picker.update(cx, |picker, _| {
+            let choices = picker.choices();
+            assert!(choices.iter().any(|choice| choice.label == "New Model"));
+            assert!(!choices.iter().any(|choice| choice.label == "Obsolete"));
+            assert!(choices.iter().any(|choice| choice.label == "Model A"));
+        })
+    });
+    server.join().unwrap();
+    drop(picker);
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn refreshing_keeps_cached_models_visible(test_cx: &mut TestAppContext) {
     let (_root, runtime, executor, data) =
         crate::runtime_data::test_support::local_project_fixture();
