@@ -213,6 +213,69 @@ fn scoped_toast_retry_and_escape_remain_in_popover_scope(cx: &mut gpui::TestAppC
     });
 }
 
+struct HeadingHost;
+
+impl Render for HeadingHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::base::Root;
+        div()
+            .relative()
+            .size_full()
+            .on_prepaint(|bounds, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| {
+                        root.set_content_bounds(bounds, cx);
+                        root.begin_content_obstruction();
+                    });
+                }
+            })
+            .child(
+                div().absolute().top(px(12.)).left(px(160.)).child(
+                    crate::components::page_title("While you were away")
+                        .debug_selector(|| "notice-test-heading".into()),
+                ),
+            )
+            .on_prepaint(|_, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| root.finish_content_obstruction(cx));
+                }
+            })
+            .children(super::ToastLayer::overlay(window, cx))
+    }
+}
+
+#[gpui::test]
+fn top_notice_clears_heading_without_moving_it(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let content = cx.new(|_| HeadingHost);
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let before = window.debug_bounds("notice-test-heading").unwrap();
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error().message("Couldn’t load items.").persistent(),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let heading = window.debug_bounds("notice-test-heading").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert_eq!(heading, before);
+    assert!(
+        shelf.top() >= heading.bottom() + px(12.),
+        "{heading:?} {shelf:?}"
+    );
+}
+
 struct NoticeObstructionHost;
 
 impl Render for NoticeObstructionHost {

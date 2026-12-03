@@ -49,13 +49,14 @@ impl ToastLayer {
             }
         }
         top = top.min((content.size.height - minimum).max(px(0.)));
-        let mut popups = window.popup_obstructions().peekable();
-        if popups.peek().is_some() {
+        let mut obstructions = window
+            .popup_obstructions()
+            .chain(root.actionable_bounds().iter().copied())
+            .chain(root.content_obstruction().map(|(bounds, _)| bounds))
+            .peekable();
+        if obstructions.peek().is_some() {
             let mut gaps = vec![(content.top(), content.bottom())];
-            for obstruction in popups
-                .chain(root.actionable_bounds().iter().copied())
-                .chain(root.content_obstruction().map(|(bounds, _)| bounds))
-            {
+            for obstruction in obstructions {
                 if obstruction.left() >= right || obstruction.right() <= left {
                     continue;
                 }
