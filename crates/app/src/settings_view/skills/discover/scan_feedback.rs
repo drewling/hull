@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use super::*;
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 use hull_runtime::skills::discovery::GitHubSkillScanStatus;
@@ -69,7 +71,7 @@ impl SkillsView {
             .read(cx)
             .dismissed_read_error
             .as_ref()
-            .is_some_and(|dismissed| std::rc::Rc::ptr_eq(dismissed, &identity))
+            .is_some_and(|dismissed| Rc::ptr_eq(dismissed, &identity))
         {
             return;
         }
@@ -86,11 +88,7 @@ impl SkillsView {
                 .on_dismiss(move |_, cx| {
                     dismiss
                         .update(cx, |discover, _| {
-                            if discover
-                                .read_error
-                                .as_ref()
-                                .is_some_and(|current| std::rc::Rc::ptr_eq(current, &dismissed))
-                            {
+                            if discover.is_current_read_error(&dismissed) {
                                 discover.dismissed_read_error = Some(dismissed.clone());
                             }
                         })
@@ -101,19 +99,14 @@ impl SkillsView {
                     let identity = identity.clone();
                     crate::theme::toast_retry("discover-read-retry").on_click(move |_, _, cx| {
                         weak.update(cx, |view, cx| {
-                            if !view.active {
-                                return;
-                            }
                             if let Some(discover) = view
                                 .discover
                                 .as_ref()
-                                .filter(|item| item.entity_id() == discover_id)
+                                .filter(|item| view.active && item.entity_id() == discover_id)
                             {
                                 discover.update(cx, |discover, cx| {
                                     if !discover.loading
-                                        && discover.read_error.as_ref().is_some_and(|current| {
-                                            std::rc::Rc::ptr_eq(current, &identity)
-                                        })
+                                        && discover.is_current_read_error(&identity)
                                     {
                                         discover.refresh(cx);
                                     }

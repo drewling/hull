@@ -172,6 +172,12 @@ impl DiscoverSkillsView {
         });
     }
 
+    pub(super) fn is_current_read_error(&self, identity: &std::rc::Rc<()>) -> bool {
+        self.read_error
+            .as_ref()
+            .is_some_and(|current| std::rc::Rc::ptr_eq(current, identity))
+    }
+
     fn install_in_flight(&self) -> bool {
         self.install
             .as_ref()
