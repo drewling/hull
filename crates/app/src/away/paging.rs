@@ -1,8 +1,10 @@
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button, focus_reveal_region};
 use crate::theme::spacing;
+use crate::toast_stack::ToastWindowExt as _;
 use gpui::{StatefulInteractiveElement, Window};
 use gpui_component::{Disableable, button::Button};
+use gpui_kit::base::ElementExt as _;
 
 impl AwayView {
     pub(super) fn render_page_control(
@@ -15,16 +17,58 @@ impl AwayView {
             let cursor = cursor.clone();
             let identity = self.page_identity.clone();
             let failure = self.page_failure.clone();
+            if failure.is_none() {
+                let scroll = self.scroll.clone();
+                let weak = cx.weak_entity();
+                let loading = self.page_loading;
+                return Some(
+                    div()
+                        .pt(px(spacing::SM))
+                        .when(loading, |page| {
+                            page.child(
+                                div()
+                                    .id("away-page-loading")
+                                    .role(gpui::Role::Status)
+                                    .aria_label("Loading more…")
+                                    .child("Loading more…"),
+                            )
+                        })
+                        .on_prepaint(move |bounds, _, cx| {
+                            let viewport = scroll.bounds();
+                            if loading
+                                || viewport.size.height <= px(0.)
+                                || bounds.top() > viewport.bottom() + px(spacing::LG)
+                            {
+                                return;
+                            }
+                            let weak = weak.clone();
+                            let identity = identity.clone();
+                            let cursor = cursor.clone();
+                            cx.defer(move |cx| {
+                                // The view or its briefing may have changed since prepaint.
+                                weak.update(cx, |view, cx| {
+                                    if Rc::ptr_eq(&identity, &view.page_identity)
+                                        && view.page_failure.is_none()
+                                    {
+                                        view.load_more(interval, &cursor, cx);
+                                    }
+                                })
+                                .ok();
+                            });
+                        }),
+                );
+            }
+            if !self.page_failure_dismissed && window.has_toast::<AwayPageNotice>(cx) {
+                return None;
+            }
             let focus = window.use_keyed_state("away-more-reveal", cx, |_, cx| {
                 (cx.focus_handle(), Rc::<std::cell::Cell<bool>>::default())
             });
             let (focus, was_focused) = focus.read(cx).clone();
             let label = if self.page_loading {
                 "Loading more…"
-            } else if failure.is_some() {
-                "Retry"
             } else {
-                "Load more"
+                "Retry"
             };
             let control_id = format!(
                 "away-load-more.{:p}.{:?}",
@@ -46,43 +90,13 @@ impl AwayView {
                 .when(!self.page_loading, |button| button.label(label))
                 .disabled(self.page_loading || self.work != Work::Idle || self.briefing_loading)
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    let same_failure = match (&failure, &view.page_failure) {
-                        (Some(shown), Some(current)) => Rc::ptr_eq(shown, current),
-                        (None, None) => true,
-                        _ => false,
-                    };
-                    if Rc::ptr_eq(&identity, &view.page_identity) && same_failure {
-                        if view.page_refresh_required {
-                            if view.work == Work::Idle
-                                && !view.briefing_loading
-                                && !view.page_loading
-                                && view.interval.as_ref().map(|value| value.id) == Some(interval)
-                                && view.next_cursor.as_deref() == Some(cursor.as_str())
-                            {
-                                view.load_briefing(cx);
-                                view.focus_done_pending = false;
-                            }
-                        } else {
-                            view.load_more(interval, &cursor, cx);
-                        }
+                    if Rc::ptr_eq(&identity, &view.page_identity)
+                        && let Some(failure) = &failure
+                    {
+                        view.retry_page(failure, cx);
                     }
                 }));
-            let mut page = div().pt(px(spacing::SM));
-            if self.page_failure.is_some() {
-                let message = if self.page_refresh_required {
-                    "The briefing changed. Retry to reload it."
-                } else {
-                    "Couldn’t load more items."
-                };
-                page = page.child(
-                    div()
-                        .id("away-page-error")
-                        .role(gpui::Role::Status)
-                        .aria_label(message)
-                        .child(message),
-                );
-            }
-            return Some(page.child(
+            return Some(div().pt(px(spacing::SM)).child(
                 focus_reveal_region(self.scroll.clone(), &focus, &was_focused).child(control),
             ));
         } else if self
@@ -98,6 +112,43 @@ impl AwayView {
             self.focus_done_when_pending(&region, window, cx);
         }
         None
+    }
+
+    pub(crate) fn dismiss_page_failure(&mut self, failure: &Rc<()>, cx: &mut Context<Self>) {
+        if self
+            .page_failure
+            .as_ref()
+            .is_some_and(|current| Rc::ptr_eq(current, failure))
+        {
+            self.page_failure_dismissed = true;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn retry_page(&mut self, failure: &Rc<()>, cx: &mut Context<Self>) -> bool {
+        if !self
+            .page_failure
+            .as_ref()
+            .is_some_and(|current| Rc::ptr_eq(current, failure))
+            || self.work != Work::Idle
+            || self.briefing_loading
+            || self.page_loading
+        {
+            return false;
+        }
+        let (Some(interval), Some(cursor)) = (&self.interval, &self.next_cursor) else {
+            return false;
+        };
+        let interval = interval.id;
+        let cursor = cursor.clone();
+        if self.page_refresh_required {
+            self.load_briefing(cx);
+            self.focus_done_pending = false;
+            true
+        } else {
+            self.load_more(interval, &cursor, cx);
+            self.page_loading
+        }
     }
 
     fn retain_page_focus(&mut self, control_id: &str, window: &mut Window, cx: &mut Context<Self>) {

@@ -47,6 +47,50 @@ impl AppShell {
                     cx,
                 );
             }
+            AwayEvent::BriefingPageFailed(failure) => {
+                if self.destination != AppDestination::AwayBriefing {
+                    return;
+                }
+                use crate::toast_stack::ToastWindowExt as _;
+                let away = self.away.downgrade();
+                let dismissed = away.clone();
+                let dismiss_failure = failure.clone();
+                let shell = cx.weak_entity();
+                let failure = failure.clone();
+                window.push_toast(
+                    crate::toast_stack::Notice::error()
+                        .id::<crate::away::AwayPageNotice>()
+                        .message("Couldn’t load more items.")
+                        .persistent()
+                        .with_dismiss("dismiss-away-page-failure")
+                        .on_dismiss(move |_, cx| {
+                            // The briefing may have closed before dismissal.
+                            dismissed
+                                .update(cx, |away, cx| {
+                                    away.dismiss_page_failure(&dismiss_failure, cx)
+                                })
+                                .ok();
+                        })
+                        .action(move |_, _| {
+                            let away = away.clone();
+                            let shell = shell.clone();
+                            let failure = failure.clone();
+                            crate::theme::toast_retry("retry-away-page").on_click(
+                                move |_, window, cx| {
+                                    if shell.upgrade().is_some_and(|shell| {
+                                        shell.read(cx).destination == AppDestination::AwayBriefing
+                                    }) && away
+                                        .update(cx, |away, cx| away.retry_page(&failure, cx))
+                                        .unwrap_or(false)
+                                    {
+                                        window.remove_toast::<crate::away::AwayPageNotice>(cx);
+                                    }
+                                },
+                            )
+                        }),
+                    cx,
+                );
+            }
             AwayEvent::OpenDecision { project, decision } => {
                 self.open_inbox_decision(*project, *decision, window, cx);
             }
