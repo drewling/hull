@@ -293,6 +293,7 @@ impl Theme {
             let colors = &mut kit.colors;
             colors.background = self.bg.into();
             colors.foreground = self.text.into();
+            colors.secondary_foreground = self.text.into();
             colors.table_head_foreground = self.text.into();
             colors.muted = self.hover.into();
             colors.muted_foreground = self.text_muted.into();
@@ -380,7 +381,7 @@ impl Theme {
 
 // Mapping onto gpui-component / gpui-kit tokens.
 //
-//   kit background          <- bg              kit foreground        <- text
+//   kit background          <- bg              kit foregrounds       <- text
 //   kit surface / sidebar   <- surface         kit muted_foreground  <- text_muted
 //   kit popover             <- raised          kit border            <- border
 //   kit sidebar_accent      <- selected        kit list_hover        <- hover
