@@ -37,16 +37,13 @@ impl TranscriptView {
         use crate::toast_stack::ToastWindowExt as _;
         let key = ("transcript-history", cx.entity_id());
         window.remove_toast1::<Self>(key, cx);
-        let Some(error) = self
-            .error
-            .filter(|_| self.active && self.history_lookup_allowed)
-        else {
-            return;
-        };
-        if self
-            .dismissed_error
-            .as_ref()
-            .is_some_and(|id| Arc::ptr_eq(id, &self.error_owner))
+        let Some(error) = self.error else { return };
+        if !self.active
+            || !self.history_lookup_allowed
+            || self
+                .dismissed_error
+                .as_ref()
+                .is_some_and(|id| Arc::ptr_eq(id, &self.error_owner))
         {
             return;
         }
