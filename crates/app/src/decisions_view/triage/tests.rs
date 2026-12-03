@@ -271,7 +271,7 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
         focus
     });
     window.run_until_parked();
-    let (requester, dismiss, content, inset) = window.update(|window, cx| {
+    let (requester, dismiss, content, (top, bottom)) = window.update(|window, cx| {
         for _ in 0..4 {
             window.draw(cx).clear(cx);
             window.simulate_next_frame(cx);
@@ -298,7 +298,7 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
             requester,
             dismiss,
             content,
-            ToastLayer::content_inset(window, cx),
+            ToastLayer::content_insets(window, cx),
         )
     });
     assert_eq!(window.debug_bounds("project-switcher-menu"), Some(popup));
@@ -324,8 +324,9 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
         );
     }
     assert!(
-        content.top() + inset >= shelf.bottom(),
-        "inset {inset:?} does not reserve shelf {shelf:?} from content {content:?}"
+        content.top() + top >= shelf.bottom() + px(12.)
+            || content.bottom() - bottom <= shelf.top() - px(12.),
+        "insets ({top:?}, {bottom:?}) do not reserve shelf {shelf:?} from content {content:?}"
     );
 }
 
