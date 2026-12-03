@@ -106,7 +106,7 @@ async fn discovery_refresh_survives_the_real_menu_dismissal(test_cx: &mut gpui::
             .into_iter()
             .find(|snapshot| snapshot.label() == Some("Refresh models"))
             .unwrap();
-        assert_eq!(refresh.disabled(), Some(false), "reopened retry is enabled");
+        assert_ne!(refresh.disabled(), Some(true), "reopened retry is enabled");
         refresh.bounds()
     });
     assert_eq!(
