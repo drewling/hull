@@ -1,6 +1,7 @@
 use super::super::{OlderRunLoadState, TranscriptHistoryLoadState, TranscriptPageLoadState};
 use super::*;
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
+use gpui::AppContext as _;
 use hull_core::{ProjectId, SeatId, TranscriptCursor};
 use hull_runtime::Runtime;
 
