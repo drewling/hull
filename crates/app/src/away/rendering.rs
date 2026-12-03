@@ -217,8 +217,7 @@ impl AwayView {
                     })
                 });
                 let row_focus = focus.read(cx).0.clone();
-                if self.next_cursor.is_none()
-                    && self.page_first_new.as_deref() == Some(item.id.as_str())
+                if self.page_first_new.as_deref() == Some(item.id.as_str())
                     && let Some(previous) = self.page_focus.take()
                     && previous.is_focused(window)
                 {

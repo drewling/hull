@@ -15,16 +15,52 @@ impl AwayView {
             let cursor = cursor.clone();
             let identity = self.page_identity.clone();
             let failure = self.page_failure.clone();
+            if failure.is_none() {
+                let scroll = self.scroll.clone();
+                let weak = cx.weak_entity();
+                let loading = self.page_loading;
+                return Some(
+                    div()
+                        .id("away-page-sentinel")
+                        .pt(px(spacing::SM))
+                        .when(loading, |page| {
+                            page.role(gpui::Role::Status)
+                                .aria_label("Loading more…")
+                                .child("Loading more…")
+                        })
+                        .on_prepaint(move |bounds, _, cx| {
+                            let viewport = scroll.bounds();
+                            if loading
+                                || viewport.size.height <= px(0.)
+                                || bounds.top() > viewport.bottom() + px(spacing::LG)
+                            {
+                                return;
+                            }
+                            let weak = weak.clone();
+                            let identity = identity.clone();
+                            let cursor = cursor.clone();
+                            cx.defer(move |cx| {
+                                // The view or its briefing may have changed since prepaint.
+                                weak.update(cx, |view, cx| {
+                                    if Rc::ptr_eq(&identity, &view.page_identity)
+                                        && view.page_failure.is_none()
+                                    {
+                                        view.load_more(interval, &cursor, cx);
+                                    }
+                                })
+                                .ok();
+                            });
+                        }),
+                );
+            }
             let focus = window.use_keyed_state("away-more-reveal", cx, |_, cx| {
                 (cx.focus_handle(), Rc::<std::cell::Cell<bool>>::default())
             });
             let (focus, was_focused) = focus.read(cx).clone();
             let label = if self.page_loading {
                 "Loading more…"
-            } else if failure.is_some() {
-                "Retry"
             } else {
-                "Load more"
+                "Retry"
             };
             let control_id = format!(
                 "away-load-more.{:p}.{:?}",

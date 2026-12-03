@@ -155,6 +155,7 @@ impl AwayView {
     }
 
     pub(crate) fn leave_briefing(&mut self) {
+        self.page_identity = Rc::new(());
         self.focus_done_pending = false;
         if let Some(request) = self.done_focus_request.take() {
             request.cancel();
@@ -228,6 +229,99 @@ impl AwayView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    async fn scrolling_to_briefing_end_keeps_failed_page_retry_available(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{AppContext as _, Modifiers, ScrollDelta, ScrollWheelEvent, point, px, size};
+        use hull_core::{AwayPolicyRevision, BriefingKind, Timestamp};
+
+        cx.executor().allow_parking();
+        cx.update(crate::theme::init_test_app);
+        let root = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Runtime::new().unwrap();
+        let runtime = executor
+            .block_on(hull_runtime::Runtime::open_local(root.path()))
+            .unwrap();
+        let data = crate::runtime_data::RuntimeHostData::for_test(
+            runtime,
+            executor.handle().clone(),
+            hull_core::ProjectId::new(),
+            hull_runtime::HostProviderRouteSettings::default(),
+        );
+        let fixture = AwayView {
+            data: Some(data),
+            interval: Some(AwayInterval {
+                id: AwayIntervalId::new(),
+                policy_revision: AwayPolicyRevision::FIRST,
+                started_at: Timestamp::now(),
+                ended: None,
+            }),
+            briefing_loaded: true,
+            items: (0..24)
+                .map(|index| BriefingItem {
+                    id: format!("update-{index}"),
+                    occurred_at: Timestamp::now(),
+                    project: None,
+                    kind: BriefingKind::WorkCompleted,
+                    task: None,
+                    decision: None,
+                    run: None,
+                    seat: None,
+                    summary: Some(format!("Update {index}")),
+                    detail: None,
+                    reason: None,
+                    evidence: Vec::new(),
+                })
+                .collect(),
+            next_cursor: Some("invalid-continuation".into()),
+            ..AwayView::default()
+        };
+        let slot = Rc::new(std::cell::RefCell::new(None));
+        let mounted = slot.clone();
+        let (_, window) = cx.add_window_view(move |window, cx| {
+            let view = cx.new(|_| fixture);
+            *mounted.borrow_mut() = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let view = slot.borrow().clone().unwrap();
+        window.simulate_resize(size(px(760.), px(480.)));
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(view.read(cx).page_failure.is_none());
+            assert!(!view.read(cx).page_loading);
+        });
+        window.simulate_event(ScrollWheelEvent {
+            position: point(px(400.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-10000.))),
+            modifiers: Modifiers::default(),
+            ..Default::default()
+        });
+        window
+            .condition(&view, |view, _| view.page_failure.is_some())
+            .await;
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let first = view.read(cx).page_failure.clone().unwrap();
+            for _ in 0..3 {
+                window.draw(cx).clear(cx);
+            }
+            assert!(
+                view.read(cx)
+                    .page_failure
+                    .as_ref()
+                    .is_some_and(|failure| Rc::ptr_eq(failure, &first))
+            );
+            let controls = gpui_kit::base::test_support::snapshots(window);
+            assert!(controls.iter().any(|item| item.label() == Some("Retry")));
+            assert!(
+                !controls
+                    .iter()
+                    .any(|item| item.label() == Some("Load more"))
+            );
+        });
+    }
 
     #[gpui::test]
     fn briefing_sections_expose_only_populated_headings(cx: &mut gpui::TestAppContext) {
