@@ -69,29 +69,38 @@ fn startup_details_dialog(
                     )
                     .when_some(dismiss_view.clone(), |dialog, view| {
                         dialog.footer(
-                            gpui_component::dialog::DialogFooter::new().child(
-                                crate::components::action_button(
-                                    "startup-details-dismiss-notice",
-                                    crate::components::ActionVariant::Outline,
-                                    crate::components::ActionSize::Default,
-                                )
-                                .label("Dismiss notice")
-                                .on_click(move |_, window, cx| {
-                                    if view
-                                        .update(cx, |shell, cx| {
-                                            shell.dismiss_startup_notice(&failure, window, cx)
-                                        })
-                                        .unwrap_or(false)
-                                    {
-                                        window.close_dialog(cx);
-                                        if window.last_input_was_keyboard() {
-                                            drop(view.update(cx, |shell, cx| {
-                                                shell.sidebar_toggle_focus.focus(window, cx);
-                                            }));
-                                        }
-                                    }
-                                }),
-                            ),
+                            gpui_component::dialog::DialogFooter::new()
+                                .justify_start()
+                                .border_0()
+                                .child(
+                                    crate::components::action_button(
+                                        "startup-details-dismiss-notice",
+                                        crate::components::ActionVariant::Outline,
+                                        crate::components::ActionSize::Default,
+                                    )
+                                    .label("Dismiss notice")
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            if view
+                                                .update(cx, |shell, cx| {
+                                                    shell.dismiss_startup_notice(
+                                                        &failure, window, cx,
+                                                    )
+                                                })
+                                                .unwrap_or(false)
+                                            {
+                                                window.close_dialog(cx);
+                                                if window.last_input_was_keyboard() {
+                                                    drop(view.update(cx, |shell, cx| {
+                                                        shell
+                                                            .sidebar_toggle_focus
+                                                            .focus(window, cx);
+                                                    }));
+                                                }
+                                            }
+                                        },
+                                    ),
+                                ),
                         )
                     })
             });
