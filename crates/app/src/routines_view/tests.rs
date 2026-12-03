@@ -2865,6 +2865,23 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
         );
         assert!(matches!(state.paging_state, RoutinePagingState::Error(_)));
     });
+    let retained_card = window
+        .debug_bounds("routine-card")
+        .expect("last retained card");
+    let list_viewport = window.update(|_, cx| view.read(cx).list_scroll.bounds());
+    let shelf = window
+        .debug_bounds("hull-toasts-flow-scroll")
+        .expect("paging error shelf");
+    assert!(
+        retained_card.top() >= list_viewport.top()
+            && retained_card.bottom() <= list_viewport.bottom(),
+        "last retained routine is visible at the list bottom: {retained_card:?}, {list_viewport:?}"
+    );
+    assert!(
+        shelf.bottom() + gpui::px(12.) <= retained_card.top()
+            || shelf.top() >= retained_card.bottom() + gpui::px(12.),
+        "paging failure shelf obscures the last retained routine: {shelf:?}, {retained_card:?}"
+    );
     window.update(|window, cx| {
         for _ in 0..3 {
             window.draw(cx).clear(cx);
