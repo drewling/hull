@@ -1,7 +1,8 @@
 use chrono::Weekday;
 use gpui::{
     App, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StyleRefinement, Styled, Window, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    prelude::FluentBuilder as _, px,
 };
 use rust_i18n::t;
 
@@ -193,6 +194,13 @@ impl RenderOnce for Calendar {
                             })
                             .text_color(cx.theme().foreground)
                         })
+                        .when(
+                            single_date
+                                && state.kind() == CalendarItemKind::Day
+                                && !state.is_today()
+                                && !state.is_keyboard_highlighted(),
+                            |this| this.active(|this| this.bg(cx.theme().list_active)),
+                        )
                     },
                 )
                 .when(state.is_active(), |this| {
