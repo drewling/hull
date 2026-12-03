@@ -22,6 +22,10 @@ fn question_mark_before_suffix_does_not_start_a_wrapped_line(cx: &mut gpui::Test
         let original = "Which support channel should launch first? (batch 10)";
         let text = join_question_punctuation(original.to_owned());
         assert_eq!(text.replace('\u{2060}', ""), original);
+        assert_eq!(
+            join_question_punctuation("Read notes.txt: next step".to_owned()),
+            "Read notes.txt: next step"
+        );
         let unicode = "¿Listo? (東京) 你好!";
         assert_eq!(
             join_question_punctuation(unicode.to_owned()).replace('\u{2060}', ""),
