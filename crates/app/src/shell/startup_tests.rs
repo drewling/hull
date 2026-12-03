@@ -2944,24 +2944,13 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         assert!(snapshots.iter().any(|item| item.label() == Some("Dismiss notice")));
     });
     let panel = window
-        .debug_bounds("startup-details-disclosure")
-        .expect("expanded startup details");
-    assert!(window.update(|window, _| window.popup_obstructions().next().is_none()));
-    let folder = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.label() == Some("Open folder"))
-            .expect("first-run folder action remains available")
-            .bounds()
+        .debug_bounds("dialog-0")
+        .expect("startup details dialog");
+    window.update(|window, cx| {
+        assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
+        assert!(panel.size.width <= px(440.));
+        assert!(panel.left() >= px(0.) && panel.right() <= window.viewport_size().width);
     });
-    let clearance = gpui::px(12.);
-    assert!(
-        panel.right() + clearance <= folder.left()
-            || folder.right() + clearance <= panel.left()
-            || panel.bottom() + clearance <= folder.top()
-            || folder.bottom() + clearance <= panel.top(),
-        "the anchored panel {panel:?} must clear the folder action {folder:?}"
-    );
     window.simulate_keystrokes("escape");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -3073,6 +3062,19 @@ async fn failed_login_retry_survives_dismissal_and_collapses_details(
             .bounds()
     });
     window.simulate_click(details_bounds.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label()
+                        .is_some_and(|label| label.contains("prepare your environment"))
+                })
+        );
+    });
+    window.simulate_keystrokes("escape");
     window.update(|window, cx| {
         assert!(view.read(cx).runtime_startup_error.is_some());
         assert!(view.read(cx).runtime_bootstrap_task.is_none());
