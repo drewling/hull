@@ -50,7 +50,11 @@ impl Render for DiscoverSkillsView {
                 ))
             })
             .when(!self.loading && self.repositories.is_none(), |page| {
-                page.child("Connect Hull to discover skills.")
+                page.child(if self.read_error.is_some() {
+                    "Skill discovery unavailable."
+                } else {
+                    "Connect Hull to discover skills."
+                })
             })
             .when(no_sources, |page| {
                 page.child(render_empty_repositories(self, cx))

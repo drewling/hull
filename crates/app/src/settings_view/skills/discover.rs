@@ -63,7 +63,9 @@ pub(super) struct DiscoverSkillsView {
     filter: Entity<InputState>,
     repository_input: Entity<InputState>,
     error: Option<String>,
-    loading: bool,
+    pub(super) read_error: Option<std::rc::Rc<()>>,
+    pub(super) dismissed_read_error: Option<std::rc::Rc<()>>,
+    pub(super) loading: bool,
     busy: bool,
     task: Option<gpui::Task<()>>,
 }
@@ -104,6 +106,8 @@ impl DiscoverSkillsView {
             filter,
             repository_input,
             error: None,
+            read_error: None,
+            dismissed_read_error: None,
             loading: false,
             busy: false,
             task: None,
@@ -135,6 +139,7 @@ impl DiscoverSkillsView {
             self.scans.clear();
             self.destinations.clear();
             self.error = None;
+            self.read_error = None;
             if !install_in_flight {
                 self.install = None;
             }
@@ -143,6 +148,7 @@ impl DiscoverSkillsView {
         self.project = project;
         if self.data.is_none() {
             self.error = None;
+            self.read_error = None;
             self.repositories = None;
             self.scans.clear();
             self.destinations.clear();
@@ -153,7 +159,17 @@ impl DiscoverSkillsView {
         } else {
             self.refresh(cx);
         }
+        self.sync_read_toast(cx);
         cx.notify();
+    }
+
+    fn sync_read_toast(&self, cx: &mut Context<Self>) {
+        let parent = self.parent.clone();
+        cx.defer(move |cx| {
+            parent
+                .update(cx, |view, cx| view.sync_discover_read_toast(cx))
+                .ok();
+        });
     }
 
     fn install_in_flight(&self) -> bool {
@@ -177,6 +193,7 @@ impl DiscoverSkillsView {
                 {
                     context.cancel();
                     view.discover = None;
+                    view.sync_discover_read_toast(cx);
                     view.sync_agent_install_toast(cx);
                     cx.notify();
                 }
@@ -184,7 +201,7 @@ impl DiscoverSkillsView {
             .ok();
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.task.take();
         let Some(data) = self.data.clone() else {
             self.repositories = None;
@@ -193,6 +210,8 @@ impl DiscoverSkillsView {
             return;
         };
         self.loading = true;
+        self.read_error = None;
+        self.sync_read_toast(cx);
         #[cfg(feature = "offscreen-capture")]
         if capture::source(&data, cx).is_some() {
             capture::refresh(self, data, cx);
@@ -226,15 +245,15 @@ impl DiscoverSkillsView {
                             .retain(|scan| registered.contains(&scan.repository.id));
                         view.repositories = Some(repositories);
                     }
-                    Err(error) => view.error = Some(error.to_string()),
+                    Err(_) => {}
                 }
-                match destinations {
-                    Ok(snapshot) => view.set_destinations(snapshot),
-                    Err(error) => view.error = Some(error.to_string()),
+                if let Ok(snapshot) = destinations {
+                    view.set_destinations(snapshot);
                 }
-                if repositories_succeeded && destinations_succeeded {
-                    view.error = None;
+                if !repositories_succeeded || !destinations_succeeded {
+                    view.read_error = Some(std::rc::Rc::new(()));
                 }
+                view.sync_read_toast(cx);
                 if view.repositories.is_some()
                     && view.destinations.is_empty()
                     && !view.install_in_flight()
