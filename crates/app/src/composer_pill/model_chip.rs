@@ -424,7 +424,8 @@ impl Composer {
         let focus = self.focus.model.clone();
         #[cfg(target_os = "macos")]
         let glass = self.status.glow == super::ComposerGlow::Hull
-            && self.status.model_chip_state == ModelChipState::Ready
+            && (self.status.model_chip_state == ModelChipState::Ready
+                || label == crate::model_picker::NO_MODEL_SELECTED)
             && can_open
             && super::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]

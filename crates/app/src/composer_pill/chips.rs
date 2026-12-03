@@ -61,38 +61,43 @@ impl Composer {
             let glass = super::control_glass::enabled(window);
             #[cfg(not(target_os = "macos"))]
             let glass = false;
-            let button = action_button(id("schedule"), ActionVariant::Outline, ActionSize::Default)
-                .accessibility_label(label)
-                .child(div().text_size(px(META_SIZE)).child(label))
-                .toggled(available && selected)
-                .icon(
-                    if available && selected {
-                        Icon::new(IconName::Check)
-                    } else {
-                        Icon::new(gpui_kit::assets::IconName::CalendarClock)
-                    }
-                    .text_color(theme.text_muted),
-                )
-                .when(available && selected, |button| {
-                    button
-                        .border_color(theme.accent)
-                        .bg(theme.selected)
-                        .pointer_border(
-                            theme.accent,
-                            theme.accent,
-                            (theme.hover, theme.pressed),
-                            gpui_component::button::PointerBorderPlacement::Inside,
-                        )
-                })
-                .tooltip(if available {
-                    "Schedule this message"
+            let button = action_button(
+                id("schedule"),
+                if glass {
+                    ActionVariant::Ghost
                 } else {
-                    "Run now"
-                })
-                .tab_stop(false)
-                .on_click(move |event, window, cx| click_handler(event, window, cx))
-                .w(px(96.))
-                .when(glass, |button| button.bg(gpui::transparent_black()));
+                    ActionVariant::Outline
+                },
+                ActionSize::Default,
+            )
+            .accessibility_label(label)
+            .child(div().text_size(px(META_SIZE)).child(label))
+            .toggled(available && selected)
+            .icon(if available && selected {
+                Icon::new(IconName::Check)
+            } else {
+                Icon::new(gpui_kit::assets::IconName::CalendarClock)
+            })
+            .when(available && selected, |button| {
+                button
+                    .border_color(theme.accent)
+                    .bg(theme.selected)
+                    .pointer_border(
+                        theme.accent,
+                        theme.accent,
+                        (theme.hover, theme.pressed),
+                        gpui_component::button::PointerBorderPlacement::Inside,
+                    )
+            })
+            .tooltip(if available {
+                "Schedule this message"
+            } else {
+                "Run now"
+            })
+            .tab_stop(false)
+            .on_click(move |event, window, cx| click_handler(event, window, cx))
+            .w(px(96.))
+            .when(glass, |button| button.glass());
             let control = Self::focusable_control(
                 inset_focus_control(
                     button,
@@ -103,13 +108,6 @@ impl Composer {
                 ),
                 &handler,
             );
-            #[cfg(target_os = "macos")]
-            let control = control.relative().when(glass, |control| {
-                control.child(super::control_glass::backplate(
-                    id("schedule-glass"),
-                    CONTROL_HEIGHT / 2.,
-                ))
-            });
             actions = actions.child(control);
         }
         actions
@@ -196,7 +194,7 @@ impl Composer {
             selectors = selectors.child(self.model_chip(window, cx));
         }
         if let Some((route, effort)) = &self.status.effort {
-            selectors = selectors.child(self.effort_chip(route, *effort, cx));
+            selectors = selectors.child(self.effort_chip(route, *effort, window, cx));
         }
         let actions = self.action_controls(presentation, dictate_shortcut, window, cx);
 
@@ -217,12 +215,11 @@ impl Composer {
         let disabled =
             self.status.host_unavailable || self.status.attachment_busy || self.status.sending;
         #[cfg(target_os = "macos")]
-        let glass = !disabled && super::control_glass::enabled(window);
+        let glass = super::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]
         let glass = false;
-        let icon = Icon::new(IconName::Plus).when(!disabled, |icon| {
-            icon.text_color(cx.hull_theme().text_muted)
-        });
+        let icon = Icon::new(IconName::Plus);
+        let fallback_background = cx.hull_theme().surface;
         let listener = Self::emit(cx, ComposerEvent::AttachFile);
         let click_handler = listener.clone();
         let button = crate::components::action_button(
@@ -234,11 +231,8 @@ impl Composer {
         .accessibility_label("Attach file. Files up to 5 MiB.")
         .tooltip("Files up to 5 MiB.")
         .icon(icon)
-        .bg(if glass {
-            gpui::transparent_black()
-        } else {
-            cx.hull_theme().surface.into()
-        })
+        .when(!glass, |button| button.bg(fallback_background.into()))
+        .when(glass, |button| button.glass())
         .disabled(disabled)
         .tab_stop(false)
         .on_click(move |event, window, cx| click_handler(event, window, cx))
@@ -252,18 +246,10 @@ impl Composer {
         );
         let control = Self::focusable_control(ring, &listener);
         let selector = format!("{}.attach-file", self.config.id_prefix);
-        let control = div()
-            .relative()
+        div()
             .debug_selector(move || selector.clone())
-            .child(control);
-        #[cfg(target_os = "macos")]
-        let control = control.when(glass, |control| {
-            control.child(super::control_glass::backplate(
-                format!("{}.attach-file-glass", self.config.id_prefix),
-                CONTROL_HEIGHT_SM / 2.,
-            ))
-        });
-        control.into_any_element()
+            .child(control)
+            .into_any_element()
     }
 
     fn send_control(
@@ -282,19 +268,11 @@ impl Composer {
             && super::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]
         let glass = false;
-        let (send_fill, send_text) = if presentation.send_disabled {
-            (theme.disabled_surface, theme.disabled_text)
-        } else if status.stop_active || status.sending {
-            (theme.text, theme.on_accent)
+        let stop_action = !presentation.send_disabled && (status.stop_active || status.sending);
+        let spinner_ink = if presentation.send_disabled {
+            theme.disabled_text
         } else {
-            (theme.accent, theme.on_accent)
-        };
-        let send_fill = if glass && presentation.send_disabled {
-            send_fill.opacity(0.2)
-        } else if glass {
-            send_fill.opacity(0.)
-        } else {
-            send_fill
+            theme.on_accent
         };
         let tooltip = if status.stop_active {
             "Stop (Esc)".to_owned()
@@ -315,10 +293,10 @@ impl Composer {
         let click_handler = handler.clone();
         let send_button = crate::components::action_button(
             id.clone(),
-            if presentation.send_disabled {
-                crate::components::ActionVariant::Primary
-            } else {
+            if stop_action {
                 crate::components::ActionVariant::Icon
+            } else {
+                crate::components::ActionVariant::Primary
             },
             crate::components::ActionSize::Default,
         )
@@ -331,16 +309,12 @@ impl Composer {
         .child(if status.stop_active {
             Icon::new(IconName::Square).into_any_element()
         } else if status.sending {
-            hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, send_text, send_text, cx)
+            hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, spinner_ink, spinner_ink, cx)
         } else {
-            Icon::new(IconName::ArrowUp)
-                .when(presentation.send_disabled, |icon| {
-                    icon.text_color(theme.text_faint)
-                })
-                .into_any_element()
+            Icon::new(IconName::ArrowUp).into_any_element()
         })
-        .when(!presentation.send_disabled || glass, |button| {
-            button.bg(send_fill).text_color(send_text)
+        .when(stop_action, |button| {
+            button.bg(theme.text).text_color(theme.on_accent)
         })
         .when(glass, |button| button.glass())
         .disabled(presentation.send_disabled)
