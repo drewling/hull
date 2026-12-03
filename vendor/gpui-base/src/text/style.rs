@@ -15,6 +15,7 @@ pub struct TextViewStyle {
     foreground: Hsla,
     muted_foreground: Hsla,
     link: Hsla,
+    underline_links: bool,
     selection: Hsla,
     code_background: Hsla,
     border: Hsla,
@@ -42,6 +43,7 @@ impl PartialEq for TextViewStyle {
             && self.foreground == other.foreground
             && self.muted_foreground == other.muted_foreground
             && self.link == other.link
+            && self.underline_links == other.underline_links
             && self.selection == other.selection
             && self.code_background == other.code_background
             && self.border == other.border
@@ -84,6 +86,7 @@ impl TextViewStyle {
             foreground: colors.foreground,
             muted_foreground: colors.muted_foreground,
             link: colors.primary,
+            underline_links: true,
             selection: colors.selection,
             code_background: colors.accent,
             border: colors.border,
@@ -121,6 +124,16 @@ impl TextViewStyle {
     pub fn with_link(mut self, color: Hsla) -> Self {
         self.link = color;
         self
+    }
+
+    pub(crate) fn without_link_emphasis(mut self) -> Self {
+        self.link = self.foreground;
+        self.underline_links = false;
+        self
+    }
+
+    pub(crate) fn underline_links(&self) -> bool {
+        self.underline_links
     }
 
     /// Sets the background painted behind selected text.
