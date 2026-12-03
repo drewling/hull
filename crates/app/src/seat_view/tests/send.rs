@@ -288,18 +288,21 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
             "Connect is reachable by Tab"
         );
     });
-    window.simulate_keystrokes("enter");
-    assert!(
-        window.update(|_, cx| harness.read(cx).opened),
-        "Enter opens Settings"
-    );
-    window.update(|_, cx| harness.update(cx, |harness, _| harness.opened = false));
-    window.simulate_keystrokes("space");
-    assert!(
-        window.update(|_, cx| harness.read(cx).opened),
-        "Space opens Settings"
-    );
-    window.update(|_, cx| harness.update(cx, |harness, _| harness.opened = false));
+    // Button clicks are synthesized on key-up, so send complete key sequences.
+    for (key, message) in [
+        ("enter", "Enter opens Settings"),
+        ("space", "Space opens Settings"),
+    ] {
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        window.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        window.simulate_event(gpui::KeyUpEvent { keystroke });
+        assert!(window.update(|_, cx| harness.read(cx).opened), "{message}");
+        window.update(|_, cx| harness.update(cx, |harness, _| harness.opened = false));
+    }
     let provider_status_before = runtime.provider_recovery_status(root.path());
     window.simulate_click(action.center(), gpui::Modifiers::default());
     window.run_until_parked();
