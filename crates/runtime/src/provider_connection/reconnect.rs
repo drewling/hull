@@ -147,8 +147,11 @@ impl Runtime {
             .denial
             .lock()
             .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
+        let credential_denied = self
+            .catalog_credential_denied(&key)
+            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
         drop(admission);
-        if denial == Some(crate::seat_model::CatalogDenial::Credential) {
+        if credential_denied {
             return Err(ProviderConnectionError::SafeUpdateUnavailable);
         }
         Ok(PendingReconnect {

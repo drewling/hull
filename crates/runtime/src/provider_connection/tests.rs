@@ -348,6 +348,11 @@ async fn explicit_keychain_denial_blocks_repeated_catalog_access_without_provide
     {
         let mut registry = runtime.inner.route_registry.write().unwrap();
         let provider = registry.routes.get(&route).unwrap().provider.clone();
+        registry
+            .catalog_identities
+            .get_mut(&route)
+            .unwrap()
+            .credential = Some("opaque-profile-a".into());
         registry.providers.get_mut(&provider).unwrap().adapter = Arc::new(
             crate::testing::ScriptedProvider::new(vec![])
                 .with_model_list_error(hull_providers::ProviderError::KeychainAccessDenied),
@@ -394,6 +399,19 @@ async fn explicit_keychain_denial_blocks_repeated_catalog_access_without_provide
             .get_mut(&route)
             .unwrap()
             .endpoint = "https://changed.example".to_owned();
+    }
+    let same_credential = runtime
+        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(same_credential.credential_denied && !same_credential.refused);
+    {
+        let mut registry = runtime.inner.route_registry.write().unwrap();
+        registry
+            .catalog_identities
+            .get_mut(&route)
+            .unwrap()
+            .credential = Some("opaque-profile-b".into());
     }
     let changed = runtime
         .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())

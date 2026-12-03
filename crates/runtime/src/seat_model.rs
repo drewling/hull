@@ -39,6 +39,20 @@ impl CatalogKey {
                 && identity.credential.is_none())
     }
 
+    fn same_credential(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Host(a), Self::Host(b)) => {
+                a.credential.is_some() && a.credential == b.credential && a.auth == b.auth
+            }
+            (Self::Registered(a, ap), Self::Registered(b, bp)) => {
+                a.credential.is_some()
+                    && a.credential == b.credential
+                    && std::sync::Arc::ptr_eq(ap, bp)
+            }
+            _ => false,
+        }
+    }
+
     fn built_in_models(&self) -> Option<RouteModelDiscovery> {
         let Self::Host(identity) = self else {
             return None;
@@ -199,6 +213,26 @@ pub fn catalog_models(provider: &str) -> Vec<&'static hull_providers::ModelInfo>
 }
 
 impl Runtime {
+    pub(crate) fn catalog_credential_denied(&self, key: &CatalogKey) -> Result<bool, RuntimeError> {
+        let gates = self
+            .inner
+            .catalog_refusals
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        for (known, gate) in gates.iter() {
+            if (known == key || known.same_credential(key))
+                && *gate
+                    .denial
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                    == Some(CatalogDenial::Credential)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(crate) async fn load_seat_model(
         &self,
         project: impl Into<Option<ProjectId>>,
@@ -307,10 +341,14 @@ impl Runtime {
                 false,
             ));
         }
-        let denial = *gate
-            .denial
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        let denial = if self.catalog_credential_denied(&key)? {
+            Some(CatalogDenial::Credential)
+        } else {
+            *gate
+                .denial
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+        };
         if let Some(denial) = denial {
             if denial == CatalogDenial::Provider
                 && let Some(fallback) = key.built_in_models()
