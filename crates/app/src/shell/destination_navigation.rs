@@ -399,6 +399,13 @@ impl AppShell {
             crate::settings_view::SettingsEvent::ReturnToContext => {
                 self.return_from_settings(window, cx);
             }
+            crate::settings_view::SettingsEvent::PageSelected => {
+                if self.ui.roster.sidebar_overlay {
+                    self.ui.roster.sidebar_overlay = false;
+                    self.sidebar_toggle_focus.focus(window, cx);
+                    cx.notify();
+                }
+            }
             crate::settings_view::SettingsEvent::AppearanceChanged(appearance) => {
                 self.ui.appearance_override = *appearance;
                 self.apply_theme(cx);

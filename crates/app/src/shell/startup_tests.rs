@@ -444,6 +444,49 @@ async fn reset_notice_confirms_the_backup_without_exposing_its_name(
 }
 
 #[gpui::test]
+fn compact_settings_uses_collapsible_sidebar_instead_of_wrapping_tabs(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{px, size};
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(600.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    assert!(window.debug_bounds("settings-inline-nav").is_none());
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.toggle_sidebar_from_control(window, cx)
+        });
+        window.draw(cx).clear(cx);
+    });
+    let voice = window
+        .debug_bounds("settings-nav-Voice")
+        .expect("Settings navigation opens in the sidebar");
+    window.simulate_click(voice.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !shell.read(cx).ui.roster.sidebar_overlay,
+            "choosing a page closes the compact overlay"
+        );
+        shell.update(cx, |shell, cx| {
+            shell.toggle_sidebar_from_control(window, cx)
+        });
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Voice, current page"))
+        );
+    });
+}
+
+#[gpui::test]
 fn toast_does_not_move_settings_content(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{px, size};
