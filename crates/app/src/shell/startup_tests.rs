@@ -2925,6 +2925,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
     window.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
+    window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
@@ -3059,11 +3060,16 @@ async fn failed_login_retry_survives_dismissal_and_collapses_details(
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.label().is_some_and(|label| label == "Details"))
-            .expect("collapsed details action")
+            .find(|item| {
+                item.label() == Some("Details")
+                    && item.path().last()
+                        == Some(&gpui::ElementId::from("runtime-bootstrap-content-details"))
+            })
+            .expect("contextual details action")
             .bounds()
     });
     window.simulate_click(details_bounds.center(), Modifiers::default());
+    window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
