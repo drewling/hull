@@ -171,14 +171,6 @@ impl Provider for OpenAiAdapter {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
-            if matches!(credentials, OpenAiCredentials::Siwc(_)) {
-                return Ok(crate::ProviderModelList {
-                    model_ids: crate::models_for_provider("openai")
-                        .map(|model| model.id.to_owned())
-                        .collect(),
-                    completeness: crate::ModelListCompleteness::Incomplete,
-                });
-            }
             let credential_ref = route
                 .credential
                 .as_ref()

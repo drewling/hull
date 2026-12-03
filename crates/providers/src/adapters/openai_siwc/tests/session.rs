@@ -69,7 +69,7 @@ async fn missing_keychain_profile_is_distinct_from_denied_and_invalid() {
 }
 
 #[tokio::test]
-async fn subscription_model_discovery_offers_the_builtin_catalog_without_api_key_access() {
+async fn subscription_model_discovery_requires_a_saved_session() {
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(backend);
     let sessions = manager(
@@ -89,20 +89,8 @@ async fn subscription_model_discovery_offers_the_builtin_catalog_without_api_key
         "fixture-model",
         Some(CredentialRef::from("missing-profile")),
     );
-    let catalog = adapter
-        .list_models(&route, CancellationToken::new())
-        .await
-        .expect("built-in catalog");
-    assert!(
-        catalog
-            .model_ids
-            .iter()
-            .any(|id| id == crate::DEFAULT_OPENAI_MODEL)
-    );
-    assert_eq!(
-        catalog.completeness,
-        crate::ModelListCompleteness::Incomplete
-    );
+    let result = adapter.list_models(&route, CancellationToken::new()).await;
+    assert!(matches!(result, Err(ProviderError::MissingOAuthProfile)));
 }
 
 #[tokio::test]
