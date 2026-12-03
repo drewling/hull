@@ -4,7 +4,6 @@ wait-for-button Connect a provider
 wait-for-button Details
 shot startup-two-card
 click-button Details
-wait-for-visible Startup details
 wait-for-button Close
 shot startup-details
 click-button Close
