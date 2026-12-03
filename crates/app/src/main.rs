@@ -10,8 +10,6 @@ mod dictation;
 mod focus_test_support;
 mod focus_trap;
 mod format;
-#[cfg(target_os = "macos")]
-mod glass_panes;
 mod hull_row;
 mod hull_spinner;
 mod hull_spinner_grid;
@@ -262,15 +260,10 @@ fn main() {
 }
 
 fn sidebar_material_enabled() -> bool {
-    #[cfg(feature = "offscreen-capture")]
-    if std::env::var_os("HULL_OFFSCREEN_SCENARIO").is_some() {
-        return false;
-    }
     #[cfg(target_os = "macos")]
     {
-        let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
-        !workspace.accessibilityDisplayShouldReduceTransparency()
-            && !workspace.accessibilityDisplayShouldIncreaseContrast()
+        !objc2_app_kit::NSWorkspace::sharedWorkspace()
+            .accessibilityDisplayShouldReduceTransparency()
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -281,7 +274,7 @@ fn sidebar_material_enabled() -> bool {
 fn configure_sidebar_material(window: &mut Window, cx: &mut App) {
     let enabled = sidebar_material_enabled();
     window.set_background_appearance(if enabled {
-        gpui::WindowBackgroundAppearance::Transparent
+        gpui::WindowBackgroundAppearance::Blurred
     } else {
         gpui::WindowBackgroundAppearance::Opaque
     });
