@@ -1042,8 +1042,18 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
     window.update(|window, cx| picker.update(cx, |picker, cx| picker.set_open(true, window, cx)));
-    window.run_until_parked();
-    first_started.recv_timeout(Duration::from_secs(5)).unwrap();
+    let mut started = false;
+    for _ in 0..250 {
+        if first_started.try_recv().is_ok() {
+            started = true;
+            break;
+        }
+        window.executor().timer(Duration::from_millis(20)).await;
+    }
+    assert!(
+        started,
+        "first discovery never reached the provider fixture"
+    );
     let host_data = crate::runtime_data::RuntimeModelData::new(data.host_data(), None);
     window.update(|window, cx| {
         picker.update(cx, |picker, cx| {
