@@ -1591,6 +1591,12 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
             gpui::px(160.),
             "normal effort menu keeps its width"
         );
+        let gap = if menu.bottom() <= trigger.top() {
+            trigger.top() - menu.bottom()
+        } else {
+            menu.top() - trigger.bottom()
+        };
+        assert_eq!(gap, gpui::px(crate::theme::spacing::XS));
     });
     window.simulate_resize(gpui::size(gpui::px(120.), gpui::px(480.)));
     window.update(|window, cx| {
