@@ -1119,6 +1119,9 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
             shell.project_home = Some(home);
             cx.notify();
         });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert_eq!(
