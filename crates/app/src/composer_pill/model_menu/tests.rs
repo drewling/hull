@@ -1597,6 +1597,20 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
             menu.top() - trigger.bottom()
         };
         assert_eq!(gap, gpui::px(4.));
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let rows: Vec<_> = ["Default", "Low", "Medium", "High"]
+            .into_iter()
+            .map(|label| {
+                snapshots
+                    .iter()
+                    .find(|item| item.label() == Some(label))
+                    .expect("effort option")
+                    .bounds()
+            })
+            .collect();
+        for pair in rows.windows(2) {
+            assert_eq!(pair[1].top() - pair[0].top(), gpui::px(28.));
+        }
     });
     window.simulate_resize(gpui::size(gpui::px(120.), gpui::px(480.)));
     window.update(|window, cx| {

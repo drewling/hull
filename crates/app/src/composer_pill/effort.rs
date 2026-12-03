@@ -101,7 +101,6 @@ impl Render for EffortMenu {
             .track_scroll(&self.scroll)
             .w(px(EFFORT_MENU_WIDTH))
             .max_w_full()
-            .gap(px(spacing::XXS))
             .role(gpui::Role::Menu)
             .aria_label("Reasoning effort")
             .test_support()
