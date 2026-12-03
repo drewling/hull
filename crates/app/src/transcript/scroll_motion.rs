@@ -57,7 +57,7 @@ impl ScrollMotion {
     ) {
         self.cancel();
         if cx.reduce_motion() || start == target {
-            finish_scroll(view, reveal_item, Some(target));
+            finish_scroll(view, reveal_item);
             cx.notify();
             return;
         }
@@ -86,7 +86,7 @@ impl ScrollMotion {
             {
                 tracing::warn!(?error, "Could not animate transcript scroll");
                 weak.update(cx, |view, cx| {
-                    finish_scroll(view, reveal_item, Some(target));
+                    finish_scroll(view, reveal_item);
                     cx.notify();
                 })
                 .ok();
@@ -95,18 +95,10 @@ impl ScrollMotion {
     }
 }
 
-fn finish_scroll(
-    view: &mut TranscriptView,
-    reveal_item: Option<usize>,
-    tail_offset: Option<Pixels>,
-) {
+fn finish_scroll(view: &mut TranscriptView, reveal_item: Option<usize>) {
     if let Some(index) = reveal_item {
         view.list.scroll_to_reveal_item(index);
     } else {
-        if let Some(offset) = tail_offset {
-            view.list
-                .set_offset_from_scrollbar(point(Pixels::ZERO, offset));
-        }
         view.list.scroll_to_end();
         view.list.set_follow_mode(FollowMode::Tail);
     }
@@ -142,7 +134,7 @@ fn schedule_frame(mut frame: ScrollFrame, window: &mut Window) {
             view.list
                 .set_offset_from_scrollbar(point(Pixels::ZERO, scroll));
             if finished {
-                finish_scroll(view, frame.reveal_item, None);
+                finish_scroll(view, frame.reveal_item);
             }
             cx.notify();
         });
