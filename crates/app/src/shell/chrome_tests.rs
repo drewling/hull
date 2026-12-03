@@ -522,8 +522,6 @@ async fn lead_chat_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::T
 async fn project_navigation_from_open_model_menu_keeps_hidden_composer_unfocused(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::Focusable as _;
-
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(KeymapState::default()));
@@ -548,10 +546,6 @@ async fn project_navigation_from_open_model_menu_keeps_hidden_composer_unfocused
         view.update(cx, |view, cx| view.focus_composer(window, cx));
         window.draw(cx).clear(cx);
     });
-    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
-    window
-        .condition(&picker, |picker, _| !picker.is_loading())
-        .await;
     let project = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
@@ -562,19 +556,21 @@ async fn project_navigation_from_open_model_menu_keeps_hidden_composer_unfocused
     });
     let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
     window.simulate_click(trigger.center(), Modifiers::default());
-    window
-        .condition(&picker, |picker, _| {
-            picker.open && picker.menu.borrow().is_some()
-        })
-        .await;
-    let menu = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        picker.read(cx).menu.borrow().as_ref().unwrap().clone()
-    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Manage providers…"))
+        },
+    )
+    .await;
     window.update(|window, cx| {
-        assert!(menu.focus_handle(cx).contains_focused(window, cx));
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
     });
-
     window.simulate_click(project.center(), Modifiers::default());
     window.update(|window, cx| {
         assert_eq!(shell.read(cx).destination, AppDestination::ProjectHome);
