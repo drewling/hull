@@ -1373,7 +1373,15 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         .block_on(runtime.project_completed_work_page(project, 0))
         .expect("completed result loads");
     test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *capture.borrow_mut() = Some(harness.clone());
+        let shell = harness.read(cx).shell.clone();
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let harness = slot.borrow().clone().unwrap();
     wait_for_shell_restore(&harness, window).await;
     let original_size = window.update(|window, _| window.viewport_size());
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(900.)));
