@@ -607,11 +607,7 @@ impl ProviderProfiles {
                         .child("No provider routes are configured yet. Add a provider or connect a subscription below."),
                 );
             }
-            content = content.child(route_management::render_status(
-                &self.route_management,
-                _window,
-                cx,
-            ));
+            content = content.child(route_management::render_status(self, _window, cx));
             if let Some(recovery) = self.model_content_recovery(_window, cx) {
                 content = content.child(recovery);
             }

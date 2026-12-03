@@ -87,18 +87,48 @@ async fn profile_load_failure_uses_shared_toast_and_read_only_retry(test_cx: &mu
         },
     )
     .await;
+    wait_for_route_management_state(&mut window, &settings, "route snapshot settles", |view| {
+        !view.provider_profiles.route_management.is_loading()
+    })
+    .await;
     let first = window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.provider_profiles.route_management.snapshot = None;
+            cx.notify();
+        });
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(!items.iter().any(
-            |item| item.label() == Some("Subscription provider profiles could not be loaded.")
-        ));
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.label() == Some("Configured providers could not be loaded."))
+        );
         settings
             .read(cx)
             .provider_profiles
             .load_error
             .clone()
             .unwrap()
+    });
+    click_label(&mut window, "Dismiss");
+    window
+        .real_condition(&settings, "profile failure dismissed", |view, _| {
+            view.provider_profiles.load_error_dismissed
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t load provider profiles."))
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.label() == Some("Configured providers could not be loaded."))
+        );
     });
     click_label(&mut window, "Retry");
     window
@@ -112,6 +142,34 @@ async fn profile_load_failure_uses_shared_toast_and_read_only_retry(test_cx: &mu
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
+}
+
+#[gpui::test]
+async fn route_snapshot_failure_keeps_independent_read_only_retry(test_cx: &mut TestAppContext) {
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            view.enter(cx);
+            view.provider_profiles.route_management.snapshot = None;
+            view.provider_profiles.route_management.loading = false;
+            cx.notify();
+        })
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Configured providers could not be loaded."))
+        );
+    });
+    click_label(&mut window, "Retry");
+    wait_for_route_management_state(&mut window, &settings, "snapshot retry completes", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
 #[gpui::test]
