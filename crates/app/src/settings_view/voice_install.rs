@@ -434,8 +434,7 @@ impl Render for VoiceInstall {
         let identity = h_flex()
             .when(!active, |row| row.flex_grow_1())
             .gap(px(spacing::MD))
-            .items_start()
-            .when(failed || active, |row| row.items_center())
+            .items_center()
             .child(
                 div()
                     .size(px(ICON_TILE))
