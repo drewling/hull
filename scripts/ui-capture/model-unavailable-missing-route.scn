@@ -1,0 +1,6 @@
+# 760x480, HULL_CAPTURE_UNAVAILABLE_MODEL=1; synthetic missing route, no credentials.
+click:24,132
+wait-for-button Model: Model unavailable
+hover:700,450
+shot model-unavailable
+# Do not open the picker, retry, or send a message.
