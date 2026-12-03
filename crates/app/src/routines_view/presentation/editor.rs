@@ -559,6 +559,7 @@ impl RoutinesView {
                     .child(
                         div()
                             .text_size(px(META_SIZE))
+                            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .child("Schedule"),
                     )
@@ -603,6 +604,7 @@ impl RoutinesView {
                     .child(
                         div()
                             .text_size(px(META_SIZE))
+                            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .child("Time"),
                     )
