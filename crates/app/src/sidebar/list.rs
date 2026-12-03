@@ -60,7 +60,11 @@ impl Sidebar {
                     let scroll = scroll.clone();
                     window.on_next_frame(move |_, cx| {
                         weak.update(cx, |sidebar, cx| {
-                            if !sidebar.error
+                            if sidebar
+                                .props
+                                .as_ref()
+                                .is_some_and(|props| !props.command_busy)
+                                && !sidebar.error
                                 && !sidebar.loading
                                 && !sidebar.refreshing
                                 && sidebar.next_offset == Some(offset)
@@ -79,6 +83,13 @@ impl Sidebar {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
+            .on_scroll_wheel(cx.listener(|sidebar, _, window, cx| {
+                use crate::toast_stack::ToastWindowExt as _;
+                if sidebar.error && !window.has_toast1::<Sidebar>("sidebar-projects", cx) {
+                    sidebar.announced_project_failure = None;
+                    cx.notify();
+                }
+            }))
             .track_scroll(&self.list_scroll)
             .flex()
             .flex_col()
