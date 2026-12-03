@@ -119,10 +119,11 @@ pub(crate) async fn send_cancellable(
     }
 }
 
-/// Checks common HTTP status and retry semantics, leaving provider error envelopes to each adapter.
+/// Checks HTTP status and retry semantics. Provider text is displayed only for keyless requests.
 pub(crate) async fn checked_response(
     response: Response,
     cancellation: &CancellationToken,
+    keyless: bool,
 ) -> Result<Response, ProviderError> {
     let status = response.status();
     if status.is_success() {
@@ -153,16 +154,39 @@ pub(crate) async fn checked_response(
     };
     Err(ProviderError::HttpResponse {
         status: status.as_u16(),
-        message: provider_message(&body),
+        message: if keyless {
+            provider_message(&body)
+        } else if status == StatusCode::PAYMENT_REQUIRED {
+            Some("Payment or credits may be required.".to_owned())
+        } else {
+            None
+        },
         source: Box::new(source),
     })
 }
 
-/// The provider's `error.message`, cut to 300 characters, with credentials and URL query strings
-/// removed so a low credit balance reaches the user without leaking secrets.
+pub(super) fn unsafe_character(character: char) -> bool {
+    character.is_control()
+        || matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// A keyless provider's error message, cut to 300 characters and scrubbed of obvious secrets.
 pub(crate) fn provider_message(body: &[u8]) -> Option<String> {
     let value: Value = serde_json::from_slice(body).ok()?;
-    let message = value.pointer("/error/message")?.as_str()?;
+    let message: String = value
+        .pointer("/error/message")?
+        .as_str()?
+        .chars()
+        .filter_map(|character| {
+            if character.is_whitespace() {
+                Some(' ')
+            } else if unsafe_character(character) {
+                None
+            } else {
+                Some(character)
+            }
+        })
+        .collect();
     let mut after_bearer = false;
     let mut after_credential_label = false;
     let mut source = message.split_whitespace().peekable();
@@ -277,12 +301,25 @@ pub(crate) async fn response_json_bounded(
     response: Response,
     cancellation: &CancellationToken,
 ) -> Result<Value, ProviderError> {
+    let mut budget = MAX_PROVIDER_RESPONSE_BYTES;
+    response_json_with_budget(response, cancellation, &mut budget, || {
+        ProviderError::Protocol
+    })
+    .await
+}
+
+pub(crate) async fn response_json_with_budget(
+    response: Response,
+    cancellation: &CancellationToken,
+    budget: &mut usize,
+    limit_error: impl Fn() -> ProviderError,
+) -> Result<Value, ProviderError> {
     let mut response = response;
     if response
         .content_length()
-        .is_some_and(|length| length > MAX_PROVIDER_RESPONSE_BYTES as u64)
+        .is_some_and(|length| length > *budget as u64)
     {
-        return Err(ProviderError::Protocol);
+        return Err(limit_error());
     }
     let mut bytes = Vec::new();
     loop {
@@ -293,11 +330,12 @@ pub(crate) async fn response_json_bounded(
         let Some(chunk) = chunk else {
             break;
         };
-        if bytes.len().saturating_add(chunk.len()) > MAX_PROVIDER_RESPONSE_BYTES {
-            return Err(ProviderError::Protocol);
+        if bytes.len().saturating_add(chunk.len()) > *budget {
+            return Err(limit_error());
         }
         bytes.extend_from_slice(&chunk);
     }
+    *budget -= bytes.len();
     serde_json::from_slice(&bytes).map_err(|_| ProviderError::Protocol)
 }
 
@@ -512,6 +550,16 @@ mod tests {
         assert!(message.contains("provider.example/path"));
         assert!(message.contains("x-api-key: [redacted]"));
         assert!(message.contains("[redacted]"));
+    }
+
+    #[test]
+    fn provider_message_strips_controls_before_detecting_credentials() {
+        let body = serde_json::json!({"error": {"message": "Credit\u{0} low\napi_\u{202e}key=synthetic-secret\u{7} See https://example.test/path?token=private#fragment"}}).to_string();
+        let message = provider_message(body.as_bytes()).unwrap();
+        assert!(message.contains("Credit low"));
+        assert!(!message.contains("synthetic-secret"));
+        assert!(!message.contains("private"));
+        assert!(!message.chars().any(super::unsafe_character));
     }
 
     #[test]

@@ -394,10 +394,10 @@ async fn subscription_catalog_uses_bearer_and_returns_all_account_pages() {
         for (cursor, body) in [
             (
                 None,
-                r#"{"data":[{"id":"model-first"}],"has_more":true,"last_id":"next"}"#,
+                r#"{"data":[{"id":"model-first"}],"has_more":true,"last_id":"model-first"}"#,
             ),
             (
-                Some("after_id=next"),
+                Some("after_id=model-first"),
                 r#"{"data":[{"id":"model-second"}],"has_more":false}"#,
             ),
         ] {
@@ -417,7 +417,14 @@ async fn subscription_catalog_uses_bearer_and_returns_all_account_pages() {
         crate::Provider::list_models(&adapter, &route, tokio_util::sync::CancellationToken::new())
             .await
             .unwrap();
-    assert_eq!(catalog.model_ids, ["model-first", "model-second"]);
+    assert_eq!(
+        catalog
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["model-first", "model-second"]
+    );
     assert_eq!(catalog.completeness, crate::ModelListCompleteness::Complete);
     server.await.unwrap();
 }

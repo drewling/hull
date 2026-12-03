@@ -7,13 +7,15 @@ use crate::{
     toast_stack::ToastWindowExt as _,
 };
 
-use super::{ProviderAddError, RouteManagement, RouteOperation};
+use super::{ProviderAddError, RouteOperation};
+use crate::settings_view::providers::ProviderProfiles;
 
 pub(in crate::settings_view::providers) fn render_status(
-    route_management: &RouteManagement,
+    profiles: &ProviderProfiles,
     window: &Window,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let route_management = &profiles.route_management;
     let theme = cx.hull_theme();
     let mut status = div().w_full().flex().flex_col().gap(px(spacing::XS));
     if route_management.is_loading() {
@@ -23,7 +25,30 @@ pub(in crate::settings_view::providers) fn render_status(
             cx,
         ));
     }
-    if route_management.has_load_error() {
+    if let Some(failure) = profiles.load_error.clone() {
+        if profiles.load_error_dismissed {
+            let host = profiles.data.clone();
+            status = status.child(error_state(
+                "settings-provider-profiles-content-retry",
+                "Couldn’t load provider profiles.",
+                false,
+                cx.listener(move |view, _, _, cx| {
+                    let profiles = &mut view.provider_profiles;
+                    if profiles.load_error_dismissed
+                        && profiles
+                            .load_error
+                            .as_ref()
+                            .is_some_and(|current| std::rc::Rc::ptr_eq(current, &failure))
+                        && let (Some(data), Some(host)) = (&profiles.data, &host)
+                        && data.same_host(host)
+                    {
+                        profiles.set_data(Some(data.clone()), cx);
+                    }
+                }),
+                cx,
+            ));
+        }
+    } else if route_management.has_load_error() {
         let host = route_management.data.clone();
         status = status.child(error_state(
             "settings-provider-routes-retry",
