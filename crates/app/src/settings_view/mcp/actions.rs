@@ -3,6 +3,28 @@ use gpui_component::WindowExt as _;
 use hull_runtime::HostMcpSummary;
 use tokio_util::sync::CancellationToken;
 
+pub(super) fn prepare_mcp_json(path: &std::path::Path) -> std::io::Result<()> {
+    use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(mut file) => file.write_all(b"{\"mcpServers\": {}}\n"),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            if std::fs::symlink_metadata(path)?.is_file() {
+                Ok(())
+            } else {
+                Err(std::io::Error::other(
+                    "MCP configuration is not a regular file",
+                ))
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn saved_refresh_failed(result: &Result<(), crate::runtime_data::ProjectCommandError>) -> bool {
     matches!(
         result,
@@ -71,27 +93,7 @@ impl McpSettingsView {
             }
             let file_path = path.clone();
             let result = cx
-                .background_spawn(async move {
-                    use std::io::Write as _;
-                    match std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&file_path)
-                    {
-                        Ok(mut file) => file.write_all(b"{\"mcpServers\": {}}\n"),
-                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                            let metadata = std::fs::symlink_metadata(&file_path)?;
-                            if metadata.is_file() {
-                                Ok(())
-                            } else {
-                                Err(std::io::Error::other(
-                                    "MCP configuration is not a regular file",
-                                ))
-                            }
-                        }
-                        Err(error) => Err(error),
-                    }
-                })
+                .background_spawn(async move { prepare_mcp_json(&file_path) })
                 .await;
             if context.is_cancelled() {
                 return;
