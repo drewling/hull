@@ -108,25 +108,51 @@ impl ToastLayer {
         )
     }
 
-    pub(crate) fn compact_chat_shelf(window: &Window, cx: &App) -> impl gpui::IntoElement + use<> {
+    pub(crate) fn compact_chat_overlay(
+        window: &Window,
+        cx: &App,
+    ) -> impl gpui::IntoElement + use<> {
         let content = if Self::flow_host(window, cx) {
             Self::get(window, cx).and_then(|layer| {
                 let layer = layer.read(cx);
-                (!layer.top.notices.is_empty())
-                    .then(|| layer.flow_content(px(WIDE_TOAST_WIDTH), px(TOAST_HEIGHT), cx))
+                (!layer.top.notices.is_empty()).then(|| {
+                    let bounds = window
+                        .root::<Root>()
+                        .flatten()
+                        .and_then(|root| root.read(cx).content_bounds())
+                        .unwrap_or(gpui::Bounds {
+                            origin: gpui::point(px(0.), px(0.)),
+                            size: window.viewport_size(),
+                        });
+                    let width = (bounds.size.width - px(2. * spacing::LG))
+                        .max(px(0.))
+                        .min(px(WIDE_TOAST_WIDTH));
+                    let (left, width) =
+                        compact_flow_position(bounds, width, window.popup_obstructions());
+                    gpui::deferred(
+                        div()
+                            .absolute()
+                            .top(px(TOAST_OBSTRUCTION_GAP))
+                            .left(left - bounds.origin.x)
+                            .w(width)
+                            .flex()
+                            .justify_center()
+                            .child(layer.flow_content(width, px(TOAST_HEIGHT), cx)),
+                    )
+                    .with_priority(gpui_kit::base::POPUP_PRIORITY)
+                    .preserve_content_mask()
+                })
             })
         } else {
             None
         };
         div()
-            .id("compact-chat-notice-shelf")
-            .debug_selector(|| "compact-chat-notice-shelf".to_owned())
+            .id("compact-chat-notice-overlay")
+            .debug_selector(|| "compact-chat-notice-overlay".to_owned())
+            .relative()
             .w_full()
-            .h(px(TOAST_HEIGHT + 2. * TOAST_OBSTRUCTION_GAP))
+            .h(px(0.))
             .flex_shrink_0()
-            .flex()
-            .justify_center()
-            .items_center()
             .children(content)
     }
 
@@ -161,4 +187,45 @@ impl ToastLayer {
                 }
             }))
     }
+}
+
+pub(super) fn compact_flow_position(
+    content: gpui::Bounds<gpui::Pixels>,
+    width: gpui::Pixels,
+    popups: impl Iterator<Item = gpui::Bounds<gpui::Pixels>>,
+) -> (gpui::Pixels, gpui::Pixels) {
+    let mut regions = vec![(content.left(), content.right())];
+    for popup in popups {
+        if popup.bottom() <= content.top() || popup.top() >= content.bottom() {
+            continue;
+        }
+        regions = regions
+            .into_iter()
+            .flat_map(|(start, end)| {
+                [
+                    (start, end.min(popup.left())),
+                    (start.max(popup.right()), end),
+                ]
+                .into_iter()
+                .filter(|(start, end)| end > start)
+            })
+            .collect();
+    }
+
+    let required_width = width + px(2. * TOAST_OBSTRUCTION_GAP);
+    let mut best: Option<(gpui::Pixels, gpui::Pixels, gpui::Pixels)> = None;
+    for (start, end) in regions {
+        if end - start < required_width {
+            continue;
+        }
+        let distance = (start + (end - start) / 2. - content.center().x).abs();
+        if best.is_none_or(|(_, _, best_distance)| distance < best_distance) {
+            best = Some((start, end, distance));
+        }
+    }
+
+    let Some((start, end, _)) = best else {
+        return (content.origin.x + (content.size.width - width) / 2., width);
+    };
+    (start + (end - start - width) / 2., width)
 }
