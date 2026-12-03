@@ -242,8 +242,6 @@ fn render_page_heading(cx: &gpui::App) -> impl IntoElement {
 
 fn render_agent_install_setting(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {
     let theme = cx.hull_theme();
-    let check = (view.agent_install_error.is_some() && view.data.is_some())
-        .then(|| render_agent_install_check_button(view, cx));
     let switch = render_agent_install_switch(view, cx);
     h_flex()
         .w_full()
@@ -253,16 +251,12 @@ fn render_agent_install_setting(view: &SkillsView, cx: &mut Context<SkillsView>)
         .py(px(spacing::MD))
         .border_t_1()
         .border_color(theme.border)
-        .child(render_agent_install_copy(
-            view.agent_install_error.as_deref(),
-            theme,
-        ))
-        .when_some(check, |row, button| row.child(button))
+        .child(render_agent_install_copy(theme))
         .child(switch)
         .into_any_element()
 }
 
-fn render_agent_install_copy(error: Option<&str>, theme: crate::theme::Theme) -> impl IntoElement {
+fn render_agent_install_copy(theme: crate::theme::Theme) -> impl IntoElement {
     div()
         .flex_1()
         .min_w_0()
@@ -278,63 +272,10 @@ fn render_agent_install_copy(error: Option<&str>, theme: crate::theme::Theme) ->
         .child(
             div()
                 .id("skill-install-setting-message")
-                .when_some(error, |message, error| {
-                    message
-                        .role(gpui::Role::Status)
-                        .aria_label(error.to_owned())
-                })
                 .text_size(px(META_SIZE))
-                .text_color(if error.is_some() {
-                    theme.status_error
-                } else {
-                    theme.text_muted
-                })
-                .child(
-                    error
-                        .unwrap_or("Only from repositories you add, to an authorised destination.")
-                        .to_owned(),
-                ),
+                .text_color(theme.text_muted)
+                .child("Only from repositories you add, to an authorised destination."),
         )
-}
-
-fn render_agent_install_check_button(
-    view: &SkillsView,
-    cx: &mut Context<SkillsView>,
-) -> AnyElement {
-    let host = view.data.clone();
-    let error = view.agent_install_error.clone();
-    let retry = view.agent_install_retry;
-    action_button(
-        "github-skill-agent-install-check",
-        ActionVariant::Outline,
-        ActionSize::Default,
-    )
-    .label("Retry")
-    .disabled(view.agent_install_busy)
-    .on_click(cx.listener(move |view, _, _, cx| {
-        if view.agent_install_busy
-            || view.agent_install_read_task.is_some()
-            || !view
-                .agent_install_error
-                .as_ref()
-                .zip(error.as_ref())
-                .is_some_and(|(current, rendered)| Rc::ptr_eq(current, rendered))
-            || view.agent_install_retry != retry
-            || !view
-                .data
-                .as_ref()
-                .zip(host.as_ref())
-                .is_some_and(|(current, rendered)| current.same_host(rendered))
-        {
-            return;
-        }
-        if let Some(enabled) = retry {
-            view.set_agent_install_enabled(enabled, cx);
-        } else {
-            view.refresh_agent_install_setting(cx);
-        }
-    }))
-    .into_any_element()
 }
 
 fn render_agent_install_switch(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {
