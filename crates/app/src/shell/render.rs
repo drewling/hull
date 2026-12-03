@@ -50,9 +50,21 @@ fn startup_details_dialog(
             window.open_dialog(cx, move |dialog, _, _| {
                 let failure = failure.clone();
                 dialog
-                    .title("Startup details")
+                    .title(
+                        div()
+                            .role(gpui::Role::Heading)
+                            .aria_label("Startup details")
+                            .child("Startup details")
+                            .test_support(),
+                    )
                     .width(px(440.))
-                    .child(guidance.clone())
+                    .child(
+                        div()
+                            .role(gpui::Role::Label)
+                            .aria_label(guidance.clone())
+                            .child(guidance.clone())
+                            .test_support(),
+                    )
                     .when_some(dismiss_view.clone(), |dialog, view| {
                         dialog.footer(
                             gpui_component::dialog::DialogFooter::new().child(

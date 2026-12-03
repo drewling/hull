@@ -44,6 +44,7 @@ async fn startup_details_dialog_dismiss_keeps_contextual_retry(cx: &mut gpui::Te
     window.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
+    window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
@@ -80,6 +81,7 @@ async fn startup_details_dialog_dismiss_keeps_contextual_retry(cx: &mut gpui::Te
     window.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
+    window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
