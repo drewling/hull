@@ -3969,7 +3969,9 @@ async fn project_switcher_actions_remain_reachable_when_chrome_exceeds_side_room
 }
 
 #[gpui::test]
-async fn keyboard_load_more_reveals_newly_loaded_selected_project(cx: &mut gpui::TestAppContext) {
+async fn keyboard_navigation_reaches_automatically_loaded_selected_project(
+    cx: &mut gpui::TestAppContext,
+) {
     cx.executor().allow_parking();
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
@@ -4030,29 +4032,25 @@ async fn keyboard_load_more_reveals_newly_loaded_selected_project(cx: &mut gpui:
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
+    let held = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
     window.simulate_keystrokes("up up up up");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
-        let load = items
-            .iter()
-            .find(|item| item.label() == Some("Load more projects"))
-            .expect("keyboard reveals load more");
-        let footer = items
-            .iter()
-            .find(|item| item.label() == Some("Add project…"))
-            .expect("pinned footer");
         assert!(
-            load.bounds().bottom() <= footer.bounds().top(),
-            "Load more is revealed above pinned footer: {:?}, {:?}",
-            load.bounds(),
-            footer.bounds()
+            !items
+                .iter()
+                .any(|item| item.label() == Some("Load more projects")),
+            "keyboard navigation requests the continuation without a Load more control"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Add project…"))
         );
     });
-    let held = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
-    window.simulate_keystrokes("enter enter");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
@@ -4076,6 +4074,7 @@ async fn keyboard_load_more_reveals_newly_loaded_selected_project(cx: &mut gpui:
             sidebar.projects().len() == PROJECT_PAGE_SIZE + 1
         })
         .await;
+    window.simulate_keystrokes("down");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -4124,14 +4123,8 @@ async fn keyboard_load_more_reveals_newly_loaded_selected_project(cx: &mut gpui:
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
-    window.simulate_keystrokes("up");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
     let held = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
-    window.simulate_keystrokes("enter");
+    window.simulate_keystrokes("up up up up");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
@@ -4228,7 +4221,6 @@ async fn project_switcher_loads_more_without_closing(cx: &mut gpui::TestAppConte
     let switcher = project_switcher_bounds(window)[0];
     window.simulate_click(switcher.center(), Modifiers::default());
     scroll_switcher_to_bottom(window);
-    click_switcher_item(window, "Load more projects");
     window
         .condition(&sidebar, |sidebar, _| {
             sidebar.projects().len() == PROJECT_PAGE_SIZE + 1
@@ -4316,7 +4308,6 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
         .await;
     let switcher = project_switcher_bounds(window)[0];
     window.simulate_click(switcher.center(), Modifiers::default());
-    scroll_switcher_to_bottom(window);
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
@@ -4327,11 +4318,10 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
     );
     let before = failures.get();
     scroll_switcher_to_bottom(window);
-    click_switcher_item(window, "Load more projects");
     window
         .real_condition(
             &shell,
-            "project switcher load-more failure notification",
+            "project switcher continuation failure notification",
             |_, _| failures.get() > before,
         )
         .await;
