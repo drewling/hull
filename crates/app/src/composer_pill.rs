@@ -230,6 +230,7 @@ pub(crate) struct ComposerStatus {
     pub model_status: Option<String>,
     pub model_choices: Vec<ModelPickerChoice>,
     pub model_menu_open: bool,
+    pub compact_model_menu: bool,
     pub model_menu: ModelMenuState,
     pub model_menu_status: Option<ModelMenuNotice>,
     pub recovery_notice: Option<ComposerRecoveryNotice>,
@@ -486,6 +487,11 @@ impl Render for Composer {
             } else {
                 0.0
             });
+        let editor_height = if status.model_menu_open && status.compact_model_menu {
+            editor_height.min(px(LINE_HEIGHT * 2.))
+        } else {
+            editor_height
+        };
         let dictate_shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));

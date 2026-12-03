@@ -204,6 +204,18 @@ fn restore_model_chip_focus(
 }
 
 impl Composer {
+    pub(crate) fn restore_model_focus(&self, window: &mut Window, cx: &mut gpui::App) {
+        restore_model_chip_focus(
+            &self.focus.model_chip_state,
+            self.model_chip_focus_actions(),
+            &self.focus.model,
+            &self.focus.provider_settings,
+            &self.editor,
+            window,
+            cx,
+        );
+    }
+
     fn model_chip_presentation(&self) -> ModelChipPresentation {
         let state = self.status.model_chip_state;
         self.focus.model_chip_state.set(state);
@@ -239,7 +251,7 @@ impl Composer {
         }
     }
 
-    pub(super) fn model_chip(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn model_chip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("{}.model", self.config.id_prefix);
         let presentation = self.model_chip_presentation();
         let quiet = self.status.model_status_quiet
@@ -310,22 +322,103 @@ impl Composer {
         }
     }
 
+    pub(crate) fn ensure_model_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.status.model_menu.borrow().is_some() {
+            return;
+        }
+        let handler: super::ModelChoiceListener =
+            Rc::new(cx.listener(|_, target: &super::ModelChoiceTarget, _, cx| {
+                cx.emit(ComposerEvent::ModelChanged(target.clone()));
+            }));
+        let return_focus = self.focus.model.clone();
+        let menu = cx.new(|cx| {
+            model_menu::ModelMenu::new(
+                (
+                    self.status.model_choices.clone(),
+                    self.status.model_menu_status.clone(),
+                    true,
+                    Default::default(),
+                ),
+                Some(handler),
+                Some(return_focus.clone()),
+                window,
+                cx,
+            )
+        });
+        let menu_id = menu.entity_id();
+        let focus_menu = menu.downgrade();
+        let owner = cx.weak_entity();
+        let starting_focus = window.focused(cx);
+        window.on_next_frame(move |window, cx| {
+            let current = owner.upgrade().is_some_and(|owner| {
+                let composer = owner.read(cx);
+                composer.status.model_menu_open
+                    && composer
+                        .status
+                        .model_menu
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|menu| menu.entity_id() == menu_id)
+            });
+            if current
+                && window.focused(cx) == starting_focus
+                && let Some(menu) = focus_menu.upgrade()
+            {
+                menu.focus_handle(cx).focus(window, cx);
+            }
+        });
+        let cache = std::rc::Rc::downgrade(&self.status.model_menu);
+        let open_handler = Self::open_listener(cx);
+        let provider_focus = self.focus.provider_settings.clone();
+        let focus_state = self.focus.model_chip_state.clone();
+        let actions = self.model_chip_focus_actions();
+        let editor = self.editor.clone();
+        window
+            .subscribe(
+                &menu,
+                cx,
+                move |menu, _: &gpui::DismissEvent, window, cx| {
+                    let current = cache.upgrade().is_some_and(|cache| {
+                        cache
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|current| current.entity_id() == menu.entity_id())
+                    });
+                    if !current {
+                        return;
+                    }
+                    let restore = menu.focus_handle(cx).contains_focused(window, cx);
+                    open_handler(&false, window, cx);
+                    if restore {
+                        restore_model_chip_focus(
+                            &focus_state,
+                            actions,
+                            &return_focus,
+                            &provider_focus,
+                            &editor,
+                            window,
+                            cx,
+                        );
+                    }
+                },
+            )
+            .detach();
+        *self.status.model_menu.borrow_mut() = Some(menu);
+    }
+
     fn active_model_chip(
         &self,
         id: &str,
         label: &str,
         can_open: bool,
         quiet: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let choices = self.status.model_choices.clone();
-        let status = self.status.model_menu_status.clone();
         let open = self.status.model_menu_open;
-        let handler: super::ModelChoiceListener =
-            Rc::new(cx.listener(|_, target: &super::ModelChoiceTarget, _, cx| {
-                cx.emit(ComposerEvent::ModelChanged(target.clone()));
-            }));
+        if open {
+            self.ensure_model_menu(window, cx);
+        }
         let open_handler = Self::open_listener(cx);
         let focus = self.focus.model.clone();
         #[cfg(target_os = "macos")]
@@ -336,7 +429,19 @@ impl Composer {
             && super::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]
         let glass = false;
-        let trigger = model_trigger(self, id.to_owned(), label, (quiet, glass), cx);
+        let mut trigger = model_trigger(self, id.to_owned(), label, (quiet, glass), cx);
+        if self.status.compact_model_menu {
+            let toggle = open_handler.clone();
+            trigger = trigger.on_click(move |_, window, cx| toggle(&!open, window, cx));
+            return self.model_menu_keyboard_wrapper(
+                id,
+                can_open,
+                trigger.into_any_element(),
+                &focus,
+                window,
+                cx,
+            );
+        }
         let return_focus = focus.clone();
         let provider_focus = self.focus.provider_settings.clone();
         let focus_state = self.focus.model_chip_state.clone();
@@ -353,8 +458,10 @@ impl Composer {
             .as_ref()
             .map(|menu| menu.read(cx).fallback_scroll.clone())
             .unwrap_or_default();
-        let content_fallback = fallback.clone();
-        let composer = cx.weak_entity();
+        let menu_focus = content_menu
+            .borrow()
+            .as_ref()
+            .map(|menu| menu.focus_handle(cx));
         let popover = Popover::new(format!("{id}.popover"))
             .notice_obstruction()
             .constrain_height(true)
@@ -365,6 +472,7 @@ impl Composer {
             .trigger_style(gpui::StyleRefinement::default().min_w_0().flex_shrink_1())
             .anchor(Anchor::BottomLeft)
             .open(open)
+            .when_some(menu_focus, |popover, focus| popover.track_focus(&focus))
             .on_open_change(move |open, window, cx| {
                 if !open {
                     let restore = open_menu
@@ -386,92 +494,11 @@ impl Composer {
                 }
                 open_handler(open, window, cx);
             })
-            .content(move |_, window, cx| {
-                if let Some(menu) = content_menu.borrow().clone() {
-                    return menu;
-                }
-                let menu = cx.new(|cx| {
-                    model_menu::ModelMenu::new(
-                        (
-                            choices.clone(),
-                            status.clone(),
-                            true,
-                            content_fallback.clone(),
-                        ),
-                        Some(handler.clone()),
-                        Some(return_focus.clone()),
-                        window,
-                        cx,
-                    )
-                });
-                let focus_menu = menu.downgrade();
-                let owner = composer.clone();
-                let popover = cx.entity().downgrade();
-                let focus_popover = popover.clone();
-                let starting_focus = window.focused(cx);
-                let menu_id = menu.entity_id();
-                window.on_next_frame(move |window, cx| {
-                    let still_open = focus_popover
-                        .upgrade()
-                        .is_some_and(|popover| popover.read(cx).is_open());
-                    let current_menu = owner.upgrade().is_some_and(|owner| {
-                        let composer = owner.read(cx);
-                        composer.status.model_menu_open
-                            && composer
-                                .status
-                                .model_menu
-                                .borrow()
-                                .as_ref()
-                                .is_some_and(|menu| menu.entity_id() == menu_id)
-                    });
-                    if still_open
-                        && current_menu
-                        && window.focused(cx) == starting_focus
-                        && let Some(menu) = focus_menu.upgrade()
-                    {
-                        menu.focus_handle(cx).focus(window, cx);
-                    }
-                });
-                let current_menu = std::rc::Rc::downgrade(&content_menu);
-                let return_focus = return_focus.clone();
-                let provider_focus = provider_focus.clone();
-                let focus_state = focus_state.clone();
-                let editor = editor.clone();
-                window
-                    .subscribe(
-                        &menu,
-                        cx,
-                        move |menu, _: &gpui::DismissEvent, window, cx| {
-                            let current = current_menu.upgrade().is_some_and(|cache| {
-                                cache
-                                    .borrow()
-                                    .as_ref()
-                                    .is_some_and(|current| current.entity_id() == menu.entity_id())
-                            });
-                            let Some(popover) = popover
-                                .upgrade()
-                                .filter(|popover| popover.read(cx).is_open() && current)
-                            else {
-                                return;
-                            };
-                            let restore_chip = menu.focus_handle(cx).contains_focused(window, cx);
-                            popover.update(cx, |state, cx| state.dismiss(window, cx));
-                            if restore_chip {
-                                restore_model_chip_focus(
-                                    &focus_state,
-                                    focus_actions,
-                                    &return_focus,
-                                    &provider_focus,
-                                    &editor,
-                                    window,
-                                    cx,
-                                );
-                            }
-                        },
-                    )
-                    .detach();
-                *content_menu.borrow_mut() = Some(menu.clone());
-                menu
+            .content(move |_, _, _| {
+                content_menu.borrow().as_ref().map_or_else(
+                    || div().into_any_element(),
+                    |menu| menu.clone().into_any_element(),
+                )
             });
         let trigger = popover.into_any_element();
         #[cfg(target_os = "macos")]

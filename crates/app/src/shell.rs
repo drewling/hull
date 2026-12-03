@@ -37,7 +37,7 @@ pub(crate) const MAIN_MIN_WIDTH: f32 = 480.0;
 mod away_events;
 mod chrome;
 #[cfg(test)]
-mod chrome_tests;
+pub(crate) mod chrome_tests;
 mod helpers;
 mod key_handling;
 #[cfg(test)]
