@@ -4,6 +4,8 @@ use hull_core::{ProjectId, SeatId, SeatModelRoute, SeatModelSelection};
 use hull_providers::{FailureKind, ModelListCompleteness, ProviderError, RouteId};
 use tokio_util::sync::CancellationToken;
 
+mod catalog_cache;
+
 /// Route facts for a saved seat selection. `Configured` describes Runtime configuration only,
 /// not credentials, authentication, provider availability, or request success.
 #[derive(Clone, Debug, Eq, PartialEq)]
