@@ -15,7 +15,7 @@ use hull_runtime::HostMcpTransport;
 use super::{McpSettingsView, editor::McpEditor};
 use crate::{
     components::{ActionSize, ActionVariant, action_button},
-    theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, spacing},
+    theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, RELAXED_LINE_HEIGHT, spacing},
 };
 
 pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSettingsView>) {
@@ -150,6 +150,8 @@ fn render(
         .w_full()
         .flex()
         .flex_col()
+        .text_size(px(BODY_SIZE))
+        .line_height(px(RELAXED_LINE_HEIGHT))
         .gap(px(spacing::SM))
         .child(
             div()
