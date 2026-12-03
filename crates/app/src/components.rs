@@ -565,13 +565,13 @@ mod tests {
                 "Tab focuses the supplied handle"
             );
         });
-        for key in ["enter", "space"] {
+        for (index, key) in ["enter", "space"].into_iter().enumerate() {
             window.simulate_keystrokes(key);
             window.simulate_event(KeyUpEvent {
                 keystroke: Keystroke::parse(key).unwrap(),
             });
+            assert_eq!(clicks.get(), index + 1, "{key} activates exactly once");
         }
-        assert_eq!(clicks.get(), 2);
     }
 
     #[gpui::test]
