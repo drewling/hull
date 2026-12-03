@@ -10,6 +10,7 @@ use std::time::Duration;
 async fn compact_model_menu_preserves_draft_and_identity_across_resize(
     cx: &mut gpui::TestAppContext,
 ) {
+    use crate::test_wait::RealCondition as _;
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{Focusable as _, Modifiers, point, size};
 
@@ -49,9 +50,20 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
     let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
     window.simulate_click(trigger.center(), Modifiers::default());
     window
-        .condition(&picker, |picker, _| {
-            picker.open && picker.menu.borrow().is_some()
-        })
+        .real_condition_for(
+            &picker,
+            Duration::from_secs(5),
+            "open model picker with loaded fixture choices",
+            |picker, _| {
+                picker.open
+                    && !picker.is_loading()
+                    && picker.menu.borrow().is_some()
+                    && picker
+                        .choices()
+                        .iter()
+                        .any(|choice| choice.target.is_some() && !choice.disabled)
+            },
+        )
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
