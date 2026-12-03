@@ -104,11 +104,23 @@ impl Dictation {
                     editor.replace_all("Keep this unsent draft".to_owned(), window, cx);
                 });
             }
-            let mut dictation = Self::with_speech(editor, speech, window, cx);
+            let mut dictation = Self::with_speech(editor, speech.clone(), window, cx);
             dictation.preview = Some(crate::offscreen_capture::voice::VoicePreview::new(
                 state,
                 scenario.voice_elapsed_seconds,
             ));
+            if scenario.voice_permission_denied
+                && data
+                    .data_dir()
+                    .is_some_and(crate::offscreen_capture::is_marked_scratch)
+            {
+                dictation.on_speech_event(
+                    &speech,
+                    &SpeechEvent::Error(SpeechError::PermissionDenied),
+                    window,
+                    cx,
+                );
+            }
             return dictation;
         }
         let root = data.data_dir().map(|dir| dir.join("artifacts"));

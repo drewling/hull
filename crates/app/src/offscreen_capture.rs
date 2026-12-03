@@ -133,6 +133,7 @@ pub(crate) struct CaptureScenario {
     pub voice: Option<crate::voice_controls::VoiceControlState>,
     pub voice_elapsed_seconds: u64,
     pub voice_recording_draft: bool,
+    pub voice_permission_denied: bool,
     pub appearance: crate::theme::AppearanceOverrides,
 }
 
@@ -231,14 +232,20 @@ impl OffscreenCapture {
                 _ => None,
             },
             voice: match voice_capture.as_deref() {
-                Ok("ready") => Some(crate::voice_controls::VoiceControlState::Ready),
+                Ok("ready" | "permission-denied") => {
+                    Some(crate::voice_controls::VoiceControlState::Ready)
+                }
                 Ok("recording" | "recording-draft") => {
                     Some(crate::voice_controls::VoiceControlState::Recording)
                 }
                 Ok("transcribing") => Some(crate::voice_controls::VoiceControlState::Transcribing),
                 _ => None,
             },
-            voice_recording_draft: voice_capture.as_deref() == Ok("recording-draft"),
+            voice_recording_draft: matches!(
+                voice_capture.as_deref(),
+                Ok("recording-draft" | "permission-denied")
+            ),
+            voice_permission_denied: voice_capture.as_deref() == Ok("permission-denied"),
             voice_elapsed_seconds: std::env::var("HULL_VOICE_CAPTURE_ELAPSED_SECONDS")
                 .ok()
                 .and_then(|value| value.parse().ok())
