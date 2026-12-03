@@ -60,7 +60,7 @@ async fn openrouter_lists_the_models_available_to_the_key() {
                 .to_ascii_lowercase()
                 .contains("authorization: bearer fixture-key\r\n")
         );
-        let body = r#"{"data":[{"id":"a/one"},{"id":"b/two"}]}"#;
+        let body = r#"{"data":[{"id":"a/one","name":"Model One","context_length":64000,"pricing":{"prompt":"0.00000015"}},{"id":"b/two"}]}"#;
         write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
     });
     let result = list_compatible_models(
@@ -80,6 +80,13 @@ async fn openrouter_lists_the_models_available_to_the_key() {
             .map(|model| model.id.as_str())
             .collect::<Vec<_>>(),
         ["a/one", "b/two"]
+    );
+    let first = result.models.first().unwrap();
+    assert_eq!(first.display_name.as_deref(), Some("Model One"));
+    assert_eq!(first.context_window_tokens, Some(64000));
+    assert_eq!(
+        first.pricing.as_ref().unwrap().input.as_deref(),
+        Some("0.00000015")
     );
     assert_eq!(result.completeness, ModelListCompleteness::Complete);
 }
