@@ -39,6 +39,10 @@ fn native_view(window: &Window) -> Option<NonNull<c_void>> {
 }
 
 pub(crate) fn enabled(window: &Window) -> bool {
+    #[cfg(feature = "offscreen-capture")]
+    if std::env::var_os("HULL_OFFSCREEN_SCENARIO").is_some() {
+        return false;
+    }
     native_view(window).is_some_and(|view| {
         // SAFETY: GPUI exposes its live NSView during rendering on the UI thread.
         unsafe { hull_control_glass_available(view.as_ptr()) }
