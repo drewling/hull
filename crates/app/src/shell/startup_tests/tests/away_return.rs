@@ -24,7 +24,8 @@ async fn away_page_notice_clears_on_departure_without_erasing_rapid_return(
 ) {
     use crate::away::{AwayEvent, AwayPageNotice};
     use crate::toast_stack::ToastWindowExt as _;
-    cx.executor().allow_parking();
+    let clock = cx.executor();
+    clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
@@ -49,7 +50,7 @@ async fn away_page_notice_clears_on_departure_without_erasing_rapid_return(
         shell.update(cx, |shell, cx| shell.dismiss_away_briefing(window, cx));
     });
     window.run_until_parked();
-    cx.executor().advance_clock(Duration::from_secs(1));
+    clock.advance_clock(Duration::from_secs(1));
     window.run_until_parked();
     window.update(|window, cx| {
         assert!(!window.has_toast::<AwayPageNotice>(cx));
