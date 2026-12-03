@@ -11,7 +11,7 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::test_wait::RealCondition as _;
-    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use crate::toast_stack::{Notice, ToastLayer, ToastWindowExt as _};
     use gpui::{Focusable as _, Modifiers, point, size};
 
     cx.executor().allow_parking();
@@ -133,14 +133,86 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         assert!(footer.bounds().bottom() <= composer.top());
     });
     window.simulate_resize(size(px(1280.), px(800.)));
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
+    let (shelf, content, composer, search, (top, bottom), dismiss) = window.update(|window, cx| {
+        for _ in 0..4 {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        }
         assert!(picker.read(cx).open);
-        assert_eq!(
-            picker.read(cx).menu.borrow().as_ref().unwrap().entity_id(),
-            menu_id
+        let menu = picker.read(cx).menu.borrow().as_ref().unwrap().clone();
+        assert_eq!(menu.entity_id(), menu_id);
+        assert!(
+            menu.focus_handle(cx).contains_focused(window, cx),
+            "the open model menu retains focus after resize"
         );
+        let shelf = window
+            .toast_shelf_bounds(cx)
+            .expect("active-seat notice shelf is mounted");
+        let root = window
+            .root::<gpui_kit::base::Root>()
+            .flatten()
+            .expect("shell root");
+        let content = root
+            .read(cx)
+            .content_bounds()
+            .expect("shell content bounds");
+        let composer = window
+            .debug_bounds("composer-surface")
+            .expect("seat composer");
+        let search = window
+            .debug_bounds("model-search-row")
+            .expect("open model search");
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let notices = snapshots
+            .iter()
+            .filter(|item| item.visible() && item.label() == Some("Saved notice"))
+            .count();
+        assert_eq!(notices, 1, "resize keeps one notice in the shell lane");
+        let dismisses = snapshots
+            .iter()
+            .filter(|item| {
+                item.visible()
+                    && item.label() == Some("Dismiss")
+                    && item
+                        .path()
+                        .contains(&gpui::ElementId::from("compact-model-test-dismiss"))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            dismisses.len(),
+            1,
+            "resize preserves one keyed Dismiss action"
+        );
+        let dismiss = dismisses[0].bounds();
+        (
+            shelf,
+            content,
+            composer,
+            search,
+            ToastLayer::content_insets(window, cx),
+            dismiss,
+        )
     });
+    assert!(
+        shelf.top() <= content.top() + px(16.),
+        "normal-height notice stays in the unpadded shell top band: {shelf:?}, {content:?}"
+    );
+    assert!(
+        shelf.contains(&dismiss.center()),
+        "Dismiss {dismiss:?} leaves shelf {shelf:?}"
+    );
+    assert!(
+        !shelf.intersects(&search),
+        "notice {shelf:?} covers menu search {search:?}"
+    );
+    assert!(
+        shelf.bottom() + px(12.) <= composer.top(),
+        "active-seat notice obscures composer: {shelf:?}, {composer:?}"
+    );
+    assert!(
+        composer.top() >= content.top() + top && composer.bottom() <= content.bottom() - bottom,
+        "active-seat composer escapes its reserved viewport: {composer:?}, {content:?}, ({top:?}, {bottom:?})"
+    );
     window.simulate_resize(size(px(760.), px(480.)));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -152,6 +224,29 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
             menu_id
         );
         assert_eq!(view.read(cx).editor.read(cx).value(), draft);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(
+            snapshots
+                .iter()
+                .filter(|item| item.visible() && item.label() == Some("Saved notice"))
+                .count(),
+            1,
+            "returning to compact keeps the same notice without replay"
+        );
+        assert_eq!(
+            snapshots
+                .iter()
+                .filter(|item| {
+                    item.visible()
+                        && item.label() == Some("Dismiss")
+                        && item
+                            .path()
+                            .contains(&gpui::ElementId::from("compact-model-test-dismiss"))
+                })
+                .count(),
+            1,
+            "returning to compact preserves the keyed action without duplication"
+        );
     });
     window.simulate_keystrokes("escape");
     window.update(|window, cx| {
