@@ -56,9 +56,6 @@ pub(crate) struct SeatTodoView {
     was_fallback: bool,
     viewport: gpui::Size<gpui::Pixels>,
     plan_scroll_focus: FocusHandle,
-    continuation_focus: FocusHandle,
-    continuation_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
-    was_continuation_error: bool,
     load_task: Option<Task<()>>,
     pub(crate) toast_scope: crate::toast_stack::ToastScope,
     popup_open: bool,
@@ -92,9 +89,6 @@ impl SeatTodoView {
             was_fallback: false,
             viewport: window.viewport_size(),
             plan_scroll_focus: cx.focus_handle().tab_stop(true),
-            continuation_focus: cx.focus_handle(),
-            continuation_was_focused: std::rc::Rc::default(),
-            was_continuation_error: false,
             load_task: None,
             toast_scope: crate::toast_stack::ToastScope::new(cx),
             popup_open: false,
@@ -317,14 +311,8 @@ impl Render for SeatTodoView {
         if fallback != self.was_fallback || viewport != self.viewport {
             self.close_was_focused.set(false);
             self.retry_was_focused.set(false);
-            self.continuation_was_focused.set(false);
             self.was_fallback = fallback;
             self.viewport = viewport;
-        }
-        let continuation_error = matches!(&self.state, TodoPlanLoadState::Ready(plan) if plan.continuation_error.is_some());
-        if continuation_error != self.was_continuation_error {
-            self.continuation_was_focused.set(false);
-            self.was_continuation_error = continuation_error;
         }
         let theme = cx.hull_theme();
         let mut panel = div()

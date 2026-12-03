@@ -3,236 +3,6 @@ use crate::runtime_data::test_support::generate_saved_plan;
 use hull_core::RunId;
 use hull_runtime::ShutdownMode;
 
-#[gpui::test]
-fn focused_plan_continuation_keeps_room_for_its_outline(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let (_root, _runtime, _executor, data) =
-        crate::runtime_data::test_support::local_project_fixture();
-    let seat = hull_core::SeatId::new();
-    let target = SeatViewTarget {
-        project: None,
-        seat,
-    };
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
-    });
-    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.load_task.take();
-            view.state = TodoPlanLoadState::Ready(TodoPlanPages {
-                items: (0..8)
-                    .map(|i| hull_core::TodoItem {
-                        id: hull_core::TodoItemId::new(),
-                        title: format!("Plan step {i}"),
-                        status: TodoStatus::Pending,
-                        blocked_reason: None,
-                    })
-                    .collect(),
-                total_items: 16,
-                next_cursor: Some(hull_core::TodoPlanCursor {
-                    project: None,
-                    seat,
-                    revision: 1,
-                    offset: 8,
-                }),
-                loading_more: false,
-                continuation_error: None,
-            });
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-        window.blur(cx);
-    });
-    let mut found = false;
-    for _ in 0..10 {
-        window.update(|window, cx| {
-            window.focus_next(cx);
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-            if let Some(item) = gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .find(|item| {
-                    item.label() == Some("Load more saved steps") && item.focused() == Some(true)
-                })
-            {
-                let viewport = view.read(cx).plan_scroll.bounds();
-                assert!(
-                    item.bounds().bottom() + gpui::px(crate::theme::spacing::XXS)
-                        <= viewport.bottom(),
-                    "focused continuation has no outline clearance: {:?} in {:?}",
-                    item.bounds(),
-                    viewport
-                );
-                found = true;
-            }
-        });
-        if found {
-            break;
-        }
-    }
-    assert!(found, "continuation is focusable");
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            if let TodoPlanLoadState::Ready(plan) = &mut view.state {
-                plan.continuation_error = Some(Rc::new(()));
-            }
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let retry = gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.label() == Some("Retry loading more saved steps"))
-            .unwrap();
-        assert_eq!(
-            retry.focused(),
-            Some(true),
-            "Retry retains continuation focus"
-        );
-        let viewport = view.read(cx).plan_scroll.bounds();
-        assert!(
-            retry.bounds().top() >= viewport.top() && retry.bounds().bottom() <= viewport.bottom()
-        );
-        view.update(cx, |view, cx| view.load_more(window, cx));
-        window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| {
-                    item.label() == Some("Loading more saved steps…")
-                        && item.focused() == Some(true)
-                })
-        );
-    });
-}
-
-#[gpui::test]
-fn stale_plan_continuation_cannot_load_a_new_target_cursor_or_failure(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let (_root, _runtime, _executor, data) =
-        crate::runtime_data::test_support::local_project_fixture();
-    let seat = hull_core::SeatId::new();
-    let target = SeatViewTarget {
-        project: None,
-        seat,
-    };
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
-    });
-    let retry = window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.load_task.take();
-            view.expanded = true;
-            view.state = TodoPlanLoadState::Ready(TodoPlanPages {
-                items: vec![hull_core::TodoItem {
-                    id: hull_core::TodoItemId::new(),
-                    title: "Saved step".into(),
-                    status: TodoStatus::Pending,
-                    blocked_reason: None,
-                }],
-                total_items: 3,
-                next_cursor: Some(hull_core::TodoPlanCursor {
-                    project: None,
-                    seat,
-                    revision: 1,
-                    offset: 1,
-                }),
-                loading_more: false,
-                continuation_error: None,
-            });
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.label() == Some("Load more saved steps"))
-            .expect("continuation is available")
-            .bounds()
-    });
-    window.update(|window, cx| {
-        let down = gpui::MouseDownEvent {
-            position: retry.center(),
-            button: gpui::MouseButton::Left,
-            modifiers: gpui::Modifiers::default(),
-            click_count: 1,
-            first_mouse: false,
-        };
-        let up = gpui::MouseUpEvent {
-            position: retry.center(),
-            button: gpui::MouseButton::Left,
-            modifiers: gpui::Modifiers::default(),
-            click_count: 1,
-        };
-        window.dispatch_event(gpui::InputEvent::to_platform_input(down.clone()), cx);
-        view.update(cx, |view, _| view.target.seat = hull_core::SeatId::new());
-        window.dispatch_event(gpui::InputEvent::to_platform_input(up.clone()), cx);
-        assert!(view.read(cx).load_task.is_none());
-        assert!(
-            matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan) if !plan.loading_more)
-        );
-
-        view.update(cx, |view, _| view.target = target);
-        window.draw(cx).clear(cx);
-        window.dispatch_event(gpui::InputEvent::to_platform_input(down), cx);
-        view.update(cx, |view, _| {
-            if let TodoPlanLoadState::Ready(plan) = &mut view.state {
-                plan.next_cursor.as_mut().unwrap().offset = 2;
-            }
-        });
-        window.dispatch_event(gpui::InputEvent::to_platform_input(up), cx);
-        assert!(view.read(cx).load_task.is_none());
-        assert!(
-            matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan) if !plan.loading_more)
-        );
-
-        view.update(cx, |view, cx| {
-            if let TodoPlanLoadState::Ready(plan) = &mut view.state {
-                plan.continuation_error = Some(Rc::new(()));
-            }
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-        let retry = gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.label() == Some("Retry loading more saved steps"))
-            .unwrap()
-            .bounds()
-            .center();
-        window.dispatch_event(
-            gpui::InputEvent::to_platform_input(gpui::MouseDownEvent {
-                position: retry,
-                button: gpui::MouseButton::Left,
-                modifiers: gpui::Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }),
-            cx,
-        );
-        view.update(cx, |view, _| {
-            if let TodoPlanLoadState::Ready(plan) = &mut view.state {
-                plan.continuation_error = Some(Rc::new(()));
-            }
-        });
-        window.dispatch_event(
-            gpui::InputEvent::to_platform_input(gpui::MouseUpEvent {
-                position: retry,
-                button: gpui::MouseButton::Left,
-                modifiers: gpui::Modifiers::default(),
-                click_count: 1,
-            }),
-            cx,
-        );
-        assert!(view.read(cx).load_task.is_none());
-    });
-}
-
 #[test]
 fn waiting_plan_copy_uses_one_plain_reason() {
     let item = hull_core::TodoItem {
@@ -745,6 +515,145 @@ fn plan_turns(
 }
 
 #[gpui::test]
+async fn scrolling_work_plan_loads_next_page_without_a_button(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(
+        plan_turns(0, (0..10).map(|i| format!("Step {i}"))).into(),
+    ));
+    let runtime = executor.block_on(crate::runtime_data::test_support::scripted_host_runtime(
+        root.path(),
+        provider,
+    ));
+    let project = hull_core::ProjectId::new();
+    let seat = hull_core::SeatId::new();
+    executor.block_on(async {
+        runtime
+            .create_project(project, "Test project".into(), root.path().to_owned())
+            .await
+            .unwrap();
+        runtime
+            .create_seat(project, seat, "Builder".into(), "worker".into())
+            .await
+            .unwrap();
+        generate_saved_plan(&runtime, project, seat, RunId::new()).await;
+    });
+    let data =
+        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test project");
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
+    });
+    window.simulate_resize(gpui::size(px(760.), px(480.)));
+    window.condition(&view, |view, _| matches!(&view.state, TodoPlanLoadState::Ready(plan) if plan.items.len() == hull_core::TODO_PLAN_PAGE_SIZE)).await;
+    let position = window.update(|window, cx| {
+        view.update(cx, |view, cx| view.set_popup_open(true, window, cx));
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Load more saved steps"))
+        );
+        view.read(cx).plan_scroll.bounds().center()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.condition(&view, |view, _| matches!(&view.state, TodoPlanLoadState::Ready(plan) if plan.items.len() == 10 && plan.next_cursor.is_none())).await;
+}
+
+#[gpui::test]
+fn failed_work_plan_page_waits_for_explicit_toast_retry(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::ToastWindowExt as _;
+    use std::{cell::RefCell, rc::Rc};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let seat = hull_core::SeatId::new();
+    let target = SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let saved = Rc::new(RefCell::new(None));
+    let saved_view = saved.clone();
+    let (_, window) = test_cx.add_window_view(|window, cx| {
+        let view = cx
+            .new(|cx| SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx));
+        *saved_view.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = saved.borrow().as_ref().unwrap().clone();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task.take();
+            view.expanded = true;
+            view.state = TodoPlanLoadState::Ready(TodoPlanPages {
+                items: Vec::new(),
+                total_items: 1,
+                next_cursor: Some(hull_core::TodoPlanCursor {
+                    project: None,
+                    seat,
+                    revision: 1,
+                    offset: 1,
+                }),
+                loading_more: false,
+                continuation_error: Some(Rc::new(())),
+            });
+            view.set_popup_open(true, window, cx);
+        });
+        for _ in 0..3 {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        }
+        assert!(
+            view.read(cx).load_task.is_none(),
+            "scroll must not retry a failed page"
+        );
+        assert_eq!(window.toasts(cx).len(), 1);
+        view.update(cx, |view, cx| view.set_popup_open(false, window, cx));
+        assert!(view.read(cx).load_task.is_none(), "closing must not retry");
+        view.update(cx, |view, cx| view.set_popup_open(true, window, cx));
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            window.toasts(cx).len(),
+            1,
+            "reopening restores guarded Retry"
+        );
+        assert!(
+            view.read(cx).load_task.is_none(),
+            "reopening must not retry"
+        );
+    });
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(retry, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert!(matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan) if plan.loading_more))
+    });
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Runs two real plan revisions around the mounted cursor read."
@@ -804,9 +713,6 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         view.update(cx, |view, cx| {
-            view.continuation_focus.focus(window, cx);
-            window.focus_next(cx);
-            assert!(view.continuation_focus.contains_focused(window, cx));
             view.load_more(window, cx);
         });
     });
@@ -817,13 +723,6 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| {
-                    item.label() == Some("Close work plan") && item.focused() == Some(true)
-                })
-        );
         view.update(cx, |view, cx| view.refresh(window, cx));
     });
     window
