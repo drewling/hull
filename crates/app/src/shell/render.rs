@@ -52,6 +52,7 @@ fn startup_details_dialog(
                 dialog
                     .title(
                         div()
+                            .id("startup-details-title")
                             .role(gpui::Role::Heading)
                             .aria_label("Startup details")
                             .child("Startup details")
@@ -60,6 +61,7 @@ fn startup_details_dialog(
                     .width(px(440.))
                     .child(
                         div()
+                            .id("runtime-bootstrap-error-detail")
                             .role(gpui::Role::Label)
                             .aria_label(guidance.clone())
                             .child(guidance.clone())
