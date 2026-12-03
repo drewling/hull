@@ -102,11 +102,12 @@ async fn discovery_refresh_survives_the_real_menu_dismissal(test_cx: &mut gpui::
                 .any(|snapshot| snapshot.label() == Some("Couldn’t load models.")),
             "reopening retains the same discovery failure"
         );
-        snapshots
+        let refresh = snapshots
             .into_iter()
             .find(|snapshot| snapshot.label() == Some("Refresh models"))
-            .unwrap()
-            .bounds()
+            .unwrap();
+        assert_eq!(refresh.disabled(), Some(false), "reopened retry is enabled");
+        refresh.bounds()
     });
     assert_eq!(
         requests.load(Ordering::SeqCst),
