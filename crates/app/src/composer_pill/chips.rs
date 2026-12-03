@@ -231,7 +231,7 @@ impl Composer {
         .accessibility_label("Attach file. Files up to 5 MiB.")
         .tooltip("Files up to 5 MiB.")
         .icon(icon)
-        .when(!glass, |button| button.bg(fallback_background.into()))
+        .when(!glass, |button| button.bg(fallback_background))
         .when(glass, |button| button.glass())
         .disabled(disabled)
         .tab_stop(false)
