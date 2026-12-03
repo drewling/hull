@@ -211,7 +211,19 @@ async fn command_discovery_retry_keeps_draft_and_returns_focus(cx: &mut gpui::Te
     .unwrap();
     let mut host = start_test_host(root.path().to_owned()).unwrap();
     let data = host.data();
-    let (view, window) = mount_chat(cx, &data);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let target = SeatViewTarget {
+            project: None,
+            seat: data.hull_seat_id(),
+        };
+        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     let guards = occupy_host_read_slots(&data, window).await;
     window.simulate_input("/rev");
     window
@@ -220,7 +232,16 @@ async fn command_discovery_retry_keeps_draft_and_returns_focus(cx: &mut gpui::Te
                 && view.command_registry.as_ref().is_some_and(Result::is_err)
         })
         .await;
-    assert_status(window, "Hull is busy. Try searching again.");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t load commands."))
+        },
+    )
+    .await;
     drop(guards);
     assert_discovery_error(window, &view);
     replace_draft(window, &view, "/REV");
