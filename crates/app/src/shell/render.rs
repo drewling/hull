@@ -8,7 +8,6 @@ use crate::theme::ActiveHullTheme as _;
 use gpui::App;
 use gpui_kit::{TestSupportExt, base::ElementExt as _};
 
-const STARTUP_DETAILS_WIDTH: f32 = 382.0;
 const SETTINGS_FONT_FAMILY: &str = "Inter";
 const NARROW_SETTINGS_SIDEBAR_MIN_WIDTH: f32 = 760.0;
 const NARROW_SETTINGS_SIDEBAR_WIDTH: f32 = 200.0;
@@ -24,192 +23,61 @@ fn same_startup_failure(left: Option<&Rc<str>>, right: Option<&Rc<str>>) -> bool
     }
 }
 
-fn startup_details_band(
-    anchor: gpui::Bounds<gpui::Pixels>,
-    window: &Window,
-    cx: &App,
-) -> Option<gpui::Bounds<gpui::Pixels>> {
-    let root = window.root::<gpui_kit::base::Root>().flatten()?;
-    let root = root.read(cx);
-    gpui_kit::base::available_panel_above(
-        root.content_bounds()?.inset(px(spacing::MD)),
-        anchor,
-        root.actionable_bounds(),
-        (px(STARTUP_DETAILS_WIDTH), px(300.)),
-        (px(spacing::SM), px(90.)),
-    )
-}
-
-fn startup_details_disclosure(
+fn startup_details_dialog(
     trigger: Button,
     failure: &Rc<str>,
-    placement: (
-        Option<gpui::Bounds<gpui::Pixels>>,
-        Option<gpui::Bounds<gpui::Pixels>>,
-    ),
     open_guard: impl Fn(&Window, &App) -> bool + 'static,
     dismiss_view: Option<gpui::WeakEntity<AppShell>>,
 ) -> gpui::AnyElement {
-    let (bounds, band) = placement;
-    let key = Rc::as_ptr(failure).cast::<()>() as usize;
-    // Startup errors are issue-based recovery copy; keep backup names out of the disclosure.
     let guidance = failure
         .split(" Previous data was saved as ")
         .next()
         .unwrap_or_default()
         .to_owned();
-    let detail_failure = failure.clone();
-    gpui_kit::base::Popover::new(("startup-details", key))
-        .anchor(gpui::Anchor::BottomCenter)
-        .offset(px(spacing::SM))
-        .constrain_height(true)
-        .minimum_chrome_height(px(2. * crate::theme::CONTROL_HEIGHT
-            + 2. * spacing::MD
-            + spacing::XS))
-        .when_some(bounds, gpui_kit::base::Popover::positioning_bounds)
-        .trigger(trigger)
-        .open_guard(open_guard)
-        .when_some(bounds.zip(band), |popover, (anchor, band)| {
-            popover.horizontal_offset(band.center().x - anchor.center().x)
-        })
-        .when(bounds.is_some() && band.is_none(), |popover| {
+    let failure = failure.clone();
+    trigger
+        .on_click(move |_, window, cx| {
+            use gpui_component::WindowExt as _;
+            if !open_guard(window, cx) || window.has_active_dialog(cx) {
+                return;
+            }
             let guidance = guidance.clone();
             let dismiss_view = dismiss_view.clone();
             let failure = failure.clone();
-            popover.open_fallback(move |window, cx| {
-                use gpui_component::WindowExt as _;
-                if !window.has_active_dialog(cx) {
-                    let guidance = guidance.clone();
-                    let dismiss_view = dismiss_view.clone();
-                    let failure = failure.clone();
-                    window.open_dialog(cx, move |dialog, _, _| {
-                        let dismiss_view = dismiss_view.clone();
-                        let failure = failure.clone();
-                        dialog
-                            .title("Startup details")
-                            .width(px(STARTUP_DETAILS_WIDTH))
-                            .child(guidance.clone())
-                            .when_some(dismiss_view, |dialog, view| {
-                                dialog.child(
-                                    crate::components::action_button(
-                                        "startup-details-dismiss-notice",
-                                        crate::components::ActionVariant::Outline,
-                                        crate::components::ActionSize::Default,
-                                    )
-                                    .label("Dismiss notice")
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            if view
-                                                .update(cx, |shell, cx| {
-                                                    shell.dismiss_startup_notice(
-                                                        &failure, window, cx,
-                                                    )
-                                                })
-                                                .unwrap_or(false)
-                                            {
-                                                window.close_dialog(cx);
-                                                if window.last_input_was_keyboard() {
-                                                    drop(view.update(cx, |shell, cx| {
-                                                        shell
-                                                            .sidebar_toggle_focus
-                                                            .focus(window, cx);
-                                                    }));
-                                                }
-                                            }
-                                        },
-                                    ),
+            window.open_dialog(cx, move |dialog, _, _| {
+                let failure = failure.clone();
+                dialog
+                    .title("Startup details")
+                    .width(px(440.))
+                    .child(guidance.clone())
+                    .when_some(dismiss_view.clone(), |dialog, view| {
+                        dialog.footer(
+                            gpui_component::dialog::DialogFooter::new().child(
+                                crate::components::action_button(
+                                    "startup-details-dismiss-notice",
+                                    crate::components::ActionVariant::Outline,
+                                    crate::components::ActionSize::Default,
                                 )
-                            })
-                    });
-                }
-            })
-        })
-        .content(move |_, _, cx| {
-            let theme = cx.hull_theme();
-            let popover = cx.weak_entity();
-            crate::components::outlined_surface(div(), theme)
-                .id("startup-details-disclosure")
-                .debug_selector(|| "startup-details-disclosure".to_owned())
-                .w(band.map_or(px(STARTUP_DETAILS_WIDTH), |band| band.size.width))
-                .max_w_full()
-                .min_h_0()
-                .max_h_full()
-                .when_some(band, |panel, band| panel.max_h(band.size.height))
-                .rounded(px(crate::theme::MENU_RADIUS))
-                .bg(theme.bg)
-                .p(px(spacing::MD))
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XS))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .text_size(px(BODY_SIZE))
-                                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Startup details"),
+                                .label("Dismiss notice")
+                                .on_click(move |_, window, cx| {
+                                    if view
+                                        .update(cx, |shell, cx| {
+                                            shell.dismiss_startup_notice(&failure, window, cx)
+                                        })
+                                        .unwrap_or(false)
+                                    {
+                                        window.close_dialog(cx);
+                                        if window.last_input_was_keyboard() {
+                                            drop(view.update(cx, |shell, cx| {
+                                                shell.sidebar_toggle_focus.focus(window, cx);
+                                            }));
+                                        }
+                                    }
+                                }),
+                            ),
                         )
-                        .child(
-                            crate::components::action_button(
-                                "startup-details-close",
-                                crate::components::ActionVariant::IconSquare,
-                                crate::components::ActionSize::Default,
-                            )
-                            .icon(gpui_kit::assets::IconName::X)
-                            .accessibility_label("Close")
-                            .tooltip("Close")
-                            .on_click(move |_, window, cx| {
-                                popover
-                                    .update(cx, |state, cx| state.dismiss(window, cx))
-                                    .ok();
-                            }),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("runtime-bootstrap-error-detail")
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .text_size(px(BODY_SIZE))
-                        .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
-                        .text_color(theme.text_muted)
-                        .role(gpui::Role::Label)
-                        .aria_label(guidance.clone())
-                        .child(guidance.clone())
-                        .test_support(),
-                )
-                .when_some(dismiss_view.clone(), |panel, view| {
-                    let failure = detail_failure.clone();
-                    let popover = cx.weak_entity();
-                    panel.child(
-                        crate::components::action_button(
-                            "startup-details-dismiss-notice",
-                            crate::components::ActionVariant::Outline,
-                            crate::components::ActionSize::Default,
-                        )
-                        .label("Dismiss notice")
-                        .on_click(move |_, window, cx| {
-                            if view
-                                .update(cx, |shell, cx| {
-                                    shell.dismiss_startup_notice(&failure, window, cx)
-                                })
-                                .unwrap_or(false)
-                            {
-                                drop(popover.update(cx, |state, cx| state.dismiss(window, cx)));
-                                if window.last_input_was_keyboard() {
-                                    drop(view.update(cx, |shell, cx| {
-                                        shell.sidebar_toggle_focus.focus(window, cx);
-                                    }));
-                                }
-                            }
-                        }),
-                    )
-                })
+                    })
+            });
         })
         .into_any_element()
 }
@@ -1112,7 +980,7 @@ impl AppShell {
                             },
                         )
                     })
-                    .secondary_action(move |bounds, window, cx| {
+                    .secondary_action(move |_, _, cx| {
                         let rendered_destination = details_view
                             .upgrade()
                             .map(|shell| shell.read(cx).destination);
@@ -1141,12 +1009,9 @@ impl AppShell {
                         )
                         .label("Details")
                         .text_size(px(crate::theme::META_SIZE));
-                        let band =
-                            bounds.and_then(|anchor| startup_details_band(anchor, window, cx));
-                        startup_details_disclosure(
+                        startup_details_dialog(
                             trigger,
                             &details_failure,
-                            (bounds, band),
                             current,
                             Some(details_view.clone()),
                         )
@@ -1238,7 +1103,7 @@ impl AppShell {
                                 }
                             })),
                         )
-                        .child(startup_details_disclosure(
+                        .child(startup_details_dialog(
                             crate::components::action_button(
                                 "runtime-bootstrap-content-details",
                                 crate::components::ActionVariant::Outline,
@@ -1246,7 +1111,6 @@ impl AppShell {
                             )
                             .label("Details"),
                             &error,
-                            (None, None),
                             {
                                 let view = cx.weak_entity();
                                 let failure = error.clone();
