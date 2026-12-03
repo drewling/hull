@@ -735,6 +735,65 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
 }
 
 #[gpui::test]
+async fn incomplete_scan_shows_one_toast_and_retains_candidates(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let parent = cx.new(|cx| SkillsView::new(None, None, window, cx));
+        let view = cx.new(|cx| DiscoverSkillsView::new(None, None, parent.downgrade(), window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    let repository = GitHubSkillRepositoryId {
+        owner: "scratch".into(),
+        repo: "skills".into(),
+    };
+    let candidate = preview_candidate(repository.clone());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.apply_scan(
+                GitHubSkillScan {
+                    repository: GitHubSkillRepository {
+                        id: repository,
+                        canonical_url: "https://example.invalid/scratch".into(),
+                    },
+                    status: hull_runtime::skills::discovery::GitHubSkillScanStatus::Incomplete(
+                        hull_runtime::skills::discovery::GitHubSkillScanIssue::InvalidResponse,
+                    ),
+                    candidates: vec![candidate],
+                },
+                window,
+                cx,
+            )
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(window.toasts(cx).len(), 1);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Some skills may be missing."))
+        );
+        assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
+        assert_eq!(
+            view.read(cx).filtered_candidates("").first().unwrap().name,
+            "example-skill"
+        );
+        assert!(!snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.contains("scan incomplete:"))
+        }));
+        assert_eq!(view.read(cx).scans.first().unwrap().candidates.len(), 1);
+    });
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Verifies a failed destination refresh remains visible after prior success."
@@ -811,7 +870,7 @@ async fn discover_keeps_partial_refresh_error_after_prior_success(cx: &mut gpui:
         .real_condition(
             &view,
             "Discover partial destination refresh error",
-            |view, _| !view.loading && view.error.is_some(),
+            |view, _| !view.loading && view.read_error.is_some(),
         )
         .await;
     window.update(|_, cx| {
@@ -823,11 +882,7 @@ async fn discover_keeps_partial_refresh_error_after_prior_success(cx: &mut gpui:
                 .any(|item| item.id == repository)
         }));
         assert!(view.destinations.iter().any(|item| item.id == source.id));
-        assert!(
-            view.error
-                .as_ref()
-                .is_some_and(|message| !message.is_empty())
-        );
+        assert!(view.read_error.is_some());
     });
     runtime
         .shutdown(ShutdownMode::Drain)

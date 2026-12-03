@@ -330,6 +330,16 @@ impl AppShell {
             home.root_recovery_feedback = previous.root_recovery_feedback;
         }
         if let Some(previous) = self.completed_results.take() {
+            let window = self.window_handle;
+            let key = ("completed-results-load", previous.entity_id());
+            cx.defer(move |cx| {
+                window
+                    .update(cx, |_, window, cx| {
+                        use crate::toast_stack::ToastWindowExt as _;
+                        window.remove_toast1::<super::completed_results::CompletedResults>(key, cx);
+                    })
+                    .ok();
+            });
             previous.update(cx, |results, _| {
                 results.action_context.cancel();
                 drop(results.task.take());
@@ -344,7 +354,12 @@ impl AppShell {
             });
         }
         self.completed_results = Some(cx.new(|cx| {
-            super::completed_results::CompletedResults::new(data.clone(), selection, cx)
+            super::completed_results::CompletedResults::new(
+                data.clone(),
+                selection,
+                self.window_handle,
+                cx,
+            )
         }));
         self.project_home = Some(home);
         self.refresh_selected_mission_usage(cx);
@@ -563,6 +578,76 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn sync_mission_usage_toast(&self, cx: &mut Context<Self>) {
+        let window = self.window_handle;
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    weak.update(cx, |shell, cx| shell.show_mission_usage_toast(window, cx))
+                        .ok();
+                })
+                .ok();
+        });
+    }
+
+    fn show_mission_usage_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::toast_stack::ToastWindowExt as _;
+        let key = ("mission-usage", cx.entity_id());
+        window.remove_toast1::<Self>(key, cx);
+        let (Some(scope), Some(failure), Some(home)) = (
+            self.destination.scope(),
+            self.mission_usage_failure.clone(),
+            self.project_home.as_ref(),
+        ) else {
+            return;
+        };
+        if scope.slice().is_some()
+            || home.project != scope.project()
+            || home.mission_usage_mission != scope.mission()
+            || !matches!(
+                home.mission_usage,
+                crate::project_home::ProjectHomeSection::Failed(_)
+            )
+        {
+            return;
+        }
+        let selection = home.selection;
+        let weak = cx.weak_entity();
+        window.push_toast(
+            crate::toast_stack::Notice::error()
+                .id1::<Self>(key)
+                .message("Couldn’t load mission usage.")
+                .persistent()
+                .action(move |_, _| {
+                    let weak = weak.clone();
+                    let failure = failure.clone();
+                    crate::theme::toast_retry("mission-usage-retry").on_click(move |_, _, cx| {
+                        weak.update(cx, |shell, cx| {
+                            if shell.destination.scope() == Some(scope)
+                                && shell
+                                    .mission_usage_failure
+                                    .as_ref()
+                                    .is_some_and(|current| Rc::ptr_eq(current, &failure))
+                                && shell.project_home.as_ref().is_some_and(|home| {
+                                    home.selection == selection
+                                        && home.mission_usage_mission == scope.mission()
+                                        && matches!(
+                                            home.mission_usage,
+                                            crate::project_home::ProjectHomeSection::Failed(_)
+                                        )
+                                })
+                            {
+                                shell.refresh_selected_mission_usage(cx);
+                            }
+                        })
+                        .ok();
+                    })
+                }),
+            cx,
+        );
+    }
+
     pub(super) fn refresh_selected_mission_usage(&mut self, cx: &mut Context<Self>) {
         let Some(scope) = self.destination.scope() else {
             return;
@@ -594,8 +679,11 @@ impl AppShell {
         }
         let selection = model.selection;
         model.begin_mission_usage_load(mission);
+        self.mission_usage_failure = None;
+        self.sync_mission_usage_toast(cx);
         self.mission_usage_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_mission_usage(mission).await;
+            let failed = result.is_err();
             // The view may have been closed.
             this.update(cx, |shell, cx| {
                 let is_current = shell.destination.scope().is_some_and(|current| {
@@ -608,11 +696,13 @@ impl AppShell {
                         model.apply_mission_usage(&selection, mission, result)
                     });
                 drop(shell.mission_usage_task.take());
+                if applied {
+                    shell.mission_usage_failure = failed.then(|| Rc::new(()));
+                    shell.sync_mission_usage_toast(cx);
+                    cx.notify();
+                }
                 if shell.mission_usage_refresh.finish() {
                     shell.refresh_selected_mission_usage(cx);
-                }
-                if applied {
-                    cx.notify();
                 }
             })
             .ok();

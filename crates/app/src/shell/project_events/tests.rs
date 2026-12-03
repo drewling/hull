@@ -690,13 +690,15 @@ fn completed_results_fixture(
     selection: ProjectSelection,
     items: CompletedResultsPage,
     offset: usize,
+    window: gpui::AnyWindowHandle,
     cx: &mut gpui::App,
 ) -> gpui::Entity<super::super::completed_results::CompletedResults> {
     cx.new(|cx| {
         let mut results =
-            super::super::completed_results::CompletedResults::new(data, selection, cx);
+            super::super::completed_results::CompletedResults::new(data, selection, window, cx);
         results.items = items;
         results.offset = offset;
+        results.sync_load_toast(cx);
         results
     })
 }
@@ -727,6 +729,7 @@ async fn retry_failed_completed_page(
                 .update(cx, |results, cx| {
                     results.offset = offset;
                     results.items = CompletedResultsPage::Failed(std::rc::Rc::new(()));
+                    results.sync_load_toast(cx);
                     cx.notify();
                 });
         });
@@ -756,8 +759,9 @@ async fn retry_failed_completed_page(
             cx,
         );
         let replacement = std::rc::Rc::new(());
-        results.update(cx, |results, _| {
+        results.update(cx, |results, cx| {
             results.items = CompletedResultsPage::Failed(replacement.clone());
+            results.sync_load_toast(cx);
         });
         let title_focus = shell.read(cx).project_home_title_focus.clone();
         title_focus.focus(window, cx);
@@ -778,6 +782,8 @@ async fn retry_failed_completed_page(
         );
         window.draw(cx).clear(cx);
     });
+    window.run_until_parked();
+    let retry = window.debug_bounds("retry-completed-results").unwrap();
     let (mut started, release) = hold_request(project, RequestKind::Page);
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     receive_with_window(&mut started, window).await;
@@ -1083,10 +1089,18 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
     let project = open_test_project(&executor, &runtime, root.path(), "Results retry");
     let data = runtime_data(runtime.clone(), &executor, project, "Results retry");
     test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *capture.borrow_mut() = Some(harness.clone());
+        let shell = harness.read(cx).shell.clone();
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let harness = slot.borrow().clone().unwrap();
     wait_for_shell_restore(&harness, window).await;
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
-    window.update(|window, cx| {
+    window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {
             shell.runtime_data = Some(data);
@@ -1110,17 +1124,21 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
                 selection,
                 CompletedResultsPage::Failed(std::rc::Rc::new(())),
                 5,
+                shell.window_handle,
                 cx,
             ));
             shell.project_home = Some(home);
             cx.notify();
         });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert_eq!(
             snapshots
                 .iter()
-                .filter(|snapshot| snapshot.label() == Some("Couldn't load completed results"))
+                .filter(|snapshot| snapshot.label() == Some("Couldn’t load completed results."))
                 .count(),
             1
         );
@@ -1140,6 +1158,92 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
+}
+
+#[gpui::test]
+async fn mission_usage_toast_retry_is_inert_after_navigation(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::ToastWindowExt as _;
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *capture.borrow_mut() = Some(harness.clone());
+        let shell = harness.read(cx).shell.clone();
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let harness = slot.borrow().clone().unwrap();
+    wait_for_shell_restore(&harness, window).await;
+    let project = ProjectId::new();
+    let mission = hull_core::MissionId::new();
+    let scope = Scope::new(project, Some(mission), None).unwrap();
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let mut home = crate::project_home::ProjectHomeModel::new(
+                ProjectSelection::new(project, CommandId::new()),
+                "Scratch",
+            );
+            home.mission_usage_mission = Some(mission);
+            home.mission_usage = crate::project_home::ProjectHomeSection::Failed(
+                crate::runtime_data::ProjectLoadError::Busy,
+            );
+            shell.project_home = Some(home);
+            shell.destination = super::super::AppDestination::ProjectScope(scope);
+            shell.mission_usage_failure = Some(std::rc::Rc::new(()));
+            shell.sync_mission_usage_toast(cx);
+        })
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(window.toasts(cx).len(), 1);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t load mission usage."))
+        );
+        let retry = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center();
+        use gpui::InputEvent as _;
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position: retry,
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(super::super::AppDestination::ProjectHome, cx)
+        });
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position: retry,
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(shell.read(cx).mission_usage_task.is_none());
+    });
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert!(window.toasts(cx).is_empty());
+        assert!(shell.read(cx).mission_usage_task.is_none());
+    });
 }
 
 async fn complete_fixture_work(
@@ -1296,6 +1400,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 selection,
                 CompletedResultsPage::Ready(result.clone()),
                 0,
+                shell.window_handle,
                 cx,
             ));
             cx.notify();
@@ -2022,6 +2127,7 @@ async fn project_events_coalesce_result_reads_and_cancel_them_on_project_switch(
                     next_offset: None,
                 }),
                 0,
+                shell.window_handle,
                 cx,
             ));
         })

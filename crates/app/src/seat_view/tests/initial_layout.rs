@@ -346,6 +346,17 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
             "loading has enough side room"
         );
     });
+    let panel = window
+        .debug_bounds("seat-work-plan-panel")
+        .expect("open work plan panel");
+    assert!(
+        window.update(|window, _| {
+            window
+                .popup_obstructions()
+                .any(|bounds| bounds.intersects(&panel))
+        }),
+        "work plan must report its bounds to compact notice placement"
+    );
     let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection
         .execute(
@@ -662,9 +673,20 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
         project: None,
         seat: data.host_data().hull_seat_id(),
     };
-    let (harness, window) = cx.add_window_view(|_, _| DeferredChat {
-        view: None,
-        settings_opened: false,
+    let (root_view, window) = cx.add_window_view(|window, cx| {
+        let harness = cx.new(|_| DeferredChat {
+            view: None,
+            settings_opened: false,
+        });
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let harness = window.update(|_, cx| {
+        root_view
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<DeferredChat>()
+            .unwrap()
     });
     let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
     let view = window.update(|window, cx| {

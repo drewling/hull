@@ -6,7 +6,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 unsafe extern "C" {
     fn hull_control_glass_available(view: *mut c_void) -> bool;
-    fn hull_control_glass_create(view: *mut c_void, radius: f32) -> *mut c_void;
+    fn hull_control_glass_create(view: *mut c_void, radius: f32, below: bool) -> *mut c_void;
     fn hull_control_glass_frame(
         glass: *mut c_void,
         view: *mut c_void,
@@ -14,9 +14,14 @@ unsafe extern "C" {
         y: f32,
         width: f32,
         height: f32,
+        clip_x: f32,
+        clip_y: f32,
+        clip_width: f32,
+        clip_height: f32,
         visible: bool,
         opacity: f32,
     );
+    fn hull_control_glass_tint(glass: *mut c_void, red: f32, green: f32, blue: f32, alpha: f32);
     fn hull_control_glass_destroy(glass: *mut c_void);
 }
 
@@ -43,10 +48,11 @@ pub(crate) fn enabled(window: &Window) -> bool {
     if std::env::var_os("HULL_OFFSCREEN_SCENARIO").is_some() {
         return false;
     }
-    native_view(window).is_some_and(|view| {
-        // SAFETY: GPUI exposes its live NSView during rendering on the UI thread.
-        unsafe { hull_control_glass_available(view.as_ptr()) }
-    })
+    !objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
+        && native_view(window).is_some_and(|view| {
+            // SAFETY: GPUI exposes its live NSView during rendering on the UI thread.
+            unsafe { hull_control_glass_available(view.as_ptr()) }
+        })
 }
 
 pub(crate) fn backplate(id: String, radius: f32) -> impl IntoElement {
@@ -54,21 +60,40 @@ pub(crate) fn backplate(id: String, radius: f32) -> impl IntoElement {
 }
 
 pub(crate) fn backplate_with_opacity(id: String, radius: f32, opacity: f32) -> impl IntoElement {
+    surface(id, radius, opacity, None)
+}
+
+pub(crate) fn underlay(id: String, radius: f32, tint: gpui::Hsla) -> impl IntoElement {
+    surface(id, radius, 1., Some(tint.into()))
+}
+
+fn surface(id: String, radius: f32, opacity: f32, tint: Option<gpui::Rgba>) -> impl IntoElement {
+    let below = tint.is_some();
     canvas(
         move |bounds, window, cx| {
             let Some(view) = native_view(window) else {
-                return;
+                return false;
             };
             let glass = window.use_keyed_state(id, cx, |_, _| {
                 // SAFETY: The NSView handle is live; the shim returns an owned reference.
                 Glass(NonNull::new(unsafe {
-                    hull_control_glass_create(view.as_ptr(), radius)
+                    hull_control_glass_create(view.as_ptr(), radius, below)
                 }))
             });
             if let Some(glass) = glass.read(cx).0 {
-                let visible = bounds.intersect(&window.content_mask().bounds) == bounds;
+                let clip = bounds.intersect(&window.content_mask().bounds);
+                let visible = clip.size.width > gpui::px(0.) && clip.size.height > gpui::px(0.);
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
                 unsafe {
+                    if let Some(tint) = tint {
+                        hull_control_glass_tint(
+                            glass.as_ptr(),
+                            tint.r,
+                            tint.g,
+                            tint.b,
+                            tint.a * 0.65,
+                        );
+                    }
                     hull_control_glass_frame(
                         glass.as_ptr(),
                         view.as_ptr(),
@@ -76,13 +101,24 @@ pub(crate) fn backplate_with_opacity(id: String, radius: f32, opacity: f32) -> i
                         bounds.origin.y.into(),
                         bounds.size.width.into(),
                         bounds.size.height.into(),
+                        clip.origin.x.into(),
+                        clip.origin.y.into(),
+                        clip.size.width.into(),
+                        clip.size.height.into(),
                         visible,
                         opacity,
                     );
                 }
+                visible
+            } else {
+                false
             }
         },
-        |_, (), _, _| {},
+        move |bounds, visible, window, _| {
+            if below && visible {
+                window.paint_glass_cutout(bounds, gpui::px(radius));
+            }
+        },
     )
     .absolute()
     .inset_0()

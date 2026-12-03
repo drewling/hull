@@ -357,6 +357,7 @@ fn render_import_claude_code_action(
             crate::components::ActionSize::Small,
         )
         .label("Use my Claude Code login")
+        .glass()
         .tooltip("Copies the Claude Code login on this Mac into Hull's Keychain")
         .on_click(cx.listener(move |this, _, _, cx| {
             let parent_focus = this.focus.clone();
@@ -453,6 +454,7 @@ fn render_profile_action(
             let retry_action = row.retry_sign_in_action;
             let retry_import = matches!(retry_action, ProfileAction::ImportClaudeCode);
             button
+                .glass()
                 .label(if kind == ProfileActionKind::TryAgain {
                     "Try again"
                 } else {
@@ -489,6 +491,7 @@ fn render_profile_action(
                 }))
         }
         ProfileActionKind::Disabled => button
+            .glass()
             .label("Connect")
             .accessibility_label(format!("Connect {provider}"))
             .disabled(true)

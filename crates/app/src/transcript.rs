@@ -81,6 +81,8 @@ pub(crate) struct TranscriptView {
     load_task: Option<Task<()>>,
     error: Option<&'static str>,
     error_owner: std::sync::Arc<()>,
+    dismissed_error: Option<std::sync::Arc<()>>,
+    active: bool,
     failed_page: Option<(RunId, Option<TranscriptCursor>)>,
     copied_target: Option<TranscriptCopyTarget>,
     copy_task: Option<Task<()>>,
@@ -514,6 +516,8 @@ impl TranscriptView {
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
             error_owner: std::sync::Arc::new(()),
+            dismissed_error: None,
+            active: true,
             failed_page: None,
             copied_target: None,
             copy_task: None,
@@ -617,6 +621,7 @@ impl TranscriptView {
         self.tool_activity = None;
         self.tool_activity_task = None;
         self.load_history(cx);
+        self.sync_error_toast(cx);
         cx.notify();
     }
 
@@ -710,6 +715,7 @@ impl TranscriptView {
         self.reorder_run_rows();
         self.recalculate_loaded_run_count();
         self.error = None;
+        self.sync_error_toast(cx);
         self.copied_target = None;
         self.copy_task = None;
         self.provisional_text.clear();

@@ -40,6 +40,118 @@ fn list_row_hover_covers_its_full_width_without_a_real_pointer(cx: &mut gpui::Te
     drop(view);
 }
 
+thread_local! {
+    static GLASS_TINTS: RefCell<Vec<(String, gpui::Hsla)>> = const { RefCell::new(Vec::new()) };
+}
+
+struct GlassStateHarness {
+    ink: Rc<RefCell<Vec<(&'static str, gpui::Hsla)>>>,
+}
+
+impl Render for GlassStateHarness {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        use gpui_component::{Disableable as _, Selectable as _, button::ButtonVariants as _};
+        let ink = self.ink.clone();
+        let icon = move |state| {
+            let ink = ink.clone();
+            gpui::canvas(
+                move |_, window, _| ink.borrow_mut().push((state, window.text_style().color)),
+                |_, (), _, _| {},
+            )
+            .size(px(8.))
+        };
+        div()
+            .child(
+                gpui_component::button::Button::new("glass-icon-enabled")
+                    .ghost()
+                    .glass()
+                    .child(icon("enabled")),
+            )
+            .child(
+                gpui_component::button::Button::new("glass-icon-disabled")
+                    .ghost()
+                    .glass()
+                    .disabled(true)
+                    .child(icon("disabled")),
+            )
+            .child(
+                gpui_component::button::Button::new("glass-enabled")
+                    .primary()
+                    .glass()
+                    .label("Enabled"),
+            )
+            .child(
+                gpui_component::button::Button::new("glass-disabled")
+                    .primary()
+                    .glass()
+                    .disabled(true)
+                    .label("Disabled")
+                    .child(icon("primary-disabled")),
+            )
+            .child(
+                gpui_component::button::Button::new("glass-selected")
+                    .primary()
+                    .glass()
+                    .selected(true)
+                    .label("Selected"),
+            )
+    }
+}
+
+#[gpui::test]
+fn native_glass_uses_disabled_and_selected_material_roles(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(gpui_component::button::ButtonGlass(|_, id, _, tint| {
+            GLASS_TINTS.with_borrow_mut(|tints| tints.push((id, tint)));
+            Some(div().into_any_element())
+        }));
+    });
+    GLASS_TINTS.with_borrow_mut(Vec::clear);
+    let ink = Rc::new(RefCell::new(Vec::new()));
+    let (_, window) = cx.add_window_view(|_, _| GlassStateHarness { ink: ink.clone() });
+    let (foreground, primary_disabled) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let theme = gpui_component::Theme::global(cx);
+        (
+            theme.colors.foreground,
+            theme.disabled_primary_foreground.unwrap(),
+        )
+    });
+    let ink = ink.borrow();
+    let color = |name| ink.iter().find(|(state, _)| *state == name).unwrap().1;
+    let enabled_ink = color("enabled");
+    let disabled_ink = color("disabled");
+    assert_eq!(
+        color("primary-disabled"),
+        primary_disabled,
+        "disabled Primary Glass keeps its semantic ink"
+    );
+    assert_eq!(
+        enabled_ink, foreground,
+        "enabled glass icon uses full primary ink"
+    );
+    assert_eq!(
+        disabled_ink,
+        foreground.opacity(0.5),
+        "disabled glass icon uses half-opacity primary ink"
+    );
+    GLASS_TINTS.with_borrow(|tints| {
+        let tint = |name: &str| tints.iter().find(|(id, _)| id.contains(name)).unwrap().1;
+        let enabled = tint("glass-enabled");
+        let disabled = tint("glass-disabled");
+        let selected = tint("glass-selected");
+        assert!(
+            disabled.a < enabled.a,
+            "disabled material must not use the enabled tint"
+        );
+        assert_ne!(
+            selected, enabled,
+            "selected material must use its selected role"
+        );
+    });
+}
+
 #[gpui::test]
 fn primary_hover_and_press_stay_distinct_and_readable(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);

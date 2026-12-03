@@ -28,72 +28,33 @@ const PROVIDER_CHOICE_MIN_HEIGHT: f32 = 56.0;
 
 pub(in crate::settings_view::providers) fn render_add_dialog(
     route_management: &RouteManagement,
-    _glass: bool,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let enabled = route_management.can_add_route();
-    let radius = crate::theme::CONTROL_HEIGHT / 2.;
     let display = route_management.dialog_display();
     let weak_content = cx.weak_entity();
     let weak_close = weak_content.clone();
-    let pointer_display = display.clone();
-    let pointer_content = weak_content.clone();
-    let pointer_close = weak_close.clone();
-    let keyboard_display = display;
-    let keyboard_content = weak_content;
-    let keyboard_close = weak_close;
     let trigger = crate::components::action_button(
         "settings-provider-add",
         crate::components::ActionVariant::Primary,
         crate::components::ActionSize::Default,
     )
     .label("Add provider")
+    .glass()
     .w(px(PROVIDER_ADD_WIDTH))
     .disabled(!enabled)
-    .on_click(move |event, window, app| {
-        if !matches!(event, gpui::ClickEvent::Keyboard(_))
-            || gpui_component::WindowExt::has_active_dialog(window, app)
-        {
-            return;
-        }
-        open_add_dialog(
-            window,
-            app,
-            keyboard_display.clone(),
-            keyboard_content.clone(),
-            keyboard_close.clone(),
-        );
-    });
-    #[cfg(target_os = "macos")]
-    let trigger = if enabled && _glass {
-        div()
-            .relative()
-            .child(
-                trigger
-                    .bg(gpui::transparent_black())
-                    .text_color(cx.hull_theme().text),
-            )
-            .child(crate::composer_pill::control_glass::backplate(
-                "settings-provider-add-glass".to_owned(),
-                radius,
-            ))
-            .into_any_element()
-    } else {
-        trigger.into_any_element()
-    };
-    // The component trigger omits title/footer on pointer open. Use the full builder
-    // for both activation paths.
-    gpui_kit::base::DialogTrigger::new(trigger)
-        .on_open(move |window, app| {
+    .on_click(move |_, window, app| {
+        if !gpui_component::WindowExt::has_active_dialog(window, app) {
             open_add_dialog(
                 window,
                 app,
-                pointer_display.clone(),
-                pointer_content.clone(),
-                pointer_close.clone(),
+                display.clone(),
+                weak_content.clone(),
+                weak_close.clone(),
             );
-        })
-        .into_any_element()
+        }
+    });
+    trigger.into_any_element()
 }
 
 fn open_add_dialog(
