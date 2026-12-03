@@ -312,6 +312,12 @@ mod tests {
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
             let first = view.read(cx).page_failure.clone().unwrap();
+            view.update(cx, |view, cx| {
+                assert!(
+                    !view.retry_page(&Rc::new(()), cx),
+                    "stale retry must not start a request"
+                );
+            });
             for _ in 0..3 {
                 window.draw(cx).clear(cx);
             }
