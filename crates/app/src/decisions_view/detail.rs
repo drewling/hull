@@ -324,6 +324,7 @@ impl DecisionsView {
             .child(
                 div()
                     .id("inbox-detail-question")
+                    .debug_selector(|| "inbox-detail-question".to_owned())
                     .on_prepaint(|bounds, window, cx| {
                         gpui_kit::base::Root::observe_content_obstruction(
                             bounds, false, window, cx,
