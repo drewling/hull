@@ -512,9 +512,9 @@ PYTHON
     [[ $MODE == shot && ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] || { echo 'Switcher initial error requires an offscreen empty Hull scratch shot' >&2; exit 2; }
     ENV_ARGS+=("HULL_CAPTURE_SWITCHER_INITIAL_ERROR=1")
   fi
-  if [[ ${HULL_CAPTURE_INBOX_PAGE_ERROR:-} == 1 ]]; then
+  if [[ ${HULL_CAPTURE_INBOX_PAGE_ERROR:-} == 1 || ${HULL_CAPTURE_INBOX_PAGE_ERROR:-} == once ]]; then
     [[ $MODE == shot && ${HULL_AWAY_CAPTURE:-} == long ]] || { echo 'Inbox page error requires the long scratch fixture' >&2; exit 2; }
-    ENV_ARGS+=("HULL_CAPTURE_INBOX_PAGE_ERROR=1")
+    ENV_ARGS+=("HULL_CAPTURE_INBOX_PAGE_ERROR=$HULL_CAPTURE_INBOX_PAGE_ERROR")
   fi
   if [[ ${HULL_CAPTURE_AWAY_PAGE_ERROR:-} == 1 || ${HULL_CAPTURE_AWAY_PAGE_ERROR:-} == once ]]; then
     [[ $MODE == shot && ${HULL_AWAY_CAPTURE:-} == long ]] || { echo 'Away page error requires the long scratch fixture' >&2; exit 2; }
