@@ -319,6 +319,16 @@ mod tests {
                     !view.retry_page(&Rc::new(()), cx),
                     "stale retry must not start a request"
                 );
+                view.dismiss_page_failure(&Rc::new(()), cx);
+                assert!(
+                    !view.page_failure_dismissed,
+                    "stale dismiss must not hide recovery"
+                );
+                view.dismiss_page_failure(&first, cx);
+                assert!(
+                    view.page_failure_dismissed,
+                    "dismissal retains contextual retry"
+                );
             });
             for _ in 0..3 {
                 window.draw(cx).clear(cx);
