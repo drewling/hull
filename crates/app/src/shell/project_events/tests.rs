@@ -1161,6 +1161,134 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
 }
 
 #[gpui::test]
+async fn completed_results_retry_loads_the_failed_next_page_without_accepting(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = event_executor();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let project = open_test_project(&executor, &runtime, root.path(), "Results paging");
+    let owner = SeatId::new();
+    executor
+        .block_on(runtime.create_seat(project, owner, "Worker".into(), "worker".into()))
+        .unwrap();
+    for index in 0..7 {
+        executor
+            .block_on(runtime.create_work(hull_core::CreateWorkInput {
+                task: hull_core::TaskId::new(),
+                scope: Scope::of_project(project),
+                title: format!("Result {index}"),
+                outcome: "Synthetic result".into(),
+                done_condition: "Reviewed".into(),
+                owner,
+            }))
+            .unwrap();
+    }
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection
+        .execute("UPDATE tasks SET state='completed'", [])
+        .unwrap();
+    let bad: String = connection
+        .query_row(
+            "SELECT id FROM tasks WHERE project_id=?1 AND state='completed' \
+             ORDER BY accepted_at IS NOT NULL, outcome_declared_at DESC, id DESC LIMIT 1 OFFSET 6",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    connection
+        .execute_batch("PRAGMA ignore_check_constraints = ON")
+        .unwrap();
+    connection
+        .execute("UPDATE tasks SET revision=0 WHERE id=?1", [&bad])
+        .unwrap();
+    let data = runtime_data(runtime.clone(), &executor, project, "Results paging");
+    let first = executor
+        .block_on(runtime.project_completed_work_page(project, 0))
+        .unwrap();
+    assert_eq!(first.items.len(), 5);
+    assert_eq!(first.next_offset, Some(5));
+    test_cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *capture.borrow_mut() = Some(harness.clone());
+        let shell = harness.read(cx).shell.clone();
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let harness = slot.borrow().clone().unwrap();
+    wait_for_shell_restore(&harness, window).await;
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(1000.)));
+    let results = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        let results = shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data.clone());
+            shell.snapshot.project_name = Some("Results paging".to_owned());
+            shell.destination = super::super::AppDestination::ProjectHome;
+            let selection = ProjectSelection::new(project, CommandId::new());
+            shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
+                selection,
+                "Results paging",
+            ));
+            let results = completed_results_fixture(
+                data,
+                selection,
+                CompletedResultsPage::Ready(first.clone()),
+                0,
+                shell.window_handle,
+                cx,
+            );
+            shell.completed_results = Some(results.clone());
+            cx.notify();
+            results
+        });
+        window.draw(cx).clear(cx);
+        results
+    });
+    let more = window.debug_bounds("completed-results-next").unwrap();
+    window.simulate_click(more.center(), gpui::Modifiers::default());
+    window
+        .real_condition(&results, "failed next result page", |results, _| {
+            results.task.is_none()
+        })
+        .await;
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let results = results.read(cx);
+        assert_eq!(results.offset, 0);
+        assert!(
+            matches!(&results.items, CompletedResultsPage::Ready(page) if page.items.len() == 5)
+        );
+    });
+    let retry = window.debug_bounds("retry-completed-results").unwrap();
+    connection
+        .execute("UPDATE tasks SET revision=1 WHERE id=?1", [&bad])
+        .unwrap();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .real_condition(&results, "retry loads next result page", |results, _| {
+            results.task.is_none()
+                && results.offset == 5
+                && matches!(&results.items, CompletedResultsPage::Ready(page) if page.items.len() == 2)
+        })
+        .await;
+    let accepted: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE accepted_at IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(accepted, 0, "retry must not accept a result");
+    drop(connection);
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn mission_usage_toast_retry_is_inert_after_navigation(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::ToastWindowExt as _;
     let clock = test_cx.executor();
