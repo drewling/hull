@@ -333,8 +333,18 @@ fn mock_model_catalog_server(
                 continue;
             }
             assert!(String::from_utf8_lossy(&request).starts_with("GET /v1/models HTTP/1.1"));
-            if write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).is_ok() {
-                let _ = socket.flush();
+            if let Err(error) = write!(
+                socket,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            ) {
+                assert!(
+                    matches!(
+                        error.kind(),
+                        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+                    ),
+                    "catalog fixture response failed: {error}"
+                );
             }
         }
     });
