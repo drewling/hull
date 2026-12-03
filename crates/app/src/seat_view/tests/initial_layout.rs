@@ -133,7 +133,7 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         assert!(footer.bounds().bottom() <= composer.top());
     });
     window.simulate_resize(size(px(1280.), px(800.)));
-    let (shelf, content, composer, search, (top, bottom), dismiss) = window.update(|window, cx| {
+    let (shelf, content, (top, bottom), dismiss) = window.update(|window, cx| {
         for _ in 0..4 {
             window.simulate_next_frame(cx);
             window.draw(cx).clear(cx);
@@ -156,12 +156,6 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
             .read(cx)
             .content_bounds()
             .expect("shell content bounds");
-        let composer = window
-            .debug_bounds("composer-surface")
-            .expect("seat composer");
-        let search = window
-            .debug_bounds("model-search-row")
-            .expect("open model search");
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         let notices = snapshots
             .iter()
@@ -187,12 +181,16 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         (
             shelf,
             content,
-            composer,
-            search,
             ToastLayer::content_insets(window, cx),
             dismiss,
         )
     });
+    let composer = window
+        .debug_bounds("composer-surface")
+        .expect("seat composer");
+    let search = window
+        .debug_bounds("model-search-row")
+        .expect("open model search");
     assert!(
         shelf.top() <= content.top() + px(16.),
         "normal-height notice stays in the unpadded shell top band: {shelf:?}, {content:?}"
