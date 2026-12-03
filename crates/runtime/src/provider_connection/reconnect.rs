@@ -16,7 +16,7 @@ pub(super) struct PendingReconnect {
     pub(super) auth: auth::AuthReceipt,
     key: crate::seat_model::CatalogKey,
     gate: Arc<crate::seat_model::CatalogGate>,
-    refused: bool,
+    denial: Option<crate::seat_model::CatalogDenial>,
 }
 
 struct ReconnectReceipt {
@@ -28,7 +28,7 @@ struct ReconnectReceipt {
     auth: auth::AuthReceipt,
     key: crate::seat_model::CatalogKey,
     gate: Arc<crate::seat_model::CatalogGate>,
-    refused: bool,
+    denial: Option<crate::seat_model::CatalogDenial>,
     consumed: AtomicBool,
 }
 impl PendingReconnect {
@@ -45,7 +45,7 @@ impl PendingReconnect {
             auth: self.auth,
             key: self.key,
             gate: self.gate,
-            refused: self.refused,
+            denial: self.denial,
             consumed: AtomicBool::new(false),
         }))
     }
@@ -131,7 +131,7 @@ impl Runtime {
             } else {
                 let gate = Arc::new(crate::seat_model::CatalogGate {
                     admission: Arc::new(tokio::sync::Semaphore::new(1)),
-                    refused: AtomicBool::new(false),
+                    denial: std::sync::Mutex::new(None),
                     recent: std::sync::Mutex::new(None),
                 });
                 gates.push((key.clone(), gate.clone()));
@@ -143,8 +143,14 @@ impl Runtime {
             .acquire()
             .await
             .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
-        let refused = gate.refused.load(Ordering::Acquire);
+        let denial = *gate
+            .denial
+            .lock()
+            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
         drop(admission);
+        if denial == Some(crate::seat_model::CatalogDenial::Credential) {
+            return Err(ProviderConnectionError::SafeUpdateUnavailable);
+        }
         Ok(PendingReconnect {
             data_dir: data_dir.to_owned(),
             route_id,
@@ -153,7 +159,7 @@ impl Runtime {
             auth,
             key,
             gate,
-            refused,
+            denial,
         })
     }
 
@@ -264,9 +270,8 @@ impl Runtime {
                 {
                     return None;
                 }
-                if receipt.0.consumed.load(Ordering::Acquire)
-                    || receipt.0.gate.refused.load(Ordering::Acquire) != receipt.0.refused
-                {
+                let mut denial = receipt.0.gate.denial.lock().ok()?;
+                if receipt.0.consumed.load(Ordering::Acquire) || *denial != receipt.0.denial {
                     return None;
                 }
                 self.retry_provider_routes_locked(
@@ -285,7 +290,7 @@ impl Runtime {
                     return None;
                 }
                 receipt.0.consumed.store(true, Ordering::Release);
-                receipt.0.gate.refused.store(false, Ordering::Release);
+                *denial = None;
                 Some(key == receipt.0.key)
             },
         )

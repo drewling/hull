@@ -171,6 +171,7 @@ impl Runtime {
             },
             built_in: false,
             cached: true,
+            credential_denied: false,
             refused: false,
         }))
     }
