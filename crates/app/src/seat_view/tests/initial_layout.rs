@@ -50,6 +50,9 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         .debug_bounds("compact-chat-notice-overlay")
         .expect("compact notice overlay is mounted");
     assert_eq!(overlay.size.height, px(0.));
+    let composer = window.debug_bounds("composer-surface").unwrap();
+    assert_eq!(composer.left(), px(72.));
+    assert_eq!(composer.size.width, px(664.));
     let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
     window.simulate_click(trigger.center(), Modifiers::default());
     window
