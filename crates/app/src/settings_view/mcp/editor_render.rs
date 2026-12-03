@@ -24,6 +24,8 @@ use crate::{
     },
 };
 
+const CWD_HELP: &str = "Absolute path to an existing folder.";
+
 #[derive(Clone, Copy)]
 enum Field {
     Command,
@@ -392,7 +394,7 @@ fn render_fields(
                 Field::Args => ("Arguments (optional)", Some("JSON array of strings.")),
                 Field::Env => ("Environment (optional)", Some("JSON object of strings.")),
                 Field::Headers => ("Headers (optional)", Some("JSON object of strings.")),
-                Field::Cwd => (label, Some("Absolute path to an existing folder.")),
+                Field::Cwd => (label, Some(CWD_HELP)),
                 _ => (label, None),
             };
             let row = div()
@@ -767,6 +769,8 @@ fn render_field(
         };
         let button_label = if mode == FieldMode::Replace && value.mode == FieldMode::Preserve {
             match field {
+                Field::Command => "Replace command…",
+                Field::Cwd => "Replace directory…",
                 Field::Endpoint => "Replace endpoint…",
                 Field::Headers => "Replace headers…",
                 _ => "Replace",
@@ -826,6 +830,15 @@ fn render_field(
             false,
             app,
         ));
+        if matches!(field, Field::Cwd) {
+            row = row.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .line_height(px(BODY_LINE_HEIGHT))
+                    .text_color(app.hull_theme().text_muted)
+                    .child(CWD_HELP),
+            );
+        }
     }
     row.into_any_element()
 }
