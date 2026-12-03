@@ -619,6 +619,7 @@ impl ModelPage {
                         .role(gpui::Role::Status)
                         .aria_label("Model list may be incomplete. Availability is unverified.")
                         .text_size(px(META_SIZE))
+                        .line_height(px(BODY_LINE_HEIGHT))
                         .text_color(theme.text_muted)
                         .child("Model list may be incomplete. Availability is unverified.")
                         .test_support(),
