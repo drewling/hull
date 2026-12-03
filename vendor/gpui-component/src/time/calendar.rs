@@ -198,7 +198,11 @@ impl RenderOnce for Calendar {
                         .text_color(cx.theme().accent_foreground)
                 })
                 .when(state.is_keyboard_highlighted(), |this| {
-                    this.border_1().border_color(cx.theme().ring)
+                    this.border_color(cx.theme().ring).when_else(
+                        single_date && state.kind() == CalendarItemKind::Day,
+                        |this| this.border_2(),
+                        |this| this.border_1(),
+                    )
                 })
                 .into_any_element()
             })
