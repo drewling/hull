@@ -385,18 +385,6 @@ impl AppShell {
         }
 
         let content = self.render_main_content(window, cx);
-        let conversation_hosts_compact_overlay = match self.destination {
-            AppDestination::HullConversation => self
-                .hull_conversation
-                .as_ref()
-                .is_some_and(|view| view.read(cx).uses_compact_toast_overlay(window, cx)),
-            AppDestination::Seats => self
-                .active_seat_view(cx)
-                .is_some_and(|view| view.read(cx).uses_compact_toast_overlay(window, cx)),
-            _ => false,
-        };
-        let (toast_top_inset, toast_bottom_inset) =
-            crate::toast_stack::ToastLayer::content_insets(window, cx);
         let mut main_panel = div()
             .debug_selector(|| "shell-main-content".to_owned())
             .relative()
@@ -418,14 +406,7 @@ impl AppShell {
             .track_focus(&self.main_content_focus)
             .tab_group()
             .tab_stop(false);
-        let mut content_panel = div()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .pt(toast_top_inset)
-            .pb(toast_bottom_inset)
-            .flex()
-            .flex_col();
+        let mut content_panel = div().flex_1().min_h_0().min_w_0().flex().flex_col();
         for (id, failure) in [
             ("last-screen-read-error", &self.destination_read_error),
             ("last-screen-restore-error", &self.destination_restore_error),
@@ -628,9 +609,7 @@ impl AppShell {
                     root.update(cx, |root, cx| root.finish_content_obstruction(cx));
                 }
             })
-            .when(!conversation_hosts_compact_overlay, |panel| {
-                panel.children(crate::toast_stack::ToastLayer::overlay(window, cx))
-            });
+            .children(crate::toast_stack::ToastLayer::overlay(window, cx));
         body = body.child(main_panel);
         if layout.narrow && self.ui.roster.sidebar_overlay {
             let sidebar = if self.destination == AppDestination::Settings {

@@ -52,12 +52,8 @@ pub(crate) fn welcome_column(
                 .flex()
                 .flex_col()
                 .items_center()
-                .when(first_run, |hero| {
-                    hero.on_prepaint(|bounds, window, cx| {
-                        gpui_kit::base::Root::observe_content_obstruction(
-                            bounds, false, window, cx,
-                        );
-                    })
+                .on_prepaint(|bounds, window, cx| {
+                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
                 })
                 .when(!compact, |hero| {
                     hero.child(
@@ -119,9 +115,6 @@ pub(crate) fn welcome_scroll(
     div()
         .id("hull-welcome-scroll")
         .debug_selector(|| "hull-welcome-scroll".to_owned())
-        .on_prepaint(|bounds, window, cx| {
-            gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-        })
         .track_scroll(scroll)
         .flex_1()
         .min_h_0()
@@ -313,20 +306,6 @@ impl SeatView {
     }
 }
 
-impl SeatView {
-    pub(crate) fn uses_compact_toast_overlay(&self, window: &Window, cx: &gpui::App) -> bool {
-        let transcript = self.transcript.read(cx);
-        let welcome = transcript.is_empty_hull_chat() && !transcript.is_find_open();
-        let viewer_open = self.file_viewer.is_some();
-        let narrow = window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW);
-        let chat_visible = !narrow || !viewer_open;
-        chat_visible
-            && !welcome
-            && window.viewport_size().height
-                <= px(crate::shell::TITLEBAR_HEIGHT + crate::toast_stack::COMPACT_SHELF_MAX_HEIGHT)
-    }
-}
-
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let transcript = self.transcript.read(cx);
@@ -336,7 +315,6 @@ impl Render for SeatView {
         let viewer_open = self.file_viewer.is_some();
         let narrow = window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW);
         let chat_visible = !narrow || !viewer_open;
-        let compact_overlay = self.uses_compact_toast_overlay(window, cx);
         let chat = div()
             .key_context("SeatChat")
             .on_action(
@@ -366,18 +344,9 @@ impl Render for SeatView {
             .bg(cx.hull_theme().bg)
             .when(welcome, |view| view.child(self.render_welcome(window, cx)))
             .when(!welcome, |view| {
-                view.when(compact_overlay, |view| {
-                    view.child(crate::toast_stack::ToastLayer::compact_chat_overlay(
-                        window, cx,
-                    ))
-                })
-                .child(self.render_header(window, cx))
-                .child(self.transcript.clone())
-                .child(self.render_composer_area(
-                    initial_history_pending,
-                    window,
-                    cx,
-                ))
+                view.child(self.render_header(window, cx))
+                    .child(self.transcript.clone())
+                    .child(self.render_composer_area(initial_history_pending, window, cx))
             });
         self.track_file_resize(div().relative().size_full().flex(), cx)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {

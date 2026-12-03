@@ -903,9 +903,30 @@ fn compact_learned_notice_stack_remains_scrollable_and_keyboard_reachable(
             window.draw(cx).clear(cx);
         }
     });
-    let viewport = window.debug_bounds("settings-page-scroll").unwrap();
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    assert!(shelf.top() >= viewport.top() + px(12.));
+    let (obstruction, actionable) = window.update(|window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let root = root.read(cx);
+        (
+            root.content_obstruction().map(|(bounds, _)| bounds),
+            root.actionable_bounds().to_vec(),
+        )
+    });
+    if let Some(obstruction) = obstruction {
+        assert!(
+            shelf.bottom() + px(12.) <= obstruction.top()
+                || obstruction.bottom() + px(12.) <= shelf.top(),
+            "notice stack overlaps visible Learned content: {shelf:?}, {obstruction:?}"
+        );
+    }
+    for bounds in actionable {
+        if !shelf.contains(&bounds.center()) {
+            assert!(
+                !shelf.intersects(&bounds),
+                "notice stack overlaps a persistent Learned control: {shelf:?}, {bounds:?}"
+            );
+        }
+    }
     assert!(shelf.size.height > px(48.));
     let before = window.debug_bounds("hull-toast-content").unwrap();
     window.simulate_mouse_move(shelf.center(), None, Modifiers::default());

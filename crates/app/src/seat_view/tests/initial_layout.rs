@@ -46,10 +46,6 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         );
         window.draw(cx).clear(cx);
     });
-    let overlay = window
-        .debug_bounds("compact-chat-notice-overlay")
-        .expect("compact notice overlay is mounted");
-    assert_eq!(overlay.size.height, px(0.));
     let composer = window.debug_bounds("composer-surface").unwrap();
     assert_eq!(composer.left(), px(72.));
     assert_eq!(composer.size.width, px(664.));
@@ -82,64 +78,56 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
-    let (
-        notice_count,
-        dismisses,
-        popup_obstructions,
-        toast_nodes,
-        content_bounds,
-        top_inset,
-        flow_host,
-    ) = window.update(|window, cx| {
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let notices = snapshots
-            .iter()
-            .filter(|item| item.visible() && item.label() == Some("Saved notice"))
-            .count();
-        let dismisses = snapshots
-            .iter()
-            .filter(|item| {
-                item.label() == Some("Dismiss")
-                    && item
-                        .path()
-                        .contains(&gpui::ElementId::from("compact-model-test-dismiss"))
-            })
-            .map(|item| (item.visible(), item.bounds()))
-            .collect::<Vec<_>>();
-        let popup_obstructions = window.popup_obstructions().collect::<Vec<_>>();
-        let toast_nodes = snapshots
-            .iter()
-            .filter(|item| {
-                item.label() == Some("Saved notice")
-                    || item.label() == Some("Dismiss")
-                    || item
-                        .path()
-                        .contains(&gpui::ElementId::from("compact-model-test-dismiss"))
-            })
-            .map(|item| {
-                (
-                    item.label().map(str::to_owned),
-                    item.visible(),
-                    item.bounds(),
-                    format!("{:?}", item.path()),
-                )
-            })
-            .collect::<Vec<_>>();
-        let content_bounds = window
-            .root::<gpui_kit::base::Root>()
-            .flatten()
-            .and_then(|root| root.read(cx).content_bounds())
-            .expect("shell content bounds");
-        (
-            notices,
-            dismisses,
-            popup_obstructions,
-            toast_nodes,
-            content_bounds,
-            ToastLayer::content_insets(window, cx).0,
-            ToastLayer::flow_host(window, cx),
-        )
-    });
+    let (notice_count, dismisses, popup_obstructions, toast_nodes, content_bounds, flow_host) =
+        window.update(|window, cx| {
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            let notices = snapshots
+                .iter()
+                .filter(|item| item.visible() && item.label() == Some("Saved notice"))
+                .count();
+            let dismisses = snapshots
+                .iter()
+                .filter(|item| {
+                    item.label() == Some("Dismiss")
+                        && item
+                            .path()
+                            .contains(&gpui::ElementId::from("compact-model-test-dismiss"))
+                })
+                .map(|item| (item.visible(), item.bounds()))
+                .collect::<Vec<_>>();
+            let popup_obstructions = window.popup_obstructions().collect::<Vec<_>>();
+            let toast_nodes = snapshots
+                .iter()
+                .filter(|item| {
+                    item.label() == Some("Saved notice")
+                        || item.label() == Some("Dismiss")
+                        || item
+                            .path()
+                            .contains(&gpui::ElementId::from("compact-model-test-dismiss"))
+                })
+                .map(|item| {
+                    (
+                        item.label().map(str::to_owned),
+                        item.visible(),
+                        item.bounds(),
+                        format!("{:?}", item.path()),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let content_bounds = window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).content_bounds())
+                .expect("shell content bounds");
+            (
+                notices,
+                dismisses,
+                popup_obstructions,
+                toast_nodes,
+                content_bounds,
+                ToastLayer::flow_host(window, cx),
+            )
+        });
     assert_eq!(notice_count, 1, "the AppShell renders one notice");
     assert_eq!(
         dismisses.len(),
@@ -149,17 +137,14 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
     let notice = window
         .debug_bounds("hull-toast-pill")
         .expect("saved notice is visible");
-    let compact_overlay = window
-        .debug_bounds("compact-chat-notice-overlay")
-        .expect("compact notice overlay is mounted");
     assert!(
         dismisses[0].0,
-        "the notice action stays reachable; flow_host={flow_host}, content={content_bounds:?}, inset={top_inset:?}, overlay={compact_overlay:?}, popups={popup_obstructions:?}, nodes={toast_nodes:?}"
+        "the notice action stays reachable; flow_host={flow_host}, content={content_bounds:?}, popups={popup_obstructions:?}, nodes={toast_nodes:?}"
     );
     assert_eq!(
         notice.top(),
         content_bounds.top() + px(12.),
-        "compact toast follows the shell content origin: notice={notice:?}, content={content_bounds:?}, inset={top_inset:?}, overlay={compact_overlay:?}, popups={popup_obstructions:?}, nodes={toast_nodes:?}"
+        "shared toast avoids the open model-menu surface: notice={notice:?}, content={content_bounds:?}, popups={popup_obstructions:?}, nodes={toast_nodes:?}"
     );
     let old_menu = window.update(|_, cx| picker.read(cx).menu.borrow().as_ref().unwrap().clone());
     let menu_id = old_menu.entity_id();
@@ -197,7 +182,7 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         assert!(footer.bounds().bottom() <= composer.top());
     });
     window.simulate_resize(size(px(1280.), px(800.)));
-    let (shelf, content, (top, bottom), dismiss) = window.update(|window, cx| {
+    let (shelf, content, dismiss) = window.update(|window, cx| {
         for _ in 0..4 {
             window.simulate_next_frame(cx);
             window.draw(cx).clear(cx);
@@ -242,12 +227,7 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
             "resize preserves one keyed Dismiss action"
         );
         let dismiss = dismisses[0].bounds();
-        (
-            shelf,
-            content,
-            ToastLayer::content_insets(window, cx),
-            dismiss,
-        )
+        (shelf, content, dismiss)
     });
     let composer = window
         .debug_bounds("composer-surface")
@@ -272,8 +252,8 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         "active-seat notice obscures composer: {shelf:?}, {composer:?}"
     );
     assert!(
-        composer.top() >= content.top() + top && composer.bottom() <= content.bottom() - bottom,
-        "active-seat composer escapes its reserved viewport: {composer:?}, {content:?}, ({top:?}, {bottom:?})"
+        composer.top() >= content.top() && composer.bottom() <= content.bottom(),
+        "active-seat composer escapes shell content bounds: {composer:?}, {content:?}"
     );
     window.simulate_resize(size(px(760.), px(480.)));
     window.update(|window, cx| {
