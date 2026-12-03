@@ -302,6 +302,7 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
             assert_eq!(view.state.handling_next, Some(cursor));
             assert_eq!(view.state.handling_rows.len(), 100);
             view.state.filter = InboxTab::NeedsYou;
+            view.state.handling_expanded = false;
             cx.notify();
         });
         window.draw(cx).clear(cx);
