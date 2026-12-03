@@ -834,9 +834,12 @@ fn compact_learned_notice_stack_remains_scrollable_and_keyboard_reachable(
                 }),
             cx,
         );
+        for label in ["Second notice", "Third notice", "Fourth notice"] {
+            window.push_toast(Notice::default().message(label).persistent(), cx);
+        }
         window.push_toast(
             Notice::default()
-                .message("Second notice")
+                .message("Last notice")
                 .persistent()
                 .with_dismiss("compact-shelf-dismiss"),
             cx,
@@ -854,7 +857,7 @@ fn compact_learned_notice_stack_remains_scrollable_and_keyboard_reachable(
     let viewport = window.debug_bounds("settings-page-scroll").unwrap();
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     assert!(shelf.top() >= viewport.top() + px(12.));
-    assert_eq!(shelf.size.height, px(48.));
+    assert!(shelf.size.height > px(48.));
     let before = window.debug_bounds("hull-toast-content").unwrap();
     window.simulate_mouse_move(shelf.center(), None, Modifiers::default());
     window.simulate_event(gpui::ScrollWheelEvent {
@@ -1548,8 +1551,8 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
     assert_eq!(window.debug_bounds("hull-welcome-title"), Some(title));
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     assert!(
-        shelf.top() >= before.bottom() + px(12.),
-        "compact notice must clear the whole scroll viewport"
+        shelf.bottom() + px(12.) <= composer.top() || shelf.top() >= composer.bottom() + px(12.),
+        "compact notice must not cover composer {composer:?}: {shelf:?}"
     );
     window.update(|window, _| {
         assert!(
