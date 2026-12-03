@@ -238,6 +238,7 @@ impl OffscreenCapture {
                 Ok("ready" | "permission-denied") => {
                     Some(crate::voice_controls::VoiceControlState::Ready)
                 }
+                Ok("starting") => Some(crate::voice_controls::VoiceControlState::Starting),
                 Ok("recording" | "recording-draft") => {
                     Some(crate::voice_controls::VoiceControlState::Recording)
                 }
