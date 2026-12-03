@@ -585,15 +585,9 @@ async fn project_navigation_from_open_model_menu_keeps_hidden_composer_unfocused
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            snapshots.iter().any(|item| {
-                item.focused() == Some(true)
-                    && item
-                        .label()
-                        .is_some_and(|label| label.starts_with("Search models."))
-            }),
-            "ModelMenu search holds focus"
+            crate::seat_view::tests::model_menu_contains_focus(view.read(cx), window, cx),
+            "ModelMenu holds focus"
         );
         assert!(!shell.read(cx).focus_handle.is_focused(window));
         assert!(!view.read(cx).composer_contains_focus(window, cx));
