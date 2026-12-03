@@ -194,7 +194,7 @@ pub(super) fn project_actions_button(
     let (menu_weak, open_weak) = (weak.clone(), weak.clone());
     crate::components::action_button(
         format!("project-menu-{id:?}"),
-        crate::components::ActionVariant::IconSquare,
+        crate::components::ActionVariant::Icon,
         crate::components::ActionSize::Small,
     )
     .flex_none()
@@ -204,7 +204,9 @@ pub(super) fn project_actions_button(
         crate::hull_spinner::hull_spinner(crate::hull_spinner::HULL_SPINNER_INLINE_SIZE, true, cx)
             .into_any_element()
     } else {
-        Icon::new(IconName::Ellipsis).into_any_element()
+        Icon::new(IconName::Ellipsis)
+            .size(px(crate::theme::INLINE_ICON_SIZE))
+            .into_any_element()
     })
     .disabled(busy)
     .selected(open)
