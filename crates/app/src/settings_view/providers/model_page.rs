@@ -13,6 +13,7 @@ use hull_runtime::{RouteId, RouteModelDiscovery};
 use tokio_util::sync::CancellationToken;
 
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
+use crate::model_picker::ModelCatalogSource;
 use crate::theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, spacing};
 use gpui_kit::{TestSupportExt, base::CheckboxState};
 
@@ -157,7 +158,8 @@ fn render_provider_card(
 pub(super) struct ModelPage {
     route: RouteId,
     pub(super) name: String,
-    pub(super) models: Vec<String>,
+    pub(super) models: Vec<hull_runtime::ProviderModel>,
+    source: Option<ModelCatalogSource>,
     pub(super) selected: HashSet<String>,
     pub(super) failed_models: Option<Rc<[String]>>,
     refresh_failure: Option<Rc<()>>,
@@ -286,7 +288,17 @@ impl ProviderProfiles {
             ModelPage {
                 route: base,
                 name,
-                models: routes.iter().map(|item| item.model.clone()).collect(),
+                models: routes
+                    .iter()
+                    .map(|item| hull_runtime::ProviderModel {
+                        id: item.model.clone(),
+                        display_name: None,
+                        context_window_tokens: None,
+                        max_output_tokens: None,
+                        pricing: None,
+                    })
+                    .collect(),
+                source: None,
                 selected: routes
                     .iter()
                     .filter(|item| item.enabled)
@@ -360,34 +372,47 @@ impl ProviderProfiles {
                         return;
                     }
                     page.loading = false;
-                    let result = result.and_then(|result| {
+                    let result = result.and_then(|identified| {
                         let current = data.catalog_request_identity(&route)?;
-                        if result.identity.is_none() || result.identity != current {
+                        if identified.identity.is_none() || identified.identity != current {
                             page.discovery_retryable = current.is_some();
                             return Err("Provider settings changed.".to_owned());
                         }
-                        if result.refused {
-                            page.discovery_refusal = result.identity;
+                        if identified.refused {
+                            page.discovery_refusal = identified.identity.clone();
                         }
-                        Ok(result.outcome)
+                        Ok(identified)
                     });
-                    page.discovery_incomplete =
-                        matches!(&result, Ok(RouteModelDiscovery::Incomplete { .. }));
+                    page.discovery_incomplete = matches!(
+                        result.as_ref().map(|identified| &identified.outcome),
+                        Ok(RouteModelDiscovery::Incomplete { .. })
+                    );
                     match result {
-                        Ok(
-                            RouteModelDiscovery::Complete { model_ids }
-                            | RouteModelDiscovery::Incomplete { model_ids },
-                        ) => {
-                            for model in model_ids {
-                                if !page.models.contains(&model) {
-                                    page.models.push(model);
+                        Ok(identified) => match identified.outcome {
+                            RouteModelDiscovery::Complete { models }
+                            | RouteModelDiscovery::Incomplete { models } => {
+                                page.source = Some(if identified.built_in {
+                                    ModelCatalogSource::BuiltIn
+                                } else if identified.cached {
+                                    ModelCatalogSource::LastRecorded
+                                } else {
+                                    ModelCatalogSource::Live
+                                });
+                                for model in models {
+                                    if let Some(existing) =
+                                        page.models.iter_mut().find(|saved| saved.id == model.id)
+                                    {
+                                        *existing = model;
+                                    } else {
+                                        page.models.push(model);
+                                    }
                                 }
                             }
-                        }
-                        Ok(RouteModelDiscovery::Failed { reason, retryable }) => {
-                            page.load_error = Some(reason.into());
-                            page.discovery_retryable = retryable;
-                        }
+                            RouteModelDiscovery::Failed { reason, retryable } => {
+                                page.load_error = Some(reason.into());
+                                page.discovery_retryable = retryable;
+                            }
+                        },
                         Err(_) => {
                             page.load_error = Some("Couldn’t load models.".into());
                         }
@@ -424,18 +449,17 @@ impl ModelPage {
             .models
             .iter()
             .filter(|model| {
-                model.to_lowercase().contains(&query)
-                    || crate::model_display::name(model)
+                model.id.to_lowercase().contains(&query)
+                    || crate::model_display::label(&model.id, model.display_name.as_deref())
                         .to_lowercase()
                         .contains(&query)
             })
             .map(|model| {
-                let selected = self.selected.contains(model);
-                let is_default = self.default_model.as_ref() == Some(model);
-                let name =
-                    crate::transcript::without_control_and_bidi(&crate::model_display::name(model));
+                let selected = self.selected.contains(&model.id);
+                let is_default = self.default_model.as_ref() == Some(&model.id);
+                let name = crate::model_display::label(&model.id, model.display_name.as_deref());
                 let tooltip = name.clone();
-                let id = model.clone();
+                let id = model.id.clone();
                 let label_id = format!("provider-model-label-{id}");
                 let row_id = format!("provider-model-row-{id}");
                 let route = self.route.clone();
@@ -526,7 +550,15 @@ impl ModelPage {
                             .text_size(px(META_SIZE))
                             .line_height(px(16.))
                             .text_color(theme.text_muted)
-                            .child("Choose the models you want to use."),
+                            .child(self.source.map_or_else(
+                                || "Choose the models you want to use.".to_owned(),
+                                |source| {
+                                    format!(
+                                        "{}. Choose the models you want to use.",
+                                        source.label()
+                                    )
+                                },
+                            )),
                     ),
             )
             .child(
