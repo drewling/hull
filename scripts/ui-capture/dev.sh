@@ -175,6 +175,11 @@ shot|recording)
     unset HULL_CAPTURE_ROUTINE_PAGE_FAILURE
     [[ ${HULL_CAPTURE_INBOX_HANDLING_FIXTURE:-} == 1 ]] && FIXTURES+=(--inbox-handling-fixture)
     [[ ${HULL_CAPTURE_INBOX_ANSWER_ERROR:-} == 1 ]] && FIXTURES+=(--inbox-answered-fixture)
+    if [[ ${HULL_CAPTURE_UNAVAILABLE_MODEL:-} == 1 ]]; then
+      [[ -z ${HULL_CAPTURE_CONFIGURED_MODEL:-} ]] || { echo 'Unavailable model requires no configured route' >&2; exit 2; }
+      FIXTURES+=(--unavailable-model-fixture)
+    fi
+    unset HULL_CAPTURE_UNAVAILABLE_MODEL
     case "${HULL_AWAY_CAPTURE:-}" in
       long) FIXTURES+=(--away-long-fixture) ;;
       empty) FIXTURES+=(--away-empty-fixture) ;;
