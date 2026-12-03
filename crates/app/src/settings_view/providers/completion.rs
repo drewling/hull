@@ -152,6 +152,63 @@ impl ProviderProfiles {
         if !active {
             return;
         }
+        if let Some(failure) = self
+            .load_error
+            .clone()
+            .filter(|_| !self.load_error_dismissed)
+        {
+            let key = format!("provider-profiles-load-{:?}", cx.entity_id());
+            let dismiss = cx.weak_entity();
+            let dismissed = failure.clone();
+            let retry = cx.weak_entity();
+            window.push_toast(
+                crate::toast_stack::Notice::error()
+                    .id1::<SettingsView>(key.clone())
+                    .message("Couldn’t load provider profiles.")
+                    .persistent()
+                    .with_dismiss("provider-profiles-dismiss")
+                    .on_dismiss(move |_, cx| {
+                        dismiss
+                            .update(cx, |view, cx| {
+                                if view
+                                    .provider_profiles
+                                    .load_error
+                                    .as_ref()
+                                    .is_some_and(|current| Rc::ptr_eq(current, &dismissed))
+                                {
+                                    view.provider_profiles.load_error_dismissed = true;
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                    })
+                    .action(move |_, _| {
+                        let weak = retry.clone();
+                        let failure = failure.clone();
+                        crate::theme::toast_retry("settings-provider-profiles-retry-load").on_click(
+                            move |_, _, cx| {
+                                weak.update(cx, |view, cx| {
+                                    if view.visible
+                                        && view.page == SettingsPage::Providers
+                                        && !view.provider_profiles.load_error_dismissed
+                                        && view
+                                            .provider_profiles
+                                            .load_error
+                                            .as_ref()
+                                            .is_some_and(|current| Rc::ptr_eq(current, &failure))
+                                    {
+                                        let data = view.provider_profiles.data.clone();
+                                        view.provider_profiles.set_data(data, cx);
+                                    }
+                                })
+                                .ok();
+                            },
+                        )
+                    }),
+                cx,
+            );
+            self.feedback_toasts.insert(key);
+        }
         for row in &mut self.rows {
             let Some(feedback) = row
                 .feedback
