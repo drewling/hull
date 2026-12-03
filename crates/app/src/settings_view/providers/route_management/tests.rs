@@ -149,6 +149,7 @@ async fn configured_openrouter_route_is_visible_without_duplicate_subscription_r
 #[gpui::test]
 async fn profile_load_failure_uses_shared_toast_and_read_only_retry(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
+    let clock = test_cx.executor();
     test_cx.update(crate::theme::init_test_app);
     let (_root, runtime, executor, project_data) =
         crate::runtime_data::test_support::local_project_fixture();
@@ -207,6 +208,16 @@ async fn profile_load_failure_uses_shared_toast_and_read_only_retry(test_cx: &mu
                 .any(|item| item.label() == Some("Configured providers could not be loaded."))
         );
     });
+    clock.advance_clock(Duration::from_millis(300));
+    window.run_until_parked();
+    assert_eq!(
+        rendered_labels(&mut window)
+            .iter()
+            .filter(|label| *label == "Retry")
+            .count(),
+        1,
+        "only the post-dismiss Retry remains after the toast exits"
+    );
     click_label(&mut window, "Retry");
     window
         .real_condition(&settings, "profile read retried", |view, _| {
