@@ -203,7 +203,7 @@ impl Provider for OpenAiAdapter {
             .await?;
             let mut body_budget = super::model_list::MAX_CATALOG_BYTES;
             let value = super::shared::response_json_with_budget(
-                super::shared::checked_response(response, &cancellation).await?,
+                super::shared::checked_response(response, &cancellation, false).await?,
                 &cancellation,
                 &mut body_budget,
                 || ProviderError::ModelCatalogLimit,
@@ -300,7 +300,7 @@ impl Provider for OpenAiAdapter {
                 &cancellation,
             )
             .await?;
-            let response = super::shared::checked_response(response, &cancellation).await?;
+            let response = super::shared::checked_response(response, &cancellation, false).await?;
             let value = super::shared::response_json_bounded(response, &cancellation).await?;
             parse_openai_native_results(&value, max_results)
         })
@@ -376,7 +376,7 @@ impl Provider for OpenAiAdapter {
                 .header("content-type", "application/json")
                 .json(&body);
             let response = super::shared::send_cancellable(request, &cancellation).await?;
-            let response = super::shared::checked_response(response, &cancellation).await?;
+            let response = super::shared::checked_response(response, &cancellation, false).await?;
             if response
                 .content_length()
                 .is_some_and(|length| length > 4096)
@@ -440,7 +440,7 @@ impl Provider for OpenAiAdapter {
                     .json(&body);
                 super::shared::send_cancellable(request, &cancellation).await?
             };
-            let response = super::shared::checked_response(response, &cancellation).await?;
+            let response = super::shared::checked_response(response, &cancellation, false).await?;
             let rate_limits = if siwc {
                 crate::rate_limit::openai_windows(response.headers(), SystemTime::now())
             } else {
