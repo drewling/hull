@@ -17,6 +17,7 @@ const COMPOSER_SHADOW_BLUR: f32 = 8.0;
 const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
 /// The single-file chip shown in a composer draft.
 const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
+const COMPOSER_ATTACHMENT_NAME_WIDTH: f32 = 116.0;
 const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;
 const SKILL_TOKEN_HEIGHT: f32 = 18.0;
 const SKILL_TOKEN_RADIUS: f32 = 4.0;
@@ -177,6 +178,7 @@ impl Composer {
         };
         let remove_selector = format!("{}.attachment-remove", self.config.id_prefix);
         let remove = div()
+            .ml_auto()
             .debug_selector(move || remove_selector.clone())
             .child(remove_control)
             .into_any_element();
@@ -184,6 +186,7 @@ impl Composer {
         let label = div()
             .id(format!("{}.attachment-name", self.config.id_prefix))
             .min_w_0()
+            .max_w(px(COMPOSER_ATTACHMENT_NAME_WIDTH))
             .flex_1()
             .truncate()
             .text_size(px(crate::theme::BODY_SIZE))
