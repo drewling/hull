@@ -17,15 +17,26 @@ impl ToastLayer {
             .max(px(0.))
             .min(px(WIDE_TOAST_WIDTH));
         let mut cap = (content.size.height / 2.)
-            .max(px(TOAST_HEIGHT))
+            .max(px(TOAST_MAX_HEIGHT))
             .min(content.size.height);
         let count = layer.top.notices.iter().count();
-        let height =
-            px(TOAST_HEIGHT * count as f32 + spacing::XS * count.saturating_sub(1) as f32).min(cap);
+        let gaps = px(spacing::XS * count.saturating_sub(1) as f32);
+        let (height, minimum) = layer.top.notices.iter().fold(
+            (gaps, px(TOAST_MIN_HEIGHT)),
+            |(height, minimum), (_, notice, _)| {
+                let pill_height = notice
+                    .read(cx)
+                    .pill_bounds
+                    .get()
+                    .map_or(px(TOAST_MAX_HEIGHT), |bounds| bounds.size.height);
+                (height + pill_height, minimum.max(pill_height))
+            },
+        );
+        let height = height.min(cap);
         let mut top = px(TOAST_OBSTRUCTION_GAP);
         let left = content.origin.x + (content.size.width - width) / 2.;
         let right = left + width;
-        let minimum = px(TOAST_HEIGHT).min(content.size.height);
+        let minimum = minimum.min(content.size.height);
         if let Some((obstruction, _)) = root.content_obstruction() {
             let shelf_top = content.top() + top;
             if obstruction.left() < right
@@ -145,7 +156,7 @@ impl ToastLayer {
                             .w(width)
                             .flex()
                             .justify_center()
-                            .child(layer.flow_content(width, px(TOAST_HEIGHT), cx)),
+                            .child(layer.flow_content(width, px(TOAST_MAX_HEIGHT), cx)),
                     )
                     .with_priority(gpui_kit::base::POPUP_PRIORITY)
                     .preserve_content_mask()
@@ -175,7 +186,7 @@ impl ToastLayer {
             .debug_selector(|| "hull-toasts-flow-scroll".to_owned())
             .w(width)
             .max_w_full()
-            .min_h(px(TOAST_HEIGHT).min(max_height))
+            .min_h(px(TOAST_MIN_HEIGHT).min(max_height))
             .max_h(max_height)
             .overflow_y_scroll()
             .track_focus(&self.top.flow_focus)

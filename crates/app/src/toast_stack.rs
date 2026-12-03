@@ -45,7 +45,8 @@ enum Key {
     Typed(TypeId, Option<ElementId>),
 }
 
-const TOAST_HEIGHT: f32 = 48.;
+const TOAST_MIN_HEIGHT: f32 = 48.;
+const TOAST_MAX_HEIGHT: f32 = 56.;
 const TOAST_RADIUS: f32 = 24.;
 
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
@@ -225,14 +226,11 @@ impl Render for Notice {
             .action
             .as_ref()
             .map(|build| build(window, cx).text_size(px(META_SIZE)).flex_shrink_0());
+        let pill_bounds = self.pill_bounds.clone();
         let secondary_action = self
             .secondary_action
             .as_ref()
-            .map(|build| build(self.pill_bounds.get(), window, cx));
-        let pill_bounds = self
-            .secondary_action
-            .as_ref()
-            .map(|_| self.pill_bounds.clone());
+            .map(|build| build(pill_bounds.get(), window, cx));
         let dismiss = self.dismiss_id.map(|id| {
             crate::components::action_button(
                 id,
@@ -330,7 +328,8 @@ impl Render for Notice {
                     .flex()
                     .items_center()
                     .max_w_full()
-                    .h(px(TOAST_HEIGHT))
+                    .min_h(px(TOAST_MIN_HEIGHT))
+                    .py(px(9.))
                     .relative()
                     .when_some(self.scope.clone(), |card, scope| {
                         let popover = scope.popover.clone();
@@ -366,31 +365,28 @@ impl Render for Notice {
                         div()
                             .debug_selector(|| "hull-toast-message".to_owned())
                             .min_w_0()
-                            .max_h(px(18.))
+                            .max_h(px(36.))
                             .overflow_hidden()
-                            .whitespace_nowrap()
                             .text_ellipsis()
-                            .line_clamp(1)
+                            .line_clamp(2)
                             .children(self.message.clone())
                             .children(content),
                     )
                     .children(actions)
-                    .when_some(pill_bounds, |card, measured| {
-                        card.child(
-                            gpui::canvas(
-                                move |bounds, _, cx| {
-                                    if measured.replace(Some(bounds)) != Some(bounds) {
-                                        cx.notify(entity_id);
-                                    }
-                                },
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full(),
+                    .child(
+                        gpui::canvas(
+                            move |bounds, _, cx| {
+                                if pill_bounds.replace(Some(bounds)) != Some(bounds) {
+                                    cx.notify(entity_id);
+                                }
+                            },
+                            |_, _, _, _| {},
                         )
-                    })
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
                     .when_some(self.scope.clone(), |card, scope| {
                         card.child(
                             gpui::canvas(

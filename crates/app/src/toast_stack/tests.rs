@@ -662,10 +662,7 @@ fn notices_keep_one_line_and_fixed_action_insets(cx: &mut gpui::TestAppContext) 
         gpui_kit::base::Root::new(content, window, cx)
     });
     window.simulate_resize(size(px(600.), px(400.)));
-    for message in [
-        "Short",
-        "Model list may be incomplete. Availability is unverified.",
-    ] {
+    for message in ["Short"] {
         window.update(|window, cx| {
             window.push_toast(
                 Notice::error()
@@ -692,6 +689,65 @@ fn notices_keep_one_line_and_fixed_action_insets(cx: &mut gpui::TestAppContext) 
         assert_eq!(button.top() - pill.top(), px(10.));
         assert_eq!(pill.right() - button.right(), px(10.));
         assert_eq!(pill.bottom() - button.bottom(), px(10.));
+    }
+}
+
+#[gpui::test]
+fn long_notice_wraps_actions_and_clears_root_content(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        gpui_kit::base::Root::new(cx.new(|_| HeadingHost), window, cx)
+    });
+    window.simulate_resize(size(px(600.), px(400.)));
+    let message = "Keymap error. Defaults active; reopen after fixing.";
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .message(message)
+                .action(|_, _| crate::theme::toast_retry("long-notice-retry"))
+                .with_dismiss("long-notice-dismiss")
+                .persistent(),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let pill = window.debug_bounds("hull-toast-pill").unwrap();
+    let message_bounds = window.debug_bounds("hull-toast-message").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let heading = window.debug_bounds("notice-test-heading").unwrap();
+    let (retry, dismiss, full_message_visible) = window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        (
+            snapshots
+                .iter()
+                .find(|item| item.visible() && item.label() == Some("Retry"))
+                .unwrap()
+                .bounds(),
+            snapshots
+                .iter()
+                .find(|item| item.visible() && item.label() == Some("Dismiss"))
+                .unwrap()
+                .bounds(),
+            snapshots
+                .iter()
+                .any(|item| item.visible() && item.label() == Some(message)),
+        )
+    });
+    assert_eq!(message_bounds.size.height, px(36.));
+    assert_eq!(pill.size.height, px(56.));
+    assert!(
+        shelf.size.height >= pill.size.height && shelf.top() >= heading.bottom() + px(12.),
+        "{heading:?} {shelf:?}"
+    );
+    assert!(
+        full_message_visible,
+        "the accessible recovery message stays complete"
+    );
+    for button in [&retry, &dismiss] {
+        assert!(button.left() >= pill.left() && button.right() <= pill.right());
+        assert!(button.top() >= pill.top() && button.bottom() <= pill.bottom());
     }
 }
 
