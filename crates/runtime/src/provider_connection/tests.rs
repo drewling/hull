@@ -272,6 +272,64 @@ async fn reconnect_to_new_identity_does_not_clear_a_denied_new_catalog() {
 }
 
 #[tokio::test]
+async fn keyless_catalog_http_statuses_distinguish_denials_from_missing_endpoint() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+
+    for (status, expected_refusal) in [(401, true), (403, true), (404, false)] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 4096];
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let count = socket.read(&mut chunk).unwrap();
+                assert!(count > 0, "request ended before headers");
+                request.extend_from_slice(&chunk[..count]);
+            }
+            let request = String::from_utf8_lossy(&request);
+            assert!(request.starts_with("GET /v1/models "));
+            assert!(!request.to_lowercase().contains("authorization:"));
+            write!(
+                socket,
+                "HTTP/1.1 {status} Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            )
+            .unwrap();
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let config = serde_json::json!({"default_route":"a","routes":[
+            {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
+        ]});
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .unwrap();
+        let runtime = Runtime::open_local(directory.path()).await.unwrap();
+        runtime
+            .refresh_host_provider_routes(directory.path())
+            .unwrap();
+        let result = runtime
+            .discover_route_models_identified(
+                RouteId::from("a"),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.refused, expected_refusal, "HTTP {status}");
+        assert!(
+            matches!(result.outcome, crate::RouteModelDiscovery::Failed { retryable, .. } if retryable != expected_refusal),
+            "HTTP {status}"
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+        server.join().unwrap();
+    }
+}
+
+#[tokio::test]
 async fn builtin_catalog_survives_list_failures_without_repeating_refusals() {
     use hull_providers::{FailureKind, ProviderError};
     for status in [Some(401), Some(403), Some(404), None] {
