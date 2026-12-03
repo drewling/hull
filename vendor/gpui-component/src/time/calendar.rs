@@ -193,6 +193,13 @@ impl RenderOnce for Calendar {
                             })
                             .text_color(cx.theme().foreground)
                         })
+                        .when(
+                            single_date
+                                && state.kind() == CalendarItemKind::Day
+                                && !state.is_today()
+                                && !state.is_keyboard_highlighted(),
+                            |this| this.active(|this| this.bg(cx.theme().list_active)),
+                        )
                     },
                 )
                 .when(state.is_active(), |this| {
