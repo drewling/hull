@@ -107,6 +107,15 @@ impl ModelPicker {
     }
 
     pub fn notice(&self) -> Option<String> {
+        #[cfg(feature = "offscreen-capture")]
+        if std::env::var("HULL_CAPTURE_MODEL_SAVED_NEXT_TURN").as_deref() == Ok("1")
+            && self
+                .data
+                .data_dir()
+                .is_some_and(crate::offscreen_capture::is_marked_scratch)
+        {
+            return Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
+        }
         if self.saving {
             return Some("Saving model for the next turn…".to_owned());
         }
