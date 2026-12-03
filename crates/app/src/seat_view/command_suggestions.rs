@@ -403,6 +403,8 @@ impl SeatView {
             .w_full()
             .h(px(crate::theme::CONTROL_HEIGHT))
             .menu_row_style(cx)
+            .focus_ring(false)
+            .focus(|style| crate::components::composer_menu_row_focus(style, cx))
             .px_0()
             .justify_start()
             .child(
