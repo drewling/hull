@@ -41,9 +41,15 @@ impl CatalogKey {
             _ => return None,
         };
         Some(RouteModelDiscovery::Incomplete {
-            model_ids: catalog_models(provider)
+            models: catalog_models(provider)
                 .into_iter()
-                .map(|model| model.id.to_owned())
+                .map(|model| hull_providers::ProviderModel {
+                    id: model.id.to_owned(),
+                    display_name: None,
+                    context_window_tokens: Some(model.context_window_tokens),
+                    max_output_tokens: Some(model.max_output_tokens),
+                    pricing: None,
+                })
                 .collect(),
         })
     }
@@ -123,9 +129,16 @@ pub struct IdentifiedRouteModelDiscovery {
 /// Result of explicit model discovery against one configured provider route.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RouteModelDiscovery {
-    Complete { model_ids: Vec<String> },
-    Incomplete { model_ids: Vec<String> },
-    Failed { reason: String, retryable: bool },
+    Complete {
+        models: Vec<hull_providers::ProviderModel>,
+    },
+    Incomplete {
+        models: Vec<hull_providers::ProviderModel>,
+    },
+    Failed {
+        reason: String,
+        retryable: bool,
+    },
 }
 
 /// Why a saved selection cannot be resolved from the Runtime's current host route snapshot.
@@ -307,10 +320,10 @@ impl Runtime {
         match result {
             Ok(models) => Ok(match models.completeness {
                 ModelListCompleteness::Complete => RouteModelDiscovery::Complete {
-                    model_ids: models.model_ids,
+                    models: models.models,
                 },
                 ModelListCompleteness::Incomplete => RouteModelDiscovery::Incomplete {
-                    model_ids: models.model_ids,
+                    models: models.models,
                 },
             }),
             Err(ProviderError::Cancelled) => Err(RuntimeError::Provider(ProviderError::Cancelled)),

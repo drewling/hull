@@ -14,7 +14,7 @@ const MAX_CACHE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Deserialize, Serialize)]
 struct CachedModels {
-    model_ids: Vec<String>,
+    models: Vec<hull_providers::ProviderModel>,
     complete: bool,
 }
 
@@ -142,11 +142,11 @@ impl Runtime {
             identity: Some(super::CatalogRequestIdentity(key)),
             outcome: if cached.complete {
                 RouteModelDiscovery::Complete {
-                    model_ids: cached.model_ids,
+                    models: cached.models,
                 }
             } else {
                 RouteModelDiscovery::Incomplete {
-                    model_ids: cached.model_ids,
+                    models: cached.models,
                 }
             },
             built_in: false,
@@ -176,13 +176,18 @@ impl Runtime {
         let Some(path) = cache_path(data_dir, &key) else {
             return Ok(());
         };
-        let (model_ids, complete) = match &discovered.outcome {
-            RouteModelDiscovery::Complete { model_ids } => (model_ids, true),
-            RouteModelDiscovery::Incomplete { model_ids } => (model_ids, false),
+        let (models, complete) = match &discovered.outcome {
+            RouteModelDiscovery::Complete { models } => (models, true),
+            RouteModelDiscovery::Incomplete { models } => (models, false),
             RouteModelDiscovery::Failed { .. } => return Ok(()),
         };
-        if model_ids.iter().any(|id| {
-            id.is_empty()
+        if models.iter().any(|model| {
+            let id = &model.id;
+            model
+                .display_name
+                .as_ref()
+                .is_some_and(|name| name.contains("://"))
+                || id.is_empty()
                 || id.len() > 128
                 || id.contains("://")
                 || !id.bytes().all(|byte| {
@@ -192,7 +197,7 @@ impl Runtime {
             return Ok(());
         }
         let bytes = serde_json::to_vec(&CachedModels {
-            model_ids: model_ids.clone(),
+            models: models.clone(),
             complete,
         })
         .map_err(|_| RuntimeError::StoreWorkerFailed)?;
