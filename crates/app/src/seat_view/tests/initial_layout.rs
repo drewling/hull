@@ -181,6 +181,19 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
     });
     window.simulate_click(point(px(5.), px(5.)), Modifiers::default());
     window.update(|window, cx| {
+        let shell = window
+            .root::<gpui_kit::base::Root>()
+            .flatten()
+            .unwrap()
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<crate::shell::AppShell>()
+            .unwrap();
+        assert_eq!(
+            window.focused(cx),
+            Some(shell.read(cx).focus_handle.clone())
+        );
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
