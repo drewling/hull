@@ -2,6 +2,262 @@ use super::*;
 use gpui::px;
 use std::time::Duration;
 
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises one compact menu through resizing and dismissal."
+)]
+async fn compact_model_menu_preserves_draft_and_identity_across_resize(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::test_wait::RealCondition as _;
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use gpui::{Focusable as _, Modifiers, point, size};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, _target, seat, _) =
+        super::catalog::scripted_model_fixture(root.path(), &executor, provider);
+    let (view, window, _shell_root) =
+        crate::shell::chrome_tests::mount_compact_seat_shell(cx, data, seat).await;
+    window.update(|window, _| window.activate_window());
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let draft = (0..10)
+        .map(|_| "Retained draft line")
+        .collect::<Vec<_>>()
+        .join("\n");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor
+                .update(cx, |editor, cx| editor.replace_all(&draft, window, cx));
+        });
+        window.push_toast(
+            Notice::default()
+                .message("Saved notice")
+                .with_dismiss("compact-model-test-dismiss")
+                .persistent(),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    });
+    let shelf = window.debug_bounds("compact-chat-notice-shelf").unwrap();
+    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window
+        .real_condition_for(
+            &picker,
+            Duration::from_secs(5),
+            "open model picker with loaded fixture choices",
+            |picker, _| {
+                picker.open
+                    && !picker.is_loading()
+                    && picker.menu.borrow().is_some()
+                    && picker.choices().iter().any(|choice| {
+                        !choice.disabled
+                            && matches!(
+                                choice.target.as_ref(),
+                                Some(
+                                    crate::composer_pill::ModelChoiceTarget::Configured(_)
+                                        | crate::composer_pill::ModelChoiceTarget::Catalog { .. }
+                                )
+                            )
+                    })
+            },
+        )
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let notices: Vec<_> = snapshots
+            .iter()
+            .filter(|item| item.visible() && item.label() == Some("Saved notice"))
+            .collect();
+        assert_eq!(notices.len(), 1, "the AppShell renders one notice");
+        assert!(notices[0].bounds().top() >= shelf.top());
+        assert!(notices[0].bounds().bottom() <= shelf.bottom());
+        let dismiss = snapshots
+            .iter()
+            .find(|item| item.visible() && item.label() == Some("Dismiss"))
+            .expect("the notice action stays reachable");
+        assert!(dismiss.bounds().top() >= shelf.top());
+        assert!(dismiss.bounds().bottom() <= shelf.bottom());
+    });
+    let old_menu = window.update(|_, cx| picker.read(cx).menu.borrow().as_ref().unwrap().clone());
+    let menu_id = old_menu.entity_id();
+    let search = window
+        .debug_bounds("model-search-row")
+        .expect("search is visible");
+    let composer = window.debug_bounds("composer-surface").unwrap();
+    assert!(
+        search.top() >= shelf.bottom(),
+        "menu search overlaps shelf: {search:?}, {shelf:?}"
+    );
+    assert!(
+        search.bottom() <= composer.top(),
+        "menu search overlaps composer: {search:?}, {composer:?}"
+    );
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: search.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-500.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let footer = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Manage providers…"))
+            .expect("provider footer remains reachable");
+        assert!(footer.visible());
+        assert!(footer.bounds().top() >= shelf.bottom());
+        assert!(footer.bounds().bottom() <= composer.top());
+    });
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(picker.read(cx).open);
+        assert_eq!(
+            picker.read(cx).menu.borrow().as_ref().unwrap().entity_id(),
+            menu_id
+        );
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(picker.read(cx).open);
+        assert_eq!(
+            picker.read(cx).menu.borrow().as_ref().unwrap().entity_id(),
+            menu_id
+        );
+        assert_eq!(view.read(cx).editor.read(cx).value(), draft);
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(!picker.read(cx).open);
+        assert_eq!(view.read(cx).editor.read(cx).value(), draft);
+    });
+    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| {
+            picker.open && picker.menu.borrow().is_some()
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let current_id = picker.read(cx).menu.borrow().as_ref().unwrap().entity_id();
+        assert_ne!(current_id, menu_id, "reopen creates a new menu owner");
+        old_menu.update(cx, |_, cx| cx.emit(gpui::DismissEvent));
+        window.draw(cx).clear(cx);
+        assert!(
+            picker.read(cx).open,
+            "stale dismissal must not close the reopened menu"
+        );
+        assert_eq!(
+            picker.read(cx).menu.borrow().as_ref().unwrap().entity_id(),
+            current_id
+        );
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let menu = picker.read(cx).menu.borrow().as_ref().unwrap().clone();
+        assert!(
+            menu.focus_handle(cx).contains_focused(window, cx),
+            "the open menu owns focus before outside dismissal"
+        );
+    });
+    window.simulate_click(point(px(5.), px(5.)), Modifiers::default());
+    window.update(|window, cx| {
+        let shell = window
+            .root::<gpui_kit::base::Root>()
+            .flatten()
+            .unwrap()
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<crate::shell::AppShell>()
+            .unwrap();
+        assert_eq!(
+            window.focused(cx),
+            Some(shell.read(cx).focus_handle.clone())
+        );
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            !picker.read(cx).open,
+            "outside click dismisses the current menu"
+        );
+        assert_eq!(view.read(cx).editor.read(cx).value(), draft);
+        assert!(
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus
+                .model
+                .is_focused(window),
+            "outside dismissal on nonfocusable content returns focus to the model chip"
+        );
+    });
+    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| {
+            picker.open && picker.menu.borrow().is_some()
+        })
+        .await;
+    let editor_bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let menu = picker.read(cx).menu.borrow().as_ref().unwrap().clone();
+        assert!(
+            menu.focus_handle(cx).contains_focused(window, cx),
+            "the reopened menu owns focus before clicking the editor"
+        );
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Message Builder"))
+            .expect("composer editor remains reachable")
+            .bounds()
+    });
+    window.simulate_click(editor_bounds.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            !picker.read(cx).open,
+            "clicking the editor dismisses the menu"
+        );
+        assert!(
+            view.read(cx)
+                .editor
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            "outside dismissal must not steal focus from the clicked editor"
+        );
+        assert_eq!(view.read(cx).editor.read(cx).value(), draft);
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
 struct DeferredChat {
     view: Option<Entity<SeatView>>,
     settings_opened: bool,

@@ -1,4 +1,4 @@
-use gpui::{Context, Entity, Focusable, Window};
+use gpui::{Context, Entity, Focusable, Window, px};
 
 use crate::composer_pill::{
     Composer, ComposerErrorAction, ComposerEvent, ComposerRecoveryNotice, ComposerStatus,
@@ -244,6 +244,10 @@ impl SeatView {
             },
             model_choices: picker.map_or_else(Default::default, |picker| picker.choices()),
             model_menu_open: picker.is_some_and(|picker| picker.open),
+            compact_model_menu: !welcome
+                && window.viewport_size().height
+                    <= px(crate::shell::TITLEBAR_HEIGHT
+                        + crate::toast_stack::COMPACT_SHELF_MAX_HEIGHT),
             model_menu: picker.map_or_else(Default::default, |picker| picker.menu.clone()),
             model_menu_status: picker.and_then(|picker| picker.menu_status()),
             recovery_notice,
@@ -361,6 +365,11 @@ impl SeatView {
             ComposerEvent::ModelMenuOpen(open) => {
                 if let Some(picker) = &self.model_picker {
                     picker.update(cx, |picker, cx| picker.set_open(*open, window, cx));
+                    if *open {
+                        self.composer.update(cx, |composer, cx| {
+                            composer.ensure_model_menu(window, cx);
+                        });
+                    }
                 }
             }
             ComposerEvent::ModelChanged(target) => {

@@ -105,6 +105,12 @@ impl ModelMenu {
         menu
     }
 
+    pub(crate) fn enter_inline(&mut self) {
+        if self.fallback_scroll.1.replace(false) {
+            self.scroll.set_offset(self.fallback_scroll.0.offset());
+        }
+    }
+
     pub(crate) fn update_contents(
         &mut self,
         choices: Vec<ModelPickerChoice>,

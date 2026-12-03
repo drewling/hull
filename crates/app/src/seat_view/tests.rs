@@ -11,6 +11,22 @@ use std::sync::{
 use tempfile::TempDir;
 use tokio::sync::Notify;
 
+pub(crate) fn model_menu_contains_focus(
+    view: &SeatView,
+    window: &gpui::Window,
+    cx: &gpui::App,
+) -> bool {
+    use gpui::Focusable as _;
+    view.model_picker.as_ref().is_some_and(|picker| {
+        picker
+            .read(cx)
+            .menu
+            .borrow()
+            .as_ref()
+            .is_some_and(|menu| menu.read(cx).focus_handle(cx).contains_focused(window, cx))
+    })
+}
+
 pub(crate) fn diagnostic(view: &SeatView, cx: &gpui::App) -> String {
     let current_run = match &view.current_run {
         Ok(Some(_)) => "present",
@@ -97,7 +113,7 @@ impl Render for SeatViewFocusHarness {
     }
 }
 
-pub(super) mod catalog;
+pub(crate) mod catalog;
 mod commands;
 mod drafts;
 mod file_tree;

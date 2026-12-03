@@ -23,7 +23,7 @@ use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 const WIDE_TOAST_WIDTH: f32 = 400.0;
 const TOAST_BOTTOM_MARGIN: f32 = 36.0;
 const TOAST_OBSTRUCTION_GAP: f32 = 12.0;
-const COMPACT_SHELF_MAX_HEIGHT: f32 = 480.0;
+pub(crate) const COMPACT_SHELF_MAX_HEIGHT: f32 = 480.0;
 
 pub(crate) fn compact_shelf_viewport_height(window: &Window, cx: &App) -> Option<gpui::Pixels> {
     let root = window.root::<Root>().flatten()?;
@@ -540,7 +540,7 @@ impl ToastLayer {
         window.root::<Root>().flatten()?.read(cx).plugin::<Self>()
     }
 
-    fn flow_host(window: &Window, cx: &App) -> bool {
+    pub(crate) fn flow_host(window: &Window, cx: &App) -> bool {
         window.root::<Root>().flatten().is_some_and(|root| {
             root.read(cx)
                 .view()

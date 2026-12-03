@@ -322,6 +322,11 @@ impl Render for SeatView {
         self.sync_composer(welcome, window, cx);
         let viewer_open = self.file_viewer.is_some();
         let narrow = window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW);
+        let chat_visible = !narrow || !viewer_open;
+        let compact_shelf = chat_visible
+            && !welcome
+            && window.viewport_size().height
+                <= px(crate::shell::TITLEBAR_HEIGHT + crate::toast_stack::COMPACT_SHELF_MAX_HEIGHT);
         let chat = div()
             .key_context("SeatChat")
             .on_action(
@@ -352,6 +357,11 @@ impl Render for SeatView {
             .when(welcome, |view| view.child(self.render_welcome(window, cx)))
             .when(!welcome, |view| {
                 view.child(self.render_header(window, cx))
+                    .when(compact_shelf, |view| {
+                        view.child(crate::toast_stack::ToastLayer::compact_chat_shelf(
+                            window, cx,
+                        ))
+                    })
                     .child(self.transcript.clone())
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
@@ -403,7 +413,7 @@ impl Render for SeatView {
                     cx.stop_propagation();
                 }
             }))
-            .when(!narrow || !viewer_open, |view| view.child(chat))
+            .when(chat_visible, |view| view.child(chat))
             .when(narrow && viewer_open, |view| {
                 view.child(self.render_file_viewer(true, window, cx))
             })
@@ -455,6 +465,10 @@ impl Render for SeatView {
                     })
                 })
             })
+            .when(
+                !compact_shelf && crate::toast_stack::ToastLayer::flow_host(window, cx),
+                |view| view.children(crate::toast_stack::ToastLayer::overlay(window, cx)),
+            )
     }
 }
 
@@ -596,6 +610,15 @@ impl SeatView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let compact_menu = (window.viewport_size().height
+            <= px(crate::shell::TITLEBAR_HEIGHT + crate::toast_stack::COMPACT_SHELF_MAX_HEIGHT))
+        .then_some(self.model_picker.as_ref())
+        .flatten()
+        .and_then(|picker| {
+            let picker = picker.read(cx);
+            picker.open.then(|| picker.menu.borrow().clone()).flatten()
+        });
+        let menu_open = compact_menu.is_some();
         Self::with_command_suggestion_actions(
             div()
                 .w_full()
@@ -606,10 +629,86 @@ impl SeatView {
                 .px(px(spacing::MD))
                 .py(px(spacing::SM))
                 .gap(px(spacing::XS))
+                .when_some(compact_menu, |area, menu| {
+                    menu.update(cx, |menu, _| menu.enter_inline());
+                    let menu_id = menu.entity_id();
+                    area.child(
+                        div()
+                            .id("compact-model-menu-slot")
+                            .w_full()
+                            .max_w(px(720.))
+                            .max_h(px(200.))
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .on_mouse_down_out(cx.listener(move |this, _, window, cx| {
+                                let Some(picker) = &this.model_picker else {
+                                    return;
+                                };
+                                let current = picker.read(cx).menu.borrow().clone();
+                                let Some(menu) = current.filter(|menu| menu.entity_id() == menu_id)
+                                else {
+                                    return;
+                                };
+                                let focused = window.focused(cx);
+                                let restore = menu.focus_handle(cx).contains_focused(window, cx);
+                                picker.update(cx, |picker, cx| picker.set_open(false, window, cx));
+                                if restore {
+                                    let composer = this.composer.downgrade();
+                                    let picker = picker.downgrade();
+                                    let owner = cx.weak_entity();
+                                    let shell = window
+                                        .root::<gpui_kit::base::Root>()
+                                        .flatten()
+                                        .and_then(|root| {
+                                            root.read(cx)
+                                                .view()
+                                                .clone()
+                                                .downcast::<crate::shell::AppShell>()
+                                                .ok()
+                                        });
+                                    let shell_focus = shell
+                                        .as_ref()
+                                        .map(|shell| shell.read(cx).focus_handle.clone());
+                                    let shell = shell.map(|shell| shell.downgrade());
+                                    window.on_next_frame(move |window, cx| {
+                                        let current_focus = window.focused(cx);
+                                        let mounted = owner.upgrade().is_some_and(|owner| {
+                                            owner.read(cx).active
+                                                && shell.as_ref().is_none_or(|shell| {
+                                                    shell.upgrade().is_some_and(|shell| {
+                                                        shell.read(cx).owns_active_conversation(
+                                                            owner.entity_id(),
+                                                            cx,
+                                                        )
+                                                    })
+                                                })
+                                        });
+                                        if mounted
+                                            && window.is_window_active()
+                                            && (current_focus == focused
+                                                || (shell_focus.is_some()
+                                                    && current_focus == shell_focus))
+                                            && picker
+                                                .upgrade()
+                                                .is_some_and(|picker| !picker.read(cx).open)
+                                            && let Some(composer) = composer.upgrade()
+                                        {
+                                            composer.update(cx, |composer, cx| {
+                                                composer.restore_model_focus(window, cx)
+                                            });
+                                        }
+                                    });
+                                }
+                            }))
+                            .child(menu),
+                    )
+                })
                 .child(
                     div()
                         .w_full()
-                        .flex_shrink_0()
+                        .when(menu_open, |composer| composer.min_h_0().flex_shrink_1())
+                        .when(!menu_open, |composer| composer.flex_shrink_0())
                         .child(self.composer_with_suggestions(
                             !initial_history_pending,
                             window,
