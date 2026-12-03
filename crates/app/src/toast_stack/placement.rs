@@ -88,9 +88,17 @@ impl ToastLayer {
         }
         let max_height = cap.min((content.size.height - top).max(px(0.)));
         let scroll = &layer.top.flow_scroll;
+        let action_focused = layer.top.notices.iter().any(|(_, notice, _)| {
+            notice
+                .read(cx)
+                .action_focus
+                .as_ref()
+                .is_some_and(|focus| focus.contains_focused(window, cx))
+        });
         if scroll.bounds().size.height > max_height
             && scroll.offset().y <= -scroll.max_offset().y
             && !layer.top.flow_focus.contains_focused(window, cx)
+            && !action_focused
         {
             scroll.scroll_to_bottom();
         }

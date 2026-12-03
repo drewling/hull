@@ -390,7 +390,6 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
             .unwrap()
             .bounds()
     });
-    eprintln!("focused row={row:?} shelf={shelf:?}");
     window.simulate_event(ScrollWheelEvent {
         position: point(gpui_kit::px(600.), gpui_kit::px(350.)),
         delta: ScrollDelta::Pixels(point(gpui_kit::px(0.), gpui_kit::px(-10000.))),
@@ -408,7 +407,6 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
             .unwrap()
             .bounds()
     });
-    eprintln!("max-scroll row={max_row:?} shelf={shelf:?}");
     assert!(
         row.top() >= shelf.bottom() + gpui_kit::px(12.),
         "focused row clears shelf"
@@ -442,7 +440,7 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
                                     .id("modal-target")
                                     .debug_selector(|| "modal-target".into())
                                     .ml(gpui_kit::px(150.))
-                                    .mt(gpui_kit::px(410.))
+                                    .mt(gpui_kit::px(100.))
                                     .size(gpui_kit::px(24.))
                                     .track_focus(&focus)
                                     .on_prepaint(crate::components::reveal_focused(
@@ -469,14 +467,14 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
     window.update(|window, _| assert!(focus.is_focused(window), "Tab reaches modal target"));
     let modal = window.debug_bounds("modal-scroll").unwrap();
     let target = window.debug_bounds("modal-target").unwrap();
-    eprintln!(
-        "modal={modal:?} target={target:?} shelf={shelf:?} offset={:?}",
-        scroll.offset()
-    );
     assert!(target.bottom() <= modal.bottom() - gpui_kit::px(4.));
     assert!(target.left() < shelf.right() && target.right() > shelf.left());
     assert!(shelf.top() > modal.top() && shelf.bottom() < modal.bottom());
-    assert!(target.top() < shelf.bottom() && target.bottom() > shelf.top());
+    assert!(
+        target.top() < shelf.bottom() && target.bottom() > shelf.top(),
+        "target {target:?}, shelf {shelf:?}, modal {modal:?}, offset {:?}",
+        scroll.offset()
+    );
     assert_eq!(
         scroll.offset().y,
         gpui_kit::px(0.),

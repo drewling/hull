@@ -615,6 +615,9 @@ impl Render for RoutinesView {
 
         div()
             .id("routines-view")
+            .on_prepaint(|bounds, window, cx| {
+                gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+            })
             .size_full()
             .overflow_y_scroll()
             .bg(theme.bg)
