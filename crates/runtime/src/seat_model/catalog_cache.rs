@@ -181,6 +181,16 @@ impl Runtime {
             RouteModelDiscovery::Incomplete { model_ids } => (model_ids, false),
             RouteModelDiscovery::Failed { .. } => return Ok(()),
         };
+        if model_ids.iter().any(|id| {
+            id.is_empty()
+                || id.len() > 128
+                || id.contains("://")
+                || !id.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/' | b':')
+                })
+        }) {
+            return Ok(());
+        }
         let bytes = serde_json::to_vec(&CachedModels {
             model_ids: model_ids.clone(),
             complete,
