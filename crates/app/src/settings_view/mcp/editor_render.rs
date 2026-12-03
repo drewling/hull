@@ -160,6 +160,9 @@ fn render(
         )
         .child(
             div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::ICON_GAP))
                 .child("Name")
                 .child(crate::components::text_input_state(
                     Input::new(&editor.name).aria_label("Server name"),
@@ -168,9 +171,19 @@ fn render(
                     app,
                 )),
         )
-        .child(select)
         .child(
             div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::ICON_GAP))
+                .child("Server type")
+                .child(select),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::ICON_GAP))
                 .child(label)
                 .child(crate::components::text_input_state(
                     Input::new(&editor.address).aria_label(if selected == HostMcpTransport::Http {
