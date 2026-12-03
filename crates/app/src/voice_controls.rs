@@ -229,7 +229,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     })
     .size(px(CONTROL_HEIGHT))
     .border_1()
-    .border_color(props.cx.hull_theme().border)
     .disabled(props.interactions_disabled)
     .tab_stop(spec.focus.is_none())
     .when_some(active_handler, |button, handler| {
@@ -263,13 +262,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);
     }
-    control = control.when(props.interactions_disabled, |button| {
-        let theme = props.cx.hull_theme();
-        button
-            .bg(gpui::transparent_black())
-            .text_color(theme.text)
-            .border_color(theme.border)
-    });
     let tooltip_id = format!("{id}.tooltip");
     let control = if spec.suffix == "voice-record" && !props.record_enabled {
         div()
