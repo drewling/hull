@@ -789,10 +789,7 @@ async fn older_transcript_retry_loads_the_failed_run(test_cx: &mut gpui::TestApp
         })
         .await;
     let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.request_older_run(cx)));
     window
         .condition(&view, |view, _| {
             matches!(view.older_run_load_state, OlderRunLoadState::Retry { .. })
