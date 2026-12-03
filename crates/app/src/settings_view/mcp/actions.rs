@@ -1,4 +1,5 @@
-use gpui::{AppContext as _, Context, ParentElement as _, Window};
+use crate::theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE};
+use gpui::{AppContext as _, Context, ParentElement as _, Styled as _, Window, div, px};
 use gpui_component::WindowExt as _;
 use hull_runtime::HostMcpSummary;
 use tokio_util::sync::CancellationToken;
@@ -235,7 +236,7 @@ impl McpSettingsView {
         let weak = cx.weak_entity();
         let label = super::safe_server_name(Some(&item.name));
         let consent = CancellationToken::new();
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, _, app| {
             let (weak, item, context) = (weak.clone(), item.clone(), context.clone());
             let consent = consent.clone();
             let cancel_consent = consent.clone();
@@ -245,9 +246,15 @@ impl McpSettingsView {
                 .on_cancel(move |_, _, _| !cancel_consent.is_cancelled())
                 .on_close(move |_, _, _| close_consent.cancel())
                 .width(gpui::px(crate::components::STANDARD_DIALOG_WIDTH))
-                .child(format!(
-                    "Remove {label}? After removal and refresh succeed, new requests will no longer use its tools."
-                ))
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .line_height(px(BODY_LINE_HEIGHT))
+                        .text_color(app.hull_theme().text_muted)
+                        .child(format!(
+                            "Remove {label}? After removal and refresh succeed, new requests will no longer use its tools."
+                        )),
+                )
                 .footer(
                     gpui_component::dialog::DialogFooter::new()
                         .child(crate::components::dialog_close_action("Cancel", false))

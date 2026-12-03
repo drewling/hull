@@ -229,6 +229,7 @@ impl ProviderProfiles {
                 crate::toast_stack::Notice::default()
                     .id1::<SettingsView>(key.clone())
                     .message(feedback.message)
+                    .with_dismiss("provider-connection-success-dismiss")
             };
             window.push_toast(toast, cx);
             self.feedback_toasts.insert(key);

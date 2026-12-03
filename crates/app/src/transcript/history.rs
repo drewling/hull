@@ -14,6 +14,7 @@ impl TranscriptView {
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
         self.failed_page = None;
+        self.sync_error_toast(cx);
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
             #[cfg(test)]
@@ -101,6 +102,7 @@ impl TranscriptView {
                     this.load_history(cx);
                 }
                 this.restore_older_retry();
+                this.sync_error_toast(cx);
                 this.rebuild_find(cx);
                 cx.notify();
             })
@@ -491,6 +493,7 @@ impl TranscriptView {
         let data = self.data.clone();
         self.error = None;
         self.failed_page = None;
+        self.sync_error_toast(cx);
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_transcript_content_page(target, run, cursor).await;
             // The view or window may already be closed.
@@ -528,6 +531,7 @@ impl TranscriptView {
                     this.load_history(cx);
                 }
                 this.restore_older_retry();
+                this.sync_error_toast(cx);
                 this.rebuild_find(cx);
                 cx.notify();
             })

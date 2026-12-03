@@ -8,16 +8,6 @@ use gpui_kit::TestSupportExt;
 
 const FAILURE_MESSAGE_MAX_WIDTH: f32 = 480.0;
 
-/// Darkens a fill for hover and pressed without lowering the label contrast the way opacity does.
-fn shade(color: gpui::Rgba, factor: f32) -> gpui::Rgba {
-    gpui::Rgba {
-        r: color.r * factor,
-        g: color.g * factor,
-        b: color.b * factor,
-        a: color.a,
-    }
-}
-
 #[cfg(test)]
 mod context_usage_tests;
 
@@ -269,7 +259,7 @@ impl Composer {
         };
         if unavailable
             && !reserve
-            && let Some(sign_in) = self.provider_settings_control(window, false, cx)
+            && let Some(sign_in) = self.provider_settings_control(window, cx)
         {
             row = row.child(sign_in);
         }
@@ -359,80 +349,78 @@ impl Composer {
                 ComposerEvent::RecoveryAction(0, notice.identity.clone()),
             );
             let welcome_card = notice.inline && notice.welcome && self.status.show_open_folder;
-            Some(
-                gpui_kit::base::Button::new(format!(
-                    "{id_prefix}.recovery-action.{:p}",
-                    Rc::as_ptr(&notice.identity)
-                ))
-                .track_focus(focus)
-                .accessibility_label(if notice.welcome {
-                    "Connect a provider".to_owned()
-                } else {
-                    notice.actions[0].clone()
-                })
-                .tab_stop(true)
-                .on_click(move |event, window, cx| listener(event, window, cx))
-                .rounded(px(CONTROL_RADIUS))
-                .border_1()
-                .when(welcome_card, |button| {
-                    let button = crate::components::welcome_card(
-                        button,
-                        theme,
-                        focus.is_focused(window) && window.last_input_was_keyboard(),
-                    );
-                    button
-                        .on_prepaint(gpui_kit::base::Root::observe_actionable_bounds)
+            let id = format!(
+                "{id_prefix}.recovery-action.{:p}",
+                Rc::as_ptr(&notice.identity)
+            );
+            let accessibility_label = if notice.welcome {
+                "Connect a provider".to_owned()
+            } else {
+                notice.actions[0].clone()
+            };
+            let button = if welcome_card {
+                let button = gpui_kit::base::Button::new(id)
+                    .track_focus(focus)
+                    .accessibility_label(accessibility_label)
+                    .tab_stop(true)
+                    .on_click(move |event, window, cx| listener(event, window, cx))
+                    .rounded(px(CONTROL_RADIUS))
+                    .border_1();
+                crate::components::welcome_card(
+                    button,
+                    theme,
+                    focus.is_focused(window) && window.last_input_was_keyboard(),
+                )
+                .on_prepaint(gpui_kit::base::Root::observe_actionable_bounds)
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(spacing::COMPACT))
+                        .child(
+                            gpui_component::Icon::new(gpui_kit::assets::IconName::Sparkles)
+                                .with_size(px(crate::theme::ICON_SIZE))
+                                .text_color(theme.text_muted),
+                        )
                         .child(
                             div()
                                 .flex()
+                                .flex_col()
                                 .items_start()
-                                .gap(px(spacing::COMPACT))
+                                .gap(px(spacing::ICON_GAP))
                                 .child(
-                                    gpui_component::Icon::new(gpui_kit::assets::IconName::Sparkles)
-                                        .with_size(px(crate::theme::ICON_SIZE))
-                                        .text_color(theme.text_muted),
+                                    div()
+                                        .line_height(px(spacing::MD))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child("Connect a provider"),
                                 )
                                 .child(
                                     div()
-                                        .flex()
-                                        .flex_col()
-                                        .items_start()
-                                        .gap(px(spacing::ICON_GAP))
-                                        .child(
-                                            div()
-                                                .line_height(px(spacing::MD))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .child("Connect a provider"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(META_SIZE))
-                                                .line_height(px(spacing::MD))
-                                                .text_color(theme.text_muted)
-                                                .child("Set up a provider to start chatting."),
-                                        ),
+                                        .text_size(px(META_SIZE))
+                                        .line_height(px(spacing::MD))
+                                        .text_color(theme.text_muted)
+                                        .child("Set up a provider to start chatting."),
                                 ),
-                        )
-                })
-                .when(!welcome_card, |button| {
-                    button
-                        .px(px(spacing::SM))
-                        .py(px(spacing::XS))
-                        .border_color(theme.accent)
-                        .bg(theme.accent)
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.on_accent)
-                        .flex_shrink_0()
-                        .focus_visible(|style| style.border_2().border_color(theme.text))
-                        .active(|style| style.bg(shade(theme.accent, 0.85)))
-                        .hover(|style| style.bg(shade(theme.accent, 0.93)))
-                        .child(notice.action_label.clone())
-                })
-                .when(notice.inline && !welcome_card, |button| {
-                    button.h(px(crate::theme::CONTROL_HEIGHT)).py_0()
-                })
-                .into_any_element(),
-            )
+                        ),
+                )
+                .into_any_element()
+            } else {
+                crate::components::action_button(
+                    id,
+                    crate::components::ActionVariant::Primary,
+                    crate::components::ActionSize::Default,
+                )
+                .track_focus(focus)
+                .accessibility_label(accessibility_label)
+                .tab_stop(true)
+                .on_click(move |event, window, cx| listener(event, window, cx))
+                .text_size(px(META_SIZE))
+                .flex_shrink_0()
+                .child(notice.action_label.clone())
+                .glass()
+                .into_any_element()
+            };
+            Some(button)
         } else {
             None
         }

@@ -229,7 +229,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     })
     .size(px(CONTROL_HEIGHT))
     .border_1()
-    .border_color(props.cx.hull_theme().border)
     .disabled(props.interactions_disabled)
     .tab_stop(spec.focus.is_none())
     .when_some(active_handler, |button, handler| {
@@ -259,16 +258,10 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
             button.bg(props.cx.hull_theme().status_error).border_0()
         },
     );
+    control = control.when(spec.suffix == "voice-record", |button| button.glass());
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);
     }
-    control = control.when(props.interactions_disabled, |button| {
-        let theme = props.cx.hull_theme();
-        button
-            .bg(gpui::transparent_black())
-            .text_color(theme.text)
-            .border_color(theme.border)
-    });
     let tooltip_id = format!("{id}.tooltip");
     let control = if spec.suffix == "voice-record" && !props.record_enabled {
         div()
@@ -382,10 +375,7 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     ))
 }
 
-pub(crate) fn render_voice_controls(
-    props: &VoiceControlProps<'_>,
-    ready_backplate: Option<AnyElement>,
-) -> Option<AnyElement> {
+pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     if props.state == VoiceControlState::Hidden {
         return None;
     }
@@ -396,17 +386,6 @@ pub(crate) fn render_voice_controls(
         VoiceControlState::Hidden => return None,
         VoiceControlState::Ready => {
             render_ready_control(props, pointer_started.clone(), hold_click_pending.clone())
-                .map(|button| {
-                    if let Some(backplate) = ready_backplate {
-                        div()
-                            .relative()
-                            .child(button)
-                            .child(backplate)
-                            .into_any_element()
-                    } else {
-                        button
-                    }
-                })
                 .into_iter()
                 .collect()
         }

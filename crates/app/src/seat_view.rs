@@ -898,6 +898,13 @@ impl SeatView {
             return;
         }
         self.active = active;
+        self.transcript
+            .update(cx, |transcript, cx| transcript.set_active(active, cx));
+        if let Some(picker) = &self.model_picker {
+            picker.update(cx, |picker, cx| {
+                picker.set_discovery_active(active, self.window_handle, cx);
+            });
+        }
         if active {
             self.unread = false;
             self.restore_effort_retry_toast(cx);

@@ -54,7 +54,7 @@ void hull_control_glass_tint(void *handle, float red, float green, float blue, f
 #endif
 }
 
-void hull_control_glass_frame(void *handle, void *native_view, float x, float y, float width, float height, float clipX, float clipY, float clipWidth, float clipHeight, bool visible, float opacity) {
+void hull_control_glass_frame(void *handle, void *native_view, float x, float y, float width, float height, float clipX, float clipY, float clipWidth, float clipHeight, bool visible, float opacity, float radius) {
     NSView *glass = (__bridge NSView *)handle;
     NSView *view = (__bridge NSView *)native_view;
     if (glass.superview == nil || glass.superview != view.superview) return;
@@ -72,6 +72,9 @@ void hull_control_glass_frame(void *handle, void *native_view, float x, float y,
     NSRect clipFrame = [view convertRect:clip toView:glass.superview];
     if (!NSEqualRects(glass.frame, clipFrame)) glass.frame = clipFrame;
     NSView *material = glass.subviews.firstObject;
+#if __has_include(<AppKit/NSGlassEffectView.h>)
+    if (@available(macOS 26.0, *)) ((NSGlassEffectView *)material).cornerRadius = radius;
+#endif
     NSRect materialFrame = [glass convertRect:frame fromView:glass.superview];
     if (!NSEqualRects(material.frame, materialFrame)) material.frame = materialFrame;
 }

@@ -280,17 +280,60 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
     let (view, window) = cx.add_window_view(move |window, cx| {
         DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
-    window.update(|_, cx| {
+    window.run_until_parked();
+    let group_position = window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.load_task = None;
             view.state.authorized_projects = vec![first_project, later_project];
+            view.state.status = InboxStatus::Ready;
+            view.state.next = None;
+            view.state.handling_count = Some(101);
+            view.state.handling_expanded = true;
             view.state.handling_rows = page.decisions;
             view.state.handling_next = Some(cursor);
-            view.load_more_handling(cx);
-        })
+            view.state.filter = InboxTab::Answered;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| {
+            assert!(!view.state.handling_load.loading);
+            assert_eq!(view.state.handling_next, Some(cursor));
+            assert_eq!(view.state.handling_rows.len(), 100);
+            view.state.filter = InboxTab::NeedsYou;
+            view.state.handling_expanded = false;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Hull is handling 101, collapsed"))
+            .expect("handling group")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(group_position, gpui::Modifiers::default());
+    let scroll_position = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(view.read(cx).state.handling_expanded);
+        view.read(cx).list_scroll.bounds().center()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: scroll_position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
     });
     window
-        .condition(&view, |view, _| !view.state.handling_load.loading)
+        .condition(&view, |view, _| {
+            !view.state.handling_load.loading && view.state.handling_next.is_none()
+        })
         .await;
     window.update(|_, cx| {
         let state = &view.read(cx).state;

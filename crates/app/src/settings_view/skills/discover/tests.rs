@@ -870,7 +870,7 @@ async fn discover_keeps_partial_refresh_error_after_prior_success(cx: &mut gpui:
         .real_condition(
             &view,
             "Discover partial destination refresh error",
-            |view, _| !view.loading && view.error.is_some(),
+            |view, _| !view.loading && view.read_error.is_some(),
         )
         .await;
     window.update(|_, cx| {
@@ -882,11 +882,7 @@ async fn discover_keeps_partial_refresh_error_after_prior_success(cx: &mut gpui:
                 .any(|item| item.id == repository)
         }));
         assert!(view.destinations.iter().any(|item| item.id == source.id));
-        assert!(
-            view.error
-                .as_ref()
-                .is_some_and(|message| !message.is_empty())
-        );
+        assert!(view.read_error.is_some());
     });
     runtime
         .shutdown(ShutdownMode::Drain)

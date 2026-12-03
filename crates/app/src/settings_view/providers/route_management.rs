@@ -540,7 +540,8 @@ impl RouteManagement {
                 window.push_toast(
                     Notice::default()
                         .id::<ProviderAdded>()
-                        .message("Provider added."),
+                        .message("Provider added.")
+                        .with_dismiss("provider-added-dismiss"),
                     cx,
                 );
                 cx.emit(SettingsEvent::ProviderChanged);
