@@ -233,6 +233,10 @@ async fn learned_loaded_focus_and_scroll_survive_notice(test_cx: &mut gpui::Test
         |items| items.iter().any(|item| item.label() == Some("Forget")),
     )
     .await;
+    window.update(|window, cx| {
+        let focus = settings.read(cx).focus.clone();
+        focus.focus(window, cx);
+    });
     let mut focused = false;
     for _ in 0..30 {
         window.simulate_keystrokes("tab");
