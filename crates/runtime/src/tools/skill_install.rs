@@ -97,12 +97,12 @@ pub(crate) async fn dispatch(
                 );
             };
             let notice = format!("Installing skill to {path}");
-            let Some(presentation) = runtime
+            if !runtime
                 .inner
                 .tool_activity
                 .present_skill_install(context.run, notice.clone(), &cancellation)
                 .await
-            else {
+            {
                 return if cancellation.is_cancelled() {
                     ToolOutcome::Cancelled
                 } else {
@@ -136,12 +136,6 @@ pub(crate) async fn dispatch(
                     .begin(context.run, attempt, call.id(), Some(notice));
             if cancellation.is_cancelled() {
                 return ToolOutcome::Cancelled;
-            }
-            if presentation.is_revoked() {
-                return tool_error(
-                    "github_skill_install_unavailable",
-                    "The destination could not be shown; no files were written.",
-                );
             }
             match runtime.install_discovered_github_skill(preview).await {
                 Ok(outcome) => outcome_text(outcome),
