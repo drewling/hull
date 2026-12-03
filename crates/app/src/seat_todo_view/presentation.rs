@@ -87,6 +87,7 @@ fn render_ready_plan(
 ) -> gpui::AnyElement {
     div()
         .id("seat-todo-plan-scroll")
+        .debug_selector(|| "seat-todo-plan-scroll".into())
         .relative()
         .flex()
         .flex_col()
