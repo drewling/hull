@@ -45,7 +45,7 @@ use crate::{
 /// use gpui_kit::component::{AlertDialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter};
 ///
 /// AlertDialog::new(cx)
-///     .trigger(Button::new("delete").label("Delete"))
+///     .trigger("delete-confirmation", Button::new("delete").label("Delete"))
 ///     .content(|content, _, cx| {
 ///         content
 ///             .child(
@@ -65,7 +65,7 @@ use crate::{
 #[derive(IntoElement)]
 pub struct AlertDialog {
     base: Dialog,
-    trigger: Option<AnyElement>,
+    trigger: Option<(gpui::ElementId, AnyElement)>,
     icon: Option<AnyElement>,
     title: Option<AnyElement>,
     description: Option<AnyElement>,
@@ -98,16 +98,16 @@ impl AlertDialog {
         self
     }
 
-    /// Sets the trigger element for the alert dialog.
+    /// Sets a stable ID and trigger element for the alert dialog.
     ///
-    /// When a trigger is set, the dialog will render as a trigger element that opens the dialog when clicked.
+    /// The ID must be unique among simultaneously rendered dialog triggers. The trigger opens the dialog when clicked.
     ///
     /// **Note**: When using `.trigger()`, you should also use `.content()` to define the dialog content
     /// declaratively instead of using `.title()`, `.description()`, etc.
     ///
     /// The `title`, `description`, `icon`, and `button_props` will be ignored when used together with `.trigger()`.
-    pub fn trigger(mut self, trigger: impl IntoElement) -> Self {
-        self.trigger = Some(trigger.into_any_element());
+    pub fn trigger(mut self, id: impl Into<gpui::ElementId>, trigger: impl IntoElement) -> Self {
+        self.trigger = Some((id.into(), trigger.into_any_element()));
         self
     }
 
@@ -122,7 +122,7 @@ impl AlertDialog {
     ///
     /// ```ignore
     /// AlertDialog::new(cx)
-    ///     .trigger(Button::new("delete").label("Delete"))
+    ///     .trigger("delete-confirmation", Button::new("delete").label("Delete"))
     ///     .content(|content, _, cx| {
     ///         content
     ///             .child(DialogHeader::new().child(DialogTitle::new().child("Confirm")))
@@ -369,13 +369,19 @@ impl ParentElement for AlertDialog {
 }
 
 impl AlertDialog {
-    fn render_trigger(self, trigger: AnyElement, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render_trigger(
+        self,
+        trigger_id: gpui::ElementId,
+        trigger: AnyElement,
+        _: &mut Window,
+        _: &mut App,
+    ) -> AnyElement {
         let content_builder = self.base.content_builder.clone();
         let style = self.base.style.clone();
         let props = self.base.props.clone();
         let button_props = self.base.button_props.clone();
 
-        gpui_base::AlertDialogTrigger::new(trigger)
+        gpui_base::AlertDialogTrigger::new(trigger_id, trigger)
             .on_open(move |window, cx| {
                 let content_builder = content_builder.clone();
                 let style = style.clone();
@@ -400,9 +406,9 @@ impl AlertDialog {
 
 impl RenderOnce for AlertDialog {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if let Some(trigger) = self.trigger.take() {
+        if let Some((trigger_id, trigger)) = self.trigger.take() {
             // If a trigger is provided, render the trigger element that opens the dialog
-            self.render_trigger(trigger, window, cx)
+            self.render_trigger(trigger_id, trigger, window, cx)
         } else {
             // Otherwise, render the dialog content directly
             self.build_surface(window, cx).into_any_element()

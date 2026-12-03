@@ -954,6 +954,162 @@ async fn discover_cannot_leave_while_non_cancellable_install_is_running(
     );
 }
 
+struct SiblingDialogTriggerHarness {
+    opens: [Rc<std::cell::Cell<usize>>; 2],
+    keyboard_clicks: [Rc<std::cell::Cell<usize>>; 2],
+}
+
+impl gpui::Render for SiblingDialogTriggerHarness {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _};
+        gpui::div()
+            .tab_group()
+            .flex()
+            .flex_col()
+            .children((0..2).map(|index| {
+                let opens = self.opens[index].clone();
+                let keyboard_clicks = self.keyboard_clicks[index].clone();
+                let label = if index == 0 {
+                    "First trigger"
+                } else {
+                    "Second trigger"
+                };
+                let button =
+                    gpui_component::button::Button::new(format!("sibling-trigger-{index}"))
+                        .label(label)
+                        .w(gpui::px(120.))
+                        .h(gpui::px(40.))
+                        .on_click(move |event, _, _| {
+                            if matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                                keyboard_clicks.set(keyboard_clicks.get() + 1);
+                            }
+                        });
+                gpui_kit::base::DialogTrigger::new(
+                    gpui::ElementId::named_usize("sibling-dialog-trigger", index),
+                    button,
+                )
+                .on_open(move |_, _| opens.set(opens.get() + 1))
+                .into_any_element()
+            }))
+    }
+}
+
+#[gpui::test]
+fn sibling_dialog_triggers_have_distinct_ids_and_release_independently(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(crate::theme::init_test_app);
+    let opens = [
+        Rc::new(std::cell::Cell::new(0)),
+        Rc::new(std::cell::Cell::new(0)),
+    ];
+    let keyboard_clicks = [
+        Rc::new(std::cell::Cell::new(0)),
+        Rc::new(std::cell::Cell::new(0)),
+    ];
+    let (_, cx) = cx.add_window_view({
+        let opens = opens.clone();
+        let keyboard_clicks = keyboard_clicks.clone();
+        move |_, _| SiblingDialogTriggerHarness {
+            opens,
+            keyboard_clicks,
+        }
+    });
+    let (first, second) = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let first = snapshots
+            .iter()
+            .find(|item| item.label() == Some("First trigger"))
+            .expect("first trigger is mounted");
+        let second = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Second trigger"))
+            .expect("second trigger is mounted");
+        let first_id = gpui::ElementId::named_usize("sibling-dialog-trigger", 0);
+        let second_id = gpui::ElementId::named_usize("sibling-dialog-trigger", 1);
+        assert!(first.path().contains(&first_id));
+        assert!(second.path().contains(&second_id));
+        assert!(!first.path().contains(&second_id));
+        assert!(!second.path().contains(&first_id));
+        (first.bounds().center(), second.bounds().center())
+    });
+
+    cx.simulate_mouse_down(first, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(second, Some(gpui::MouseButton::Left), Default::default());
+    cx.simulate_mouse_up(second, gpui::MouseButton::Left, Default::default());
+    assert_eq!([opens[0].get(), opens[1].get()], [0, 0]);
+    cx.simulate_click(first, Default::default());
+    cx.simulate_click(second, Default::default());
+    assert_eq!([opens[0].get(), opens[1].get()], [1, 1]);
+}
+
+#[gpui::test]
+fn sibling_dialog_triggers_preserve_enter_and_space(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let opens = [
+        Rc::new(std::cell::Cell::new(0)),
+        Rc::new(std::cell::Cell::new(0)),
+    ];
+    let keyboard_clicks = [
+        Rc::new(std::cell::Cell::new(0)),
+        Rc::new(std::cell::Cell::new(0)),
+    ];
+    let (_, window) = cx.add_window_view({
+        let opens = opens.clone();
+        let keyboard_clicks = keyboard_clicks.clone();
+        move |window, cx| {
+            let harness = cx.new(|_| SiblingDialogTriggerHarness {
+                opens,
+                keyboard_clicks,
+            });
+            gpui_kit::base::Root::new(harness, window, cx)
+        }
+    });
+    window.update(|window, cx| {
+        window.activate_window();
+        window.draw(cx).clear(cx);
+    });
+
+    for index in 0..2 {
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            let expected_label = if index == 0 {
+                "First trigger"
+            } else {
+                "Second trigger"
+            };
+            assert!(
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| {
+                        item.label() == Some(expected_label) && item.focused() == Some(true)
+                    })
+            );
+        });
+        for (key, expected_clicks) in [("enter", 1), ("space", 2)] {
+            let keystroke = gpui::Keystroke::parse(key).expect("valid test key");
+            window.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            window.simulate_event(gpui::KeyUpEvent { keystroke });
+            assert_eq!(
+                keyboard_clicks[index].get(),
+                expected_clicks,
+                "{key} activation"
+            );
+            assert_eq!(opens[index].get(), 0, "keyboard remains child-button-owned");
+        }
+    }
+}
+
 #[test]
 fn github_source_link_encodes_candidate_path_under_fixed_host() {
     let repository = GitHubSkillRepositoryId {

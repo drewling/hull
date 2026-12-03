@@ -154,12 +154,10 @@ pub struct DialogTrigger {
 }
 
 impl DialogTrigger {
-    #[track_caller]
-    pub fn new(trigger: impl IntoElement) -> Self {
-        // The call site provides a stable key for GPUI's stateful click tracking.
-        let id = ElementId::from(std::panic::Location::caller());
+    /// The ID must remain stable and unique among simultaneously rendered triggers.
+    pub fn new(id: impl Into<ElementId>, trigger: impl IntoElement) -> Self {
         Self {
-            id,
+            id: id.into(),
             trigger: trigger.into_any_element(),
             open: Rc::new(|_, _| {}),
             handle: None,
@@ -867,7 +865,7 @@ mod tests {
     }
     impl Render for TriggerHarness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            DialogTrigger::new(div().size(px(100.))).handle(self.handle.clone())
+            DialogTrigger::new("dialog-trigger", div().size(px(100.))).handle(self.handle.clone())
         }
     }
 
@@ -920,6 +918,7 @@ mod tests {
                 let keyboard_clicks = self.keyboard_clicks.clone();
                 let opens = self.opens.clone();
                 DialogTrigger::new(
+                    "keyboard-trigger",
                     crate::Button::new("keyboard-trigger")
                         .label("Open")
                         .w(px(100.))
@@ -977,6 +976,7 @@ mod tests {
             move |_, _| {
                 let opens = opens.clone();
                 DialogTrigger::new(
+                    "disabled-trigger",
                     crate::Button::new("disabled-trigger")
                         .label("Open")
                         .w(px(100.))
