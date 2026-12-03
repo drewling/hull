@@ -62,6 +62,8 @@ fn startup_details_dialog(
                     .child(
                         div()
                             .id("runtime-bootstrap-error-detail")
+                            .text_size(px(crate::theme::BODY_SIZE))
+                            .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                             .role(gpui::Role::Label)
                             .aria_label(guidance.clone())
                             .child(guidance.clone())
