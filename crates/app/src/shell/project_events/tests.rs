@@ -1225,6 +1225,7 @@ async fn completed_results_retry_loads_the_failed_next_page_without_accepting(
         let shell = harness.read(cx).shell.clone();
         let results = shell.update(cx, |shell, cx| {
             shell.runtime_data = Some(data.clone());
+            shell.snapshot.project_name = Some("Results paging".to_owned());
             shell.destination = super::super::AppDestination::ProjectHome;
             let selection = ProjectSelection::new(project, CommandId::new());
             shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
