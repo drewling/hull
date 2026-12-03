@@ -521,7 +521,7 @@ mod tests {
 
     #[gpui::test]
     fn button_activates_from_its_supplied_focus_handle(cx: &mut gpui::TestAppContext) {
-        use gpui::{AppContext as _, KeyUpEvent, Keystroke};
+        use gpui::{KeyUpEvent, Keystroke};
         use std::{cell::Cell, rc::Rc};
 
         struct Host {
