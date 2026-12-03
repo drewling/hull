@@ -119,6 +119,9 @@ pub(crate) fn welcome_scroll(
     div()
         .id("hull-welcome-scroll")
         .debug_selector(|| "hull-welcome-scroll".to_owned())
+        .on_prepaint(|bounds, window, cx| {
+            gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+        })
         .track_scroll(scroll)
         .flex_1()
         .min_h_0()

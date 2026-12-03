@@ -970,7 +970,10 @@ fn toast_shelf_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
         }
     }
     let retry = retry.expect("Retry receives keyboard focus");
-    assert!(retry.top() >= viewport.top() && retry.bottom() <= viewport.bottom());
+    assert!(
+        retry.top() >= viewport.top() && retry.bottom() <= viewport.bottom(),
+        "focused Retry is visible in shelf: {retry:?}, {viewport:?}"
+    );
     let before = window.debug_bounds("hull-toast-content").unwrap();
     window.simulate_mouse_move(viewport.center(), None, gpui::Modifiers::default());
     window.simulate_event(gpui::ScrollWheelEvent {
@@ -1645,8 +1648,8 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
     assert_eq!(window.debug_bounds("hull-welcome-title"), Some(title));
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     assert!(
-        shelf.top() >= viewport.bottom() + px(12.),
-        "notice clears manually scrolled Welcome"
+        shelf.top() >= before.bottom() + px(12.),
+        "notice clears the whole Welcome viewport: {shelf:?}, {before:?}"
     );
 }
 

@@ -181,7 +181,9 @@ impl gpui::Render for ObstructionHost {
 }
 
 #[gpui::test]
-async fn unrelated_toast_keeps_triage_warning_and_action_clear(cx: &mut gpui::TestAppContext) {
+async fn unrelated_toast_keeps_question_header_and_triage_action_clear(
+    cx: &mut gpui::TestAppContext,
+) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui_kit::base::Root;
     cx.executor().allow_parking();
@@ -228,8 +230,25 @@ async fn unrelated_toast_keeps_triage_warning_and_action_clear(cx: &mut gpui::Te
             window.draw(cx).clear(cx);
         }
     });
+    let requester = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Open Requester"))
+            .expect("requester metadata action is visible")
+            .bounds()
+    });
+    let question = window.debug_bounds("inbox-detail-question").unwrap();
     let triage = window.debug_bounds("inbox-triage-obstruction").unwrap();
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(
+        !shelf.intersects(&question),
+        "toast {shelf:?} obscures selected question {question:?}"
+    );
+    assert!(
+        !shelf.intersects(&requester),
+        "toast {shelf:?} obscures requester metadata {requester:?}"
+    );
     assert!(
         shelf.bottom() + px(12.) <= triage.top() || shelf.top() >= triage.bottom() + px(12.),
         "toast {shelf:?} covers triage {triage:?}"

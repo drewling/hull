@@ -273,6 +273,9 @@ impl DecisionsView {
         );
         if !self.inline {
             let source = div()
+                .on_prepaint(|bounds, window, cx| {
+                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+                })
                 .flex()
                 .items_center()
                 .gap(px(spacing::XS))
@@ -321,6 +324,11 @@ impl DecisionsView {
             .child(
                 div()
                     .id("inbox-detail-question")
+                    .on_prepaint(|bounds, window, cx| {
+                        gpui_kit::base::Root::observe_content_obstruction(
+                            bounds, false, window, cx,
+                        );
+                    })
                     .role(gpui::Role::Label)
                     .aria_label(request.question.clone())
                     .w_full()
@@ -335,6 +343,11 @@ impl DecisionsView {
             )
             .child(
                 div()
+                    .on_prepaint(|bounds, window, cx| {
+                        gpui_kit::base::Root::observe_content_obstruction(
+                            bounds, false, window, cx,
+                        );
+                    })
                     .w_full()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)

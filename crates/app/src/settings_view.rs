@@ -427,6 +427,9 @@ impl Render for SettingsView {
         div()
             .id("settings-shortcuts-page")
             .debug_selector(|| "settings-page-scroll".to_owned())
+            .on_prepaint(|bounds, window, cx| {
+                gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+            })
             .key_context("Settings")
             .on_action(
                 cx.listener(|this, _: &FocusNextSettingsControl, window, cx| {
