@@ -519,6 +519,82 @@ async fn lead_chat_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn project_navigation_from_open_model_menu_keeps_hidden_composer_unfocused(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::Focusable as _;
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| cx.set_global(KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![]));
+    let (_runtime, data, _target, seat, _) =
+        crate::seat_view::tests::catalog::scripted_model_fixture(root.path(), &executor, provider);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(1280.), px(480.)));
+    let view = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.set_destination(AppDestination::Seats, cx);
+            shell.selected_index = Some(0);
+            shell.sync_seat_view(window, cx);
+            shell.active_seat_view(cx).unwrap().clone()
+        })
+    });
+    window.update(|window, cx| {
+        window.activate_window();
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let project = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Project Project"))
+            .expect("visible Project sidebar row")
+            .bounds()
+    });
+    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| {
+            picker.open && picker.menu.borrow().is_some()
+        })
+        .await;
+    let menu = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        picker.read(cx).menu.borrow().as_ref().unwrap().clone()
+    });
+    window.update(|window, cx| {
+        assert!(menu.focus_handle(cx).contains_focused(window, cx));
+    });
+
+    window.simulate_click(project.center(), Modifiers::default());
+    window.update(|window, cx| {
+        assert_eq!(shell.read(cx).destination, AppDestination::ProjectHome);
+        assert!(shell.read(cx).focus_handle.is_focused(window));
+        assert!(!view.read(cx).composer_contains_focus(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_next_frame();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(shell.read(cx).destination, AppDestination::ProjectHome);
+        assert!(shell.read(cx).focus_handle.is_focused(window));
+        assert!(
+            !view.read(cx).composer_contains_focus(window, cx),
+            "deferred model-menu restoration must not refocus the hidden composer"
+        );
+    });
+}
+
+#[gpui::test]
 async fn lead_chat_retries_a_failed_lead_read(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
