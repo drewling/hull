@@ -448,15 +448,20 @@ fn owned_toast_action_receives_pointer_over_its_popover(cx: &mut gpui::TestAppCo
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     let retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.label() == Some("Retry"))
+            .find(|item| item.label() == Some("Retry") && shelf.contains(&item.bounds().center()))
             .unwrap()
             .bounds()
             .center()
     });
     let popover = window.debug_bounds("overlap-content").unwrap();
+    assert!(
+        shelf.contains(&retry),
+        "retry {retry:?} must be visible in {shelf:?}"
+    );
     assert!(
         popover.contains(&retry),
         "retry {retry:?} must overlap {popover:?}"
