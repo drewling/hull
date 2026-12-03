@@ -1,0 +1,12 @@
+# 1280x1000, HULL_AWAY_CAPTURE=updates HULL_CAPTURE_COMPLETED_PAGE_ERROR=1.
+# The marked scratch store has a malformed synthetic result on the second page.
+click:51,158
+wait-for-button Message lead
+hover:900,600
+scroll 0 -24000
+wait-for-button More results
+click-button More results
+wait-for-visible Couldn’t load completed results.
+wait-for-button Retry
+shot completed-results-page-failure
+# Do not activate Retry or Accept.
