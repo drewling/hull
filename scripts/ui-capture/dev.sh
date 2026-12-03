@@ -149,6 +149,7 @@ shot|recording)
     FIXTURES=()
     case "${HULL_CAPTURE_TOOL_ROWS:-}" in
       1) FIXTURES+=(--tool-row-fixture) ;;
+      skill) FIXTURES+=(--skill-activity-fixture) ;;
       queued) FIXTURES+=(--queued-message-fixture) ;;
     esac
     case "${HULL_CAPTURE_CODE_BLOCK:-}" in

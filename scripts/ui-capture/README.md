@@ -62,7 +62,7 @@ For a retained Learned profile after a refresh failure, set `HULL_CAPTURE_LEARNE
 
 For completed-result evidence, set `HULL_CAPTURE_COMPLETED_RESULTS=1` and use `completed-results-evidence.scn` at 1280x1000. It restores scratch Project Home, opens the completed result, expands its conversation evidence and selects an unsupported ZIP. For the Markdown outcome body, use `HULL_CAPTURE_COMPLETED_RESULTS=markdown` and `completed-result-markdown.scn` at 1280x1200. It shows the 256-character outcome preview, then loads the 2,140-character outcome ending `End of the Markdown release review.` without activating Accept or the synthetic link.
 
-For expanded last-recorded queued message activity, set `HULL_CAPTURE_TOOL_ROWS=queued` and use `message-queued-expanded.scn`. The seeded call and result are synthetic transcript data; no message is dispatched.
+For expanded last-recorded queued message activity, set `HULL_CAPTURE_TOOL_ROWS=queued` and use `message-queued-expanded.scn`. The seeded call and result are synthetic transcript data; no message is dispatched. For a successful loaded skill result, use `HULL_CAPTURE_TOOL_ROWS=skill` with `skill-activity-expanded.scn`. It seeds the Runtime result shape, including a synthetic source path; no skill is invoked.
 
 For a large plain-text code block, set `HULL_CAPTURE_CODE_BLOCK=large` and use `code-large.scn`. The seeded Rust block contains four visible lines and a long synthetic comment to cross the highlighting limit; no tool or provider runs.
 
