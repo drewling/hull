@@ -31,6 +31,26 @@ fn fixture(pages: Vec<(&'static str, &'static str)>) -> (String, thread::JoinHan
 }
 
 #[test]
+fn discovery_excludes_non_chat_ids_without_rejecting_chat_names() {
+    for id in [
+        "text-embedding-3",
+        "openai/gpt-audio-preview",
+        "whisper-1",
+        "gpt-image-1",
+        "omni-moderation-latest",
+    ] {
+        assert!(!is_chat_model(id), "{id}");
+    }
+    for id in [
+        "vendor/gpt-next",
+        "claude-sonnet-5-5",
+        "vendor/searchlight-chat",
+    ] {
+        assert!(is_chat_model(id), "{id}");
+    }
+}
+
+#[test]
 fn provider_model_keeps_reported_names_limits_and_exact_prices() {
     let model = parse_model(&serde_json::json!({
         "id": "vendor/new-model", "name": "New Model",

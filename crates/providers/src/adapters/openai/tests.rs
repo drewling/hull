@@ -122,8 +122,8 @@ async fn model_discovery_uses_the_connected_route_credentials_and_returns_offere
 }
 
 #[tokio::test]
-async fn subscription_model_discovery_uses_the_session_token_on_its_route() {
-    let body = r#"{"data":[{"id":"gpt-account-model"}]}"#;
+async fn subscription_model_discovery_uses_session_and_filters_unrelated_models() {
+    let body = r#"{"data":[{"id":"gpt-account-model"},{"id":"gpt-embedding-3"},{"id":"other-family-new"}]}"#;
     let (endpoint, received, server) = fixture("200 OK", "", body);
     let (sessions, reference) = super::super::openai_siwc::tests::catalog_session();
     let adapter = OpenAiAdapter::with_optional_timeouts(
