@@ -302,7 +302,8 @@ impl AppShell {
             self.runtime_startup_error = Some(
                 if std::env::var("HULL_CAPTURE_STARTUP_FAILURE").as_deref() == Ok("long") {
                     format!(
-                        "{message}\n\nReview the available guidance and account settings before choosing an action.\n\nIf the problem continues, close these details and use the available actions in the notice. You can return here to read the details again.\n\nAdditional diagnostic information can be read in this scrollable area when it is available."
+                        "{message}\n\nReview the available guidance and account settings before choosing an action.\n\nIf the problem continues, close these details and use the available actions in the notice. You can return here to read the details again.\n\nAdditional diagnostic information can be read in this scrollable area when it is available.{}\n\nEnd of synthetic startup details.",
+                        "\n\nThe environment could not be prepared. Review the guidance above before trying again.".repeat(6),
                     )
                 } else {
                     message.into()

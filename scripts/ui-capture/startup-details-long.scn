@@ -2,6 +2,7 @@
 wait-for-button Details
 click-button Details
 wait-for-button Close
+# Compare these shots: the final diagnostic must appear only after scrolling.
 shot startup-details-long-top
 hover:380,220
 scroll 0 -600
