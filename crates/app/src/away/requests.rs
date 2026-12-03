@@ -158,6 +158,7 @@ impl AwayView {
             return;
         }
         self.page_failure = None;
+        self.page_failure_dismissed = false;
         self.page_refresh_required = false;
         self.page_first_new = None;
         self.start(Stage::More(interval, cursor.to_owned()), cx);
@@ -232,6 +233,7 @@ impl AwayView {
                             } else {
                                 let failure = Rc::new(());
                                 view.page_failure = Some(failure.clone());
+                                view.page_failure_dismissed = false;
                                 view.page_refresh_required = invalid_cursor;
                                 cx.emit(AwayEvent::BriefingPageFailed(failure));
                             }

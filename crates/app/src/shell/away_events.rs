@@ -53,6 +53,8 @@ impl AppShell {
                 }
                 use crate::toast_stack::ToastWindowExt as _;
                 let away = self.away.downgrade();
+                let dismissed = away.clone();
+                let dismiss_failure = failure.clone();
                 let shell = cx.weak_entity();
                 let failure = failure.clone();
                 window.push_toast(
@@ -61,6 +63,14 @@ impl AppShell {
                         .message("Couldn’t load more items.")
                         .persistent()
                         .with_dismiss("dismiss-away-page-failure")
+                        .on_dismiss(move |_, cx| {
+                            // The briefing may have closed before dismissal.
+                            dismissed
+                                .update(cx, |away, cx| {
+                                    away.dismiss_page_failure(&dismiss_failure, cx)
+                                })
+                                .ok();
+                        })
                         .action(move |_, _| {
                             let away = away.clone();
                             let shell = shell.clone();

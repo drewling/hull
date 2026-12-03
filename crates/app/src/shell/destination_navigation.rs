@@ -95,6 +95,23 @@ impl AppShell {
         }
         if destination != AppDestination::AwayBriefing && destination != self.destination {
             let leaving_briefing = self.destination == AppDestination::AwayBriefing;
+            if leaving_briefing {
+                let window = self.window_handle;
+                let shell = cx.weak_entity();
+                cx.defer(move |cx| {
+                    // The window may close, or the user may return before this runs.
+                    window
+                        .update(cx, |_, window, cx| {
+                            use crate::toast_stack::ToastWindowExt as _;
+                            if shell.upgrade().is_some_and(|shell| {
+                                shell.read(cx).destination != AppDestination::AwayBriefing
+                            }) {
+                                window.remove_toast::<crate::away::AwayPageNotice>(cx);
+                            }
+                        })
+                        .ok();
+                });
+            }
             self.away.update(cx, |away, _| {
                 away.cancel_return();
                 if leaving_briefing {

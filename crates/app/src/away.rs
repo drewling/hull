@@ -96,6 +96,7 @@ pub(crate) struct AwayView {
     next_cursor: Option<String>,
     page_loading: bool,
     page_failure: Option<Rc<()>>,
+    page_failure_dismissed: bool,
     page_refresh_required: bool,
     page_first_new: Option<String>,
     page_identity: Rc<()>,
@@ -143,6 +144,7 @@ impl AwayView {
 
         self.focus_done_pending = true;
         if let Some(failure) = &self.page_failure
+            && !self.page_failure_dismissed
             && !window.has_toast::<AwayPageNotice>(cx)
         {
             cx.emit(AwayEvent::BriefingPageFailed(failure.clone()));
