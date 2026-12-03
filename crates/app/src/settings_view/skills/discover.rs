@@ -240,18 +240,15 @@ impl DiscoverSkillsView {
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.task = None;
-                match repositories {
-                    Ok(repositories) => {
-                        let registered = repositories
-                            .sources
-                            .iter()
-                            .map(|source| source.id.clone())
-                            .collect::<Vec<_>>();
-                        view.scans
-                            .retain(|scan| registered.contains(&scan.repository.id));
-                        view.repositories = Some(repositories);
-                    }
-                    Err(_) => {}
+                if let Ok(repositories) = repositories {
+                    let registered = repositories
+                        .sources
+                        .iter()
+                        .map(|source| source.id.clone())
+                        .collect::<Vec<_>>();
+                    view.scans
+                        .retain(|scan| registered.contains(&scan.repository.id));
+                    view.repositories = Some(repositories);
                 }
                 if let Ok(snapshot) = destinations {
                     view.set_destinations(snapshot);
