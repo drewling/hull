@@ -454,24 +454,19 @@ fn render_entry(
         row = row.child(options);
     }
     if matches!(choice.action, HostMcpImportAction::Rename(_)) {
-        row = row.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XS))
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .line_height(px(RELAXED_LINE_HEIGHT))
-                        .child("New server name"),
-                )
-                .child(crate::components::text_input_state(
-                    Input::new(&choice.rename).aria_label("New server name"),
-                    busy,
-                    false,
-                    app,
-                )),
-        );
+        row = row
+            .child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .line_height(px(RELAXED_LINE_HEIGHT))
+                    .child("New server name"),
+            )
+            .child(crate::components::text_input_state(
+                Input::new(&choice.rename).aria_label("New server name"),
+                busy,
+                false,
+                app,
+            ));
     }
     row.into_any_element()
 }
