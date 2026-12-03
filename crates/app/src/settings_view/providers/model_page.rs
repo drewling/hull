@@ -643,7 +643,9 @@ impl ModelPage {
             return page
                 .child(
                     div()
-                        .mt(px(spacing::SM))
+                        .when(!self.discovery_incomplete, |empty| {
+                            empty.mt(px(spacing::SM))
+                        })
                         .text_size(px(BODY_SIZE))
                         .text_color(theme.text_muted)
                         .child("No models found. Try another search or Find models."),
