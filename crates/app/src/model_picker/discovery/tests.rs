@@ -278,55 +278,6 @@ fn credential_denial_discards_fallback_payload_without_retry() {
 }
 
 #[test]
-fn transient_builtin_fallback_keeps_models_and_exposes_manual_refresh() {
-    let routes = [route("a")];
-    let mut fallback = identified(RouteModelDiscovery::Incomplete {
-        models: vec![hull_runtime::ProviderModel {
-            id: "fallback-model".to_owned(),
-            display_name: None,
-            context_window_tokens: None,
-            max_output_tokens: None,
-            pricing: None,
-        }],
-    });
-    fallback.built_in = true;
-    let (found, status, retry, completed, denied) = list_routes_until(
-        &routes,
-        |_| {
-            let fallback = fallback.clone();
-            Box::pin(async move { Ok(fallback) })
-        },
-        budget_never,
-        || false,
-    )
-    .now_or_never()
-    .expect("synthetic fallback completes");
-    assert_eq!(status, Ok(DiscoveryStatus::Incomplete));
-    assert_eq!(retry, vec![route("a")]);
-    assert_eq!(completed, vec![route("a")]);
-    assert!(denied.is_empty());
-    assert!(
-        found
-            .iter()
-            .any(|model| model.source == ModelCatalogSource::BuiltIn)
-    );
-
-    fallback.refused = true;
-    let (_, _, retry, _, _) = list_routes_until(
-        &routes,
-        |_| {
-            let fallback = fallback.clone();
-            Box::pin(async move { Ok(fallback) })
-        },
-        budget_never,
-        || false,
-    )
-    .now_or_never()
-    .expect("synthetic refusal fallback completes");
-    assert!(retry.is_empty());
-}
-
-#[test]
 fn incomplete_route_keeps_returned_models_without_an_error() {
     let routes = [route("a")];
     let (found, status) = run(&routes, |_| incomplete_models(&["m1"]), budget_never, false);
@@ -757,18 +708,33 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                     Some(crate::composer_pill::ModelChoiceTarget::RetryDiscovery(_))
                 )
             }));
-            let mut fallback = discovered(route("a"), "fallback");
-            fallback.source = ModelCatalogSource::BuiltIn;
+            picker.discovered_models.clear();
+            let route = route("a");
+            let mut fallback = identified(RouteModelDiscovery::Incomplete {
+                models: vec![hull_runtime::ProviderModel {
+                    id: "fallback-model".to_owned(),
+                    display_name: None,
+                    context_window_tokens: None,
+                    max_output_tokens: None,
+                    pricing: None,
+                }],
+            });
+            fallback.built_in = true;
+            let (models, result, retry, completed, denied) = list_routes_until(
+                std::slice::from_ref(&route),
+                |_| {
+                    let fallback = fallback.clone();
+                    Box::pin(async move { Ok(fallback) })
+                },
+                budget_never,
+                || false,
+            )
+            .now_or_never()
+            .expect("synthetic fallback completes");
             super::update_discovered_models(
                 picker,
                 &request,
-                (
-                    vec![fallback],
-                    Ok(DiscoveryStatus::Incomplete),
-                    vec![route("a")],
-                    vec![route("a")],
-                    vec![],
-                ),
+                (models, result, retry, completed, denied),
                 vec![],
                 Some(window),
                 cx,
