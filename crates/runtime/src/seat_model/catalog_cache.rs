@@ -24,6 +24,7 @@ fn cache_path(data_dir: &Path, key: &CatalogKey) -> Option<PathBuf> {
     };
     // Credentials can be replaced outside Hull without changing their reference.
     if identity.provider != ProviderKind::ChatCompletions
+        || identity.auth != RouteAuth::ApiKey
         || identity.api_key_env.is_some()
         || identity.credential.is_some()
     {
