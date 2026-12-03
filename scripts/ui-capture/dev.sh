@@ -59,26 +59,17 @@ begin_capture_scratch() {
 }
 
 run_capture_seed() {
-  local identity requirement
-  identity=$(security find-identity -v -p codesigning | python3 -c '
-import os, re, sys
-requested = os.environ.get("HULL_DEV_SIGN_IDENTITY")
-for line in sys.stdin.read().splitlines():
-    match = re.match(r"^\s*\d+\)\s+([0-9A-F]{40})\s+\"(Apple Development:[^\"]+)\"", line)
-    if match and (not requested or requested in match.groups()):
-        print(match.group(1))
-        break
-')
-  [[ -n $identity ]] || { echo "capture: no matching Apple Development identity" >&2; return 1; }
-  requirement="=certificate leaf = H\"$identity\""
-  codesign --verify --strict -R "$requirement" "$BIN"
-  SEED_DIR=$(make_scratch hull-seed.)
-  cp "$SEED" "$SEED_DIR/capture_seed"
-  HULL_DEV_SIGN_IDENTITY="$identity" "$ROOT/scripts/sign-dev" "$SEED_DIR/capture_seed"
-  codesign --verify --strict -R "$requirement" "$SEED_DIR/capture_seed"
-  shasum -a 256 "$SEED_DIR/capture_seed"
+  codesign --verify --strict "$BIN" || {
+    echo "capture: signed app verification failed: $BIN" >&2
+    return 1
+  }
+  codesign --verify --strict "$SEED" || {
+    echo "capture: signed capture seed verification failed: $SEED" >&2
+    return 1
+  }
+  shasum -a 256 "$SEED"
   HOME="$HOME_DIR" TMPDIR="$TMPDIR" HULL_KEYCHAIN_SERVICE_SUFFIX="$CAPTURE_RUN_KEYCHAIN_SUFFIX" \
-    "$SEED_DIR/capture_seed" "$@" "$DATA"
+    "$SEED" "$@" "$DATA"
 }
 
 case "${1:-}" in
@@ -90,7 +81,8 @@ build)
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
   generation=$(mktemp -d "$TARGET/signed-$(git rev-parse --short HEAD).XXXXXX")
   cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$TARGET/debug/examples/capture_seed" "$generation/"
-  "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull"
+  "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull" "$generation/capture_seed"
+  codesign --verify --strict "$generation/capture_seed"
   git rev-parse --short HEAD >"$generation/hull-app.sha"
   python3 - "$generation" "$TARGET/signed" <<'PYTHON'
 import os, shutil, sys
@@ -113,7 +105,7 @@ PYTHON
 shot|recording)
   MODE=$1
   CAPTURE_PROVIDER_PID=
-  trap 'if [[ -n ${CAPTURE_PROVIDER_PID:-} ]]; then kill "$CAPTURE_PROVIDER_PID" 2>/dev/null || true; wait "$CAPTURE_PROVIDER_PID" 2>/dev/null || true; fi; [[ -z ${SEED_DIR:-} ]] || rm -rf -- "$SEED_DIR"; [[ -z ${HOME_DIR:-} ]] || rm -rf -- "$HOME_DIR"' EXIT
+  trap 'if [[ -n ${CAPTURE_PROVIDER_PID:-} ]]; then kill "$CAPTURE_PROVIDER_PID" 2>/dev/null || true; wait "$CAPTURE_PROVIDER_PID" 2>/dev/null || true; fi; [[ -z ${HOME_DIR:-} ]] || rm -rf -- "$HOME_DIR"' EXIT
   OUT=${2:?out dir} SCEN=${3:?scenario file}
   shift 3
   THEME=light SIZE=1280x900
