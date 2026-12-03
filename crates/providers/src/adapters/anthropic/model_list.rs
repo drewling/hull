@@ -5,12 +5,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::{AnthropicAdapter, AnthropicCredentials, AuthError, OAUTH_BETA_HEADERS};
 use crate::{
-    FailureKind, ModelListCompleteness, ProviderError, ProviderModelList, Route, adapters::Secret,
+    FailureKind, ModelListCompleteness, ProviderError, ProviderModel, ProviderModelList, Route,
+    adapters::Secret,
 };
 use url::Url;
 
 pub(super) struct ModelListPage {
-    pub(super) models: Vec<String>,
+    pub(super) models: Vec<ProviderModel>,
     pub(super) next_cursor: Option<String>,
 }
 
@@ -68,7 +69,7 @@ pub(super) async fn list_models(
         models.extend(page.models);
         let Some(next_cursor) = page.next_cursor else {
             return Ok(ProviderModelList {
-                model_ids: models,
+                models,
                 completeness: ModelListCompleteness::Complete,
             });
         };
@@ -123,14 +124,7 @@ pub(super) async fn request_models_page(
         .ok_or(ProviderError::Protocol)?;
     let models = page
         .iter()
-        .map(|model| {
-            model
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-                .ok_or(ProviderError::Protocol)
-        })
+        .map(super::super::model_list::parse_model)
         .collect::<Result<Vec<_>, _>>()?;
     let has_more = value
         .get("has_more")

@@ -9,10 +9,76 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use super::{Secret, shared};
-use crate::{ModelListCompleteness, ProviderError, ProviderModelList};
+use crate::{
+    ModelListCompleteness, ProviderError, ProviderModel, ProviderModelList, ProviderModelPricing,
+};
 
 const MAX_CATALOG_PAGES: usize = 10_000;
 const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
+
+fn unsafe_character(character: char) -> bool {
+    character.is_control()
+        || matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError> {
+    let id = value
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(unsafe_character))
+        .ok_or(ProviderError::Protocol)?;
+    let display_name = value
+        .get("display_name")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("name").and_then(Value::as_str))
+        .map(|name| {
+            name.chars()
+                .filter(|c| !unsafe_character(*c))
+                .take(200)
+                .collect::<String>()
+        })
+        .filter(|name| !name.trim().is_empty());
+    let positive = |pointer: &str| {
+        value
+            .pointer(pointer)
+            .and_then(Value::as_u64)
+            .and_then(|number| u32::try_from(number).ok())
+            .filter(|number| *number > 0)
+    };
+    let price = |key: &str| {
+        value
+            .get("pricing")
+            .and_then(|pricing| pricing.get(key))
+            .and_then(|value| match value {
+                Value::String(text) => Some(text.clone()),
+                Value::Number(number) => Some(number.to_string()),
+                _ => None,
+            })
+            .filter(|text| {
+                text.len() <= 64 && text.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.)
+            })
+    };
+    let pricing = value
+        .get("pricing")
+        .filter(|value| value.is_object())
+        .map(|_| ProviderModelPricing {
+            input: price("prompt"),
+            output: price("completion"),
+            cache_read: price("input_cache_read"),
+            cache_write: price("input_cache_write"),
+        });
+    Ok(ProviderModel {
+        id: id.to_owned(),
+        display_name,
+        context_window_tokens: positive("/max_input_tokens")
+            .or_else(|| positive("/top_provider/context_length"))
+            .or_else(|| positive("/context_length"))
+            .or_else(|| positive("/context_window")),
+        max_output_tokens: positive("/max_tokens")
+            .or_else(|| positive("/top_provider/max_completion_tokens")),
+        pricing,
+    })
+}
 
 pub(super) async fn list_compatible_models(
     client: &Client,
@@ -62,18 +128,14 @@ pub(super) async fn list_compatible_models(
             .and_then(Value::as_array)
             .ok_or(ProviderError::Protocol)?;
         for model in data {
-            let id = model
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.trim().is_empty())
-                .ok_or(ProviderError::Protocol)?;
+            let model = parse_model(model)?;
             bytes = bytes
-                .checked_add(id.len())
+                .checked_add(model.id.len())
                 .ok_or(ProviderError::ModelCatalogLimit)?;
             if bytes > MAX_CATALOG_BYTES {
                 return Err(ProviderError::ModelCatalogLimit);
             }
-            models.push(id.to_owned());
+            models.push(model);
         }
         let links = value.get("links");
         let next_link = match links {
@@ -122,7 +184,7 @@ pub(super) async fn list_compatible_models(
             ModelListCompleteness::Incomplete
         };
         return Ok(ProviderModelList {
-            model_ids: models,
+            models,
             completeness,
         });
     }

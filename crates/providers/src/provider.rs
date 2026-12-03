@@ -35,10 +35,29 @@ pub enum ModelListCompleteness {
     Incomplete,
 }
 
-/// Model identifiers returned by one configured provider route.
+/// Account-specific model details returned by a provider.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct ProviderModel {
+    pub id: String,
+    pub display_name: Option<String>,
+    pub context_window_tokens: Option<u32>,
+    pub max_output_tokens: Option<u32>,
+    pub pricing: Option<ProviderModelPricing>,
+}
+
+/// Exact provider-reported USD per-token prices, when available.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct ProviderModelPricing {
+    pub input: Option<String>,
+    pub output: Option<String>,
+    pub cache_read: Option<String>,
+    pub cache_write: Option<String>,
+}
+
+/// Models returned by one configured provider route.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderModelList {
-    pub model_ids: Vec<String>,
+    pub models: Vec<ProviderModel>,
     pub completeness: ModelListCompleteness,
 }
 

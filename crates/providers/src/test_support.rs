@@ -138,7 +138,13 @@ impl ScriptedProvider {
             requests: Mutex::new(Vec::new()),
             native_results: None,
             model_list: Ok(ProviderModelList {
-                model_ids: vec!["scripted-model".to_owned()],
+                models: vec![crate::ProviderModel {
+                    id: "scripted-model".to_owned(),
+                    display_name: None,
+                    context_window_tokens: None,
+                    max_output_tokens: None,
+                    pricing: None,
+                }],
                 completeness: ModelListCompleteness::Complete,
             }),
             native_requests: Mutex::new(Vec::new()),
@@ -217,7 +223,16 @@ impl ScriptedProvider {
         completeness: ModelListCompleteness,
     ) -> Self {
         self.model_list = Ok(ProviderModelList {
-            model_ids,
+            models: model_ids
+                .into_iter()
+                .map(|id| crate::ProviderModel {
+                    id,
+                    display_name: None,
+                    context_window_tokens: None,
+                    max_output_tokens: None,
+                    pricing: None,
+                })
+                .collect(),
             completeness,
         });
         self
