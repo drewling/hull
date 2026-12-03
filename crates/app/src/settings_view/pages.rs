@@ -1,8 +1,8 @@
 //! Settings pages and the sidebar navigation that picks one.
 
 use gpui::{
-    AnyElement, Context, FocusHandle, InteractiveElement as _, ParentElement as _, Styled as _,
-    Window, div, prelude::*, px,
+    AnyElement, Context, FocusHandle, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName};
 
@@ -240,7 +240,13 @@ impl SettingsView {
             )
             .child(
                 div()
+                    .id("settings-sidebar-pages")
                     .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.nav_scroll)
+                    .reveal_focused_descendant_vertically()
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XXS))

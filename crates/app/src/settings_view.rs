@@ -128,6 +128,7 @@ pub(crate) struct SettingsView {
     appearance_failure: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     nav_focus: Vec<FocusHandle>,
     back_focus: FocusHandle,
+    nav_scroll: gpui::ScrollHandle,
 }
 
 impl SettingsView {
@@ -200,6 +201,7 @@ impl SettingsView {
             appearance_failure: None,
             nav_focus,
             back_focus: cx.focus_handle().tab_stop(true),
+            nav_scroll: gpui::ScrollHandle::new(),
         }
     }
 
