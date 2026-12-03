@@ -1,8 +1,6 @@
 mod actions;
 mod editor;
 mod editor_render;
-mod import;
-mod import_render;
 #[cfg(test)]
 mod tests;
 
@@ -37,7 +35,6 @@ pub(super) struct McpSettingsView {
     context: CancellationToken,
     dialog_context: CancellationToken,
     pending_action: Option<actions::PendingAction>,
-    import_result: Vec<String>,
     notice: Option<String>,
     restart_required: bool,
     busy: bool,
@@ -48,7 +45,6 @@ pub(super) struct McpSettingsView {
     active: bool,
     window: gpui::AnyWindowHandle,
     editor: Option<editor::McpEditor>,
-    import_draft: Option<import::ImportDraft>,
 }
 
 impl McpSettingsView {
@@ -66,7 +62,6 @@ impl McpSettingsView {
             context: CancellationToken::new(),
             dialog_context: CancellationToken::new(),
             pending_action: None,
-            import_result: Vec::new(),
             notice: None,
             restart_required: false,
             busy: false,
@@ -77,7 +72,6 @@ impl McpSettingsView {
             active: false,
             window: window.window_handle(),
             editor: None,
-            import_draft: None,
         };
         view.set_context(data, runtime_starting, cx);
         view
@@ -100,7 +94,6 @@ impl McpSettingsView {
             self.context = CancellationToken::new();
             self.dialog_context = CancellationToken::new();
             self.pending_action = None;
-            self.import_result.clear();
             self.notice = None;
             self.restart_required = false;
             self.task.take();
@@ -111,7 +104,6 @@ impl McpSettingsView {
             self.read_dismissed = false;
             self.sync_read_toast(cx);
             self.editor = None;
-            self.import_draft = None;
         }
         self.data = data;
         self.runtime_starting = runtime_starting;
@@ -285,12 +277,10 @@ impl McpSettingsView {
         let name_tooltip = name.clone();
         let status_label = format!("Last recorded: {status} · {transport}");
         let status_tooltip = status_label.clone();
-        let edit = server.clone();
         let remove = server.clone();
         let toggle = server.clone();
         let weak = cx.weak_entity();
         let toggle_context = self.context.clone();
-        let edit_context = self.context.clone();
         let remove_context = self.context.clone();
         div()
             .w_full()
@@ -357,22 +347,6 @@ impl McpSettingsView {
             )
             .child(
                 action_button(
-                    format!("mcp-edit-{index}"),
-                    ActionVariant::Outline,
-                    ActionSize::Small,
-                )
-                .label("Edit")
-                .flex_shrink_0()
-                .accessibility_label(format!("Edit {name}"))
-                .disabled(self.busy)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if !edit_context.is_cancelled() {
-                        view.open_editor(Some(edit.clone()), window, cx);
-                    }
-                })),
-            )
-            .child(
-                action_button(
                     format!("mcp-remove-{index}"),
                     ActionVariant::Outline,
                     ActionSize::Small,
@@ -396,18 +370,18 @@ impl Render for McpSettingsView {
         let add = action_button("mcp-add", ActionVariant::Primary, ActionSize::Default)
             .label("Add server")
             .disabled(self.data.is_none() || self.busy)
-            .on_click(cx.listener(|view, _, window, cx| view.open_editor(None, window, cx)))
+            .on_click(cx.listener(|view, _, window, cx| view.open_editor(window, cx)))
             .into_any_element();
-        let import = action_button("mcp-import", ActionVariant::Outline, ActionSize::Default)
-            .label("Import from project")
+        let edit_json = action_button("mcp-edit-json", ActionVariant::Outline, ActionSize::Default)
+            .label("Edit in mcp.json")
             .disabled(self.data.is_none() || self.busy)
-            .on_click(cx.listener(|view, _, window, cx| view.open_import(window, cx)));
+            .on_click(cx.listener(|view, _, window, cx| view.edit_json(window, cx)));
         let content = div()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
-            .child(import)
+            .child(edit_json)
             .when_some(self.notice.as_ref(), |body, message| {
                 body.child(
                     empty_state_note(message.clone(), cx)
@@ -416,17 +390,6 @@ impl Render for McpSettingsView {
                         .aria_label(message.clone()),
                 )
             })
-            .children(
-                self.import_result
-                    .iter()
-                    .enumerate()
-                    .map(|(index, message)| {
-                        empty_state_note(message.clone(), cx)
-                            .id(format!("mcp-import-result-{index}"))
-                            .role(gpui::Role::Status)
-                            .aria_label(message.clone())
-                    }),
-            )
             .child(self.render_servers(cx))
             .when(self.read_error.is_some() && self.read_dismissed, |body| {
                 body.child(
@@ -445,9 +408,7 @@ impl Render for McpSettingsView {
                 )
             })
             .when_some(
-                self.error
-                    .as_ref()
-                    .filter(|_| self.editor.is_none() && self.import_draft.is_none()),
+                self.error.as_ref().filter(|_| self.editor.is_none()),
                 |body, error| {
                     let failure = error.clone();
                     let error_id = self.error_id.clone();

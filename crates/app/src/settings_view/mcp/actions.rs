@@ -1,7 +1,6 @@
 use gpui::{AppContext as _, Context, ParentElement as _, Window};
 use gpui_component::WindowExt as _;
-use hull_core::ProjectId;
-use hull_runtime::{HostMcpImportAction, HostMcpSummary};
+use hull_runtime::HostMcpSummary;
 use tokio_util::sync::CancellationToken;
 
 fn saved_refresh_failed(result: &Result<(), crate::runtime_data::ProjectCommandError>) -> bool {
@@ -31,13 +30,7 @@ fn registry_changed(result: &Result<(), crate::runtime_data::ProjectCommandError
     )
 }
 
-use super::{
-    McpSettingsView,
-    editor::McpEditor,
-    editor_render,
-    import::{ImportDraft, ImportRetry},
-    import_render,
-};
+use super::{McpSettingsView, editor::McpEditor, editor_render};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum PendingAction {
@@ -46,6 +39,74 @@ pub(super) enum PendingAction {
 }
 
 impl McpSettingsView {
+    pub(super) fn edit_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self
+            .data
+            .as_ref()
+            .and_then(|data| data.data_dir())
+            .map(|root| root.join("mcp.json"))
+        else {
+            return;
+        };
+        let Some(label) = path.to_str() else {
+            return;
+        };
+        if !path.is_absolute() || crate::transcript::without_control_and_bidi(label) != label {
+            return;
+        }
+        let response = window.prompt(
+            gpui::PromptLevel::Info,
+            "Open MCP configuration in its default app?",
+            Some(label),
+            &[
+                gpui::PromptButton::cancel("Cancel"),
+                gpui::PromptButton::new("Open"),
+            ],
+            cx,
+        );
+        let context = self.context.clone();
+        cx.spawn(async move |this, cx| {
+            if response.await != Ok(1) || context.is_cancelled() {
+                return;
+            }
+            let file_path = path.clone();
+            let result = cx
+                .background_spawn(async move {
+                    use std::io::Write as _;
+                    match std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&file_path)
+                    {
+                        Ok(mut file) => file.write_all(b"{\"mcpServers\": {}}\n"),
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                            let metadata = std::fs::symlink_metadata(&file_path)?;
+                            if metadata.is_file() {
+                                Ok(())
+                            } else {
+                                Err(std::io::Error::other(
+                                    "MCP configuration is not a regular file",
+                                ))
+                            }
+                        }
+                        Err(error) => Err(error),
+                    }
+                })
+                .await;
+            if context.is_cancelled() {
+                return;
+            }
+            drop(this.update(cx, |view, cx| match result {
+                Ok(()) => cx.open_with_system(&path),
+                Err(_) => {
+                    view.set_error("Couldn’t open MCP configuration.");
+                    cx.notify();
+                }
+            }));
+        })
+        .detach();
+    }
+
     pub(super) fn close_draft(&mut self, cx: &mut Context<Self>) {
         self.dialog_context.cancel();
         if self.busy {
@@ -53,7 +114,6 @@ impl McpSettingsView {
             self.busy = false;
         }
         self.editor = None;
-        self.import_draft = None;
         self.error = None;
         cx.notify();
     }
@@ -68,25 +128,22 @@ impl McpSettingsView {
         })
     }
 
-    pub(super) fn open_editor(
-        &mut self,
-        item: Option<HostMcpSummary>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.busy || self.data.is_none() || item.as_ref().is_some_and(|item| !self.current(item))
-        {
+    pub(super) fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cwd) = self
+            .data
+            .as_ref()
+            .and_then(|data| data.data_dir())
+            .map(std::path::Path::to_path_buf)
+        else {
+            return;
+        };
+        if self.busy {
             return;
         }
         self.dialog_context.cancel();
         self.dialog_context = CancellationToken::new();
         self.error = None;
-        self.editor = Some(McpEditor::new(
-            item.as_ref(),
-            window,
-            cx,
-            self.dialog_context.clone(),
-        ));
+        self.editor = Some(McpEditor::new(cwd, window, cx, self.dialog_context.clone()));
         let weak = cx.weak_entity();
         editor_render::open(window, cx, weak);
         cx.notify();
@@ -106,12 +163,7 @@ impl McpSettingsView {
             return;
         };
         let intent = editor.intent.clone();
-        let (original, revision) = editor
-            .original
-            .clone()
-            .map_or((None, None), |(name, revision)| {
-                (Some(name), Some(revision))
-            });
+
         self.busy = true;
         self.error = None;
         let context = self.context.clone();
@@ -121,7 +173,7 @@ impl McpSettingsView {
             let result = data
                 .submit_project_command(move |runtime| async move {
                     runtime
-                        .save_host_mcp_server(original, name, edit, revision)
+                        .save_host_mcp_server(None, name, edit, None)
                         .await
                 })
                 .await;
@@ -138,11 +190,8 @@ impl McpSettingsView {
                         if unchanged {
                             view.close_draft(cx);
                             window.close_dialog(cx);
-                        } else if let Some(editor) = &mut view.editor {
-                            editor.stale = true;
-                            editor.latest = None;
-                            editor.reviewed = false;
-                            view.set_error("Previous settings were saved. Review current settings before saving your newer draft.");
+                        } else {
+                            view.set_error("The earlier draft was saved. Review your new draft before adding another server.");
                         }
                         if refresh_failed {
                             view.restart_required = true;
@@ -153,63 +202,12 @@ impl McpSettingsView {
                         view.restart_required = true;
                         view.set_error("MCP server was not saved. Restart Hull before changing MCP settings; your draft is retained here.");
                     } else if registry_changed(&result) {
-                        if let Some(editor) = &mut view.editor {
-                            editor.stale = true;
-                            editor.latest = None;
-                            editor.reviewed = false;
-                        }
-                        view.error = None;
+                        view.set_error("MCP settings changed. Review the server name and try again.");
                     } else {
                         view.set_error("Couldn’t save MCP server.");
                     }
                     cx.notify();
                 }));
-            }));
-        }));
-        cx.notify();
-    }
-
-    pub(super) fn review_editor(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        let Some(data) = self.data.clone() else {
-            return;
-        };
-        let Some(name) = self
-            .editor
-            .as_ref()
-            .and_then(|editor| editor.original.as_ref())
-            .map(|(name, _)| name.clone())
-        else {
-            return;
-        };
-        self.busy = true;
-        let context = self.context.clone();
-        let dialog = self.dialog_context.clone();
-        self.task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .submit_project_command(|runtime| async move { runtime.host_mcp_servers().await })
-                .await;
-            if context.is_cancelled() || dialog.is_cancelled() {
-                return;
-            }
-            drop(this.update(cx, |view, cx| {
-                view.task = None;
-                view.busy = false;
-                match result {
-                    Ok(servers) => {
-                        if let Some(editor) = &mut view.editor {
-                            editor.latest =
-                                servers.iter().find(|server| server.name == name).cloned();
-                            editor.reviewed = true;
-                            view.error = None;
-                        }
-                        view.servers = Some(servers);
-                    }
-                    Err(_) => view.set_error("Couldn’t read current MCP settings."),
-                }
-                cx.notify();
             }));
         }));
         cx.notify();
@@ -354,221 +352,5 @@ impl McpSettingsView {
         } else {
             self.refresh(cx);
         }
-    }
-
-    pub(super) fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.data.is_none() {
-            return;
-        }
-        self.dialog_context.cancel();
-        self.dialog_context = CancellationToken::new();
-        self.error = None;
-        self.import_result.clear();
-        self.import_draft = Some(ImportDraft::new());
-        self.load_import_projects(cx);
-        let weak = cx.weak_entity();
-        import_render::open(window, cx, weak);
-        cx.notify();
-    }
-
-    pub(super) fn load_import_projects(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        let Some(data) = self.data.clone() else {
-            return;
-        };
-        let Some(draft) = &self.import_draft else {
-            return;
-        };
-        let offset = draft.next_offset.unwrap_or(0);
-        self.busy = true;
-        self.error = None;
-        let context = self.context.clone();
-        let dialog = self.dialog_context.clone();
-        self.task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_projects(offset, 100).await;
-            if context.is_cancelled() || dialog.is_cancelled() {
-                return;
-            }
-            drop(this.update(cx, |view, cx| {
-                view.task = None;
-                view.busy = false;
-                if let Some(draft) = &mut view.import_draft {
-                    match result {
-                        Ok(page) => {
-                            draft.projects.extend(page.projects);
-                            draft.next_offset = page.next_offset;
-                            draft.retry = None;
-                        }
-                        Err(_) => {
-                            draft.retry = Some(ImportRetry::Projects);
-                            view.set_error("Couldn’t load projects.");
-                        }
-                    }
-                }
-                cx.notify();
-            }));
-        }));
-        cx.notify();
-    }
-
-    pub(super) fn preview_import(
-        &mut self,
-        project: ProjectId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.busy {
-            return;
-        }
-        let Some(data) = self.data.clone() else {
-            return;
-        };
-        let Some(name) = self
-            .import_draft
-            .as_ref()
-            .and_then(|draft| draft.projects.iter().find(|item| item.id == project))
-            .map(|item| item.name.clone())
-        else {
-            return;
-        };
-        self.busy = true;
-        self.error = None;
-        let context = self.context.clone();
-        let dialog = self.dialog_context.clone();
-        let handle = window.window_handle();
-        self.task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .submit_project_command(move |runtime| async move {
-                    runtime.preview_project_mcp_import(project).await
-                })
-                .await;
-            if context.is_cancelled() || dialog.is_cancelled() {
-                return;
-            }
-            drop(cx.update_window(handle, |_, window, cx| {
-                drop(this.update(cx, |view, cx| {
-                    view.task = None;
-                    view.busy = false;
-                    if let Some(mut draft) = view.import_draft.take() {
-                        match result {
-                            Ok(preview) => {
-                                draft.source_name = Some(name);
-                                draft.source_project = Some(project);
-                                draft.set_preview(preview, window, cx, view.dialog_context.clone());
-                            }
-                            Err(_) => {
-                                draft.retry = Some(ImportRetry::Preview(project));
-                                view.set_error("Couldn’t preview MCP servers.");
-                            }
-                        }
-                        view.import_draft = Some(draft);
-                    }
-                    cx.notify();
-                }));
-            }));
-        }));
-        cx.notify();
-    }
-
-    pub(super) fn retry_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.import_draft.as_ref().and_then(|draft| draft.retry) {
-            Some(ImportRetry::Projects) => self.load_import_projects(cx),
-            Some(ImportRetry::Preview(project)) => self.preview_import(project, window, cx),
-            None => {}
-        }
-    }
-
-    pub(super) fn confirm_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.restart_required {
-            return;
-        }
-        let Some(data) = self.data.clone() else {
-            return;
-        };
-        let Some(draft) = &mut self.import_draft else {
-            return;
-        };
-        if draft.preview_expired {
-            return;
-        }
-        let Some(decisions) = draft.decisions(cx) else {
-            return;
-        };
-        if !decisions
-            .iter()
-            .any(|decision| !matches!(decision.action, HostMcpImportAction::Skip))
-        {
-            return;
-        }
-        if !draft.confirm_replace
-            && decisions
-                .iter()
-                .any(|decision| matches!(decision.action, HostMcpImportAction::Replace))
-        {
-            draft.confirm_replace = true;
-            cx.notify();
-            return;
-        }
-        let Some(token) = draft.preview.as_ref().map(|preview| preview.token.clone()) else {
-            return;
-        };
-        let results = decisions
-            .iter()
-            .map(|decision| {
-                let source = super::safe_server_name(Some(&decision.source_name));
-                match &decision.action {
-                    HostMcpImportAction::Skip => format!("{source}: skipped"),
-                    HostMcpImportAction::Import => format!("{source}: imported"),
-                    HostMcpImportAction::Rename(name) => format!(
-                        "{source}: imported as {}",
-                        super::safe_server_name(Some(name))
-                    ),
-                    HostMcpImportAction::Replace => format!("{source}: replaced"),
-                }
-            })
-            .collect();
-        self.busy = true;
-        self.error = None;
-        let context = self.context.clone();
-        let dialog = self.dialog_context.clone();
-        let handle = window.window_handle();
-        self.task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .submit_project_command(move |runtime| async move {
-                    runtime.confirm_project_mcp_import(token, decisions).await
-                })
-                .await;
-            if context.is_cancelled() || dialog.is_cancelled() {
-                return;
-            }
-            drop(cx.update_window(handle, |_, window, cx| {
-                drop(this.update(cx, |view, cx| {
-                    view.task = None;
-                    view.busy = false;
-                    if result.is_ok() || saved_refresh_failed(&result) {
-                        let refresh_failed = saved_refresh_failed(&result);
-                        view.close_draft(cx);
-                        view.import_result = results;
-                        if refresh_failed { view.restart_required = true; view.notice = Some("MCP servers were imported, but refresh failed. Restart Hull before changing MCP settings.".into()); }
-                        window.close_dialog(cx);
-                        view.refresh(cx);
-                    } else if refresh_unavailable(&result) {
-                        view.restart_required = true;
-                        if let Some(draft) = &mut view.import_draft { draft.preview_expired = true; draft.retry = None; }
-                        view.set_error("MCP servers were not imported. Restart Hull before changing MCP settings; choices will need a new preview.");
-                    } else {
-                        if let Some(draft) = &mut view.import_draft {
-                            draft.preview_expired = true;
-                            draft.retry = draft.source_project.map(ImportRetry::Preview);
-                        }
-                        view.set_error("Couldn’t import MCP servers. Retry for a fresh preview; choices will reset.");
-                    }
-                    cx.notify();
-                }));
-            }));
-        }));
-        cx.notify();
     }
 }
