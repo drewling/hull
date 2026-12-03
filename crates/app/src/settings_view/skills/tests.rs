@@ -1105,6 +1105,79 @@ fn mount_skills_view(
 }
 
 #[gpui::test]
+async fn stale_discover_read_retry_does_not_run_after_page_exit(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let fixture = skills_test_fixture();
+    let (view, window) = mount_skills_view(cx, fixture.data.clone(), fixture.project_a);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_active(true, cx);
+            view.open_discover(window, cx);
+        })
+    });
+    window
+        .real_condition(&view, "Discover initial load", |view, cx| {
+            view.discover
+                .as_ref()
+                .is_some_and(|discover| !discover.read(cx).loading)
+        })
+        .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.discover.as_ref().unwrap().update(cx, |discover, _| {
+                discover.read_error = Some(Rc::new(()));
+            });
+            view.sync_discover_read_toast(cx);
+        })
+    });
+    window.run_until_parked();
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t load skill discovery."))
+        );
+        items
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.update(|window, cx| {
+        use gpui::InputEvent as _;
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position: retry,
+                button: gpui::MouseButton::Left,
+                click_count: 1,
+                first_mouse: false,
+                modifiers: gpui::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        view.update(cx, |view, cx| view.set_active(false, cx));
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position: retry,
+                button: gpui::MouseButton::Left,
+                click_count: 1,
+                modifiers: gpui::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let discover = view.read(cx).discover.as_ref().unwrap().read(cx);
+        assert!(!discover.loading);
+        assert!(discover.read_error.is_some());
+    });
+}
+
+#[gpui::test]
 async fn stale_permission_read_retry_does_not_become_a_write(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
@@ -1115,13 +1188,18 @@ async fn stale_permission_read_retry_does_not_become_a_write(cx: &mut gpui::Test
             view.agent_install_enabled == Some(false)
         })
         .await;
-    let retry = window.update(|window, cx| {
+    window.update(|_, cx| {
         view.update(cx, |view, cx| {
+            view.set_active(true, cx);
             view.agent_install_enabled = None;
             view.agent_install_error = Some("Couldn’t load the setting.".into());
             view.agent_install_retry = None;
+            view.sync_agent_install_toast(cx);
             cx.notify();
         });
+    });
+    window.run_until_parked();
+    let retry = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .iter()

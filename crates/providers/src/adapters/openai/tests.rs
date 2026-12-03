@@ -115,6 +115,40 @@ async fn model_discovery_uses_the_connected_route_credentials_and_returns_offere
 }
 
 #[tokio::test]
+async fn subscription_model_discovery_uses_the_session_token_on_its_route() {
+    let body = r#"{"data":[{"id":"gpt-account-model"}]}"#;
+    let (endpoint, received, server) = fixture("200 OK", "", body);
+    let (sessions, reference) = super::super::openai_siwc::tests::catalog_session();
+    let adapter = OpenAiAdapter::with_optional_timeouts(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        super::OpenAiCredentials::Siwc(Arc::new(sessions)),
+        Duration::from_secs(1),
+        None,
+    );
+    let route = Route::new(
+        RouteId::from("subscription"),
+        ProviderId::from("openai"),
+        endpoint,
+        "gpt-test",
+        Some(reference),
+    );
+    let models = adapter
+        .list_models(&route, CancellationToken::new())
+        .await
+        .unwrap();
+    let request = received.recv().unwrap();
+    server.join().unwrap();
+    assert_eq!(models.model_ids, ["gpt-account-model"]);
+    assert!(request.starts_with("GET /v1/models HTTP/1.1"));
+    assert!(
+        request
+            .to_ascii_lowercase()
+            .contains("authorization: bearer old-access-test")
+    );
+}
+
+#[tokio::test]
 async fn model_discovery_distinguishes_empty_from_malformed_catalogs() {
     for (body, valid) in [
         (r#"{"data":[]}"#, true),

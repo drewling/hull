@@ -919,11 +919,11 @@ async fn runtime_discovers_models_from_a_configured_provider_route() {
     let discovered = runtime
         .discover_route_models_identified(route_id, tokio_util::sync::CancellationToken::new())
         .await
-        .unwrap()
-        .outcome;
+        .unwrap();
 
+    assert!(!discovered.built_in);
     assert_eq!(
-        discovered,
+        discovered.outcome,
         hull_runtime::RouteModelDiscovery::Complete {
             model_ids: vec!["scripted-model".to_owned()]
         }

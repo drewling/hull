@@ -26,7 +26,6 @@ mod recovery;
 pub(super) fn render_connection_list(
     profiles: &ProviderProfiles,
     routes: &[hull_runtime::ProviderRouteSummary],
-    glass: bool,
     window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
@@ -55,7 +54,7 @@ pub(super) fn render_connection_list(
         );
         let header =
             provider_row_reveal(&row.option.route_id, header, &profiles.scroll, window, cx);
-        render_provider_card(profiles, &row.option.route_id, header, glass, cx)
+        render_provider_card(profiles, &row.option.route_id, header, cx)
     })
     .collect::<Vec<_>>();
     let rows = rows
@@ -85,7 +84,7 @@ pub(super) fn render_connection_list(
                     );
                     let header =
                         provider_row_reveal(&route.route_id, header, &profiles.scroll, window, cx);
-                    render_provider_card(profiles, &route.route_id, header, glass, cx)
+                    render_provider_card(profiles, &route.route_id, header, cx)
                 }),
         )
         .collect::<Vec<_>>();
@@ -131,7 +130,6 @@ fn render_provider_card(
     profiles: &ProviderProfiles,
     route: &hull_runtime::RouteId,
     header: gpui::AnyElement,
-    glass: bool,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let page = profiles.model_drafts.get(route);
@@ -148,7 +146,6 @@ fn render_provider_card(
                         .model_drafts
                         .values()
                         .any(ModelPage::has_save_failure),
-                    glass,
                     &profiles.scroll,
                     cx,
                 ),
@@ -418,7 +415,6 @@ impl ModelPage {
     pub(super) fn render(
         &self,
         has_save_error: bool,
-        _glass: bool,
         scroll: &gpui::ScrollHandle,
         cx: &mut Context<SettingsView>,
     ) -> gpui::AnyElement {
@@ -653,7 +649,6 @@ impl ModelPage {
                 )
                 .into_any_element();
         }
-        let radius = crate::theme::CONTROL_HEIGHT / 2.;
         let route = self.route.clone();
         let save = crate::components::action_button(
             format!("save-provider-models-{}", route.as_str()),
@@ -661,24 +656,12 @@ impl ModelPage {
             crate::components::ActionSize::Default,
         )
         .label("Save")
+        .glass()
         .disabled(self.saving || self.refresh_failure.is_some())
         .w(px(PROVIDER_MODEL_SAVE_WIDTH))
         .on_click(cx.listener(move |view, _, window, cx| {
             view.provider_profiles.save_models(&route, window, cx);
         }));
-        #[cfg(target_os = "macos")]
-        let save = if _glass && !self.saving && self.refresh_failure.is_none() {
-            div()
-                .relative()
-                .child(save.bg(gpui::transparent_black()).text_color(theme.text))
-                .child(crate::composer_pill::control_glass::backplate(
-                    format!("save-provider-models-glass-{}", self.route.as_str()),
-                    radius,
-                ))
-                .into_any_element()
-        } else {
-            save.into_any_element()
-        };
         page = page
             .child(
                 crate::components::outlined_surface(div(), theme)

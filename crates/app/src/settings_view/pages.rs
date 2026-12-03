@@ -1,10 +1,8 @@
-//! Settings pages and the navigation that picks one. Wide windows show it as the Settings sidebar in
-//! place of the app sidebar; narrow or collapsed layouts keep the app sidebar or rail and show the same
-//! entries as a row above the page.
+//! Settings pages and the sidebar navigation that picks one.
 
 use gpui::{
-    AnyElement, Context, FocusHandle, InteractiveElement as _, ParentElement as _, Styled as _,
-    Window, div, prelude::*, px,
+    AnyElement, Context, FocusHandle, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName};
 
@@ -65,7 +63,7 @@ impl SettingsPage {
             Self::Skills => Icon::new(gpui_kit::assets::IconName::Sparkles),
             Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),
             Self::Voice => Icon::new(IconName::Mic),
-            Self::Mcp => Icon::new(gpui_kit::assets::IconName::Plug),
+            Self::Mcp => Icon::new(gpui_kit::assets::IconName::Server),
             Self::Tools => Icon::new(gpui_kit::assets::IconName::Hammer),
         }
     }
@@ -150,6 +148,11 @@ impl SettingsView {
         self.mcp.update(cx, |view, cx| {
             view.set_active(self.visible && self.page == SettingsPage::Mcp, cx);
         });
+        if let Some(view) = &self.skills {
+            view.update(cx, |view, cx| {
+                view.set_active(self.visible && self.page == SettingsPage::Skills, cx)
+            });
+        }
         #[cfg(feature = "voice")]
         if let Some(card) = &self.voice_install {
             card.update(cx, |card, cx| {
@@ -159,14 +162,6 @@ impl SettingsView {
         if let Some(view) = &self.learned {
             let active = self.visible && self.page == SettingsPage::Learned;
             view.update(cx, |view, cx| view.set_active(active, cx));
-        }
-    }
-
-    /// The shell calls this every frame; only a change repaints.
-    pub(crate) fn set_inline_nav(&mut self, inline: bool, cx: &mut Context<Self>) {
-        if self.inline_nav != inline {
-            self.inline_nav = inline;
-            cx.notify();
         }
     }
 
@@ -212,7 +207,7 @@ impl SettingsView {
         let items = SettingsPage::ALL
             .into_iter()
             .zip(self.nav_focus.clone())
-            .map(|(page, focus)| self.nav_row(page, &focus, true, cx));
+            .map(|(page, focus)| self.nav_row(page, &focus, cx));
         div()
             .debug_selector(|| "settings-sidebar".to_owned())
             .w(px(width))
@@ -250,7 +245,13 @@ impl SettingsView {
             )
             .child(
                 div()
+                    .id("settings-sidebar-pages")
                     .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.nav_scroll)
+                    .reveal_focused_descendant_vertically()
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XXS))
@@ -260,25 +261,10 @@ impl SettingsView {
             .into_any_element()
     }
 
-    pub(super) fn inline_nav_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let items = SettingsPage::ALL
-            .into_iter()
-            .zip(self.nav_focus.clone())
-            .map(|(page, focus)| self.nav_row(page, &focus, false, cx));
-        div()
-            .debug_selector(|| "settings-inline-nav".to_owned())
-            .flex()
-            .flex_wrap()
-            .gap(px(spacing::XXS))
-            .children(items)
-            .into_any_element()
-    }
-
     fn nav_row(
         &self,
         page: SettingsPage,
         focus: &FocusHandle,
-        fill: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
@@ -292,7 +278,7 @@ impl SettingsView {
             .px(px(SIDEBAR_ROW_PAD_X))
             .rounded(px(CONTROL_RADIUS))
             .text_size(px(BODY_SIZE))
-            .text_color(theme.text_muted)
+            .text_color(theme.text)
             .accessibility_label(if self.page == page {
                 // Native accessibility adapters do not expose "selected" on a button, so say it.
                 format!("{}, current page", page.label())
@@ -321,10 +307,12 @@ impl SettingsView {
                 } else {
                     this.select_page(page, cx);
                 }
+                cx.emit(SettingsEvent::PageSelected);
             }));
         div()
             .debug_selector(|| format!("settings-nav-{}", page.label()))
-            .when(fill, |wrapper| wrapper.w_full().px(px(SIDEBAR_ROW_INSET)))
+            .w_full()
+            .px(px(SIDEBAR_ROW_INSET))
             .child(row)
             .into_any_element()
     }

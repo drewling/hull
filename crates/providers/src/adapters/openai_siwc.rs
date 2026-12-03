@@ -503,13 +503,23 @@ impl OpenAiSiwcSessionManager {
     where
         T: DeserializeOwned,
     {
-        self.inner
+        let response = self
+            .inner
             .client
             .post(self.inner.endpoints.token.clone())
             .form(form)
             .send()
             .await
-            .map_err(OAuthError::with_source)?
+            .map_err(OAuthError::with_source)?;
+        if matches!(
+            response.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ) {
+            return Err(OAuthError::Refused {
+                status: response.status().as_u16(),
+            });
+        }
+        response
             .error_for_status()
             .map_err(OAuthError::with_source)?
             .json()
@@ -770,4 +780,4 @@ fn validate_stored_profile(profile: &StoredProfile) -> Result<(), OAuthError> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -102,8 +102,18 @@ async fn first_hull_history_page_must_load_before_send_even_after_descriptors_su
     assert_eq!(provider.request_count(), 1);
     let (observed, release_descriptors) =
         crate::transcript::tests::hold_descriptor_read((None, target.seat));
-    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
-        view: SeatView::new(data.host_data(), target, None, window, cx).unwrap(),
+    let (root_view, window) = cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.host_data(), target, None, window, cx).unwrap();
+        let harness = cx.new(|_| SeatViewFocusHarness { view });
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let harness = window.update(|_, cx| {
+        root_view
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<SeatViewFocusHarness>()
+            .unwrap()
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
     let timeout = window.executor().timer(Duration::from_secs(5));

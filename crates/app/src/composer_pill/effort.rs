@@ -157,6 +157,7 @@ impl Composer {
         &self,
         route: &RouteId,
         effort: Option<ProviderEffort>,
+        window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let current = EFFORT_CHOICES
@@ -167,11 +168,17 @@ impl Composer {
         let composer = cx.weak_entity();
         let disabled = self.status.effort_saving || self.status.sending;
         let id = format!("{}.effort", self.config.id_prefix);
-        let trigger = super::model_chip::picker_trigger(id.clone(), false)
+        #[cfg(target_os = "macos")]
+        let glass =
+            self.status.glow == super::ComposerGlow::Hull && super::control_glass::enabled(window);
+        #[cfg(not(target_os = "macos"))]
+        let glass = false;
+        let trigger = super::model_chip::picker_trigger(id.clone(), glass)
             .label(current)
             .accessibility_label(format!("Effort: {current}"))
             .tooltip("Change reasoning effort for this model route")
-            .disabled(disabled);
+            .disabled(disabled)
+            .when(glass, |button| button.glass());
         if disabled {
             return trigger.into_any_element();
         }

@@ -70,6 +70,51 @@ async fn configured_openrouter_route_is_visible_without_duplicate_subscription_r
 }
 
 #[gpui::test]
+async fn profile_load_failure_uses_shared_toast_and_read_only_retry(test_cx: &mut TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let (settings, mut window) = open_provider_settings(test_cx, project_data.host_data());
+    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
+    crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t load provider profiles."))
+        },
+    )
+    .await;
+    let first = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(!items.iter().any(
+            |item| item.label() == Some("Subscription provider profiles could not be loaded.")
+        ));
+        settings
+            .read(cx)
+            .provider_profiles
+            .load_error
+            .clone()
+            .unwrap()
+    });
+    click_label(&mut window, "Retry");
+    window
+        .real_condition(&settings, "profile read retried", |view, _| {
+            view.provider_profiles
+                .load_error
+                .as_ref()
+                .is_some_and(|current| !std::rc::Rc::ptr_eq(current, &first))
+        })
+        .await;
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn dismissed_connection_retry_stays_off_page_and_preserves_feedback(
     test_cx: &mut TestAppContext,
 ) {
@@ -1071,20 +1116,22 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
 }
 
 #[gpui::test]
-async fn subscription_model_discovery_offers_builtin_models_and_keeps_saved_selection(
+async fn model_discovery_keeps_saved_selection_when_live_list_changes(
     test_cx: &mut TestAppContext,
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
+    let (endpoint, server) = model_list_server(&[r#"{"data":[{"id":"gpt-new"}]}"#]);
+    let routes = serde_json::json!({"default_route":"main","routes":[{
+        "id":"main", "provider_id":"local-main", "provider":"chat_completions",
+        "preset":"lmstudio", "endpoint":endpoint, "model":"gpt-6"
+    }]});
     std::fs::write(
         hull_runtime::host_provider_routes_path(root.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"}]}"#,
-    ).unwrap();
-    std::fs::write(
-        root.path().join("provider-auth.json"),
-        r#"{"version":1,"profiles":{"main":{"provider":"openai","credential_ref":"synthetic-reference"}}}"#,
-    ).unwrap();
+        serde_json::to_vec(&routes).unwrap(),
+    )
+    .unwrap();
     let mut host =
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let (settings, mut window) = open_provider_settings(test_cx, host.data());
@@ -1098,18 +1145,11 @@ async fn subscription_model_discovery_offers_builtin_models_and_keeps_saved_sele
                 .open_models(hull_runtime::RouteId::from("main"), window, cx);
         });
     });
-    wait_for_route_management_state(&mut window, &settings, "built-in models load", |view| {
+    wait_for_route_management_state(&mut window, &settings, "live models load", |view| {
         view.provider_profiles
             .model_drafts
             .get(&hull_runtime::RouteId::from("main"))
-            .is_some_and(|page| {
-                !page.loading
-                    && page.models.iter().any(|model| {
-                        hull_runtime::catalog_models("openai")
-                            .iter()
-                            .any(|known| known.id == model)
-                    })
-            })
+            .is_some_and(|page| !page.loading && page.models.iter().any(|model| model == "gpt-new"))
     })
     .await;
     window.update(|window, cx| {
@@ -1122,6 +1162,7 @@ async fn subscription_model_discovery_offers_builtin_models_and_keeps_saved_sele
         );
     });
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    server.join().unwrap();
 }
 
 #[gpui::test]
@@ -1361,7 +1402,13 @@ async fn reopened_model_page_keeps_replacement_catalog_after_late_response(
                 let deadline = std::time::Instant::now() + Duration::from_secs(10);
                 loop {
                     match listener.accept() {
-                        Ok((socket, _)) => break socket,
+                        Ok((socket, _)) => {
+                            // Accepted sockets may inherit the listener's nonblocking mode.
+                            socket
+                                .set_nonblocking(false)
+                                .expect("make accepted model socket blocking");
+                            break socket;
+                        }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                             assert!(
                                 std::time::Instant::now() < deadline,
@@ -1727,6 +1774,41 @@ async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestApp
         before,
         "cancel does not persist a route"
     );
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn add_provider_opens_on_release_and_allows_press_to_cancel(test_cx: &mut TestAppContext) {
+    let (_root, mut host, _settings, mut window) = fresh_provider_settings(test_cx).await;
+    let bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|snapshot| snapshot.label() == Some("Add provider"))
+            .expect("Add provider")
+            .bounds()
+    });
+    let inside = bounds.center();
+    let outside = gpui::point(px(0.), px(0.));
+    window.simulate_mouse_move(inside, None, gpui::Modifiers::default());
+    window.simulate_mouse_down(inside, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert!(
+        !window.update(gpui_component::WindowExt::has_active_dialog),
+        "press alone must not open the dialog"
+    );
+    window.simulate_mouse_move(
+        outside,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::default(),
+    );
+    window.simulate_mouse_up(outside, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert!(
+        !window.update(gpui_component::WindowExt::has_active_dialog),
+        "releasing outside cancels the press"
+    );
+    window.simulate_click(inside, gpui::Modifiers::default());
+    assert_provider_chooser_open(&mut window, "click");
+    close_provider_chooser_with_escape(&mut window);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 

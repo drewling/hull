@@ -95,6 +95,23 @@ impl AppShell {
         }
         if destination != AppDestination::AwayBriefing && destination != self.destination {
             let leaving_briefing = self.destination == AppDestination::AwayBriefing;
+            if leaving_briefing {
+                let window = self.window_handle;
+                let shell = cx.weak_entity();
+                cx.defer(move |cx| {
+                    // The window may close, or the user may return before this runs.
+                    window
+                        .update(cx, |_, window, cx| {
+                            use crate::toast_stack::ToastWindowExt as _;
+                            if shell.upgrade().is_some_and(|shell| {
+                                shell.read(cx).destination != AppDestination::AwayBriefing
+                            }) {
+                                window.remove_toast::<crate::away::AwayPageNotice>(cx);
+                            }
+                        })
+                        .ok();
+                });
+            }
             self.away.update(cx, |away, _| {
                 away.cancel_return();
                 if leaving_briefing {
@@ -122,6 +139,7 @@ impl AppShell {
         let routines_visibility_changed = (self.destination == AppDestination::Routines)
             != (destination == AppDestination::Routines);
         self.destination = destination;
+        self.sync_mission_usage_toast(cx);
         if routines_visibility_changed && let Some(view) = self.routines_view.clone() {
             let shell = cx.weak_entity();
             let window_handle = self.window_handle;
@@ -398,6 +416,13 @@ impl AppShell {
             }
             crate::settings_view::SettingsEvent::ReturnToContext => {
                 self.return_from_settings(window, cx);
+            }
+            crate::settings_view::SettingsEvent::PageSelected => {
+                if self.ui.roster.sidebar_overlay {
+                    self.ui.roster.sidebar_overlay = false;
+                    self.sidebar_toggle_focus.focus(window, cx);
+                    cx.notify();
+                }
             }
             crate::settings_view::SettingsEvent::AppearanceChanged(appearance) => {
                 self.ui.appearance_override = *appearance;

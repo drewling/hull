@@ -14,8 +14,6 @@ use crate::{
 use std::collections::HashMap;
 
 const COLUMN_SHIFT: f32 = 13.0;
-const HEADER_TITLE_TOP_SHIFT: f32 = -1.0;
-const HEADER_TITLE_LEFT_SHIFT: f32 = 1.0;
 const FOOTER_BOTTOM_INSET: f32 = 43.0;
 
 actions!(
@@ -86,6 +84,7 @@ pub(crate) enum SettingsEvent {
     ProviderChanged,
     ProviderCredentialsChanged(hull_runtime::RouteId),
     ReturnToContext,
+    PageSelected,
     AppearanceChanged(Option<gpui::WindowAppearance>),
     ContrastChanged(bool),
 }
@@ -125,9 +124,9 @@ pub(crate) struct SettingsView {
     visible: bool,
     appearance: Option<gpui::WindowAppearance>,
     appearance_failure: Option<std::rc::Rc<std::cell::Cell<bool>>>,
-    inline_nav: bool,
     nav_focus: Vec<FocusHandle>,
     back_focus: FocusHandle,
+    nav_scroll: gpui::ScrollHandle,
 }
 
 impl SettingsView {
@@ -198,9 +197,9 @@ impl SettingsView {
             visible: false,
             appearance: None,
             appearance_failure: None,
-            inline_nav: false,
             nav_focus,
             back_focus: cx.focus_handle().tab_stop(true),
+            nav_scroll: gpui::ScrollHandle::new(),
         }
     }
 
@@ -329,15 +328,8 @@ impl SettingsView {
 impl SettingsView {
     fn render_learned(&self, cx: &mut Context<Self>, wide_sidebar: bool) -> gpui::AnyElement {
         settings_section(
-            div()
-                .relative()
-                .top(px(-HEADER_TITLE_TOP_SHIFT))
-                .left(px(HEADER_TITLE_LEFT_SHIFT))
-                .child("What Hull has learned"),
-            div()
-                .relative()
-                .top(px(-spacing::XXS))
-                .child("A global profile learned from your answers and overrides."),
+            "What Hull has learned",
+            "A global profile learned from your answers and overrides.",
             None,
             self.learned.as_ref().map_or_else(
                 || {
@@ -389,7 +381,7 @@ impl SettingsView {
             SettingsPage::Appearance => self.render_appearance(cx).into_any_element(),
             SettingsPage::Learned => self.render_learned(
                 cx,
-                !self.inline_nav && window.bounds().size.width >= px(NARROW_WINDOW_BREAKPOINT),
+                window.bounds().size.width >= px(NARROW_WINDOW_BREAKPOINT),
             ),
             SettingsPage::Skills => self.skills.as_ref().map_or_else(
                 || {
@@ -474,7 +466,6 @@ impl Render for SettingsView {
                     .flex_col()
                     .gap(px(spacing::MD))
                     .when(self.page == SettingsPage::Learned, |page| page.min_h_full())
-                    .when(self.inline_nav, |page| page.child(self.inline_nav_row(cx)))
                     .child(
                         div()
                             .w_full()

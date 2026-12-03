@@ -21,6 +21,8 @@ pub(super) struct CompletedResults {
     pub(super) accept_error: bool,
     pub(super) notice: Option<String>,
     pub(super) focus: FocusHandle,
+    window: gpui::AnyWindowHandle,
+    dismissed_failure: Option<Rc<()>>,
     pub(super) action_context: tokio_util::sync::CancellationToken,
     pub(super) task: Option<Task<()>>,
     pub(super) refresh_pending: bool,
@@ -86,6 +88,7 @@ impl CompletedResults {
     pub(super) fn new(
         data: RuntimeProjectData,
         selection: ProjectSelection,
+        window: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
@@ -99,6 +102,8 @@ impl CompletedResults {
             accept_error: false,
             notice: None,
             focus: cx.focus_handle().tab_stop(true),
+            window,
+            dismissed_failure: None,
             action_context: tokio_util::sync::CancellationToken::new(),
             task: None,
             refresh_pending: false,
@@ -156,8 +161,72 @@ impl CompletedResults {
                 Err(_) => CompletedResultsPage::Failed(Rc::new(())),
             };
             self.loading_offset = None;
+            self.sync_load_toast(cx);
             cx.notify();
         }
+    }
+
+    pub(super) fn sync_load_toast(&self, cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        let window = self.window;
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    weak.update(cx, |view, cx| view.show_load_toast(window, cx))
+                        .ok();
+                })
+                .ok();
+        });
+    }
+
+    fn show_load_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::toast_stack::ToastWindowExt as _;
+        let key = ("completed-results-load", cx.entity_id());
+        window.remove_toast1::<Self>(key, cx);
+        let CompletedResultsPage::Failed(failure) = &self.items else {
+            return;
+        };
+        if self.action_context.is_cancelled()
+            || self
+                .dismissed_failure
+                .as_ref()
+                .is_some_and(|dismissed| Rc::ptr_eq(dismissed, failure))
+        {
+            return;
+        }
+        let failure = failure.clone();
+        let dismiss_failure = failure.clone();
+        let dismiss = cx.weak_entity();
+        let retry = cx.weak_entity();
+        let offset = self.offset;
+        window.push_toast(crate::toast_stack::Notice::error()
+            .id1::<Self>(key).message("Couldn’t load completed results.").persistent()
+            .with_dismiss("completed-results-dismiss")
+            .on_dismiss(move |_, cx| {
+                dismiss.update(cx, |view, cx| {
+                    if matches!(&view.items, CompletedResultsPage::Failed(current) if Rc::ptr_eq(current, &dismiss_failure)) {
+                        view.dismissed_failure = Some(dismiss_failure.clone());
+                        cx.notify();
+                    }
+                }).ok();
+            })
+            .action(move |_, _| {
+                let weak = retry.clone(); let failure = failure.clone();
+                crate::theme::toast_retry("completed-results-retry")
+                    .debug_selector(|| "retry-completed-results".to_owned())
+                    .on_click(move |_, window, cx| {
+                        weak.update(cx, |view, cx| {
+                            if !view.action_context.is_cancelled() && view.offset == offset
+                                && view.loading_offset.is_none() && view.accepting.is_none()
+                                && matches!(&view.items, CompletedResultsPage::Failed(current) if Rc::ptr_eq(current, &failure))
+                                && !view.dismissed_failure.as_ref().is_some_and(|dismissed| Rc::ptr_eq(dismissed, &failure)) {
+                                view.focus.focus(window, cx);
+                                view.notice = None;
+                                view.load_page(offset, cx);
+                            }
+                        }).ok();
+                    })
+            }), cx);
     }
 
     pub(super) fn accept(
@@ -246,6 +315,7 @@ impl CompletedResults {
         }
         let selection = self.selection;
         let data = self.data.clone();
+        self.sync_load_toast(cx);
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             #[cfg(test)]
@@ -276,6 +346,7 @@ impl CompletedResults {
                     Err(_) => view.items = CompletedResultsPage::Failed(Rc::new(())),
                 }
                 drop(view.task.take());
+                view.sync_load_toast(cx);
                 if std::mem::take(&mut view.refresh_pending) {
                     view.refresh(cx);
                 }

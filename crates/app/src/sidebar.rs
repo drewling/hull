@@ -276,6 +276,15 @@ impl Sidebar {
     }
 }
 
+fn sidebar_surface(overlay: bool, cx: &App) -> gpui::Rgba {
+    let surface = cx.hull_theme().surface;
+    if !overlay && crate::sidebar_material_enabled() {
+        surface.opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
+    } else {
+        surface
+    }
+}
+
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(props) = self.props.clone() else {
@@ -305,6 +314,9 @@ impl Render for Sidebar {
             .flex()
             .overflow_hidden()
             .child(panel)
+            .when(rail, |frame| {
+                frame.child(div().flex_1().h_full().bg(sidebar_surface(false, cx)))
+            })
             .into_any_element()
     }
 }
@@ -335,13 +347,7 @@ impl Sidebar {
             .flex_shrink_0()
             .px(px(SIDEBAR_ROW_INSET))
             .pt(px(SIDEBAR_ROW_INSET))
-            .bg(if !props.overlay && crate::sidebar_material_enabled() {
-                theme
-                    .surface
-                    .opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
-            } else {
-                theme.surface
-            })
+            .bg(sidebar_surface(props.overlay, cx))
             .when(props.overlay, |sidebar| {
                 sidebar.border_r_1().border_color(theme.border)
             })
@@ -409,13 +415,7 @@ impl Sidebar {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .bg(if crate::sidebar_material_enabled() {
-                theme
-                    .surface
-                    .opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
-            } else {
-                theme.surface
-            })
+            .bg(sidebar_surface(false, cx))
             .pt(px(spacing::XS))
             .border_r_1()
             .border_color(theme.border)
