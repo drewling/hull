@@ -1596,7 +1596,7 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
         } else {
             menu.top() - trigger.bottom()
         };
-        assert_eq!(gap, gpui::px(crate::theme::spacing::XS));
+        assert_eq!(gap, gpui::px(4.));
     });
     window.simulate_resize(gpui::size(gpui::px(120.), gpui::px(480.)));
     window.update(|window, cx| {
