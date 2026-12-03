@@ -376,7 +376,7 @@ async fn explicit_keychain_denial_blocks_repeated_catalog_access_without_provide
         );
     }
     let again = runtime
-        .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
+        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
         .await
         .unwrap();
     assert!(again.credential_denied && !again.refused && !again.built_in);
@@ -387,6 +387,22 @@ async fn explicit_keychain_denial_blocks_repeated_catalog_access_without_provide
             ..
         }
     ));
+    {
+        let mut registry = runtime.inner.route_registry.write().unwrap();
+        registry
+            .catalog_identities
+            .get_mut(&route)
+            .unwrap()
+            .endpoint = "https://changed.example".to_owned();
+    }
+    let changed = runtime
+        .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(!changed.credential_denied);
+    assert!(
+        matches!(changed.outcome, crate::RouteModelDiscovery::Complete { models } if models.iter().any(|model| model.id == "must-not-dispatch"))
+    );
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
