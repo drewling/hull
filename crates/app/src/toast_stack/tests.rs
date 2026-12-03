@@ -217,7 +217,7 @@ struct HeadingHost;
 
 impl Render for HeadingHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_kit::base::Root;
+        use gpui_kit::base::{ElementExt as _, Root};
         div()
             .relative()
             .size_full()
