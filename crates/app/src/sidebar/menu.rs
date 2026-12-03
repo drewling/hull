@@ -192,17 +192,14 @@ pub(super) fn project_actions_button(
         ..
     } = menu;
     let (menu_weak, open_weak) = (weak.clone(), weak.clone());
-    crate::components::apply_action_variant(
-        Button::new(format!("project-menu-{id:?}")),
-        crate::components::ActionVariant::Ghost,
+    crate::components::action_button(
+        format!("project-menu-{id:?}"),
+        crate::components::ActionVariant::IconSquare,
+        crate::components::ActionSize::Small,
     )
     .flex_none()
     .accessibility_label("Project actions")
     .tooltip("Project actions")
-    .small()
-    .size(px(CONTROL_HEIGHT_SM))
-    .px_0()
-    .rounded(px(CONTROL_RADIUS))
     .child(if busy {
         crate::hull_spinner::hull_spinner(crate::hull_spinner::HULL_SPINNER_INLINE_SIZE, true, cx)
             .into_any_element()
