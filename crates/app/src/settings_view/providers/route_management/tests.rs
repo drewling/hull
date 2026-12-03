@@ -70,6 +70,51 @@ async fn configured_openrouter_route_is_visible_without_duplicate_subscription_r
 }
 
 #[gpui::test]
+async fn profile_load_failure_uses_shared_toast_and_read_only_retry(test_cx: &mut TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let (settings, mut window) = open_provider_settings(test_cx, project_data.host_data());
+    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
+    crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t load provider profiles."))
+        },
+    )
+    .await;
+    let first = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(!items.iter().any(
+            |item| item.label() == Some("Subscription provider profiles could not be loaded.")
+        ));
+        settings
+            .read(cx)
+            .provider_profiles
+            .load_error
+            .clone()
+            .unwrap()
+    });
+    click_label(&mut window, "Retry");
+    window
+        .real_condition(&settings, "profile read retried", |view, _| {
+            view.provider_profiles
+                .load_error
+                .as_ref()
+                .is_some_and(|current| !std::rc::Rc::ptr_eq(current, &first))
+        })
+        .await;
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn dismissed_connection_retry_stays_off_page_and_preserves_feedback(
     test_cx: &mut TestAppContext,
 ) {
