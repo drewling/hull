@@ -8,16 +8,6 @@ use gpui_kit::TestSupportExt;
 
 const FAILURE_MESSAGE_MAX_WIDTH: f32 = 480.0;
 
-/// Darkens a fill for hover and pressed without lowering the label contrast the way opacity does.
-fn shade(color: gpui::Rgba, factor: f32) -> gpui::Rgba {
-    gpui::Rgba {
-        r: color.r * factor,
-        g: color.g * factor,
-        b: color.b * factor,
-        a: color.a,
-    }
-}
-
 #[cfg(test)]
 mod context_usage_tests;
 
@@ -360,10 +350,14 @@ impl Composer {
             );
             let welcome_card = notice.inline && notice.welcome && self.status.show_open_folder;
             Some(
-                gpui_kit::base::Button::new(format!(
-                    "{id_prefix}.recovery-action.{:p}",
-                    Rc::as_ptr(&notice.identity)
-                ))
+                crate::components::action_button(
+                    format!(
+                        "{id_prefix}.recovery-action.{:p}",
+                        Rc::as_ptr(&notice.identity)
+                    ),
+                    crate::components::ActionVariant::Primary,
+                    crate::components::ActionSize::Default,
+                )
                 .track_focus(focus)
                 .accessibility_label(if notice.welcome {
                     "Connect a provider".to_owned()
@@ -372,8 +366,6 @@ impl Composer {
                 })
                 .tab_stop(true)
                 .on_click(move |event, window, cx| listener(event, window, cx))
-                .rounded(px(CONTROL_RADIUS))
-                .border_1()
                 .when(welcome_card, |button| {
                     let button = crate::components::welcome_card(
                         button,
@@ -416,20 +408,9 @@ impl Composer {
                 })
                 .when(!welcome_card, |button| {
                     button
-                        .px(px(spacing::SM))
-                        .py(px(spacing::XS))
-                        .border_color(theme.accent)
-                        .bg(theme.accent)
                         .text_size(px(META_SIZE))
-                        .text_color(theme.on_accent)
                         .flex_shrink_0()
-                        .focus_visible(|style| style.border_2().border_color(theme.text))
-                        .active(|style| style.bg(shade(theme.accent, 0.85)))
-                        .hover(|style| style.bg(shade(theme.accent, 0.93)))
                         .child(notice.action_label.clone())
-                })
-                .when(notice.inline && !welcome_card, |button| {
-                    button.h(px(crate::theme::CONTROL_HEIGHT)).py_0()
                 })
                 .into_any_element(),
             )
