@@ -349,71 +349,77 @@ impl Composer {
                 ComposerEvent::RecoveryAction(0, notice.identity.clone()),
             );
             let welcome_card = notice.inline && notice.welcome && self.status.show_open_folder;
-            Some(
+            let id = format!(
+                "{id_prefix}.recovery-action.{:p}",
+                Rc::as_ptr(&notice.identity)
+            );
+            let accessibility_label = if notice.welcome {
+                "Connect a provider".to_owned()
+            } else {
+                notice.actions[0].clone()
+            };
+            let button = if welcome_card {
+                let button = gpui_kit::base::Button::new(id)
+                    .track_focus(focus)
+                    .accessibility_label(accessibility_label)
+                    .tab_stop(true)
+                    .on_click(move |event, window, cx| listener(event, window, cx))
+                    .rounded(px(CONTROL_RADIUS))
+                    .border_1();
+                crate::components::welcome_card(
+                    button,
+                    theme,
+                    focus.is_focused(window) && window.last_input_was_keyboard(),
+                )
+                .on_prepaint(gpui_kit::base::Root::observe_actionable_bounds)
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(spacing::COMPACT))
+                        .child(
+                            gpui_component::Icon::new(gpui_kit::assets::IconName::Sparkles)
+                                .with_size(px(crate::theme::ICON_SIZE))
+                                .text_color(theme.text_muted),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .gap(px(spacing::ICON_GAP))
+                                .child(
+                                    div()
+                                        .line_height(px(spacing::MD))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child("Connect a provider"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(META_SIZE))
+                                        .line_height(px(spacing::MD))
+                                        .text_color(theme.text_muted)
+                                        .child("Set up a provider to start chatting."),
+                                ),
+                        ),
+                )
+                .into_any_element()
+            } else {
                 crate::components::action_button(
-                    format!(
-                        "{id_prefix}.recovery-action.{:p}",
-                        Rc::as_ptr(&notice.identity)
-                    ),
+                    id,
                     crate::components::ActionVariant::Primary,
                     crate::components::ActionSize::Default,
                 )
                 .track_focus(focus)
-                .accessibility_label(if notice.welcome {
-                    "Connect a provider".to_owned()
-                } else {
-                    notice.actions[0].clone()
-                })
+                .accessibility_label(accessibility_label)
                 .tab_stop(true)
                 .on_click(move |event, window, cx| listener(event, window, cx))
-                .when(welcome_card, |button| {
-                    let button = crate::components::welcome_card(
-                        button,
-                        theme,
-                        focus.is_focused(window) && window.last_input_was_keyboard(),
-                    );
-                    button
-                        .on_prepaint(gpui_kit::base::Root::observe_actionable_bounds)
-                        .child(
-                            div()
-                                .flex()
-                                .items_start()
-                                .gap(px(spacing::COMPACT))
-                                .child(
-                                    gpui_component::Icon::new(gpui_kit::assets::IconName::Sparkles)
-                                        .with_size(px(crate::theme::ICON_SIZE))
-                                        .text_color(theme.text_muted),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .items_start()
-                                        .gap(px(spacing::ICON_GAP))
-                                        .child(
-                                            div()
-                                                .line_height(px(spacing::MD))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .child("Connect a provider"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(META_SIZE))
-                                                .line_height(px(spacing::MD))
-                                                .text_color(theme.text_muted)
-                                                .child("Set up a provider to start chatting."),
-                                        ),
-                                ),
-                        )
-                })
-                .when(!welcome_card, |button| {
-                    button
-                        .text_size(px(META_SIZE))
-                        .flex_shrink_0()
-                        .child(notice.action_label.clone())
-                })
-                .into_any_element(),
-            )
+                .text_size(px(META_SIZE))
+                .flex_shrink_0()
+                .child(notice.action_label.clone())
+                .into_any_element()
+            };
+            Some(button)
         } else {
             None
         }
