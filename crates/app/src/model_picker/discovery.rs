@@ -435,9 +435,10 @@ where
                         }));
                     }
                     RouteModelDiscovery::Incomplete { models } => {
-                        if models.is_empty() && !identified.refused {
+                        if !identified.refused && (models.is_empty() || identified.built_in) {
                             retry_routes.push(route.clone());
-                        } else if !models.is_empty() {
+                        }
+                        if !models.is_empty() {
                             completed_routes.push(route.clone());
                         }
                         if identified.refused && models.is_empty() {

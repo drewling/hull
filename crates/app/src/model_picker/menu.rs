@@ -219,7 +219,7 @@ impl ModelPicker {
             choices.insert(
                 0,
                 ModelPickerChoice {
-                    label: "Retry model discovery".to_owned(),
+                    label: "Refresh models".to_owned(),
                     target: Some(ModelChoiceTarget::RetryDiscovery(failure.clone())),
                     style: ModelPickerChoiceStyle::StandaloneAction,
                     disabled: !self.can_retry_discovery(failure),
