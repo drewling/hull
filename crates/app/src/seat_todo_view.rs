@@ -208,6 +208,7 @@ impl SeatTodoView {
                         |header, summary| {
                             header.child(
                                 div()
+                                    .id("seat-work-plan-summary")
                                     .text_size(px(META_SIZE))
                                     .line_height(px(WORK_PLAN_COUNT_LINE_HEIGHT))
                                     .font_weight(gpui::FontWeight::MEDIUM)
