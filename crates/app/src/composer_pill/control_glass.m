@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 #if __has_include(<AppKit/NSGlassEffectView.h>)
 @interface HullControlGlass : NSView
@@ -25,6 +26,8 @@ void *hull_control_glass_create(void *native_view, float radius, bool below) {
     if (@available(macOS 26.0, *)) {
         NSView *view = (__bridge NSView *)native_view;
         HullControlGlass *overlay = [[HullControlGlass alloc] initWithFrame:NSZeroRect];
+        overlay.wantsLayer = YES;
+        overlay.layer.masksToBounds = YES;
         NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:NSZeroRect];
         glass.style = NSGlassEffectViewStyleRegular;
         glass.cornerRadius = radius;
@@ -32,7 +35,6 @@ void *hull_control_glass_create(void *native_view, float radius, bool below) {
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
         if (@available(macOS 27.0, *)) glass.effectIsInteractive = NO;
 #endif
-        glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         [overlay addSubview:glass];
         [overlay setAccessibilityElement:NO];
         [view.superview addSubview:overlay positioned:below ? NSWindowBelow : NSWindowAbove relativeTo:view];
@@ -52,7 +54,7 @@ void hull_control_glass_tint(void *handle, float red, float green, float blue, f
 #endif
 }
 
-void hull_control_glass_frame(void *handle, void *native_view, float x, float y, float width, float height, bool visible, float opacity) {
+void hull_control_glass_frame(void *handle, void *native_view, float x, float y, float width, float height, float clipX, float clipY, float clipWidth, float clipHeight, bool visible, float opacity) {
     NSView *glass = (__bridge NSView *)handle;
     NSView *view = (__bridge NSView *)native_view;
     if (glass.superview == nil || glass.superview != view.superview) return;
@@ -63,8 +65,15 @@ void hull_control_glass_frame(void *handle, void *native_view, float x, float y,
     NSRect rect = NSMakeRect(NSMinX(bounds) + x,
         view.isFlipped ? NSMinY(bounds) + y : NSMaxY(bounds) - y - height,
         width, height);
+    NSRect clip = NSMakeRect(NSMinX(bounds) + clipX,
+        view.isFlipped ? NSMinY(bounds) + clipY : NSMaxY(bounds) - clipY - clipHeight,
+        clipWidth, clipHeight);
     NSRect frame = [view convertRect:rect toView:glass.superview];
-    if (!NSEqualRects(glass.frame, frame)) glass.frame = frame;
+    NSRect clipFrame = [view convertRect:clip toView:glass.superview];
+    if (!NSEqualRects(glass.frame, clipFrame)) glass.frame = clipFrame;
+    NSView *material = glass.subviews.firstObject;
+    NSRect materialFrame = [glass convertRect:frame fromView:glass.superview];
+    if (!NSEqualRects(material.frame, materialFrame)) material.frame = materialFrame;
 }
 
 void hull_control_glass_destroy(void *handle) {
