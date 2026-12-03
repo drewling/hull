@@ -2,8 +2,13 @@ use gpui::{Modifiers, px, size};
 use gpui_component::WindowExt as _;
 
 #[gpui::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GPUI animation uses wall-clock time"
+)]
 async fn startup_details_dialog_dismiss_keeps_contextual_retry(cx: &mut gpui::TestAppContext) {
-    cx.executor().allow_parking();
+    let clock = cx.executor();
+    clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = super::super::startup_tests::controlled_shell(
         root.path(),
@@ -44,6 +49,7 @@ async fn startup_details_dialog_dismiss_keeps_contextual_retry(cx: &mut gpui::Te
     window.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
+    clock.advance_clock(std::time::Duration::from_millis(300));
     window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -67,6 +73,8 @@ async fn startup_details_dialog_dismiss_keeps_contextual_retry(cx: &mut gpui::Te
         }));
     });
     window.simulate_keystrokes("escape");
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(!window.has_active_dialog(cx));
@@ -81,9 +89,11 @@ async fn startup_details_dialog_dismiss_keeps_contextual_retry(cx: &mut gpui::Te
     window.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    clock.advance_clock(std::time::Duration::from_millis(300));
     window.run_until_parked();
     window.update(|window, cx| {
-        window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
@@ -94,7 +104,10 @@ async fn startup_details_dialog_dismiss_keeps_contextual_retry(cx: &mut gpui::Te
             .unwrap()
             .bounds()
     });
+    window.simulate_mouse_move(dismiss.center(), None, Modifiers::default());
     window.simulate_click(dismiss.center(), Modifiers::default());
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(!window.has_active_dialog(cx));
