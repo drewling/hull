@@ -20,6 +20,81 @@ fn open_seeded_host_history(
 }
 
 #[gpui::test]
+async fn history_error_toast_retry_is_inert_after_seat_deactivation(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::toast_stack::ToastWindowExt as _;
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (_executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| TranscriptView::new(host, target, "Hull".into(), None, window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            view.history_load_state = TranscriptHistoryLoadState::NotLoaded;
+            view.error = Some("Couldn’t load transcript.");
+            view.error_owner = std::sync::Arc::new(());
+            view.sync_error_toast(cx);
+            cx.notify();
+        })
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(window.toasts(cx).len(), 1);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t load transcript."))
+        );
+        let retry = items
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center();
+        use gpui::InputEvent as _;
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position: retry,
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        view.update(cx, |view, cx| view.set_active(false, cx));
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position: retry,
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(view.read(cx).load_task.is_none());
+        assert_eq!(view.read(cx).error, Some("Couldn’t load transcript."));
+    });
+}
+
+#[gpui::test]
 async fn empty_transcript_loading_states_have_one_named_status(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
