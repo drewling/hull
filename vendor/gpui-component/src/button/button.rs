@@ -713,10 +713,10 @@ impl RenderOnce for Button {
         }).flatten();
         let has_glass = glass.is_some();
         if has_glass {
-            disabled_style.fg = cx.theme().foreground.opacity(0.5);
             if style.is_ghost() {
                 normal_style.fg = cx.theme().foreground;
                 selected_style.fg = cx.theme().foreground;
+                disabled_style.fg = cx.theme().foreground.opacity(0.5);
             }
             base = base
                 .relative()

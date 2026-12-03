@@ -45,17 +45,17 @@ thread_local! {
 }
 
 struct GlassStateHarness {
-    ink: Rc<RefCell<Vec<(bool, gpui::Hsla)>>>,
+    ink: Rc<RefCell<Vec<(&'static str, gpui::Hsla)>>>,
 }
 
 impl Render for GlassStateHarness {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         use gpui_component::{Disableable as _, Selectable as _, button::ButtonVariants as _};
         let ink = self.ink.clone();
-        let icon = move |disabled| {
+        let icon = move |state| {
             let ink = ink.clone();
             gpui::canvas(
-                move |_, window, _| ink.borrow_mut().push((disabled, window.text_style().color)),
+                move |_, window, _| ink.borrow_mut().push((state, window.text_style().color)),
                 |_, (), _, _| {},
             )
             .size(px(8.))
@@ -65,14 +65,14 @@ impl Render for GlassStateHarness {
                 gpui_component::button::Button::new("glass-icon-enabled")
                     .ghost()
                     .glass()
-                    .child(icon(false)),
+                    .child(icon("enabled")),
             )
             .child(
                 gpui_component::button::Button::new("glass-icon-disabled")
                     .ghost()
                     .glass()
                     .disabled(true)
-                    .child(icon(true)),
+                    .child(icon("disabled")),
             )
             .child(
                 gpui_component::button::Button::new("glass-enabled")
@@ -85,7 +85,8 @@ impl Render for GlassStateHarness {
                     .primary()
                     .glass()
                     .disabled(true)
-                    .label("Disabled"),
+                    .label("Disabled")
+                    .child(icon("primary-disabled")),
             )
             .child(
                 gpui_component::button::Button::new("glass-selected")
@@ -109,13 +110,23 @@ fn native_glass_uses_disabled_and_selected_material_roles(cx: &mut gpui::TestApp
     GLASS_TINTS.with_borrow_mut(Vec::clear);
     let ink = Rc::new(RefCell::new(Vec::new()));
     let (_, window) = cx.add_window_view(|_, _| GlassStateHarness { ink: ink.clone() });
-    let foreground = window.update(|window, cx| {
+    let (foreground, primary_disabled) = window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        gpui_component::Theme::global(cx).colors.foreground
+        let theme = gpui_component::Theme::global(cx);
+        (
+            theme.colors.foreground,
+            theme.disabled_primary_foreground.unwrap(),
+        )
     });
     let ink = ink.borrow();
-    let enabled_ink = ink.iter().find(|(disabled, _)| !disabled).unwrap().1;
-    let disabled_ink = ink.iter().find(|(disabled, _)| *disabled).unwrap().1;
+    let color = |name| ink.iter().find(|(state, _)| *state == name).unwrap().1;
+    let enabled_ink = color("enabled");
+    let disabled_ink = color("disabled");
+    assert_eq!(
+        color("primary-disabled"),
+        primary_disabled,
+        "disabled Primary Glass keeps its semantic ink"
+    );
     assert_eq!(
         enabled_ink, foreground,
         "enabled glass icon uses full primary ink"
