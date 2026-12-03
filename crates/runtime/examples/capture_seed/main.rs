@@ -34,6 +34,7 @@ enum CaptureFixture {
     FailedImageEdit,
     QueuedMessage,
     InboxHandling,
+    InboxAnswered,
     ProjectHome,
     CompletedResults,
     CompletedResultMarkdown,
@@ -238,6 +239,7 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ),
     ("--queued-message-fixture", CaptureFixture::QueuedMessage),
     ("--inbox-handling-fixture", CaptureFixture::InboxHandling),
+    ("--inbox-answered-fixture", CaptureFixture::InboxAnswered),
     ("--project-home-fixture", CaptureFixture::ProjectHome),
     (
         "--completed-results-fixture",
@@ -290,7 +292,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--inbox-answered-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -507,6 +509,29 @@ async fn seed(
     } else {
         seed_questions(&store, project, &seat_ids, None)?
     };
+    if fixture == CaptureFixture::InboxAnswered {
+        let (request, _) = questions.first().ok_or("missing synthetic question")?;
+        let option = request
+            .response_options
+            .first()
+            .ok_or("missing synthetic option")?;
+        store.answer_decision(hull_store::AnswerDecisionInput {
+            answer: hull_core::DecisionAnswer {
+                decision: request.id,
+                command: hull_core::CommandId::new(),
+                actor: Actor::User,
+                origin: hull_core::AnswerOrigin::Manual,
+                selected_option: option.id,
+                payload: hull_core::DecisionResponsePayload::Choose {
+                    value: hull_core::DecisionValue::Text(option.label.clone()),
+                },
+                proposal: None,
+                note: None,
+            },
+            owner: None,
+            continuation_wake: None,
+        })?;
+    }
     if fixture == CaptureFixture::InboxHandling {
         seed_question(
             &store,
