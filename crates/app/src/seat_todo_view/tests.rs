@@ -520,10 +520,9 @@ async fn scrolling_work_plan_loads_next_page_without_a_button(test_cx: &mut gpui
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
-    let provider = std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(plan_turns(
-        0,
-        (0..10).map(|i| format!("Step {i}")),
-    )));
+    let provider = std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(
+        plan_turns(0, (0..10).map(|i| format!("Step {i}"))).into(),
+    ));
     let runtime = executor.block_on(crate::runtime_data::test_support::scripted_host_runtime(
         root.path(),
         provider,

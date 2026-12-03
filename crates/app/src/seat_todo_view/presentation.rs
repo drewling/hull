@@ -4,7 +4,6 @@ use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, prelude::*, px,
 };
-use gpui_component::ElementExt as _;
 use gpui_component::scroll::ScrollableElement;
 
 pub(super) fn render_expanded_plan(
