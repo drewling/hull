@@ -336,7 +336,14 @@ impl SeatView {
                 target.project,
                 target.seat,
                 std::sync::Arc::new(crate::runtime_data::PendingAttachment {
-                    display_name: "capture-image.png".into(),
+                    display_name: if std::env::var("HULL_CAPTURE_FAILED_IMAGE_LONG_NAME")
+                        .is_ok_and(|value| value == "1")
+                    {
+                        "architecture-review-and-release-screenshot.png"
+                    } else {
+                        "capture-image.png"
+                    }
+                    .into(),
                     contents: crate::runtime_data::AttachmentContent::Image {
                         media_type: "image/png".into(),
                         bytes: include_bytes!("../../../scripts/ui-capture/failed-image.png")
