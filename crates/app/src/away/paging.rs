@@ -3,6 +3,7 @@ use crate::components::{ActionSize, ActionVariant, action_button, focus_reveal_r
 use crate::theme::spacing;
 use gpui::{StatefulInteractiveElement, Window};
 use gpui_component::{Disableable, button::Button};
+use gpui_kit::base::ElementExt as _;
 
 impl AwayView {
     pub(super) fn render_page_control(
