@@ -43,7 +43,8 @@ pub(super) struct ProviderProfiles {
     data: Option<RuntimeHostData>,
     rows: Vec<ProviderProfileRow>,
     active_actions: HashSet<String>,
-    load_error: bool,
+    load_error: Option<Rc<()>>,
+    load_error_dismissed: bool,
     route_management: RouteManagement,
     default_retry: Option<Rc<hull_runtime::RouteId>>,
     default_saving: bool,
@@ -135,10 +136,12 @@ impl ProviderProfiles {
             self.model_page = None;
             self.model_drafts.clear();
             self.active_actions.clear();
+            self.rows.clear();
         }
         self.data.clone_from(&data);
         completion::schedule_toasts(cx);
-        self.load_error = false;
+        self.load_error = None;
+        self.load_error_dismissed = false;
         let Some(data) = data else {
             self.route_management.set_data(None, cx);
             self.rows.clear();
@@ -152,8 +155,7 @@ impl ProviderProfiles {
         let options = data.provider_connection_options();
         self.route_management.set_data(Some(data.clone()), cx);
         let Ok(options) = options else {
-            self.rows.clear();
-            self.load_error = true;
+            self.load_error = Some(Rc::new(()));
             cx.notify();
             return;
         };
@@ -599,24 +601,6 @@ impl ProviderProfiles {
         if self.data.is_none() {
             content = content.child(Self::render_runtime_unavailable(runtime_starting, cx));
         } else {
-            if self.load_error {
-                content = content.child(crate::components::error_row(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.status_error)
-                        .child("Subscription provider profiles could not be loaded."),
-                    action_button(
-                        "settings-provider-profiles-retry-load",
-                        ActionVariant::Outline,
-                        ActionSize::Small,
-                    )
-                    .label("Retry")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let data = this.provider_profiles.data.clone();
-                        this.provider_profiles.set_data(data, cx);
-                    })),
-                ));
-            }
             content = content.child(self.render_default_model(_window, cx));
             if !self.rows.is_empty() || has_route {
                 content = content.child(render_connection_list(self, routes, glass, _window, cx));
