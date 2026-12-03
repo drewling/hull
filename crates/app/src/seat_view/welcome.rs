@@ -323,7 +323,7 @@ impl Render for SeatView {
         let viewer_open = self.file_viewer.is_some();
         let narrow = window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW);
         let chat_visible = !narrow || !viewer_open;
-        let compact_shelf = chat_visible
+        let compact_overlay = chat_visible
             && !welcome
             && window.viewport_size().height
                 <= px(crate::shell::TITLEBAR_HEIGHT + crate::toast_stack::COMPACT_SHELF_MAX_HEIGHT);
@@ -357,8 +357,8 @@ impl Render for SeatView {
             .when(welcome, |view| view.child(self.render_welcome(window, cx)))
             .when(!welcome, |view| {
                 view.child(self.render_header(window, cx))
-                    .when(compact_shelf, |view| {
-                        view.child(crate::toast_stack::ToastLayer::compact_chat_shelf(
+                    .when(compact_overlay, |view| {
+                        view.child(crate::toast_stack::ToastLayer::compact_chat_overlay(
                             window, cx,
                         ))
                     })
@@ -466,7 +466,7 @@ impl Render for SeatView {
                 })
             })
             .when(
-                !compact_shelf && crate::toast_stack::ToastLayer::flow_host(window, cx),
+                !compact_overlay && crate::toast_stack::ToastLayer::flow_host(window, cx),
                 |view| view.children(crate::toast_stack::ToastLayer::overlay(window, cx)),
             )
     }
