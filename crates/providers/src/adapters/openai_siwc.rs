@@ -770,4 +770,4 @@ fn validate_stored_profile(profile: &StoredProfile) -> Result<(), OAuthError> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
