@@ -700,6 +700,12 @@ impl RenderOnce for Button {
             ButtonRounded::None => Pixels::ZERO,
         };
 
+        let glass_rounding = base
+            .style()
+            .corner_radii
+            .top_left
+            .map(|radius| radius.to_pixels(window.rem_size()))
+            .unwrap_or(rounding);
         let glass = self.glass.then(|| {
             let background = if disabled {
                 disabled_style.bg
@@ -712,7 +718,7 @@ impl RenderOnce for Button {
                 (surface.0)(
                     window,
                     format!("button-glass-{:?}", self.id),
-                    rounding,
+                    glass_rounding,
                     background.as_solid().unwrap_or_else(gpui::transparent_black),
                 )
             })
@@ -1000,7 +1006,7 @@ impl RenderOnce for Button {
                     .id("glass-feedback")
                     .absolute()
                     .inset_0()
-                    .rounded(rounding)
+                    .rounded(glass_rounding)
                     .group_hover("button-glass", |overlay| overlay.bg(hover))
                     .group_active("button-glass", |overlay| overlay.bg(active)),
             )
