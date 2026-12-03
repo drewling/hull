@@ -458,7 +458,12 @@ impl Runtime {
             result.credential_denied = credential_denied;
             result
         })?;
-        if key.keyless() {
+        if key.keyless()
+            && matches!(
+                result.outcome,
+                RouteModelDiscovery::Complete { .. } | RouteModelDiscovery::Incomplete { .. }
+            )
+        {
             *gate
                 .recent
                 .lock()
