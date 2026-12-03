@@ -932,6 +932,114 @@ async fn runtime_discovers_models_from_a_configured_provider_route() {
 }
 
 #[tokio::test]
+async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_change() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let fail = Arc::new(AtomicBool::new(false));
+    let server_fail = fail.clone();
+    let server = tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0; 4096];
+            assert!(socket.read(&mut buffer).await.unwrap() > 0);
+            let response = if server_fail.load(Ordering::Acquire) {
+                "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
+            } else {
+                let body = r#"{"data":[{"id":"live-older"},{"id":"live-new"}]}"#;
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            };
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    let path = hull_runtime::host_provider_routes_path(root.path());
+    let config = |endpoint: &str| {
+        serde_json::json!({"default_route":"a","routes":[
+            {"id":"a","provider_id":"a","provider":"chat_completions","endpoint":endpoint,"model":"selected-old"}
+        ]})
+    };
+    std::fs::write(&path, serde_json::to_vec(&config(&endpoint)).unwrap()).unwrap();
+    let environment = hull_runtime::capture_login_shell_environment(
+        std::path::Path::new("/bin/sh"),
+        vec![("HOME".into(), home.into_os_string())],
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let runtime = hull_runtime::open_project_free_host_runtime(root.path(), environment.clone())
+        .await
+        .unwrap()
+        .runtime;
+    let route = RouteId::from("a");
+    assert!(
+        runtime
+            .cached_route_models(root.path(), route.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let live = runtime
+        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(
+        matches!(&live.outcome, hull_runtime::RouteModelDiscovery::Incomplete { model_ids } if model_ids == &["live-older", "live-new"])
+    );
+    runtime
+        .cache_route_models(root.path(), route.clone(), &live)
+        .await
+        .unwrap();
+    fail.store(true, Ordering::Release);
+    let failure = runtime
+        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(matches!(
+        failure.outcome,
+        hull_runtime::RouteModelDiscovery::Failed { .. }
+    ));
+    runtime
+        .cache_route_models(root.path(), route.clone(), &failure)
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let reopened = hull_runtime::open_project_free_host_runtime(root.path(), environment)
+        .await
+        .unwrap()
+        .runtime;
+    let cached = reopened
+        .cached_route_models(root.path(), route.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cached.outcome, live.outcome);
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&config("http://127.0.0.1:1/v1")).unwrap(),
+    )
+    .unwrap();
+    reopened.refresh_host_provider_routes(root.path()).unwrap();
+    assert!(
+        reopened
+            .cached_route_models(root.path(), route)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+    server.abort();
+}
+
+#[tokio::test]
 async fn runtime_preserves_incomplete_model_list_status() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![]).with_model_list(

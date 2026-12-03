@@ -1,0 +1,146 @@
+use std::{
+    io::Read as _,
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::{CatalogKey, IdentifiedRouteModelDiscovery, RouteModelDiscovery, catalog_key};
+use crate::{Runtime, RuntimeError};
+use hull_providers::{ProviderKind, RouteAuth, RouteId};
+
+const MAX_CACHE_BYTES: u64 = 4 * 1024 * 1024;
+
+#[derive(Deserialize, Serialize)]
+struct CachedModels {
+    model_ids: Vec<String>,
+    complete: bool,
+}
+
+fn cache_path(data_dir: &Path, key: &CatalogKey) -> Option<PathBuf> {
+    let CatalogKey::Host(identity) = key else {
+        return None;
+    };
+    let provider = match identity.provider {
+        ProviderKind::Openai => "openai",
+        ProviderKind::Anthropic => "anthropic",
+        ProviderKind::Openrouter => "openrouter",
+        ProviderKind::ChatCompletions => "chat_completions",
+    };
+    let auth = match identity.auth {
+        RouteAuth::ApiKey => "api_key",
+        RouteAuth::OpenaiSiwc => "openai_siwc",
+        RouteAuth::AnthropicSubscriptionOauth => "anthropic_subscription_oauth",
+    };
+    let mut hash = Sha256::new();
+    for part in [
+        provider,
+        auth,
+        identity.endpoint.as_str(),
+        identity.api_key_env.as_deref().unwrap_or(""),
+        identity
+            .credential
+            .as_ref()
+            .map_or("", |credential| credential.as_str()),
+    ] {
+        hash.update((part.len() as u64).to_be_bytes());
+        hash.update(part.as_bytes());
+    }
+    Some(
+        data_dir
+            .join("model-catalogs")
+            .join(format!("{:x}.json", hash.finalize())),
+    )
+}
+
+impl Runtime {
+    /// Reads a previously successful live catalog for this exact host route identity.
+    /// The returned IDs are last recorded, not a current provider entitlement.
+    ///
+    /// # Errors
+    /// Returns an error if the route registry or cache worker cannot be read.
+    pub async fn cached_route_models(
+        &self,
+        data_dir: &Path,
+        route_id: RouteId,
+    ) -> Result<Option<IdentifiedRouteModelDiscovery>, RuntimeError> {
+        let Some(key) = catalog_key(&self.route_registry_snapshot()?, &route_id) else {
+            return Ok(None);
+        };
+        let Some(path) = cache_path(data_dir, &key) else {
+            return Ok(None);
+        };
+        let cached = tokio::task::spawn_blocking(move || {
+            let file = std::fs::File::open(path).ok()?;
+            let mut bytes = Vec::new();
+            file.take(MAX_CACHE_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            if bytes.len() as u64 > MAX_CACHE_BYTES {
+                return None;
+            }
+            serde_json::from_slice::<CachedModels>(&bytes).ok()
+        })
+        .await
+        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        if catalog_key(&self.route_registry_snapshot()?, &route_id).as_ref() != Some(&key) {
+            return Ok(None);
+        }
+        Ok(cached.map(|cached| IdentifiedRouteModelDiscovery {
+            identity: Some(super::CatalogRequestIdentity(key)),
+            outcome: if cached.complete {
+                RouteModelDiscovery::Complete {
+                    model_ids: cached.model_ids,
+                }
+            } else {
+                RouteModelDiscovery::Incomplete {
+                    model_ids: cached.model_ids,
+                }
+            },
+            built_in: false,
+            refused: false,
+        }))
+    }
+
+    /// Persists only successful live results whose route identity is still current.
+    ///
+    /// # Errors
+    /// Returns an error if the registry or cache write fails.
+    pub async fn cache_route_models(
+        &self,
+        data_dir: &Path,
+        route_id: RouteId,
+        discovered: &IdentifiedRouteModelDiscovery,
+    ) -> Result<(), RuntimeError> {
+        if discovered.built_in || discovered.refused {
+            return Ok(());
+        }
+        let Some(key) = catalog_key(&self.route_registry_snapshot()?, &route_id) else {
+            return Ok(());
+        };
+        if discovered.identity.as_ref().map(|identity| &identity.0) != Some(&key) {
+            return Ok(());
+        }
+        let Some(path) = cache_path(data_dir, &key) else {
+            return Ok(());
+        };
+        let (model_ids, complete) = match &discovered.outcome {
+            RouteModelDiscovery::Complete { model_ids } => (model_ids, true),
+            RouteModelDiscovery::Incomplete { model_ids } => (model_ids, false),
+            RouteModelDiscovery::Failed { .. } => return Ok(()),
+        };
+        let bytes = serde_json::to_vec(&CachedModels {
+            model_ids: model_ids.clone(),
+            complete,
+        })
+        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        if bytes.len() as u64 > MAX_CACHE_BYTES {
+            return Ok(());
+        }
+        tokio::task::spawn_blocking(move || crate::host_config::write_atomically(&path, &bytes))
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .map_err(|_| RuntimeError::StoreWorkerFailed)
+    }
+}
