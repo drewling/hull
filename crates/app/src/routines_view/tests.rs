@@ -2763,12 +2763,28 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
             )
             .await;
         }
-        window.update(|_, cx| {
+        let scroll_position = window.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.routine_load_gate = Some(gate.clone());
-                view.load_more_routines(cx);
+                if refresh_first {
+                    view.load_more_routines(cx);
+                }
             });
+            window.draw(cx).clear(cx);
+            view.read(cx).list_scroll.bounds().center()
         });
+        if !refresh_first {
+            window.simulate_event(gpui::ScrollWheelEvent {
+                position: scroll_position,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100000.))),
+                ..Default::default()
+            });
+            window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
         assert!(
             matches!(
                 futures_util::future::select(
@@ -2848,6 +2864,19 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
             "a failed continuation retains loaded rows"
         );
         assert!(matches!(state.paging_state, RoutinePagingState::Error(_)));
+    });
+    window.update(|window, cx| {
+        for _ in 0..3 {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        }
+        assert!(
+            matches!(
+                view.read(cx).state.paging_state,
+                RoutinePagingState::Error(_)
+            ),
+            "scroll must not retry a failed page"
+        );
     });
     database
         .execute(
