@@ -1,33 +1,6 @@
 use super::*;
 
 impl ToastLayer {
-    pub(crate) fn content_inset(window: &Window, cx: &App) -> gpui::Pixels {
-        let Some(layer) = Self::get(window, cx) else {
-            return px(0.);
-        };
-        let layer = layer.read(cx);
-        if layer.top.notices.is_empty() {
-            return px(0.);
-        }
-        let content_height = window
-            .root::<Root>()
-            .flatten()
-            .and_then(|root| root.read(cx).content_bounds())
-            .map_or(window.viewport_size().height, |bounds| bounds.size.height);
-        let cap = (content_height / 2.)
-            .max(px(TOAST_MAX_HEIGHT))
-            .min(content_height);
-        let shelf = layer
-            .top
-            .flow_scroll
-            .bounds()
-            .size
-            .height
-            .max(px(TOAST_MAX_HEIGHT))
-            .min(cap);
-        shelf + px(2. * TOAST_OBSTRUCTION_GAP)
-    }
-
     pub(crate) fn content_insets(window: &Window, cx: &App) -> (gpui::Pixels, gpui::Pixels) {
         let Some(layer) = Self::get(window, cx) else {
             return (px(0.), px(0.));

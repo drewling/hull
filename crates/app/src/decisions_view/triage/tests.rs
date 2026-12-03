@@ -271,7 +271,7 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
         focus
     });
     window.run_until_parked();
-    let dismiss = (0..12)
+    (0..12)
         .find_map(|_| {
             window.update(|window, cx| {
                 window.simulate_next_frame(cx);
@@ -287,32 +287,108 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
                                 .contains(&gpui::ElementId::from("switcher-notice-dismiss"))
                             && shelf.contains(&item.bounds().center())
                     })
-                    .map(|item| item.bounds())
+                    .map(|_| ())
             })
         })
         .expect("notice Dismiss settles inside the flow shelf");
-    let (requester, content, (top, bottom)) = window.update(|window, cx| {
-        for _ in 0..4 {
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-        }
-        assert_eq!(window.focused(cx), focus, "notice preserves popup focus");
-        let requester = gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.label() == Some("Open Requester"))
-            .expect("requester metadata remains visible")
-            .bounds();
-        let content = window
-            .root::<Root>()
-            .flatten()
-            .expect("root")
-            .read(cx)
-            .content_bounds()
-            .expect("shell content bounds");
-        (requester, content, ToastLayer::content_insets(window, cx))
-    });
+    let (requester, content, (top, bottom), shelf, dismiss, flow_host, legacy_toasts, toast_nodes) =
+        window.update(|window, cx| {
+            for _ in 0..4 {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            }
+            assert_eq!(window.focused(cx), focus, "notice preserves popup focus");
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            let toast_nodes = snapshots
+                .iter()
+                .filter(|item| {
+                    item.label() == Some("Dismiss")
+                        || item
+                            .path()
+                            .contains(&gpui::ElementId::from("switcher-notice-dismiss"))
+                        || item
+                            .path()
+                            .contains(&gpui::ElementId::from("hull-toasts-flow-scroll"))
+                        || item
+                            .path()
+                            .contains(&gpui::ElementId::from("hull-toasts-top"))
+                })
+                .map(|item| {
+                    (
+                        item.label().map(str::to_owned),
+                        item.visible(),
+                        item.bounds(),
+                        format!("{:?}", item.path()),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let legacy_toasts = snapshots
+                .iter()
+                .filter(|item| {
+                    item.visible()
+                        && item
+                            .path()
+                            .contains(&gpui::ElementId::from("hull-toasts-top"))
+                })
+                .count();
+            let dismisses = snapshots
+                .iter()
+                .filter(|item| {
+                    item.visible()
+                        && item.label() == Some("Dismiss")
+                        && item
+                            .path()
+                            .contains(&gpui::ElementId::from("switcher-notice-dismiss"))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                dismisses.len(),
+                1,
+                "one keyed Dismiss is rendered: {toast_nodes:?}"
+            );
+            let shelf = window
+                .toast_shelf_bounds(cx)
+                .expect("AppShell flow shelf bounds");
+            let dismiss = dismisses[0].bounds();
+            let requester = snapshots
+                .iter()
+                .find(|item| item.label() == Some("Open Requester"))
+                .expect("requester metadata remains visible")
+                .bounds();
+            let content = window
+                .root::<Root>()
+                .flatten()
+                .expect("root")
+                .read(cx)
+                .content_bounds()
+                .expect("shell content bounds");
+            (
+                requester,
+                content,
+                ToastLayer::content_insets(window, cx),
+                shelf,
+                dismiss,
+                ToastLayer::flow_host(window, cx),
+                legacy_toasts,
+                toast_nodes,
+            )
+        });
     assert_eq!(window.debug_bounds("project-switcher-menu"), Some(popup));
-    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert!(
+        flow_host,
+        "AppShell uses the shared flow host: {toast_nodes:?}"
+    );
+    assert_eq!(
+        legacy_toasts, 0,
+        "Root fallback lane is absent: {toast_nodes:?}"
+    );
+    let rendered_shelf = window
+        .debug_bounds("hull-toasts-flow-scroll")
+        .expect("the AppShell flow shelf is rendered");
+    assert_eq!(
+        rendered_shelf, shelf,
+        "ScrollHandle bounds match the rendered shelf: {toast_nodes:?}"
+    );
     let question = window.debug_bounds("inbox-detail-question").unwrap();
     let triage = window.debug_bounds("inbox-triage-obstruction").unwrap();
     assert!(
