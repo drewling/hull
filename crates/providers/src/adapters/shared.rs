@@ -165,10 +165,28 @@ pub(crate) async fn checked_response(
     })
 }
 
+pub(super) fn unsafe_character(character: char) -> bool {
+    character.is_control()
+        || matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// A keyless provider's error message, cut to 300 characters and scrubbed of obvious secrets.
 pub(crate) fn provider_message(body: &[u8]) -> Option<String> {
     let value: Value = serde_json::from_slice(body).ok()?;
-    let message = value.pointer("/error/message")?.as_str()?;
+    let message: String = value
+        .pointer("/error/message")?
+        .as_str()?
+        .chars()
+        .filter_map(|character| {
+            if character.is_whitespace() {
+                Some(' ')
+            } else if unsafe_character(character) {
+                None
+            } else {
+                Some(character)
+            }
+        })
+        .collect();
     let mut after_bearer = false;
     let mut after_credential_label = false;
     let mut source = message.split_whitespace().peekable();
@@ -532,6 +550,16 @@ mod tests {
         assert!(message.contains("provider.example/path"));
         assert!(message.contains("x-api-key: [redacted]"));
         assert!(message.contains("[redacted]"));
+    }
+
+    #[test]
+    fn provider_message_strips_controls_before_detecting_credentials() {
+        let body = serde_json::json!({"error": {"message": "Credit\u{0} low\napi_\u{202e}key=synthetic-secret\u{7} See https://example.test/path?token=private#fragment"}}).to_string();
+        let message = provider_message(body.as_bytes()).unwrap();
+        assert!(message.contains("Credit low"));
+        assert!(!message.contains("synthetic-secret"));
+        assert!(!message.contains("private"));
+        assert!(!message.chars().any(super::unsafe_character));
     }
 
     #[test]
