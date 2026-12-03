@@ -23,11 +23,7 @@ fn cache_path(data_dir: &Path, key: &CatalogKey) -> Option<PathBuf> {
         return None;
     };
     // Credentials can be replaced outside Hull without changing their reference.
-    if identity.provider != ProviderKind::ChatCompletions
-        || identity.auth != RouteAuth::ApiKey
-        || identity.api_key_env.is_some()
-        || identity.credential.is_some()
-    {
+    if !key.keyless() {
         return None;
     }
     let provider = match identity.provider {
@@ -122,6 +118,30 @@ impl Runtime {
         let Some(path) = cache_path(data_dir, &key) else {
             return Ok(None);
         };
+        {
+            let gates = self
+                .inner
+                .catalog_refusals
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            if let Some((_, gate)) = gates.iter().find(|(known, _)| known == &key) {
+                let recent = gate
+                    .recent
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                if let Some((_, result)) = recent.as_ref()
+                    && matches!(
+                        &result.outcome,
+                        RouteModelDiscovery::Complete { .. }
+                            | RouteModelDiscovery::Incomplete { .. }
+                    )
+                {
+                    let mut result = result.clone();
+                    result.cached = true;
+                    return Ok(Some(result));
+                }
+            }
+        }
         let cached = tokio::task::spawn_blocking(move || {
             let file = std::fs::File::open(path).ok()?;
             let mut bytes = Vec::new();
@@ -150,6 +170,7 @@ impl Runtime {
                 }
             },
             built_in: false,
+            cached: true,
             refused: false,
         }))
     }

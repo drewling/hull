@@ -159,6 +159,7 @@ async fn saved_reconnect_refresh_failure_and_replay_never_clear_a_newer_refusal(
     let gate = Arc::new(crate::seat_model::CatalogGate {
         admission: Arc::new(tokio::sync::Semaphore::new(1)),
         refused: std::sync::atomic::AtomicBool::new(true),
+        recent: std::sync::Mutex::new(None),
     });
     runtime
         .inner
@@ -245,6 +246,7 @@ async fn reconnect_to_new_identity_does_not_clear_a_denied_new_catalog() {
     let denied = Arc::new(crate::seat_model::CatalogGate {
         admission: Arc::new(tokio::sync::Semaphore::new(1)),
         refused: std::sync::atomic::AtomicBool::new(true),
+        recent: std::sync::Mutex::new(None),
     });
     runtime.inner.catalog_refusals.lock().unwrap().push((
         crate::seat_model::CatalogKey::Host(identity),
