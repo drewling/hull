@@ -535,7 +535,11 @@ impl VoiceInstall {
                     .aria_label(status)
                     .line_height(px(DETAIL_LINE))
                     .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
+                    .text_color(if matches!(self.state, InstallState::Failed(..)) {
+                        theme.status_error
+                    } else {
+                        theme.text_muted
+                    })
                     .child(status)
                     .test_support(),
             )
