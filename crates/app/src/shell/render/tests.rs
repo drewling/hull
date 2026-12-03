@@ -41,7 +41,12 @@ async fn startup_details_dialog_dismiss_keeps_contextual_retry(cx: &mut gpui::Te
     });
     assert!(focused, "Details is keyboard reachable");
     window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
     window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         assert!(window.has_active_dialog(cx));
         let items = gpui_kit::base::test_support::snapshots(window);
@@ -72,7 +77,14 @@ async fn startup_details_dialog_dismiss_keeps_contextual_retry(cx: &mut gpui::Te
         );
     });
     window.simulate_keystrokes("enter");
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
     let dismiss = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()

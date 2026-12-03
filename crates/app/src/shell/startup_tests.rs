@@ -2927,6 +2927,8 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
     });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(snapshots.iter().any(|item| {
             item.label()
@@ -3063,6 +3065,8 @@ async fn failed_login_retry_survives_dismissal_and_collapses_details(
     });
     window.simulate_click(details_bounds.center(), Modifiers::default());
     window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
         assert!(
