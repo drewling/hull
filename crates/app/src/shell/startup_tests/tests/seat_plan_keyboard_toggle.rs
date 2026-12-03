@@ -291,8 +291,11 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
         let items = gpui_kit::base::test_support::snapshots(window);
         assert!(items.iter().any(|item| item.label() == Some("Close work plan") && item.focused() == Some(true)), "click-opened plan must Tab to Close");
         assert!(!items.iter().any(|item| item.label() == Some("Load more saved steps")), "scroll continuation has no paging button");
-        assert!(window.debug_bounds("seat-todo-plan-scroll").is_some(), "plan scroll viewport remains mounted");
     });
+    assert!(
+        window.debug_bounds("seat-todo-plan-scroll").is_some(),
+        "plan scroll viewport remains mounted"
+    );
     let close = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
