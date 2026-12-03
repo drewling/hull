@@ -557,6 +557,10 @@ PYTHON
       ENV_ARGS+=("$name=${!name}")
     fi
   done
+  if [[ ${HULL_CAPTURE_INBOX_HISTORY_ERROR:-} == 1 ]]; then
+    [[ $MODE == shot ]] || { echo 'Inbox history error requires an offscreen scratch shot' >&2; exit 2; }
+    ENV_ARGS+=("HULL_CAPTURE_INBOX_HISTORY_ERROR=1")
+  fi
   if [[ ${HULL_CAPTURE_INBOX_REFRESH_FAILURE:-} == 1 ]]; then
     [[ $MODE == shot ]] || { echo 'Inbox refresh failure requires an offscreen scratch shot' >&2; exit 2; }
     touch "$DATA/.hull-inbox-refresh-fail"
