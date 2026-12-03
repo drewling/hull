@@ -34,8 +34,8 @@ pub(crate) fn command_footer_bindings() -> [gpui::KeyBinding; 2] {
 }
 
 pub(super) struct CommandDiscoveryError {
-    message: String,
     query: String,
+    identity: std::rc::Rc<()>,
 }
 
 #[derive(Clone, Copy)]
@@ -61,7 +61,108 @@ const COMMAND_SOURCES: [&str; 6] = [
 ];
 
 impl SeatView {
+    pub(super) fn sync_command_error_toast(&self, cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        let window = self.window_handle;
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    weak.update(cx, |view, cx| view.show_command_error_toast(window, cx))
+                        .ok();
+                })
+                .ok();
+        });
+    }
+
+    fn show_command_error_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::toast_stack::ToastWindowExt as _;
+        let key = ("command-discovery", cx.entity_id());
+        window.remove_toast1::<Self>(key, cx);
+        let Some(Err(error)) = &self.command_registry else {
+            return;
+        };
+        let text = self.editor.read(cx).value();
+        if !self.active
+            || self.command_task.is_some()
+            || self.command_dismissed.as_deref() == Some(text.as_str())
+            || command_query(&text).as_ref() != Some(&error.query)
+            || self
+                .command_error_dismissed
+                .as_ref()
+                .is_some_and(|id| std::rc::Rc::ptr_eq(id, &error.identity))
+        {
+            return;
+        }
+        let target = self.target;
+        let query = error.query.clone();
+        let identity = error.identity.clone();
+        let dismissed = identity.clone();
+        let dismiss = cx.weak_entity();
+        let retry = cx.weak_entity();
+        window.push_toast(
+            crate::toast_stack::Notice::error()
+                .id1::<Self>(key)
+                .message("Couldn’t load commands.")
+                .persistent()
+                .with_dismiss("command-discovery-dismiss")
+                .on_dismiss(move |_, cx| {
+                    dismiss
+                        .update(cx, |view, cx| {
+                            if view
+                                .command_registry
+                                .as_ref()
+                                .and_then(|result| result.as_ref().err())
+                                .is_some_and(|error| {
+                                    std::rc::Rc::ptr_eq(&error.identity, &dismissed)
+                                })
+                            {
+                                view.command_error_dismissed = Some(dismissed.clone());
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                })
+                .action(move |_, _| {
+                    let weak = retry.clone();
+                    let query = query.clone();
+                    let identity = identity.clone();
+                    crate::theme::toast_retry("command-discovery-retry").on_click(
+                        move |_, window, cx| {
+                            weak.update(cx, |view, cx| {
+                                let text = view.editor.read(cx).value();
+                                if view.active
+                                    && view.target == target
+                                    && view.command_task.is_none()
+                                    && view.command_dismissed.as_deref() != Some(text.as_str())
+                                    && !view.transcript.read(cx).is_initial_hull_history_pending()
+                                    && command_query(&text).as_ref() == Some(&query)
+                                    && view
+                                        .command_registry
+                                        .as_ref()
+                                        .and_then(|result| result.as_ref().err())
+                                        .is_some_and(|error| {
+                                            std::rc::Rc::ptr_eq(&error.identity, &identity)
+                                        })
+                                    && !view
+                                        .command_error_dismissed
+                                        .as_ref()
+                                        .is_some_and(|id| std::rc::Rc::ptr_eq(id, &identity))
+                                {
+                                    view.command_registry = None;
+                                    view.focus_composer(window, cx);
+                                    view.update_command_suggestions(cx);
+                                }
+                            })
+                            .ok();
+                        },
+                    )
+                }),
+            cx,
+        );
+    }
+
     pub(super) fn update_command_suggestions(&mut self, cx: &mut Context<Self>) {
+        self.sync_command_error_toast(cx);
         let text = self.editor.read(cx).value();
         let Some(query) = command_query(&text) else {
             self.command_task = None;
@@ -90,8 +191,11 @@ impl SeatView {
             this.update(cx, |view, cx| {
                 view.command_task = None;
                 let failed = result.is_err();
-                view.command_registry =
-                    Some(result.map_err(|message| CommandDiscoveryError { message, query }));
+                view.command_registry = Some(result.map_err(|_| CommandDiscoveryError {
+                    query,
+                    identity: std::rc::Rc::new(()),
+                }));
+                view.sync_command_error_toast(cx);
                 if failed {
                     // An edit made while discovery was in flight still deserves one attempt.
                     view.update_command_suggestions(cx);
@@ -144,50 +248,7 @@ impl SeatView {
             .flex_col()
             .gap(px(spacing::XXXS));
         match registry {
-            Err(error) => {
-                let target = self.target;
-                let failed_query = error.query.clone();
-                panel = panel.child(
-                    crate::components::error_row(
-                        div()
-                            .id("command-discovery-error")
-                            .role(gpui::Role::Status)
-                            .aria_label(error.message.clone())
-                            .text_color(cx.hull_theme().status_error)
-                            .child(error.message.clone())
-                            .test_support(),
-                        crate::components::action_button(
-                            "command-discovery-retry",
-                            crate::components::ActionVariant::Outline,
-                            crate::components::ActionSize::Small,
-                        )
-                        .label("Retry")
-                        .on_click(cx.listener(
-                            move |view, _, window, cx| {
-                                let text = view.editor.read(cx).value();
-                                if view.active
-                                    && view.target == target
-                                    && view.command_dismissed.as_deref() != Some(text.as_str())
-                                    && view.command_task.is_none()
-                                    && !view.transcript.read(cx).is_initial_hull_history_pending()
-                                    && command_query(&text).as_ref() == Some(&failed_query)
-                                    && view.command_registry.as_ref().is_some_and(|result| {
-                                        result
-                                            .as_ref()
-                                            .err()
-                                            .is_some_and(|error| error.query == failed_query)
-                                    })
-                                {
-                                    view.command_registry = None;
-                                    view.focus_composer(window, cx);
-                                    view.update_command_suggestions(cx);
-                                }
-                            },
-                        )),
-                    )
-                    .w_full(),
-                )
-            }
+            Err(_) => return None,
             Ok(registry) => {
                 let indices = command_suggestion_indices(registry, &query);
                 let selected = self
