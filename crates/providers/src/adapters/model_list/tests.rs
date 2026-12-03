@@ -322,6 +322,51 @@ async fn oversized_catalog_fails_with_an_explicit_limit_instead_of_partial_model
 }
 
 #[tokio::test]
+async fn authenticated_pagination_rejects_credential_queries_and_keeps_safe_cursors() {
+    let secret = Secret::new("fixture-key");
+    for body in [
+        r#"{"data":[{"id":"model-a"}],"links":{"next":"/v1/models?api_key=fixture-key"}}"#,
+        r#"{"data":[{"id":"fixture-key"}],"links":{"next":"/v1/models?after=fixture%2Dkey"}}"#,
+        r#"{"data":[{"id":"Zml4dHVyZS1rZXk"}],"has_more":true,"last_id":"Zml4dHVyZS1rZXk"}"#,
+        r#"{"data":[{"id":"model-a"}],"links":{"next":"/v1/models?offset=1&unknown=2"}}"#,
+    ] {
+        let (endpoint, server) = fixture(vec![("GET /v1/models ", body)]);
+        let result = list_compatible_models(
+            &Client::new(),
+            &endpoint,
+            Some(&secret),
+            false,
+            &CancellationToken::new(),
+        )
+        .await;
+        server.join().unwrap();
+        assert!(matches!(result, Err(ProviderError::Protocol)));
+    }
+    let (endpoint, server) = fixture(vec![
+        (
+            "GET /v1/models ",
+            r#"{"data":[{"id":"vendor/model-a"}],"has_more":true,"last_id":"vendor/model-a"}"#,
+        ),
+        (
+            "GET /v1/models?after=vendor%2Fmodel-a ",
+            r#"{"data":[{"id":"vendor/model-b"}],"has_more":false}"#,
+        ),
+    ]);
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        Some(&secret),
+        false,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(result.models.len(), 2);
+    assert_eq!(result.completeness, ModelListCompleteness::Complete);
+}
+
+#[tokio::test]
 async fn malformed_or_unsafe_model_pages_fail_instead_of_hiding_models() {
     for body in [
         r#"{"data":[{"id":"valid"},{}]}"#,

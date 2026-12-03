@@ -3,6 +3,7 @@ mod tests;
 
 use std::collections::HashSet;
 
+use base64::Engine as _;
 use reqwest::Client;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -13,8 +14,39 @@ use crate::{
     ModelListCompleteness, ProviderError, ProviderModel, ProviderModelList, ProviderModelPricing,
 };
 
-const MAX_CATALOG_PAGES: usize = 10_000;
+pub(super) const MAX_CATALOG_PAGES: usize = 10_000;
 pub(super) const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
+
+pub(super) fn safe_cursor(value: &str, secret: Option<&Secret>) -> bool {
+    if value.is_empty()
+        || value.len() > 128
+        || !value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':' | b'/')
+        })
+    {
+        return false;
+    }
+    let Some(secret) = secret
+        .map(Secret::expose)
+        .filter(|secret| !secret.is_empty())
+    else {
+        return true;
+    };
+    let hex: String = secret
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let encoded = [
+        base64::engine::general_purpose::STANDARD.encode(secret),
+        base64::engine::general_purpose::STANDARD_NO_PAD.encode(secret),
+        base64::engine::general_purpose::URL_SAFE.encode(secret),
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(secret),
+    ];
+    !value.contains(secret)
+        && !value.to_ascii_lowercase().contains(&hex)
+        && !encoded.iter().any(|encoded| value.contains(encoded))
+}
 
 pub(super) fn is_visible(model: &Value) -> bool {
     !model
@@ -203,6 +235,30 @@ pub(super) async fn list_compatible_models(
             {
                 return Err(ProviderError::Protocol);
             }
+            let mut keys = HashSet::new();
+            for (key, value) in url.query_pairs() {
+                if !keys.insert(key.clone())
+                    || !safe_cursor(&key, secret)
+                    || !safe_cursor(&value, secret)
+                    || match key.as_ref() {
+                        "offset" | "limit" => {
+                            value.len() > 10 || !value.bytes().all(|byte| byte.is_ascii_digit())
+                        }
+                        "after" => {
+                            data.last()
+                                .and_then(|model| model.get("id"))
+                                .and_then(Value::as_str)
+                                != Some(value.as_ref())
+                        }
+                        _ => true,
+                    }
+                {
+                    return Err(ProviderError::Protocol);
+                }
+            }
+            if keys.is_empty() {
+                return Err(ProviderError::Protocol);
+            }
             next = url;
             expect_links = true;
             expect_cursor = false;
@@ -213,7 +269,13 @@ pub(super) async fn list_compatible_models(
                 let cursor = value
                     .get("last_id")
                     .and_then(Value::as_str)
-                    .filter(|id| !id.is_empty())
+                    .filter(|id| safe_cursor(id, secret))
+                    .filter(|id| {
+                        data.last()
+                            .and_then(|model| model.get("id"))
+                            .and_then(Value::as_str)
+                            == Some(*id)
+                    })
                     .ok_or(ProviderError::Protocol)?;
                 next = endpoint.clone();
                 next.query_pairs_mut().append_pair("after", cursor);
