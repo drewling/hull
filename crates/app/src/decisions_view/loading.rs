@@ -206,6 +206,18 @@ impl DecisionsView {
         let cursor = if append { self.state.next } else { None };
         let ready_page = append && self.state.status == InboxStatus::Ready && cursor.is_some();
         #[cfg(feature = "offscreen-capture")]
+        static PAGE_FAILED_ONCE: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        #[cfg(feature = "offscreen-capture")]
+        let capture_page_failure = ready_page
+            && std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+            && std::env::var("HULL_CAPTURE_INBOX_PAGE_ERROR").as_deref() == Ok("once")
+            && self
+                .data
+                .data_dir()
+                .is_some_and(crate::offscreen_capture::is_marked_scratch)
+            && !PAGE_FAILED_ONCE.swap(true, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(feature = "offscreen-capture")]
         let capture_failure = !append
             && self.capture_retained_refresh()
             && self.data.data_dir().is_some_and(|path| {
@@ -250,7 +262,7 @@ impl DecisionsView {
                 .load_inbox(request, query(), filter.runtime_filter(), cursor)
                 .await;
             #[cfg(feature = "offscreen-capture")]
-            let result = if capture_failure {
+            let result = if capture_failure || capture_page_failure {
                 let mut failed = result;
                 failed.result = Err(ProjectLoadError::Busy);
                 failed
