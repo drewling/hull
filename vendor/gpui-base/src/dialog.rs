@@ -143,7 +143,7 @@ pub struct Dialog {
     on_open_change: Option<OpenChange>,
 }
 
-/// Unstyled trigger that owns pointer activation for opening a dialog.
+/// Unstyled trigger that opens a dialog after a pointer release inside its bounds.
 #[derive(IntoElement)]
 pub struct DialogTrigger {
     trigger: AnyElement,
@@ -173,7 +173,10 @@ impl DialogTrigger {
 impl RenderOnce for DialogTrigger {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         div()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            .on_click(move |event, window, cx| {
+                if !matches!(event, ClickEvent::Mouse(_)) {
+                    return;
+                }
                 if let Some(handle) = self.handle.as_ref() {
                     handle.set_open(true, DialogChangeReason::TriggerPress, window, cx);
                 }
@@ -856,7 +859,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn trigger_opens_shared_handle_and_reports_reason(cx: &mut gpui::TestAppContext) {
+    fn trigger_opens_only_after_release_inside_and_reports_reason(
+        cx: &mut gpui::TestAppContext,
+    ) {
         let handle = DialogHandle::new(false);
         let changes = Rc::new(RefCell::new(Vec::new()));
         *handle.on_open_change.borrow_mut() = Some({
@@ -868,13 +873,102 @@ mod tests {
             move |_, _| TriggerHarness { handle }
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.simulate_click(point(px(20.), px(20.)), Default::default());
 
+        let inside = point(px(20.), px(20.));
+        let outside = point(px(200.), px(200.));
+        cx.simulate_mouse_down(inside, gpui::MouseButton::Left, Default::default());
+        assert!(!handle.is_open(), "pressing the trigger does not open it");
+        cx.simulate_mouse_move(
+            outside,
+            Some(gpui::MouseButton::Left),
+            Default::default(),
+        );
+        cx.simulate_mouse_up(outside, gpui::MouseButton::Left, Default::default());
+        assert!(!handle.is_open(), "releasing outside cancels activation");
+        assert!(changes.borrow().is_empty());
+
+        cx.simulate_click(inside, Default::default());
         assert!(handle.is_open());
         assert_eq!(
             &*changes.borrow(),
             &[(true, DialogChangeReason::TriggerPress)]
         );
+    }
+
+    #[gpui::test]
+    fn trigger_preserves_keyboard_activation_on_its_button(cx: &mut gpui::TestAppContext) {
+        struct KeyboardTriggerHarness {
+            focus: FocusHandle,
+            keyboard_clicks: Rc<Cell<usize>>,
+            opens: Rc<Cell<usize>>,
+        }
+        impl Render for KeyboardTriggerHarness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let keyboard_clicks = self.keyboard_clicks.clone();
+                let opens = self.opens.clone();
+                DialogTrigger::new(
+                    crate::Button::new("keyboard-trigger")
+                        .label("Open")
+                        .w(px(100.))
+                        .h(px(40.))
+                        .track_focus(&self.focus)
+                        .on_click(move |event, _, _| {
+                            if matches!(event, ClickEvent::Keyboard(_)) {
+                                keyboard_clicks.set(keyboard_clicks.get() + 1);
+                            }
+                        }),
+                )
+                .on_open(move |_, _| opens.set(opens.get() + 1))
+            }
+        }
+
+        let keyboard_clicks = Rc::new(Cell::new(0));
+        let opens = Rc::new(Cell::new(0));
+        let (view, cx) = cx.add_window_view({
+            let keyboard_clicks = keyboard_clicks.clone();
+            let opens = opens.clone();
+            move |_, cx| KeyboardTriggerHarness {
+                focus: cx.focus_handle(),
+                keyboard_clicks,
+                opens,
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_click(point(px(20.), px(20.)), Default::default());
+        assert_eq!(opens.get(), 1);
+        assert_eq!(keyboard_clicks.get(), 0);
+
+        cx.update(|window, cx| {
+            view.read(cx).focus.clone().focus(window, cx);
+            window.draw(cx).clear(cx);
+            assert!(window.focused(cx).is_some());
+        });
+        cx.simulate_keystrokes("enter");
+        cx.simulate_keystrokes("space");
+        assert_eq!(keyboard_clicks.get(), 2);
+        assert_eq!(opens.get(), 1, "keyboard click remains owned by the button");
+    }
+
+    #[gpui::test]
+    fn disabled_trigger_button_does_not_open_dialog(cx: &mut gpui::TestAppContext) {
+        let opens = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let opens = opens.clone();
+            move |_, _| {
+                let opens = opens.clone();
+                DialogTrigger::new(
+                    crate::Button::new("disabled-trigger")
+                        .label("Open")
+                        .w(px(100.))
+                        .h(px(40.))
+                        .disabled(true),
+                )
+                .on_open(move |_, _| opens.set(opens.get() + 1))
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_click(point(px(20.), px(20.)), Default::default());
+        assert_eq!(opens.get(), 0);
     }
 
     /// The backdrop is the dimming surface every caller hands over as an
