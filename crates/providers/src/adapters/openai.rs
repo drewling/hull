@@ -46,12 +46,14 @@ impl OpenAiCredentials {
             Self::Siwc(sessions) => sessions
                 .valid_access_token(credential_ref)
                 .await
-                .map_err(|source| {
-                    if source.is_keychain_denied() {
-                        ProviderError::KeychainAccessDenied
-                    } else {
-                        ProviderError::with_source(FailureKind::Authentication, source)
-                    }
+                .map_err(|source| match source {
+                    super::OAuthError::Refused { status } => ProviderError::HttpResponse {
+                        status,
+                        message: None,
+                        source: Box::new(ProviderError::Authentication),
+                    },
+                    source if source.is_keychain_denied() => ProviderError::KeychainAccessDenied,
+                    source => ProviderError::with_source(FailureKind::Authentication, source),
                 })?
                 .ok_or(ProviderError::MissingOAuthProfile),
         }
@@ -171,14 +173,6 @@ impl Provider for OpenAiAdapter {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
-            if matches!(credentials, OpenAiCredentials::Siwc(_)) {
-                return Ok(crate::ProviderModelList {
-                    model_ids: crate::models_for_provider("openai")
-                        .map(|model| model.id.to_owned())
-                        .collect(),
-                    completeness: crate::ModelListCompleteness::Incomplete,
-                });
-            }
             let credential_ref = route
                 .credential
                 .as_ref()
@@ -200,7 +194,10 @@ impl Provider for OpenAiAdapter {
                 format!("{base_url}/v1/models")
             };
             let response = super::shared::send_cancellable(
-                client?.get(url).bearer_auth(secret.expose()),
+                client?
+                    .get(url)
+                    .timeout(Duration::from_secs(15))
+                    .bearer_auth(secret.expose()),
                 &cancellation,
             )
             .await?;
