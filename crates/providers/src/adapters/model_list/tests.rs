@@ -154,11 +154,10 @@ async fn catalog_response_budget_applies_across_pages() {
                 serde_json::Value::Null
             };
             let body = serde_json::json!({"data":[{"id":"vendor/model", "description":"x".repeat(9 * 1024 * 1024)}], "links":{"next":next}}).to_string();
-            let _ = write!(
-                socket,
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len()).unwrap();
+            if page == 1 {
+                socket.write_all(body.as_bytes()).unwrap();
+            }
         }
     });
     let result = list_compatible_models(
