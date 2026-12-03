@@ -36,6 +36,7 @@ const FILE_VIEWER_SOURCE_LINE_HEIGHT: f32 = 20.0;
 const FILE_VIEWER_GUTTER_WIDTH: f32 = 43.0;
 const FILE_VIEWER_MARKDOWN_LINE_HEIGHT: f32 = 22.0;
 const FILE_VIEWER_STATUS_ICON_SIZE: f32 = 24.0;
+const FILE_VIEWER_STATUS_LINE_HEIGHT: f32 = 17.0;
 
 pub(super) enum FileContent {
     Browse,
@@ -513,6 +514,7 @@ impl SeatView {
                         div()
                             .text_center()
                             .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                            .line_height(px(FILE_VIEWER_STATUS_LINE_HEIGHT))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child("This file can’t be previewed in Hull."),
                     )
@@ -692,7 +694,7 @@ fn file_viewer_error(retry: Button, theme: crate::theme::Theme) -> gpui::AnyElem
                 .debug_selector(|| "file-viewer-error-message".into())
                 .mb(px(FILE_VIEWER_RETRY_GAP))
                 .text_size(px(crate::theme::LARGE_BODY_SIZE))
-                .line_height(px(17.))
+                .line_height(px(FILE_VIEWER_STATUS_LINE_HEIGHT))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_center()
                 .text_color(theme.text)
