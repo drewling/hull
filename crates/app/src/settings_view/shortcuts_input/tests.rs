@@ -8,6 +8,8 @@ fn invalid_keymap_notice_can_be_dismissed_and_reopened_without_changing_the_file
     use gpui::AppContext as _;
     use std::{cell::RefCell, rc::Rc};
 
+    let clock = test_cx.executor();
+    clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("keymap.json");
     std::fs::write(&path, "{").unwrap();
@@ -51,6 +53,8 @@ fn invalid_keymap_notice_can_be_dismissed_and_reopened_without_changing_the_file
             .bounds()
     });
     window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
     let reopen = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
