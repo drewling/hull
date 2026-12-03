@@ -122,6 +122,7 @@ impl AppShell {
         let routines_visibility_changed = (self.destination == AppDestination::Routines)
             != (destination == AppDestination::Routines);
         self.destination = destination;
+        self.sync_mission_usage_toast(cx);
         if routines_visibility_changed && let Some(view) = self.routines_view.clone() {
             let shell = cx.weak_entity();
             let window_handle = self.window_handle;

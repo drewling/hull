@@ -192,7 +192,7 @@ pub(super) fn project_scope_view(
             );
         }
         if scope.slice().is_none() {
-            content = content.child(mission_usage_header(model, scope, shell, cx));
+            content = content.child(mission_usage_header(model, scope, cx));
             if let Some(slices) =
                 super::project_scope_slices::project_scope_slices(model, scope, shell, window, cx)
             {
@@ -280,7 +280,7 @@ pub(super) fn project_scope_view(
             )
         };
         if scope.slice().is_none() {
-            content.child(mission_usage_header(model, scope, shell, cx))
+            content.child(mission_usage_header(model, scope, cx))
         } else {
             content
         }
@@ -340,7 +340,6 @@ fn mission_tree_error(
 fn mission_usage_header(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
-    shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
@@ -374,36 +373,7 @@ fn mission_usage_header(
             Tooltip::new("Includes this mission and its slices.").build(window, cx)
         })
         .child(usage_content);
-    if show_retry {
-        let weak = shell.clone();
-        crate::components::error_row(
-            tooltip_usage,
-            action_button(
-                "mission-usage-retry",
-                ActionVariant::Ghost,
-                ActionSize::Small,
-            )
-            .label("Retry")
-            .on_click(move |_, _, cx| {
-                // The view or window may already be closed.
-                weak.update(cx, |shell, cx| {
-                    if shell.destination.scope() == Some(scope)
-                        && shell.project_home.as_ref().is_some_and(|model| {
-                            model.project == scope.project()
-                                && model.mission_usage_mission == scope.mission()
-                                && matches!(model.mission_usage, ProjectHomeSection::Failed(_))
-                        })
-                    {
-                        shell.refresh_selected_mission_usage(cx);
-                    }
-                })
-                .ok();
-            }),
-        )
-        .into_any_element()
-    } else {
-        tooltip_usage.into_any_element()
-    }
+    tooltip_usage.into_any_element()
 }
 
 fn project_home_header(

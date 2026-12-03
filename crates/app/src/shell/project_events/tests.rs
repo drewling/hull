@@ -1160,6 +1160,61 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
         .unwrap();
 }
 
+#[gpui::test]
+async fn mission_usage_toast_retry_is_inert_after_navigation(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::ToastWindowExt as _;
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *capture.borrow_mut() = Some(harness.clone());
+        let shell = harness.read(cx).shell.clone();
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let harness = slot.borrow().clone().unwrap();
+    wait_for_shell_restore(&harness, window).await;
+    let project = ProjectId::new();
+    let mission = hull_core::MissionId::new();
+    let scope = Scope::new(project, Some(mission), None).unwrap();
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let mut home = crate::project_home::ProjectHomeModel::new(
+                ProjectSelection::new(project, CommandId::new()),
+                "Scratch",
+            );
+            home.mission_usage_mission = Some(mission);
+            home.mission_usage = crate::project_home::ProjectHomeSection::Failed(
+                crate::runtime_data::ProjectLoadError::Busy,
+            );
+            shell.project_home = Some(home);
+            shell.destination = super::super::AppDestination::ProjectScope(scope);
+            shell.mission_usage_failure = Some(std::rc::Rc::new(()));
+            shell.sync_mission_usage_toast(cx);
+        })
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(window.toasts(cx).len(), 1);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t load mission usage."))
+        );
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(super::super::AppDestination::ProjectHome, cx)
+        });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert!(window.toasts(cx).is_empty());
+        assert!(shell.read(cx).mission_usage_task.is_none());
+    });
+}
+
 async fn complete_fixture_work(
     runtime: &Runtime,
     scope: Scope,
