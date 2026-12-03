@@ -31,6 +31,14 @@ pub(crate) enum CatalogKey {
 }
 
 impl CatalogKey {
+    fn keyless(&self) -> bool {
+        matches!(self, Self::Host(identity)
+            if identity.provider == hull_providers::ProviderKind::ChatCompletions
+                && identity.auth == hull_providers::RouteAuth::ApiKey
+                && identity.api_key_env.is_none()
+                && identity.credential.is_none())
+    }
+
     fn built_in_models(&self) -> Option<RouteModelDiscovery> {
         let Self::Host(identity) = self else {
             return None;
@@ -90,6 +98,8 @@ impl PartialEq for CatalogKey {
 pub(crate) struct CatalogGate {
     pub(crate) admission: std::sync::Arc<tokio::sync::Semaphore>,
     pub(crate) refused: std::sync::atomic::AtomicBool,
+    pub(crate) recent:
+        std::sync::Mutex<Option<(std::time::Instant, IdentifiedRouteModelDiscovery)>>,
 }
 
 pub(crate) fn catalog_key(
@@ -122,6 +132,8 @@ pub struct IdentifiedRouteModelDiscovery {
     pub outcome: RouteModelDiscovery,
     /// True when model IDs come from Hull's built-in catalog, not the provider.
     pub built_in: bool,
+    /// True when this result was reused rather than fetched for this request.
+    pub cached: bool,
     /// True only when the provider explicitly refused this catalog request or its token refresh.
     pub refused: bool,
 }
@@ -218,6 +230,7 @@ impl Runtime {
             return Ok(IdentifiedRouteModelDiscovery {
                 identity: None,
                 built_in: false,
+                cached: false,
                 refused: false,
                 outcome: RouteModelDiscovery::Failed {
                     reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
@@ -229,6 +242,7 @@ impl Runtime {
             return Ok(IdentifiedRouteModelDiscovery {
                 identity: None,
                 built_in: false,
+                cached: false,
                 refused: false,
                 outcome: RouteModelDiscovery::Failed {
                     reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
@@ -243,6 +257,7 @@ impl Runtime {
             identity: Some(CatalogRequestIdentity(key.clone())),
             outcome,
             built_in,
+            cached: false,
             refused,
         };
         let gate = {
@@ -257,6 +272,7 @@ impl Runtime {
                 let gate = std::sync::Arc::new(CatalogGate {
                     admission: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
                     refused: std::sync::atomic::AtomicBool::new(false),
+                    recent: std::sync::Mutex::new(None),
                 });
                 gates.push((key.clone(), gate.clone()));
                 gate
@@ -289,6 +305,19 @@ impl Runtime {
                 retryable: false,
             }, true, false));
         }
+        if key.keyless() {
+            let recent = gate
+                .recent
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            if let Some((when, result)) = recent.as_ref()
+                && when.elapsed() < std::time::Duration::from_secs(300)
+            {
+                let mut result = result.clone();
+                result.cached = true;
+                return Ok(result);
+            }
+        }
         let result = adapter
             .adapter
             .list_models(route, cancellation.clone())
@@ -317,7 +346,7 @@ impl Runtime {
         {
             return Ok(identified(fallback, refused, true));
         }
-        match result {
+        let result = match result {
             Ok(models) => Ok(match models.completeness {
                 ModelListCompleteness::Complete => RouteModelDiscovery::Complete {
                     models: models.models,
@@ -358,7 +387,15 @@ impl Runtime {
                 }
                 .to_owned(),
             }),
-        }.map(|outcome| identified(outcome, refused, false))
+        }.map(|outcome| identified(outcome, refused, false))?;
+        if key.keyless() {
+            *gate
+                .recent
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)? =
+                Some((std::time::Instant::now(), result.clone()));
+        }
+        Ok(result)
     }
 
     /// Creates or reuses the catalog route, refreshes configuration, and saves the seat selection.

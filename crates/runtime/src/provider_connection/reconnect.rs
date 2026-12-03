@@ -132,6 +132,7 @@ impl Runtime {
                 let gate = Arc::new(crate::seat_model::CatalogGate {
                     admission: Arc::new(tokio::sync::Semaphore::new(1)),
                     refused: AtomicBool::new(false),
+                    recent: std::sync::Mutex::new(None),
                 });
                 gates.push((key.clone(), gate.clone()));
                 gate

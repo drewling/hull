@@ -1011,7 +1011,19 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
         .await
         .unwrap();
     fail.store(true, Ordering::Release);
-    let failure = runtime
+    let reused = runtime
+        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(reused.cached);
+    assert_eq!(reused.outcome, live.outcome);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let reopened = hull_runtime::open_project_free_host_runtime(root.path(), environment)
+        .await
+        .unwrap()
+        .runtime;
+    let failure = reopened
         .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
         .await
         .unwrap();
@@ -1019,16 +1031,10 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
         failure.outcome,
         hull_runtime::RouteModelDiscovery::Failed { .. }
     ));
-    runtime
+    reopened
         .cache_route_models(root.path(), route.clone(), &failure)
         .await
         .unwrap();
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(runtime);
-    let reopened = hull_runtime::open_project_free_host_runtime(root.path(), environment)
-        .await
-        .unwrap()
-        .runtime;
     let cached = reopened
         .cached_route_models(root.path(), route.clone())
         .await
