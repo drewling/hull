@@ -55,7 +55,7 @@ Follow `docs/RUST.md`. In particular:
 - Run `scripts/pre-push` (formatting and whitespace) before pushing. Run focused local checks when they distinguish a real defect, with the shared target `~/.hull-targets.noindex/shared-check` (`scripts/worktree-cargo-target`). Machine settings belong in host config, never the repo.
 - Open focused PRs against `main` with a conventional-commit title and `## Deleted`. Reviewed PRs land through the automatic merge train after exact combined CI (fmt, Clippy, nextest, `scripts/check`) passes.
 - If main goes red, fix forward when small, otherwise revert the offending change; never hold unrelated work.
-- CI ratchets lint counts and per-file production lines above 600 (new over-limit files fail); lower baselines in the same PR, using `scripts/check --update` for `scripts/check.baseline`.
+- CI enforces quality counts from `scripts/ratchet/baseline.txt`, including lint and production-file limits; after the one-time main reset, counts only go down.
 - Worktrees: at most two per seat, 20 in total. Remove a worktree and its branch once its PR merges or closes. Never remove checked-out, open-review or recent work; preserve unique unpushed work through the team's central archive rather than a new remote branch.
 - A doc exists only if it changes what someone builds next; `scripts/check` lists allowed Markdown paths. No em dashes or status prose in specs.
 

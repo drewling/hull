@@ -91,7 +91,7 @@ fn footprint_threshold(contents: &str, key: &str) -> Result<u64, Box<dyn Error>>
 
 fn load_footprint_thresholds() -> Result<FootprintThresholds, Box<dyn Error>> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let contents = fs::read_to_string(root.join("scripts/check.baseline"))?;
+    let contents = fs::read_to_string(root.join("scripts/ratchet/baseline.txt"))?;
     Ok(FootprintThresholds {
         app_binary_bytes: footprint_threshold(&contents, "footprint_app_binary_bytes")?,
         idle_rss_per_seat_kib: footprint_threshold(&contents, "footprint_idle_rss_per_seat_kib")?,

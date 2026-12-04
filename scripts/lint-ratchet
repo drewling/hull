@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Counts lints AGENTS.md bans that the tree still breaks, using scripts/ratchet/clippy.toml.
-# Prints "clippy:<lint> <count>" for scripts/check. When a count reaches 0, set the lint to
-# "deny" in Cargo.toml [workspace.lints.clippy] and remove it from this list.
+# Measure and enforce Hull's single quality baseline. Clippy and file-size counts
+# use the ratchet-specific configuration; other counts preserve existing checks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CARGO_TARGET_DIR=$(scripts/worktree-cargo-target)
@@ -17,13 +16,54 @@ lint_counts=$(CLIPPY_CONF_DIR=scripts/ratchet cargo clippy --locked --workspace 
            | .spans[] | select(.is_primary) | "\($lint) \(.file_name):\(.line_start):\(.column_start)"' \
   | sort -u \
   | awk -v want="$lints" 'BEGIN { n = split(want, w, /[ \t\n]+/); for (i = 1; i <= n; i++) keep["clippy::" w[i]] = 1 }
-                         ($1 in keep) { c[substr($1, 9)]++ } END { for (k in c) print "clippy:" k " " c[k] }')
+                         ($1 in keep) { c[substr($1, 9)]++ } END { for (i = 1; i <= n; i++) print "clippy:" w[i] " " (c[w[i]] + 0) }')
 file_counts=$(git ls-files 'crates/*.rs' | grep -vE '/tests/|(^|/|_)tests\.rs$|/test_support\.rs$' \
   | while IFS= read -r file; do
       [ -f "$file" ] || continue
       lines=$(awk '/^#\[cfg\(test\)\]$/ { if ((getline next_line) > 0 && next_line ~ /^(pub(\(crate\))? )?mod [a-z_0-9]+ *\{/) exit; n += 2; next } { n++ } END { print n + 0 }' "$file")
       [ "$lines" -le 600 ] || printf 'file:%s %s\n' "$file" "$lines"
     done)
-counts=$(printf '%s\n%s\n' "$lint_counts" "$file_counts" | sed '/^$/d' | sort)
+files_over_600=$(printf 'files_over_600 %s\n' "$(printf '%s\n' "$file_counts" | grep -c '^file:' || true)")
+not_test=(--glob '!**/tests/**' --glob '!**/tests.rs' --glob '!**/*_tests.rs' --glob '!**/test_support.rs')
+count() {
+  local key=$1 regex=$2; shift 2
+  printf '%s %s\n' "$key" "$({ rg -c --with-filename -e "$regex" "$@" || true; } | awk -F: '{ s += $NF } END { print s + 0 }')"
+}
+other_counts=$(
+  printf 'mod_rs %s\n' "$(git ls-files 'crates/*.rs' | grep -cE '(^|/)mod\.rs$' || true)"
+  count path_attr '#\[path' crates
+  count for_test_fn 'fn \w+_for_test\b' crates
+  count generation_counter '(_generation|_epoch): u64' crates "${not_test[@]}"
+  count command_id_new 'CommandId::new\(\)' crates "${not_test[@]}"
+  count source_revision_new 'SourceRevision::new\(' crates "${not_test[@]}"
+  count legacy '(?i)\blegacy' crates --glob '*.rs'
+  count process_code '\b[Ff][0-9]+[a-z]?[-_]|\b[Ss]lice ?0?[0-9]+|\bSLICE[0-9]|\bWP[0-9]+\b' crates --glob '*.rs'
+  count model_literals '"(gpt-[0-9]|claude-(haiku|sonnet|opus|fable|mythos)-[0-9])' crates "${not_test[@]}" --glob '!crates/providers/src/catalog.rs'
+  count foreign_identity 'Claude Agent SDK|claude-code-[0-9]' crates
+  count fake_provider 'impl\b.*\bProvider for\b' crates
+  count tokio_runtime_builder 'tokio::runtime::Builder' crates "${not_test[@]}"
+  count app_store_types 'hull_runtime::(Store|StoreError)\b|\b(DecisionInboxCursor|EventCursor|EventPage)\b' crates/app/src
+  count app_env_read 'env::var(_os)?\(' crates/app/src --glob '!main.rs' --glob '!offscreen_capture.rs'
+  count app_key_down 'on_key_down|capture_key_down' crates/app/src
+  count ui_colour '\b(rgba?|hsla?)\(0x|\b(rgba|hsla)\(' crates/app/src --glob '!theme.rs' "${not_test[@]}"
+  count ui_px '\bpx\([0-9]' crates/app/src --glob '!theme.rs' --glob '!components/**' "${not_test[@]}"
+  count runtime_reexports_store '^pub use hull_store::' crates/runtime/src/lib.rs
+  count store_fs_io 'std::fs::|tempfile::' crates/store/src --glob '!persistence.rs' "${not_test[@]}"
+  count store_json_extract 'json_extract\(' crates/store/src "${not_test[@]}"
+  count store_error_variants '^\s*#\[error\(' crates/store/src/lib.rs
+  printf 'schema_tables %s\n' "$(grep -c '^CREATE TABLE' crates/store/src/current_schema.sql)"
+  printf 'schema_tables_without_goal %s\n' "$(awk '/^CREATE TABLE/ && prev !~ /^-- GOAL/ { n++ } { prev = $0 } END { print n + 0 }' crates/store/src/current_schema.sql)"
+  printf 'test_targets %s\n' "$(rg -l '^\[\[test\]\]' crates --glob 'Cargo.toml' | while read -r file; do awk '
+    /^\[\[test\]\]$/ { if (target && !eval_target) count++; target = 1; eval_target = 0; next }
+    /^\[/ { if (target && !eval_target) count++; target = 0; eval_target = 0 }
+    target && /^path *= *"evals\// { eval_target = 1 }
+    END { if (target && !eval_target) count++; print count + 0 }
+  ' "$file"; done | awk '{ total += $1 } END { print total + 0 }')"
+  # Keep Markdown scope narrow so docs remain actionable.
+  printf 'docs_unlisted_md %s\n' "$(git ls-files '*.md' | grep -vcE \
+    '^(README|AGENTS|CLAUDE|GOAL|DECISIONS)\.md$|^docs/(architecture|usage|RUST|alpha-audit)\.md$|^docs/design/|^crates/[^/]+/(README\.md$|tests/fixtures/)|^scripts/.+/README\.md$|^vendor/|^\.github/' || true)"
+  printf 'dead_pub_fn %s\n' "$(scripts/dead-pub | wc -l | tr -d ' ')"
+)
+counts=$(printf '%s\n%s\n%s\n%s\n' "$lint_counts" "$file_counts" "$files_over_600" "$other_counts" | sed '/^$/d' | sort)
 printf '%s\n' "$counts"
 printf '%s\n' "$counts" | python3 scripts/ratchet/check.py

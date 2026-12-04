@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject lint or oversized production-file counts above their committed baseline."""
+"""Reject quality counts above their committed baseline."""
 
 import argparse
 import sys
@@ -38,9 +38,16 @@ def main() -> int:
         for key, count in observed.items()
         if count > baseline.get(key, 0)
     ]
+    missing = sorted(
+        key
+        for key in baseline
+        if key not in observed and not key.startswith(("file:", "footprint_"))
+    )
     for key, count, limit in sorted(regressions):
         print(f"FAIL {key}: {count} > baseline {limit}", file=sys.stderr)
-    return bool(regressions)
+    for key in missing:
+        print(f"FAIL missing metric: {key}", file=sys.stderr)
+    return bool(regressions or missing)
 
 
 if __name__ == "__main__":
