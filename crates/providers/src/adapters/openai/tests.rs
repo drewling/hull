@@ -316,6 +316,23 @@ fn sse(event: &Value) -> String {
     format!("data: {event}\n\n")
 }
 
+#[tokio::test]
+async fn codex_search_reads_completed_event_and_rejects_incomplete_streams() {
+    for (event, expected) in [
+        (
+            json!({"type":"response.completed", "response":{"output":[]}}),
+            true,
+        ),
+        (json!({"type":"response.incomplete"}), false),
+    ] {
+        let (endpoint, _requests, server) = fixture("200 OK", "", &sse(&event));
+        let response = reqwest::get(endpoint).await.expect("fixture response");
+        let result = super::codex_search_response(response, CancellationToken::new()).await;
+        assert_eq!(result.is_ok(), expected);
+        server.join().expect("fixture finished");
+    }
+}
+
 fn captured_body(request: &str) -> Value {
     let (_, body) = request.split_once("\r\n\r\n").expect("request body");
     serde_json::from_str(body).expect("JSON request body")
@@ -372,6 +389,12 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
             .contains("authorization: bearer fixture-key")
     );
     assert!(request.contains("POST /v1/responses HTTP/1.1"));
+    assert!(!request.to_ascii_lowercase().contains("chatgpt-account-id"));
+    assert!(
+        !request
+            .to_ascii_lowercase()
+            .contains("originator: codex_cli_rs")
+    );
 }
 
 #[test]
