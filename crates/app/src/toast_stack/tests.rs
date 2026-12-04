@@ -41,28 +41,6 @@ fn toast_action_honors_explicit_text_size(cx: &mut gpui::TestAppContext) {
     assert_eq!(body.size.height, px(28.));
 }
 
-#[test]
-fn compact_notice_uses_an_unobstructed_horizontal_region() {
-    let content = gpui::Bounds {
-        origin: gpui::point(px(48.), px(38.)),
-        size: size(px(712.), px(442.)),
-    };
-    let popup = gpui::Bounds {
-        origin: gpui::point(px(472.), px(103.)),
-        size: size(px(272.), px(347.)),
-    };
-
-    let (left, width) =
-        super::placement::compact_flow_position(content, px(400.), std::iter::once(popup));
-    assert_eq!(left, px(60.));
-    assert_eq!(width, px(400.));
-
-    let (left, width) =
-        super::placement::compact_flow_position(content, px(400.), std::iter::empty());
-    assert_eq!(left, px(204.));
-    assert_eq!(width, px(400.));
-}
-
 struct Empty;
 
 impl Render for Empty {
@@ -213,6 +191,120 @@ fn scoped_toast_retry_and_escape_remain_in_popover_scope(cx: &mut gpui::TestAppC
     });
 }
 
+struct HeadingHost;
+
+impl Render for HeadingHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::base::{ElementExt as _, Root};
+        div()
+            .relative()
+            .size_full()
+            .on_prepaint(|bounds, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| {
+                        root.set_content_bounds(bounds, cx);
+                        root.begin_content_obstruction();
+                    });
+                }
+            })
+            .child(
+                div().absolute().top(px(12.)).left(px(160.)).child(
+                    crate::components::page_title("While you were away")
+                        .debug_selector(|| "notice-test-heading".into()),
+                ),
+            )
+            .on_prepaint(|_, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| root.finish_content_obstruction(cx));
+                }
+            })
+            .children(super::ToastLayer::overlay(window, cx))
+    }
+}
+
+#[gpui::test]
+fn notice_reports_only_fully_visible_message(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let content = cx.new(|_| HeadingHost);
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    let short = std::rc::Rc::new(std::cell::Cell::new(false));
+    let observed = short.clone();
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::default()
+                .message("Installing /tmp/skill")
+                .persistent()
+                .on_full_message(move |_, _| observed.set(true)),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    assert!(!short.get(), "entering notice must not report presentation");
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(short.get(), "fully visible message must be reported");
+    let long = std::rc::Rc::new(std::cell::Cell::new(false));
+    let observed = long.clone();
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::default()
+                .message(format!("Installing /tmp/{}", "long-path/".repeat(100)))
+                .persistent()
+                .on_full_message(move |_, _| observed.set(true)),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(!long.get(), "truncated message must not be reported");
+}
+
+#[gpui::test]
+fn top_notice_clears_heading_without_moving_it(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let content = cx.new(|_| HeadingHost);
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let before = window.debug_bounds("notice-test-heading").unwrap();
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error().message("Couldn’t load items.").persistent(),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let heading = window.debug_bounds("notice-test-heading").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    assert_eq!(heading, before);
+    assert!(
+        shelf.top() >= heading.bottom() + px(12.),
+        "{heading:?} {shelf:?}"
+    );
+}
+
 struct NoticeObstructionHost;
 
 impl Render for NoticeObstructionHost {
@@ -311,7 +403,7 @@ fn notice_shelf_avoids_an_opted_in_popup_without_moving_it(cx: &mut gpui::TestAp
         assert!(window.popup_obstructions().next().is_none());
     });
     let restored = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    assert_eq!(restored.bottom(), px(444.));
+    assert_eq!(restored.top(), px(12.));
 }
 
 struct OverlappingPopover {
@@ -385,15 +477,20 @@ fn owned_toast_action_receives_pointer_over_its_popover(cx: &mut gpui::TestAppCo
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     let retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.label() == Some("Retry") && item.bounds().top() > px(200.))
+            .find(|item| item.label() == Some("Retry") && shelf.contains(&item.bounds().center()))
             .unwrap()
             .bounds()
             .center()
     });
     let popover = window.debug_bounds("overlap-content").unwrap();
+    assert!(
+        shelf.contains(&retry),
+        "retry {retry:?} must be visible in {shelf:?}"
+    );
     assert!(
         popover.contains(&retry),
         "retry {retry:?} must overlap {popover:?}"
@@ -594,36 +691,90 @@ fn notices_keep_one_line_and_fixed_action_insets(cx: &mut gpui::TestAppContext) 
         gpui_kit::base::Root::new(content, window, cx)
     });
     window.simulate_resize(size(px(600.), px(400.)));
-    for message in [
-        "Short",
-        "Model list may be incomplete. Availability is unverified.",
-    ] {
-        window.update(|window, cx| {
-            window.push_toast(
-                Notice::error()
-                    .id::<Empty>()
-                    .message(message)
-                    .with_dismiss("dismiss-test"),
-                cx,
-            );
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .id::<Empty>()
+                .message("Short")
+                .with_dismiss("dismiss-test"),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let pill = window.debug_bounds("hull-toast-pill").unwrap();
+    let message_bounds = window.debug_bounds("hull-toast-message").unwrap();
+    assert_eq!(message_bounds.left() - pill.left(), px(20.));
+    assert!(message_bounds.size.height <= px(18.));
+    let button = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+    });
+    assert_eq!(pill.size.height, px(48.));
+    assert_eq!(button.top() - pill.top(), px(10.));
+    assert_eq!(pill.right() - button.right(), px(10.));
+    assert_eq!(pill.bottom() - button.bottom(), px(10.));
+}
+
+#[gpui::test]
+fn long_notice_wraps_actions_and_clears_root_content(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        gpui_kit::base::Root::new(cx.new(|_| HeadingHost), window, cx)
+    });
+    window.simulate_resize(size(px(600.), px(400.)));
+    let message = "Keymap error. Defaults active; reopen after fixing.";
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .message(message)
+                .action(|_, _| crate::theme::toast_retry("long-notice-retry"))
+                .with_dismiss("long-notice-dismiss")
+                .persistent(),
+            cx,
+        );
+        for _ in 0..4 {
             window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-        });
-        let pill = window.debug_bounds("hull-toast-pill").unwrap();
-        let message_bounds = window.debug_bounds("hull-toast-message").unwrap();
-        assert_eq!(message_bounds.left() - pill.left(), px(20.));
-        assert!(message_bounds.size.height <= px(18.));
-        let button = window.update(|window, _| {
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .find(|item| item.label() == Some("Dismiss"))
+        }
+    });
+    let pill = window.debug_bounds("hull-toast-pill").unwrap();
+    let message_bounds = window.debug_bounds("hull-toast-message").unwrap();
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let heading = window.debug_bounds("notice-test-heading").unwrap();
+    let (retry, dismiss, full_message_visible) = window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        (
+            snapshots
+                .iter()
+                .find(|item| item.visible() && item.label() == Some("Retry"))
                 .unwrap()
-                .bounds()
-        });
-        assert_eq!(pill.size.height, px(48.));
-        assert_eq!(button.top() - pill.top(), px(10.));
-        assert_eq!(pill.right() - button.right(), px(10.));
-        assert_eq!(pill.bottom() - button.bottom(), px(10.));
+                .bounds(),
+            snapshots
+                .iter()
+                .find(|item| item.visible() && item.label() == Some("Dismiss"))
+                .unwrap()
+                .bounds(),
+            snapshots
+                .iter()
+                .any(|item| item.visible() && item.label() == Some(message)),
+        )
+    });
+    assert_eq!(message_bounds.size.height, px(36.));
+    assert_eq!(pill.size.height, px(56.));
+    assert!(
+        shelf.size.height >= pill.size.height && shelf.top() >= heading.bottom() + px(12.),
+        "{heading:?} {shelf:?}"
+    );
+    assert!(
+        full_message_visible,
+        "the accessible recovery message stays complete"
+    );
+    for button in [&retry, &dismiss] {
+        assert!(button.left() >= pill.left() && button.right() <= pill.right());
+        assert!(button.top() >= pill.top() && button.bottom() <= pill.bottom());
     }
 }
 

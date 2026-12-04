@@ -2654,9 +2654,6 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
 async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::AppContext as _;
-    use std::{cell::RefCell, collections::HashMap, rc::Rc};
-
     use hull_core::CreateRoutineInput;
     use hull_core::{
         MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
@@ -2726,21 +2723,8 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
         project,
         "Routine pagination test",
     );
-    let slot = Rc::new(RefCell::new(None));
-    let capture = slot.clone();
-    let (_, window) = test_cx.add_window_view(move |window, cx| {
-        let view = cx.new(|cx| {
-            super::RoutinesView::new(
-                data,
-                HashMap::from([(seat, ("Worker".to_owned(), None))]),
-                window,
-                cx,
-            )
-        });
-        *capture.borrow_mut() = Some(view.clone());
-        gpui_kit::base::Root::new(view, window, cx)
-    });
-    let view = slot.borrow().clone().expect("mounted routines view");
+    let (view, window, _shell_root) =
+        crate::shell::chrome_tests::mount_routines_toast_shell(test_cx, data, seat).await;
     window.update(|window, cx| window.draw(cx).clear(cx));
 
     wait_for_routine_rows(
@@ -2865,6 +2849,34 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
         );
         assert!(matches!(state.paging_state, RoutinePagingState::Error(_)));
     });
+    let list_viewport = window.update(|_, cx| view.read(cx).list_scroll.bounds());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: list_viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let retained_card = window
+        .debug_bounds("routine-card")
+        .expect("last retained card");
+    let list_viewport = window.update(|_, cx| view.read(cx).list_scroll.bounds());
+    let shelf = window
+        .debug_bounds("hull-toasts-flow-scroll")
+        .expect("paging error shelf");
+    assert!(
+        retained_card.top() >= list_viewport.top()
+            && retained_card.bottom() <= list_viewport.bottom(),
+        "last retained routine is visible at the list bottom: {retained_card:?}, {list_viewport:?}"
+    );
+    assert!(
+        shelf.bottom() + gpui::px(12.) <= retained_card.top()
+            || shelf.top() >= retained_card.bottom() + gpui::px(12.),
+        "paging failure shelf obscures the last retained routine: {shelf:?}, {retained_card:?}"
+    );
     window.update(|window, cx| {
         for _ in 0..3 {
             window.draw(cx).clear(cx);

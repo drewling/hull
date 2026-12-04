@@ -223,10 +223,11 @@ fn reveal_bounds(
                 && shelf.top() > viewport.top()
                 && shelf.bottom() < viewport.bottom()
             {
-                bounds.size.height += (viewport.bottom() - shelf.top()
-                    + px(crate::theme::spacing::SM))
-                .max(px(FOCUS_REVEAL_INSET))
+                let clearance = (shelf.bottom() - viewport.top() + px(crate::theme::spacing::SM))
+                    .max(px(FOCUS_REVEAL_INSET))
                     - px(FOCUS_REVEAL_INSET);
+                bounds.origin.y -= clearance;
+                bounds.size.height += clearance;
             }
             if gpui_kit::base::reveal_scroll_bounds(scroll, bounds, px(FOCUS_REVEAL_INSET), false) {
                 cx.refresh_windows();
@@ -440,6 +441,7 @@ pub(crate) fn composer_menu_shell(id: &'static str, cx: &gpui::App) -> gpui::Sta
 
 pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
     div()
+        .on_prepaint(gpui_kit::base::Root::observe_actionable_bounds)
         .text_size(px(crate::theme::PAGE_TITLE_SIZE))
         .line_height(px(crate::theme::PAGE_TITLE_LINE))
         .font_weight(FontWeight::SEMIBOLD)
@@ -465,8 +467,12 @@ pub(crate) fn settings_section(
                 .flex()
                 .flex_col()
                 .gap(px(crate::theme::spacing::XS))
+                .on_prepaint(|bounds, window, cx| {
+                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+                })
                 .child(
                     h_flex()
+                        .on_prepaint(gpui_kit::base::Root::observe_actionable_bounds)
                         .w_full()
                         .min_w_0()
                         .items_center()

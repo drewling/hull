@@ -2,6 +2,7 @@
 
 use gpui::Context;
 use hull_runtime::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
+use std::{cell::RefCell, rc::Rc};
 
 use super::{RunId, SeatViewTarget, TranscriptView, apply_activity_attempt_change};
 
@@ -13,6 +14,68 @@ impl TranscriptView {
         run: RunId,
         cx: &mut Context<Self>,
     ) {
+        self.skill_install_presenter = Some(activity.skill_install_presenter());
+        if let Some(mut presentations) = activity.take_skill_install_presentations() {
+            self.skill_install_presentation_task = Some(cx.spawn(async move |this, cx| {
+                while let Some(presentation) = presentations.recv().await {
+                    if this
+                        .update(cx, |view, cx| {
+                            let window = view.window;
+                            let weak = cx.weak_entity();
+                            cx.defer(move |cx| {
+                                // A closed window drops the pending presentation without acknowledgement.
+                                window
+                                    .update(cx, |_, window, cx| {
+                                        use crate::toast_stack::ToastWindowExt as _;
+                                        let message = format!(
+                                            "Installing skill to {}",
+                                            presentation.destination()
+                                        );
+                                        let presentation =
+                                            Rc::new(RefCell::new(Some(presentation)));
+                                        window.push_toast(
+                                            crate::toast_stack::Notice::default()
+                                                .message(message)
+                                                .on_full_message(move |window, _| {
+                                                    let pending = presentation.clone();
+                                                    let weak = weak.clone();
+                                                    window.on_next_frame(move |window, cx| {
+                                                        weak.update(cx, |view, _| {
+                                                            if view.active
+                                                                && window.is_visible()
+                                                                && window.is_window_active()
+                                                                && let Some(presentation) =
+                                                                    pending.borrow_mut().take()
+                                                            {
+                                                                presentation.acknowledge();
+                                                            }
+                                                        })
+                                                        .ok();
+                                                    });
+                                                }),
+                                            cx,
+                                        );
+                                    })
+                                    .ok();
+                            });
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
+        }
+        let window = self.window;
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    weak.update(cx, |view, _| view.sync_skill_install_presenter(window))
+                        .ok();
+                })
+                .ok();
+        });
         self.tool_activity_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 if activity.receiver_mut().changed().await.is_err() {
@@ -36,6 +99,13 @@ impl TranscriptView {
                 }
             }
         }));
+    }
+
+    pub(super) fn sync_skill_install_presenter(&self, window: &gpui::Window) {
+        if let Some(presenter) = &self.skill_install_presenter {
+            presenter
+                .set_available(self.active && window.is_visible() && window.is_window_active());
+        }
     }
 
     pub(super) fn clear_tool_activity(

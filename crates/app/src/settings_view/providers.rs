@@ -10,7 +10,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{Disableable, h_flex, popover::Popover};
+use gpui_component::{Disableable, ElementExt as _, h_flex, popover::Popover};
 
 mod completion;
 mod model_page;
@@ -579,28 +579,43 @@ impl ProviderProfiles {
         let theme = cx.hull_theme();
         let add_provider = route_management::render_add_dialog(&self.route_management, cx);
         let routes = self.route_management.routes().unwrap_or(&[]);
+        let observe = |content: gpui::AnyElement| {
+            div()
+                .w_full()
+                .on_prepaint(|bounds, window, cx| {
+                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+                })
+                .child(content)
+        };
         let has_route = routes.iter().any(|route| {
             route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
         });
         let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
 
         if self.data.is_none() {
-            content = content.child(Self::render_runtime_unavailable(runtime_starting, cx));
+            content = content.child(observe(
+                Self::render_runtime_unavailable(runtime_starting, cx).into_any_element(),
+            ));
         } else {
-            content = content.child(self.render_default_model(_window, cx));
+            content = content.child(observe(
+                self.render_default_model(_window, cx).into_any_element(),
+            ));
             if !self.rows.is_empty() || has_route {
                 content = content.child(render_connection_list(self, routes, _window, cx));
             } else if self.route_management.is_loaded() {
-                content = content.child(
+                content = content.child(observe(
                     div()
                         .text_size(px(BODY_SIZE))
                         .text_color(theme.text_muted)
-                        .child("No provider routes are configured yet. Add a provider or connect a subscription below."),
-                );
+                        .child("No provider routes are configured yet. Add a provider or connect a subscription below.")
+                        .into_any_element(),
+                ));
             }
-            content = content.child(route_management::render_status(self, _window, cx));
+            content = content.child(observe(
+                route_management::render_status(self, _window, cx).into_any_element(),
+            ));
             if let Some(recovery) = self.model_content_recovery(_window, cx) {
-                content = content.child(recovery);
+                content = content.child(observe(recovery));
             }
         }
         settings_section(

@@ -52,7 +52,10 @@ fn short_notices_fit_with_actions_at_supported_width(cx: &mut gpui::TestAppConte
                 .map(|item| item.bounds())
                 .collect::<Vec<_>>()
         });
-        assert!(text_box.size.height <= px(18.));
+        assert!(
+            text_box.size.height <= px(18.),
+            "{actions} actions: {text_box:?}"
+        );
         assert_eq!(targets.len(), actions);
         assert!(targets.iter().all(|target| target.size.height == px(28.)));
     }
@@ -1244,9 +1247,7 @@ pub(crate) async fn mount_compact_seat_shell(
 }
 
 #[gpui::test]
-async fn compact_chat_notice_overlay_keeps_transcript_and_composer_stable(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn compact_chat_notice_uses_an_unobstructed_shell_slot(cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
 
     cx.executor().allow_parking();
@@ -1255,13 +1256,8 @@ async fn compact_chat_notice_overlay_keeps_transcript_and_composer_stable(
     let executor = tokio::runtime::Runtime::new().unwrap();
     let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
     let (_view, window, _shell_root) = mount_compact_seat_shell(cx, data, seat).await;
-    let overlay = window
-        .debug_bounds("compact-chat-notice-overlay")
-        .expect("compact notice overlay is mounted");
-    assert_eq!(overlay.size.height, px(0.));
     let transcript = window.debug_bounds("transcript-view").unwrap();
     let composer = window.debug_bounds("composer-surface").unwrap();
-    assert!(transcript.top() >= overlay.bottom());
     window.update(|window, cx| {
         window.push_toast(
             Notice::default()
@@ -1273,48 +1269,52 @@ async fn compact_chat_notice_overlay_keeps_transcript_and_composer_stable(
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    assert_eq!(
-        window.debug_bounds("compact-chat-notice-overlay"),
-        Some(overlay)
-    );
     assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
     assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
     let toast = window.debug_bounds("hull-toast-pill").unwrap();
-    assert!(toast.top() >= overlay.top() + px(12.));
-    assert!(
-        toast.bottom() + px(12.) <= composer.top(),
-        "notice overlaps composer: {toast:?}, {composer:?}"
-    );
-    let dismiss = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.label() == Some("Dismiss") && item.visible())
-            .unwrap()
-            .bounds()
-            .center()
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let (dismiss, obstructions, actionable) = window.update(|window, cx| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let root = root.read(cx);
+        (
+            snapshots
+                .into_iter()
+                .find(|item| item.label() == Some("Dismiss") && item.visible())
+                .unwrap()
+                .bounds(),
+            root.content_obstructions().to_vec(),
+            root.actionable_bounds().to_vec(),
+        )
     });
-    window.simulate_click(dismiss, Modifiers::default());
+    assert!(shelf.contains(&dismiss.center()));
+    assert!(!obstructions.is_empty(), "painted content remains measured");
+    for (bounds, _) in obstructions {
+        assert!(
+            shelf.bottom() + px(12.) <= bounds.top() || bounds.bottom() + px(12.) <= shelf.top(),
+            "notice shelf overlaps painted content: {shelf:?}, {bounds:?}"
+        );
+    }
+    for bounds in actionable {
+        if !shelf.contains(&bounds.center()) {
+            assert!(
+                !shelf.intersects(&bounds),
+                "notice shelf overlaps a persistent action: {shelf:?}, {bounds:?}"
+            );
+        }
+    }
+    assert!(
+        shelf.bottom() + px(12.) <= composer.top() || composer.bottom() + px(12.) <= shelf.top(),
+        "notice shelf overlaps composer: {shelf:?}, {composer:?}"
+    );
+    assert!(toast.size.height <= px(56.));
+    window.simulate_click(dismiss.center(), Modifiers::default());
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    assert_eq!(
-        window.debug_bounds("compact-chat-notice-overlay"),
-        Some(overlay)
-    );
     assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
     assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
-    window.simulate_resize(size(px(1280.), px(800.)));
-    assert!(window.debug_bounds("compact-chat-notice-overlay").is_none());
-    window.simulate_resize(size(px(760.), px(480.)));
-    assert_eq!(
-        window
-            .debug_bounds("compact-chat-notice-overlay")
-            .unwrap()
-            .size
-            .height,
-        px(0.)
-    );
 }
 
 #[gpui::test]
@@ -1373,22 +1373,25 @@ async fn compact_chat_notice_overlay_keeps_multiple_actions_reachable(
         }
     });
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    assert_eq!(shelf.size.height, px(48.));
+    assert!(shelf.size.height > px(48.));
     assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
     assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
-    let before = window.debug_bounds("hull-toast-content").unwrap();
-    window.simulate_mouse_move(shelf.center(), None, Modifiers::default());
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: shelf.center(),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(100.))),
-        ..Default::default()
+    let actions = window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        ["Retry", "Dismiss"].map(|label| {
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some(label))
+                .unwrap()
+                .bounds()
+        })
     });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let after = window.debug_bounds("hull-toast-content").unwrap();
-    assert!(
-        after.top() > before.top(),
-        "before {before:?}, after {after:?}"
-    );
+    for bounds in actions {
+        assert!(
+            bounds.top() >= shelf.top() && bounds.bottom() <= shelf.bottom(),
+            "action must be fully visible inside the shelf: {bounds:?}, {shelf:?}"
+        );
+    }
     for label in ["Retry", "Dismiss"] {
         assert!(
             (0..40).any(|_| {
@@ -4886,4 +4889,61 @@ fn matched_width_popover_closes_offscreen_without_stealing_external_focus(
         cx.debug_bounds("matched-content").is_none(),
         "offscreen anchor closes popup"
     );
+}
+
+pub(crate) async fn mount_inbox_toast_shell(
+    cx: &mut gpui::TestAppContext,
+    data: crate::runtime_data::RuntimeProjectData,
+) -> (
+    gpui::Entity<crate::decisions_view::DecisionsView>,
+    &mut gpui::VisualTestContext,
+    tempfile::TempDir,
+) {
+    let (shell, window, root) = mount_roster_shell(cx).await;
+    let view = window.update(|window, cx| {
+        let view = cx.new(|cx| {
+            crate::decisions_view::DecisionsView::new(
+                &data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                window,
+                cx,
+            )
+        });
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(AppDestination::Inbox, cx);
+            shell.inbox = Some(view.clone());
+            cx.notify();
+        });
+        view
+    });
+    (view, window, root)
+}
+
+pub(crate) async fn mount_routines_toast_shell(
+    cx: &mut gpui::TestAppContext,
+    data: crate::runtime_data::RuntimeProjectData,
+    seat: hull_core::SeatId,
+) -> (
+    gpui::Entity<crate::routines_view::RoutinesView>,
+    &mut gpui::VisualTestContext,
+    tempfile::TempDir,
+) {
+    let (shell, window, root) = mount_roster_shell(cx).await;
+    let view = window.update(|window, cx| {
+        let view = cx.new(|cx| {
+            crate::routines_view::RoutinesView::new(
+                data,
+                std::collections::HashMap::from([(seat, ("Worker".to_owned(), None))]),
+                window,
+                cx,
+            )
+        });
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(AppDestination::Routines, cx);
+            shell.routines_view = Some(view.clone());
+            cx.notify();
+        });
+        view
+    });
+    (view, window, root)
 }

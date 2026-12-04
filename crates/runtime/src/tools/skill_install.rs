@@ -88,9 +88,30 @@ pub(crate) async fn dispatch(
     };
     match preview(runtime, candidate, destination).await {
         Ok(preview) => {
-            let path = preview.target_path().to_string_lossy();
-            let safe_path: String = path.chars().filter(|c| !c.is_control() && !matches!(*c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
-            let notice = format!("Installing skill to {safe_path}");
+            let Some(path) = preview.target_path().to_str().filter(|path| {
+                !path.chars().any(|c| c.is_control() || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+            }) else {
+                return tool_error(
+                    "github_skill_install_unavailable",
+                    "The destination could not be shown safely; no files were written.",
+                );
+            };
+            let notice = format!("Installing skill to {path}");
+            if !runtime
+                .inner
+                .tool_activity
+                .present_skill_install(context.run, path.to_owned(), &cancellation)
+                .await
+            {
+                return if cancellation.is_cancelled() {
+                    ToolOutcome::Cancelled
+                } else {
+                    tool_error(
+                        "github_skill_install_unavailable",
+                        "The destination could not be shown; no files were written.",
+                    )
+                };
+            };
             let message = Message::new(
                 MessageId::new(),
                 Role::HookNote,

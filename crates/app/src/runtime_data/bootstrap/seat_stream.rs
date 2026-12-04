@@ -22,6 +22,7 @@ impl RuntimeHostData {
         admitted: RunAdmitted,
     ) -> Result<StartedRun, RuntimeError> {
         let mut activity = self.runtime.prepare_tool_activity(admitted.run)?;
+        activity.expect_skill_install_presenter();
         let provisional = self.runtime.observe_live_response(admitted.run)?;
         let changed = activity.receiver_mut().clone();
         let runtime = self.runtime.clone();
