@@ -1,5 +1,5 @@
 use super::{SeatTodoView, TodoPlanLoadState, TodoPlanPages, todo_item_row};
-use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
+use crate::theme::spacing;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, prelude::*, px,
@@ -16,7 +16,6 @@ pub(super) fn render_expanded_plan(
     } else {
         &view.plan_scroll
     };
-    let has_more_steps = steps_below(scroll);
     let measured_scroll = scroll.clone();
     let weak = cx.weak_entity();
     let next_cursor = plan
@@ -48,13 +47,6 @@ pub(super) fn render_expanded_plan(
                     .ok();
                 });
             }
-            // Focus reveal and the fallback viewport can scroll without dispatching to the list.
-            if steps_below(&measured_scroll) != has_more_steps {
-                let weak = weak.clone();
-                window.on_next_frame(move |_, cx| {
-                    weak.update(cx, |_, cx| cx.notify()).ok();
-                });
-            }
         })
         .w_full()
         .min_h_0()
@@ -64,20 +56,6 @@ pub(super) fn render_expanded_plan(
         .flex()
         .flex_col()
         .child(render_ready_plan(view, plan, cx))
-        .when(has_more_steps, |content| {
-            content.child(
-                div()
-                    .pt(px(spacing::XS))
-                    .text_size(px(META_SIZE))
-                    .text_color(cx.hull_theme().text_muted)
-                    .child("More steps below"),
-            )
-        })
-}
-
-fn steps_below(scroll: &gpui::ScrollHandle) -> bool {
-    let max = scroll.max_offset().y;
-    max > px(0.) && scroll.offset().y > -max
 }
 
 fn render_ready_plan(
