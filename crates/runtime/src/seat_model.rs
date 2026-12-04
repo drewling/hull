@@ -31,14 +31,6 @@ pub(crate) enum CatalogKey {
 }
 
 impl CatalogKey {
-    fn keyless(&self) -> bool {
-        matches!(self, Self::Host(identity)
-            if identity.provider == hull_providers::ProviderKind::ChatCompletions
-                && identity.auth == hull_providers::RouteAuth::ApiKey
-                && identity.api_key_env.is_none()
-                && identity.credential.is_none())
-    }
-
     pub(crate) fn matches_saved_transition(
         &self,
         other: &Self,
@@ -74,8 +66,6 @@ impl PartialEq for CatalogKey {
 
 pub(crate) struct CatalogGate {
     pub(crate) admission: std::sync::Arc<tokio::sync::Semaphore>,
-    pub(crate) recent:
-        std::sync::Mutex<Option<(std::time::Instant, IdentifiedRouteModelDiscovery)>>,
 }
 
 pub(crate) fn catalog_key(
@@ -252,7 +242,6 @@ impl Runtime {
             } else {
                 let gate = std::sync::Arc::new(CatalogGate {
                     admission: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
-                    recent: std::sync::Mutex::new(None),
                 });
                 gates.push((key.clone(), gate.clone()));
                 gate
@@ -275,19 +264,6 @@ impl Runtime {
                 false,
                 false,
             ));
-        }
-        if key.keyless() {
-            let recent = gate
-                .recent
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            if let Some((when, result)) = recent.as_ref()
-                && when.elapsed() < std::time::Duration::from_secs(300)
-            {
-                let mut result = result.clone();
-                result.cached = true;
-                return Ok(result);
-            }
         }
         let result = adapter
             .adapter
@@ -371,13 +347,6 @@ impl Runtime {
             result.credential_denied = credential_denied;
             result
         })?;
-        if key.keyless() && matches!(result.outcome, RouteModelDiscovery::Complete { .. }) {
-            *gate
-                .recent
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)? =
-                Some((std::time::Instant::now(), result.clone()));
-        }
         Ok(result)
     }
 
