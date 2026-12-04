@@ -84,7 +84,7 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
 }
 
 #[tokio::test]
-async fn codex_refusals_never_dispatch_fallback_but_transient_failure_does() {
+async fn codex_failure_never_falls_back_to_another_endpoint() {
     use base64::Engine as _;
     for status in [401, 402, 403, 429, 500] {
         let codex = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -102,24 +102,6 @@ async fn codex_refusals_never_dispatch_fallback_but_transient_failure_does() {
             )
             .unwrap();
         });
-        let fallback_server = if status == 500 {
-            let listener = fallback.try_clone().unwrap();
-            Some(thread::spawn(move || {
-                let (mut socket, _) = listener.accept().unwrap();
-                let mut request = [0; 4096];
-                let count = socket.read(&mut request).unwrap();
-                assert!(String::from_utf8_lossy(&request[..count]).starts_with("GET /v1/models "));
-                let body = r#"{"data":[{"id":"gpt-fallback"}]}"#;
-                write!(
-                    socket,
-                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .unwrap();
-            }))
-        } else {
-            None
-        };
         let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(r#"{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture-account"}}"#);
         let secret = Secret::new(format!("fixture.{payload}.signature"));
@@ -132,19 +114,14 @@ async fn codex_refusals_never_dispatch_fallback_but_transient_failure_does() {
         )
         .await;
         server.join().unwrap();
-        if let Some(server) = fallback_server {
-            server.join().unwrap();
-            assert_eq!(result.unwrap().models[0].id, "gpt-fallback");
-        } else {
-            assert!(
-                matches!(result, Err(ProviderError::HttpResponse { status: actual, .. }) if actual == status)
-            );
-            fallback.set_nonblocking(true).unwrap();
-            assert_eq!(
-                fallback.accept().unwrap_err().kind(),
-                std::io::ErrorKind::WouldBlock
-            );
-        }
+        assert!(
+            matches!(result, Err(ProviderError::HttpResponse { status: actual, .. }) if actual == status)
+        );
+        fallback.set_nonblocking(true).unwrap();
+        assert_eq!(
+            fallback.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
     }
 }
 
@@ -187,7 +164,7 @@ async fn model_discovery_uses_the_connected_route_credentials_and_returns_offere
 }
 
 #[tokio::test]
-async fn subscription_model_discovery_uses_session_and_filters_unrelated_models() {
+async fn subscription_model_discovery_preserves_provider_models() {
     let body = r#"{"data":[{"id":"gpt-account-model"},{"id":"gpt-embedding-3"},{"id":"other-family-new"},{"id":"gpt-hidden","visibility":"hidden"}]}"#;
     let (endpoint, received, server) = fixture("200 OK", "", body);
     let (sessions, reference) = super::super::openai_siwc::tests::catalog_session();
@@ -217,7 +194,12 @@ async fn subscription_model_discovery_uses_session_and_filters_unrelated_models(
             .iter()
             .map(|model| model.id.as_str())
             .collect::<Vec<_>>(),
-        ["gpt-account-model", "other-family-new"]
+        [
+            "gpt-account-model",
+            "gpt-embedding-3",
+            "other-family-new",
+            "gpt-hidden"
+        ]
     );
     assert!(request.starts_with("GET /v1/models HTTP/1.1"));
     assert!(

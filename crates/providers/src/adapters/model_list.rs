@@ -94,7 +94,6 @@ pub(super) async fn list_codex_models(
         .ok_or(ProviderError::Protocol)?;
     let models = entries
         .iter()
-        .filter(|model| is_visible(model))
         .filter_map(|model| {
             let mut model = model.clone();
             let id = model
@@ -102,9 +101,6 @@ pub(super) async fn list_codex_models(
                 .and_then(Value::as_str)
                 .or_else(|| model.get("id").and_then(Value::as_str))?
                 .to_owned();
-            if !is_chat_model(&id) {
-                return None;
-            }
             model
                 .as_object_mut()?
                 .insert("id".into(), Value::String(id));
@@ -117,45 +113,6 @@ pub(super) async fn list_codex_models(
         source_host,
         http_status,
     })
-}
-
-pub(super) fn is_visible(model: &Value) -> bool {
-    !model
-        .get("visibility")
-        .and_then(Value::as_str)
-        .is_some_and(|visibility| {
-            ["hide", "hidden", "none"]
-                .iter()
-                .any(|hidden| visibility.eq_ignore_ascii_case(hidden))
-        })
-}
-
-pub(super) fn is_chat_model(id: &str) -> bool {
-    const NON_CHAT: &[&str] = &[
-        "embed",
-        "embedding",
-        "tts",
-        "audio",
-        "transcribe",
-        "whisper",
-        "image",
-        "imagen",
-        "imagine",
-        "dall",
-        "video",
-        "veo",
-        "sora",
-        "moderation",
-        "realtime",
-        "aqa",
-        "babbage",
-        "davinci",
-        "instruct",
-        "search",
-    ];
-    !id.to_ascii_lowercase()
-        .split(['-', '.', '_', ':', '/'])
-        .any(|part| NON_CHAT.contains(&part))
 }
 
 pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError> {
@@ -220,7 +177,14 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
         max_output_tokens: positive("/max_tokens")
             .or_else(|| positive("/top_provider/max_completion_tokens")),
         pricing,
-        supported_efforts: Vec::new(),
+        supported_efforts: value
+            .get("supported_reasoning_levels")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|level| level.get("effort").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect(),
     })
 }
 
@@ -231,8 +195,7 @@ pub(super) async fn list_compatible_models(
     openrouter: bool,
     cancellation: &CancellationToken,
 ) -> Result<ProviderModelList, ProviderError> {
-    let path = if openrouter { "models/user" } else { "models" };
-    let endpoint = Url::parse(&format!("{}/{path}", base_url.trim_end_matches('/')))
+    let endpoint = Url::parse(&format!("{}/models", base_url.trim_end_matches('/')))
         .map_err(|_| ProviderError::Protocol)?;
     let mut next = endpoint.clone();
     let mut visited = HashSet::new();
@@ -277,9 +240,6 @@ pub(super) async fn list_compatible_models(
             .and_then(Value::as_array)
             .ok_or(ProviderError::Protocol)?;
         for model in data {
-            if !is_visible(model) {
-                continue;
-            }
             let model = parse_model(model)?;
             bytes = bytes
                 .checked_add(model.id.len())
@@ -365,7 +325,6 @@ pub(super) async fn list_compatible_models(
         } else {
             ModelListCompleteness::Incomplete
         };
-        models.retain(|model| is_chat_model(&model.id));
         return Ok(ProviderModelList {
             models,
             completeness,
