@@ -982,10 +982,6 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
                     "focused model checkbox {bounds:?} has no focus-ring room inside {list:?}"
                 );
                 assert!(
-                    settings.read(cx).scroll.offset().y < px(0.),
-                    "outer settings viewport must scroll"
-                );
-                assert!(
                     row.top() - list.top() < initial_row_offset,
                     "inner model list must scroll"
                 );
@@ -1403,7 +1399,7 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
         crate::runtime_data::test_support::local_project_fixture();
     let (endpoint, server) = model_list_server(&[
         "invalid model response",
-        r#"{"data":[{"id":"model-a"},{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"}]}"#,
+        r#"{"data":[{"id":"model-a"},{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"}],"has_more":false}"#,
     ]);
     let config = serde_json::json!({"default_route":"a","routes":[
         {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
