@@ -74,7 +74,7 @@ All 21 pages remain listed. Evidence and unobserved actions are recorded in the 
 | 10a Settings / Tools and Appearance | `85899356348` | QA | partly compared: Tools, Appearance selection and dark failure |
 | 11 Settings / MCP targets | `68719480618` | Runtime | visually compared: empty and managed list, both themes |
 | 12 Settings / Voice & shortcuts | `68719480619` | App | visually compared: Voice and shortcuts, both themes |
-| 13 Inbox | `55834574999` | FigCraft | difference recorded: shared notice obstruction |
+| 13 Inbox | `55834574999` | FigCraft | partly compared: answer input inset; shared notice obstruction remains |
 | 13a Routines | `85899390739` | Store | partly compared: editor, calendar and continuation |
 | 14 Onboarding | `55834574910` | FigCraft | difference recorded: shared dialog and notice placement |
 | 15 References | `64424514015` | — | reference-only: learn-only material |
