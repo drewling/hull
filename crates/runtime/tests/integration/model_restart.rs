@@ -1424,6 +1424,8 @@ async fn transient_authentication_failure_does_not_permanently_block_catalog() {
                             pricing: None,
                         }],
                         completeness: hull_providers::ModelListCompleteness::Complete,
+                        source_host: None,
+                        http_status: None,
                     })
                 }
             })
