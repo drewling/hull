@@ -372,6 +372,12 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
             .contains("authorization: bearer fixture-key")
     );
     assert!(request.contains("POST /v1/responses HTTP/1.1"));
+    assert!(!request.to_ascii_lowercase().contains("chatgpt-account-id"));
+    assert!(
+        !request
+            .to_ascii_lowercase()
+            .contains("originator: codex_cli_rs")
+    );
 }
 
 #[test]
