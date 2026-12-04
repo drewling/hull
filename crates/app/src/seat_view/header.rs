@@ -11,9 +11,11 @@ use crate::theme::{BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing};
 use super::{RuntimeSeatView, SeatView};
 
 const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
+const SEAT_ACTIONS_TRIGGER_SIZE: f32 = 32.0;
 const SEAT_ACTIONS_MENU_GAP: f32 = 24.0;
 
 const HEADER_HEIGHT: f32 = 49.0;
+const WORK_PLAN_TRIGGER_SIZE: f32 = 32.0;
 const WORK_PLAN_HORIZONTAL_OFFSET: f32 = 42.0;
 const WORK_PLAN_VERTICAL_GAP: f32 = 25.0;
 
@@ -36,13 +38,13 @@ impl SeatView {
     fn render_seat_overflow(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let target = self.target;
         let seat = cx.weak_entity();
-        let overflow = crate::components::action_button_with_style(
+        let overflow = crate::components::action_button(
             "seat-overflow",
-            crate::components::ActionButtonStyle::icon(
-                crate::components::ButtonTone::Default,
-                crate::components::ButtonSize::Regular,
-            ),
+            crate::components::ActionVariant::IconSquare,
+            crate::components::ActionSize::Default,
         )
+        .w(px(SEAT_ACTIONS_TRIGGER_SIZE))
+        .h(px(SEAT_ACTIONS_TRIGGER_SIZE))
         .accessibility_id("seat-overflow")
         .accessibility_label("Seat actions")
         .icon(IconName::Ellipsis)
@@ -153,13 +155,13 @@ impl SeatView {
                     todo.entity_id() == todo_id && (!opening || todo.read(cx).has_plan_trigger())
                 })
         };
-        let button = crate::components::action_button_with_style(
+        let button = crate::components::action_button(
             "seat-work-plan",
-            crate::components::ActionButtonStyle::icon(
-                crate::components::ButtonTone::Default,
-                crate::components::ButtonSize::Regular,
-            ),
+            crate::components::ActionVariant::IconSquare,
+            crate::components::ActionSize::Default,
         )
+        .w(px(WORK_PLAN_TRIGGER_SIZE))
+        .h(px(WORK_PLAN_TRIGGER_SIZE))
         .accessibility_id("seat-work-plan")
         .accessibility_label(if open {
             "Hide work plan"
