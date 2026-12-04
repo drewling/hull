@@ -239,15 +239,15 @@ pub(super) async fn list_compatible_models(
             .get("data")
             .and_then(Value::as_array)
             .ok_or(ProviderError::Protocol)?;
-        for model in data {
-            let model = parse_model(model)?;
+        for value in data {
+            let model = parse_model(value)?;
             bytes = bytes
                 .checked_add(model.id.len())
                 .ok_or(ProviderError::ModelCatalogLimit)?;
             if bytes > MAX_CATALOG_BYTES {
                 return Err(ProviderError::ModelCatalogLimit);
             }
-            models.push(model);
+            models.push((value.get("created").and_then(Value::as_u64), model));
         }
         let links = value.get("links");
         let next_link = match links {
@@ -325,8 +325,11 @@ pub(super) async fn list_compatible_models(
         } else {
             ModelListCompleteness::Incomplete
         };
+        if models.iter().all(|(created, _)| created.is_some()) {
+            models.sort_by_key(|(created, _)| std::cmp::Reverse(*created));
+        }
         return Ok(ProviderModelList {
-            models,
+            models: models.into_iter().map(|(_, model)| model).collect(),
             completeness,
             source_host,
             http_status,
