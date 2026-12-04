@@ -229,7 +229,9 @@ impl SeatView {
         let target = self.target;
         let owner = self.effort_save_owner.clone();
         self.effort_task = Some(cx.spawn_in(window, async move |view, cx| {
-            let result = data.save_provider_route_effort(route.clone(), effort).await;
+            let result = data
+                .save_provider_route_effort(route.clone(), effort.clone())
+                .await;
             // The seat or window may close while the save finishes.
             drop(view.update_in(cx, |view, window, cx| {
                 view.effort_task = None;
