@@ -641,11 +641,27 @@ impl DecisionsView {
                         let automatic = answer.as_ref().is_some_and(|answer| {
                             matches!(answer.origin, hull_core::AnswerOrigin::Automatic { .. })
                         });
+                        let manual_answer = answer
+                            .as_ref()
+                            .filter(|answer| {
+                                matches!(answer.origin, hull_core::AnswerOrigin::Manual)
+                            })
+                            .and_then(|answer| {
+                                this.state.selected().and_then(|snapshot| {
+                                    super::correction::answer_text(&snapshot.request, answer)
+                                })
+                            });
                         this.recorded_answer = answer.map(|answer| (id, answer));
                         this.history = page
                             .items
                             .iter()
-                            .map(|activity| format_history_activity(activity, automatic))
+                            .map(|activity| {
+                                format_history_activity(
+                                    activity,
+                                    automatic,
+                                    manual_answer.as_deref(),
+                                )
+                            })
                             .collect();
                     }
                     Err(error) => {
@@ -659,7 +675,11 @@ impl DecisionsView {
     }
 }
 
-fn format_history_activity(activity: &hull_core::DecisionActivity, automatic: bool) -> String {
+fn format_history_activity(
+    activity: &hull_core::DecisionActivity,
+    automatic: bool,
+    manual_answer: Option<&str>,
+) -> String {
     let label = match activity.kind {
         hull_core::DecisionActivityKind::Opened => "Question opened".to_owned(),
         hull_core::DecisionActivityKind::Routed => "Question passed along".to_owned(),
@@ -670,7 +690,9 @@ fn format_history_activity(activity: &hull_core::DecisionActivity, automatic: bo
             } else {
                 "Answered"
             },
-            activity.answer_label.as_deref().unwrap_or("Answer")
+            manual_answer
+                .or(activity.answer_label.as_deref())
+                .unwrap_or("Answer")
         ),
         hull_core::DecisionActivityKind::Cancelled => "Question cancelled".to_owned(),
     };

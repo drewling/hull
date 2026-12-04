@@ -410,66 +410,36 @@ impl DecisionsView {
         if !request.review_links.is_empty() {
             content = content.child(review_links::render(request.id, &request.review_links, cx));
         }
-        if !self.inline && answered {
-            if let Some(text) = self
-                .recorded_answer
-                .as_ref()
-                .filter(|(decision, answer)| {
-                    *decision == request.id && matches!(answer.origin, AnswerOrigin::Manual)
-                })
-                .and_then(|(_, answer)| correction::answer_text(request, answer))
-            {
-                content = content.child(
-                    div()
-                        .mt(px(spacing::MD))
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XS))
-                        .child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child("Your answer"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(BODY_SIZE))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(text),
-                        ),
-                );
-            }
-            if requester_available {
-                content = content.child(
-                    crate::components::focus_reveal_region(
-                        self.detail_scroll.clone(),
-                        &self.requester_focus,
-                        &self.requester_was_focused,
+        if !self.inline && answered && requester_available {
+            content = content.child(
+                crate::components::focus_reveal_region(
+                    self.detail_scroll.clone(),
+                    &self.requester_focus,
+                    &self.requester_was_focused,
+                )
+                .mt(px(spacing::MD))
+                .flex()
+                .child(
+                    action_button(
+                        "open-requesting-seat",
+                        ActionVariant::Outline,
+                        ActionSize::Small,
                     )
-                    .mt(px(spacing::MD))
-                    .flex()
-                    .child(
-                        action_button(
-                            "open-requesting-seat",
-                            ActionVariant::Outline,
-                            ActionSize::Small,
-                        )
-                        .label(if project_id.is_some() {
-                            "Open seat"
-                        } else {
-                            "Open Hull"
+                    .label(if project_id.is_some() {
+                        "Open seat"
+                    } else {
+                        "Open Hull"
+                    })
+                    .w(px(INBOX_RETRY_BUTTON_WIDTH))
+                    .accessibility_label(format!("Open {requester}"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(OpenRequestingSeat {
+                            project: project_id,
+                            seat: requester_id,
                         })
-                        .w(px(INBOX_RETRY_BUTTON_WIDTH))
-                        .accessibility_label(format!("Open {requester}"))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(OpenRequestingSeat {
-                                project: project_id,
-                                seat: requester_id,
-                            })
-                        })),
-                    ),
-                );
-            }
+                    })),
+                ),
+            );
         }
         let dictation = self.dictation.read(cx);
         let status = self.state.answer_status.clone().or_else(|| {
