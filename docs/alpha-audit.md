@@ -59,14 +59,14 @@ All 21 pages remain listed. Evidence and unobserved actions are recorded in the 
 | --- | --- | --- | --- |
 | 00 Design system | `64424514014` | Cleanup | partly compared: shared controls and material remain |
 | 01 Shell & navigation | `1` | Design | partly compared: sidebar, switcher and notices |
-| 01a Project home | `90194326061` | FigCraft | partly compared: results and recovery |
+| 01a Project home | `90194326061` | FigCraft | partly compared: compact dark Active work surface, results and recovery |
 | 01b Project lifecycle | `90194326062` | Store | partly compared: Rename Retry updates the titlebar |
 | 01c Away & briefing | `90194326063` | FigCraft | partly compared: briefing and scroll recovery |
-| 02 Chat & transcript | `68719480651` | Store | partly compared: tools, attachments and recovery |
+| 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice, tools and attachments |
 | 02a File viewer | `128849023456` | Review | partly compared: grip and unsupported file |
 | 03 Seat header & work plan | `77309427660` | Review | partly compared: scrolling and failure recovery |
-| 04 Composer | `68719480652` | App | partly compared: warning removal landed, attachment retained |
-| 05 Models & skill commands | `64424514012` | App | partly compared: picker and command menu |
+| 04 Composer | `68719480652` | App | partly compared: seat image attachment; other states remain |
+| 05 Models & skill commands | `64424514012` | App | partly compared: skill token insertion, picker and command menu |
 | 06 Settings / Providers | `64424514013` | FigCraft | partly compared: catalog and selection |
 | 07 Settings / Provider forms | `77309420719` | Runtime | difference recorded: shared dialog alignment |
 | 09 Settings / Learned | `68719480614` | QA | partly compared: profile and recovery |
