@@ -244,6 +244,12 @@ fn notice_reports_only_fully_visible_message(cx: &mut gpui::TestAppContext) {
             window.draw(cx).clear(cx);
         }
     });
+    assert!(!short.get(), "entering notice must not report presentation");
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(short.get(), "fully visible message must be reported");
     let long = std::rc::Rc::new(std::cell::Cell::new(false));
     let observed = long.clone();
@@ -259,6 +265,11 @@ fn notice_reports_only_fully_visible_message(cx: &mut gpui::TestAppContext) {
             window.draw(cx).clear(cx);
         }
     });
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(!long.get(), "truncated message must not be reported");
 }
 
