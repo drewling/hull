@@ -442,6 +442,7 @@ impl Runtime {
             }
             Err(ProviderError::HttpResponse { status, source, .. })
                 if (400..=499).contains(&status)
+                    && !matches!(status, 401 | 403)
                     && matches!(source.as_ref(), ProviderError::Authentication) =>
             {
                 Ok(RouteModelDiscovery::Failed {
