@@ -130,6 +130,7 @@ fn folder_dialog_content(
 ) -> gpui_component::dialog::DialogContent {
     let theme = cx.hull_theme();
     let header = h_flex()
+        .w_full()
         .flex_wrap()
         .items_center()
         .justify_between()
