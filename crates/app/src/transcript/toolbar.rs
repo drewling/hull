@@ -203,6 +203,7 @@ impl TranscriptView {
         focus_shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.raised));
         let button = div()
             .track_focus(&self.follow_latest_focus)
+            .rounded_full()
             .focus_visible(move |style| style.shadow(focus_shadows))
             .child(button);
         Some(
