@@ -163,8 +163,6 @@ pub(super) struct ModelPage {
     pub(super) name: String,
     pub(super) models: Vec<hull_runtime::ProviderModel>,
     source: Option<ModelCatalogSource>,
-    discovered_count: usize,
-    discovery_refused: bool,
     pub(super) selected: HashSet<String>,
     pub(super) failed_models: Option<Rc<[String]>>,
     save_retry_cancellation: CancellationToken,
@@ -306,8 +304,6 @@ impl ProviderProfiles {
                     })
                     .collect(),
                 source: None,
-                discovered_count: 0,
-                discovery_refused: false,
                 selected: routes
                     .iter()
                     .filter(|item| item.enabled)
@@ -401,47 +397,41 @@ impl ProviderProfiles {
                         Ok(identified) if identified.credential_denied => {
                             page.load_error = Some("Credential access was denied.".into());
                         }
-                        Ok(identified) => {
-                            page.discovery_refused = identified.refused;
-                            match identified.outcome {
-                                RouteModelDiscovery::Complete { models }
-                                | RouteModelDiscovery::Incomplete { models } => {
-                                    page.discovered_count = models.len();
-                                    if !page.discovery_incomplete {
-                                        let selected = &page.selected;
-                                        let default_model = &page.default_model;
-                                        page.models.retain(|model| {
-                                            selected.contains(&model.id)
-                                                || default_model.as_ref() == Some(&model.id)
-                                        });
-                                    }
-                                    page.source = Some(if identified.built_in {
-                                        ModelCatalogSource::BuiltIn
-                                    } else if identified.cached {
-                                        ModelCatalogSource::LastRecorded
-                                    } else {
-                                        ModelCatalogSource::Live
+                        Ok(identified) => match identified.outcome {
+                            RouteModelDiscovery::Complete { models }
+                            | RouteModelDiscovery::Incomplete { models } => {
+                                if !page.discovery_incomplete {
+                                    let selected = &page.selected;
+                                    let default_model = &page.default_model;
+                                    page.models.retain(|model| {
+                                        selected.contains(&model.id)
+                                            || default_model.as_ref() == Some(&model.id)
                                     });
-                                    for model in models {
-                                        if let Some(existing) = page
-                                            .models
-                                            .iter_mut()
-                                            .find(|saved| saved.id == model.id)
-                                        {
-                                            *existing = model;
-                                        } else {
-                                            page.models.push(model);
-                                        }
-                                    }
                                 }
-                                RouteModelDiscovery::Failed { reason, retryable } => {
-                                    page.load_error = Some(reason.into());
-                                    page.discovery_retryable = retryable;
+                                page.source = Some(if identified.built_in {
+                                    ModelCatalogSource::BuiltIn
+                                } else if identified.cached {
+                                    ModelCatalogSource::LastRecorded
+                                } else {
+                                    ModelCatalogSource::Live
+                                });
+                                for model in models {
+                                    if let Some(existing) =
+                                        page.models.iter_mut().find(|saved| saved.id == model.id)
+                                    {
+                                        *existing = model;
+                                    } else {
+                                        page.models.push(model);
+                                    }
                                 }
                             }
-                        }
+                            RouteModelDiscovery::Failed { reason, retryable } => {
+                                page.load_error = Some(reason.into());
+                                page.discovery_retryable = retryable;
+                            }
+                        },
                         Err(_) => {
-                            page.load_error = Some("Couldn’t load models.".into());
+                            page.load_error = Some("Request failed.".into());
                         }
                     }
                     let active =
@@ -556,33 +546,9 @@ impl ModelPage {
             })
             .collect::<Vec<_>>();
         let count = rows.len();
-        let status = match (self.load_error.as_ref(), self.source) {
-            (Some(reason), _) => format!("Couldn’t fetch the live list ({reason})."),
-            (None, Some(ModelCatalogSource::Live)) => {
-                let label = if self.discovery_incomplete {
-                    "Partial live list"
-                } else {
-                    "Live list"
-                };
-                format!("{label}: {} models", self.discovered_count)
-            }
-            (None, Some(ModelCatalogSource::BuiltIn)) => format!(
-                "Couldn’t fetch the live list ({}); showing built-in models.",
-                if self.discovery_refused {
-                    "access denied"
-                } else {
-                    "request failed"
-                }
-            ),
-            (None, Some(ModelCatalogSource::LastRecorded)) => {
-                let label = if self.discovery_incomplete {
-                    "Partial last recorded list"
-                } else {
-                    "Last recorded list"
-                };
-                format!("{label}: {} models", self.discovered_count)
-            }
-            (None, None) => "Choose the models you want to use.".to_owned(),
+        let status = match self.load_error.as_ref() {
+            Some(reason) => format!("Couldn’t load models: {reason}"),
+            None => "Choose the models you want to use.".to_owned(),
         };
         let header = div()
             .w_full()
