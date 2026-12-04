@@ -445,7 +445,10 @@ async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui:
         );
     });
     window.simulate_keystrokes("left");
-    assert_eq!(focused_label(window).as_deref(), root_path.to_str());
+    assert_eq!(
+        focused_label(window).as_deref().map(std::path::Path::new),
+        Some(root_path.as_path())
+    );
     window.simulate_keystrokes("left");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
