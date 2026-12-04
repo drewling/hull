@@ -9,7 +9,7 @@ use gpui::{
     Context, DismissEvent, EventEmitter, FocusHandle, InteractiveElement, Render, ScrollHandle,
     StatefulInteractiveElement, Task, Window, div, prelude::*, px,
 };
-use gpui_component::{ElementExt as _, Icon, h_flex, v_flex};
+use gpui_component::{ElementExt as _, Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{TestSupportExt, assets::IconName};
 use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 
@@ -370,7 +370,9 @@ impl Render for SeatTodoView {
                 panel.child(presentation::render_expanded_plan(self, plan, cx))
             }
         };
-        panel
+        panel.when(fallback, |panel| {
+            panel.vertical_scrollbar(&self.fallback_scroll.0)
+        })
     }
 }
 
