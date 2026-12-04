@@ -52,7 +52,7 @@ For OpenRouter use `provider` `openrouter`, `auth` `api_key` and its exact model
 
 ## Project import and data
 
-An optional `.hull/project.json` version 1 can provide stable project `id`, `name`, `project_lead_seat_id` and at least one seat with an `instructions` file inside the folder. Paths are project-relative; symlinks are rejected. `pods` and `missions` are optional. Source paths and content hashes are stored for later verification; manifest and referenced files are limited to 1 MiB each. Without it the folder is an ordinary project.
+An optional `.hull/project.json` version 1 can provide stable project `id`, `name`, `project_lead_seat_id` and at least one seat with an `instructions` file inside the folder. Paths are project-relative; symlinks are rejected. Use stable UUIDs so re-imports match. `pods` and `missions` are optional. Source paths and content hashes are stored for later verification; manifest and referenced files are limited to 1 MiB each. Without it the folder is an ordinary project.
 
 The default data directory is `~/Library/Application Support/Hull`. The CLI uses `HULL_DATA_DIR`; the app uses `--data-dir PATH`, so set both when sharing a nondefault directory. For isolated development, `HULL_KEYCHAIN_SERVICE_SUFFIX` selects separate Hull-managed Keychain services without copying or deleting credentials; leave it unset for normal credentials. The CLI also reads `OPENROUTER_API_KEY`, `EXA_API_KEY` and `TAVILY_API_KEY` from a repository `.env` in development; real environment values win.
 
