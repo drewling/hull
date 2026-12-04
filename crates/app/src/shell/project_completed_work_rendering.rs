@@ -303,11 +303,11 @@ fn render_result(
     )
     .image_source(crate::transcript::links::suppress_image)
     .muted_links(incomplete)
-    .on_link_click(move |url, _, window, cx| {
+    .on_link_click(move |url, _, _, cx| {
         if !incomplete
             && let Some(destination) = crate::transcript::links::review_web_destination(url)
         {
-            crate::transcript::links::confirm_browser_open(destination, window, cx);
+            crate::transcript::links::open_browser(destination, cx);
         }
     })
     .selectable(true)

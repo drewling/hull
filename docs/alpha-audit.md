@@ -16,7 +16,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 3. A tool call from an interrupted run, or from an attempt that already dispatched a tool, is never re-dispatched automatically.
 4. Secrets never reach transcripts, logs, error text or headers.
 5. File tools are unrestricted by default; the planned project-folder limit, when implemented, rejects escapes outside the selected root, including through symlinks.
-6. Agent-supplied URLs and paths are sanitised and confirmed before they are opened.
+6. Agent-supplied URLs and paths are sanitised and opened only on user action; browser links use HTTP(S), and default-app opening rejects executables.
 7. Manual answers stay available; Away answers only while the user's Away switch is on; work starts only on explicit user acceptance; seats cannot write as another seat.
 
 ## 3. Remaining work
