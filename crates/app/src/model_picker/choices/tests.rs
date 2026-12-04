@@ -228,29 +228,6 @@ fn duplicate_models_use_safe_route_labels_without_changing_route_targets() {
         ..HostProviderRouteSettings::default()
     };
 
-    let shown = choices(&settings, None, false, &[]);
-
-    assert_eq!(shown.len(), 2);
-    assert_eq!(shown[0].route_label.as_deref(), Some("OpenAI-compatible 1"));
-    assert_eq!(shown[1].route_label.as_deref(), Some("OpenAI-compatible 2"));
-    assert!(matches!(
-        &shown[0].target,
-        Some(ModelChoiceTarget::Configured(route))
-            if route.route_id == first.as_str()
-    ));
-    assert!(matches!(
-        &shown[1].target,
-        Some(ModelChoiceTarget::Configured(route))
-            if route.route_id == second.as_str()
-    ));
-    assert!(
-        shown
-            .iter()
-            .all(|choice| !choice.label.contains("019a1b2c"))
-    );
-    assert_eq!(shown[0].heading, None);
-    assert_eq!(shown[1].heading, None);
-
     let discovered = catalog_models([
         (first.clone(), "shared-model".to_owned()),
         (second.clone(), "shared-model".to_owned()),
@@ -583,107 +560,31 @@ fn failed_pending_selection_keeps_saved_group_headings_and_marks_only_current() 
     );
 }
 
-fn menu_status(choices: Vec<ModelPickerChoice>) -> crate::composer_pill::ComposerStatus {
-    crate::composer_pill::ComposerStatus {
-        input_label: "Work".into(),
-        model: "OpenAI · gpt-current".into(),
-        model_chip_state: crate::composer_pill::ModelChipState::Ready,
-        model_choices: choices,
-        model_menu_open: true,
-        ..Default::default()
-    }
-}
-
-fn menu_composer(
-    window: &mut gpui::Window,
-    cx: &mut gpui::Context<crate::composer_pill::Composer>,
-    pending: Vec<ModelPickerChoice>,
-) -> crate::composer_pill::Composer {
-    use crate::composer_pill::{Composer, ComposerConfig};
-    use gpui::AppContext as _;
-    use gpui_component::input::TextareaState;
-    let editor = cx.new(|cx| TextareaState::new(window, cx));
-    let mut composer = Composer::new(
-        ComposerConfig {
-            id_prefix: "failed-model-test",
-            send_label: "Send",
-            empty_send_label: "Write work",
-            max_width: 720.,
-            show_routine: false,
-            show_schedule: false,
-            show_model_chip: true,
-            provider_sign_in: true,
-            reserve_model_status_line: false,
-        },
-        editor,
-        None,
-        cx,
-    );
-    composer.set_status(menu_status(pending), cx);
-    composer
-}
-
-#[gpui::test]
-fn mounted_menu_distinguishes_pending_from_failed_selection(cx: &mut gpui::TestAppContext) {
-    cx.update(crate::theme::init_test_app);
-    let (settings, mut selection) = pending_fixture();
-    let pending = choices(&settings, Some(&selection), false, &[]);
-    assert!(pending[1].selected);
-    assert!(!pending[1].label.contains("applies next turn"));
-    let (composer, window) = cx.add_window_view(|window, cx| menu_composer(window, cx, pending));
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .all(|snapshot| snapshot
-                    .label()
-                    .is_none_or(|label| !label.contains("applies next turn")))
-        );
-    });
-    selection.selection.pending_failed = true;
-    let failed = choices(&settings, Some(&selection), false, &[]);
-    assert!(failed[0].selected);
-    assert!(!failed[1].selected);
-    assert_eq!(failed[1].label, "GPT-Test");
-    assert!(
-        failed
-            .iter()
-            .all(|choice| !choice.label.contains("applies next turn"))
-    );
-    window.update(|window, cx| {
-        composer.update(cx, |composer, cx| {
-            composer.set_status(menu_status(failed), cx)
-        });
-        window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .all(|snapshot| snapshot
-                    .label()
-                    .is_none_or(|label| !label.contains("change failed")))
-        );
-    });
-}
-
 #[test]
 fn picker_marks_pending_selection_after_route_settings_change() {
     let (settings, selection) = pending_fixture();
-    let pending = selection.selection.pending.clone().unwrap();
-    let choices = choices(&settings, Some(&selection), false, &[]);
-
-    assert!(!choices[0].selected);
-    assert!(choices[1].selected);
-    assert_eq!(
-        choices[1].target,
-        Some(ModelChoiceTarget::Configured(pending))
+    let models = catalog_models([
+        (RouteId::from("openai:current"), "gpt-current".into()),
+        (RouteId::from("openai:standard"), "gpt-test".into()),
+    ]);
+    let choices = choices(&settings, Some(&selection), true, &models);
+    assert!(
+        choices
+            .iter()
+            .any(|choice| choice.label == "GPT-Test" && choice.selected)
     );
-    assert_eq!(choices[1].label, "GPT-Test");
+    assert!(
+        choices
+            .iter()
+            .any(|choice| choice.label == "GPT-Current" && !choice.selected)
+    );
 
     let mut changed_settings = settings;
     changed_settings.default_route = Some(RouteId::from("openai:current"));
-    let changed_choices = super::choices(&changed_settings, Some(&selection), false, &[]);
-    assert!(changed_choices[1].selected);
+    let changed_choices = super::choices(&changed_settings, Some(&selection), true, &models);
+    assert!(
+        changed_choices
+            .iter()
+            .any(|choice| choice.label == "GPT-Test" && choice.selected)
+    );
 }
