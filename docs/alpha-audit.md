@@ -24,7 +24,6 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 - **Providers · Runtime, QA:** Code verified with fake servers (live lists, refusal latch, fallback); verify with the user's real accounts too (OpenAI/ChatGPT, Anthropic, OpenRouter, images); the team does it, no asking.
 - **Shared controls · App, Cleanup:** Ghost pressed matched in light and dark; left: shared Button, native glass and accessible fallback parity.
 - **Shared toast · QA:** Shared variants exist; left: unobstructed placement and wrapping without content jumps.
-- **Shared dialog and forms · App:** Shared title/close alignment landed; left: compare it in representative forms.
 - **Shared lists · Store:** Scroll continuation and guarded Retry are implemented; left: confirm shared list parity in representative states.
 - **Skill installation · Runtime, QA:** Preview and destination checks exist; left: prove the complete pinned path was presented before any write, or fail without writing.
 
@@ -38,8 +37,8 @@ Each unfinished page needs its main states compared in light and dark, plus its 
 - **01b Lifecycle · Store:** Rename Retry updates the titlebar; left: check main states in both themes.
 - **01c Away · FigCraft, Runtime:** Scroll continuation and recovery checked in scratch; left: main states in both themes.
 - **02 Transcript · Store:** Tool rows and failed-image Edit partly compared; left: main states in both themes.
-- **02a Viewer · Review:** Markdown layout compared in both themes and compact; left: other main states and shared grip.
-- **03 Work plan · Review:** Scroll continuation and partial-count removal landed; left: compare main states and recovery in both themes.
+- **02a Viewer · Review:** Markdown, source and image compared; left: remaining states and shared grip.
+- **03 Work plan · Review:** Scroll compared in both themes; left: recovery states.
 - **04 Composer · App:** Picker and warning removal landed; left: compare main states in both themes.
 - **05 Models and commands · App:** Ghost pressed matched in both themes; left: picker and command main states in both themes.
 - **06 Providers · FigCraft:** Catalog and save recovery partly compared; left: main states in both themes.
@@ -62,12 +61,12 @@ All 21 pages remain listed. Evidence and unobserved actions are recorded in the 
 | 01b Project lifecycle | `90194326062` | Store | partly compared: Rename save failure, both themes |
 | 01c Away & briefing | `90194326063` | FigCraft | partly compared: light Waiting layout and scroll recovery |
 | 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice, tools and attachments |
-| 02a File viewer | `128849023456` | Review | partly compared: Markdown layout, wide and compact, both themes |
-| 03 Seat header & work plan | `77309427660` | Review | partly compared: scrolling and failure recovery |
-| 04 Composer | `68719480652` | App | partly compared: seat image attachment; other states remain |
+| 02a File viewer | `128849023456` | Review | partly compared: Markdown, source and image, both themes |
+| 03 Seat header & work plan | `77309427660` | Review | partly compared: scrolling in both themes; recovery remains |
+| 04 Composer | `68719480652` | App | partly compared: seat image attachment and Hull composer; native glass remains |
 | 05 Models & skill commands | `64424514012` | App | partly compared: skill token insertion and no-match anchor |
 | 06 Settings / Providers | `64424514013` | FigCraft | partly compared: catalog and selection |
-| 07 Settings / Provider forms | `77309420719` | Runtime | partly compared: OpenRouter form, both themes |
+| 07 Settings / Provider forms | `77309420719` | Runtime | partly compared: OpenRouter both themes, chooser light with accepted spacing residual |
 | 09 Settings / Learned | `68719480614` | QA | visually compared: empty compact and paused profile, both themes; different evidence-list content and native actions unobserved |
 | 10 Settings / Skills | `68719480617` | QA | partly compared: library rows, both themes, and conflict preview |
 | 10a Settings / Tools and Appearance | `85899356348` | QA | partly compared: Tools, Appearance selection and dark failure |
