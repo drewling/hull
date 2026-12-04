@@ -30,6 +30,41 @@ fn fixture(pages: Vec<(&'static str, &'static str)>) -> (String, thread::JoinHan
     (endpoint, server)
 }
 
+#[tokio::test]
+async fn codex_catalog_uses_account_and_excludes_hidden_models() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!(
+        "http://{}/codex/models?client_version=0.166.0",
+        listener.local_addr().unwrap()
+    );
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let request = read_request(&mut socket).to_ascii_lowercase();
+        assert!(request.starts_with("get /codex/models?client_version=0.166.0 "));
+        assert!(request.contains("chatgpt-account-id: fixture-account\r\n"));
+        assert!(request.contains("authorization: bearer "));
+        let body = r#"{"models":[{"slug":"gpt-new","display_name":"New","context_window":128000},{"id":"gpt-other"},{"slug":"gpt-hidden","visibility":"hidden"}]}"#;
+        write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+    });
+    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(r#"{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture-account"}}"#);
+    let secret = Secret::new(format!("fixture.{payload}.signature"));
+    let result = list_codex_models(
+        &Client::new(),
+        &endpoint,
+        &secret,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(result.models.len(), 2);
+    assert_eq!(result.models[0].id, "gpt-new");
+    assert_eq!(result.models[0].display_name.as_deref(), Some("New"));
+    assert_eq!(result.models[0].context_window_tokens, Some(128000));
+    assert_eq!(result.models[1].id, "gpt-other");
+}
+
 #[test]
 fn discovery_excludes_non_chat_ids_without_rejecting_chat_names() {
     for id in [
