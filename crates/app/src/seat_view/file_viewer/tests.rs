@@ -152,7 +152,7 @@ async fn retained_image_retry_only_reopens_the_displayed_failed_image(
 }
 
 #[gpui::test]
-fn stale_unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
+fn unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
     use gpui::InputEvent as _;
 
     cx.executor().allow_parking();
@@ -225,20 +225,7 @@ fn stale_unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
                 cx,
             );
         });
-        if !stale {
-            let (question, destination) =
-                window.pending_prompt().expect("current action still asks");
-            assert_eq!(question, "Open this file in its default app?");
-            assert_eq!(destination, path.to_str().unwrap());
-        }
-        let prompted = window.has_pending_prompt();
-        if prompted {
-            window.simulate_prompt_answer("Cancel");
-        }
-        assert_eq!(
-            prompted, !stale,
-            "only current Viewer may ask to open externally"
-        );
+        assert!(!window.has_pending_prompt());
     }
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
@@ -727,14 +714,9 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("Keep this draft");
     let path = std::fs::canonicalize(root.path()).unwrap().join("later.md");
-    window.update(|_, cx| {
-        let transcript = view.read(cx).transcript.clone();
-        transcript.update(cx, |_, cx| {
-            cx.emit(crate::transcript::TranscriptEvent::OpenFileRequested {
-                target,
-                path: "later.md".into(),
-            });
-        });
+    window.update(|window, cx| {
+        let transcript = view.read(cx).transcript.downgrade();
+        crate::transcript::links::open_link(&transcript, "later.md", None, window, cx);
     });
     window
         .real_condition_for(

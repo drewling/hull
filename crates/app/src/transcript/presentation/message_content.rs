@@ -177,7 +177,7 @@ pub(super) fn render_message_content(
                 let rendered = rendered
                     .image_source(crate::transcript::links::suppress_image)
                     .on_link_click(move |url, _, window, cx| {
-                        crate::transcript::links::confirm_link(&weak, url, None, window, cx);
+                        crate::transcript::links::open_link(&weak, url, None, window, cx);
                     })
                     .selectable(true)
                     .text_size(px(crate::theme::BODY_SIZE))
