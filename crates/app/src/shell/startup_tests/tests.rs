@@ -6,6 +6,7 @@ mod away_return;
 mod first_run_provider_attach;
 mod live_messages;
 mod palette_release;
+mod rename_switcher;
 mod seat_plan_keyboard_toggle;
 mod welcome_keyboard;
 mod welcome_refresh;
@@ -310,7 +311,9 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{ScrollDelta, ScrollWheelEvent, div, point, prelude::*};
     use gpui_kit::base::test_support::snapshots;
-    test_cx.executor().allow_parking();
+    use std::time::Duration;
+    let clock = test_cx.executor();
+    clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
     let routes: Vec<_> = (1..=4)
         .map(|index| serde_json::json!({"id": format!("local-{index}"), "provider_id": format!("local-{index}"), "provider": "chat_completions", "preset": "lmstudio", "endpoint": "http://127.0.0.1:9/v1", "model": "fixture"}))
@@ -341,28 +344,92 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
         },
     )
     .await;
-    let before = window.update(|window, cx| {
+    let (before, viewport_before) = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let bounds = snapshots(window)
             .into_iter()
             .find(|item| item.label() == Some("Manage OpenAI-compatible 4 models"))
             .unwrap()
             .bounds();
-        window.push_toast(Notice::error().message("Catalog failed").persistent(), cx);
-        bounds
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let viewport = root.read(cx).content_bounds();
+        window.push_toast(
+            Notice::error()
+                .message("Catalog failed")
+                .with_dismiss("provider-notice-dismiss")
+                .persistent(),
+            cx,
+        );
+        (bounds, viewport)
     });
     window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
     });
-    let after = window.update(|window, _| {
+    let first_dismiss = window.update(|window, _| {
         snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Dismiss"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(first_dismiss, gpui::Modifiers::default());
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    let (remaining, after_dismiss, viewport_after_dismiss) = window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let viewport = root.read(cx).content_bounds();
+        let bounds = snapshots(window)
             .into_iter()
             .find(|item| item.label() == Some("Manage OpenAI-compatible 4 models"))
             .unwrap()
-            .bounds()
+            .bounds();
+        (window.toasts(cx).len(), bounds, viewport)
     });
-    assert_eq!(before, after, "toast appearance must not scroll the page");
+    assert_eq!(remaining, 0, "final notice is dismissed");
+    assert_eq!(
+        before, after_dismiss,
+        "provider content returns after Dismiss"
+    );
+    assert_eq!(
+        viewport_before, viewport_after_dismiss,
+        "viewport returns after Dismiss"
+    );
+    let mut focused_after_dismiss = false;
+    for _ in 0..40 {
+        window.simulate_keystrokes("tab");
+        focused_after_dismiss = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            snapshots(window).iter().any(|item| {
+                item.label() == Some("Manage OpenAI-compatible 4 models")
+                    && item.focused() == Some(true)
+            })
+        });
+        if focused_after_dismiss {
+            break;
+        }
+    }
+    assert!(
+        focused_after_dismiss,
+        "focus remains usable after final Dismiss"
+    );
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .message("Catalog failed")
+                .with_dismiss("provider-notice-dismiss-again")
+                .persistent(),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
     let mut found = false;
     for _ in 0..40 {
         window.simulate_keystrokes("tab");
@@ -378,7 +445,59 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
         }
     }
     assert!(found, "last route receives keyboard focus");
-    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let (content_region, obstructions, actionable, popups, page_nodes) =
+        window.update(|window, cx| {
+            let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+            let root = root.read(cx);
+            let page_nodes = snapshots(window)
+                .into_iter()
+                .filter(|item| item.visible() && item.role().is_some())
+                .map(|item| (format!("{item:?}"), item.bounds()))
+                .collect::<Vec<_>>();
+            (
+                root.content_bounds(),
+                root.content_obstructions().to_vec(),
+                root.actionable_bounds().to_vec(),
+                window.popup_obstructions().collect::<Vec<_>>(),
+                page_nodes,
+            )
+        });
+    assert!(
+        !obstructions.is_empty(),
+        "provider content remains measured"
+    );
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll");
+    eprintln!(
+        "Provider notice geometry: root={content_region:?} shelf={shelf:?} content={obstructions:?} actionable={actionable:?} popups={popups:?} page_nodes={page_nodes:?}"
+    );
+    assert!(
+        shelf.is_some(),
+        "no provider shelf: root={content_region:?} content={obstructions:?} actionable={actionable:?} popups={popups:?} page_nodes={page_nodes:?}"
+    );
+    let shelf = shelf.expect("provider notice shelf is visible");
+    let toast_actions = page_nodes
+        .iter()
+        .filter(|(node, _)| node.contains("Name(\"hull-toasts-flow\")"))
+        .map(|(_, bounds)| *bounds)
+        .collect::<Vec<_>>();
+    for bounds in &actionable {
+        if toast_actions
+            .iter()
+            .any(|toast| toast.contains(&bounds.center()))
+        {
+            continue;
+        }
+        assert!(
+            !shelf.intersects(bounds),
+            "notice shelf overlaps provider action {bounds:?}: {shelf:?}; all={actionable:?}"
+        );
+    }
+    for bounds in &popups {
+        assert!(
+            !shelf.intersects(bounds),
+            "notice shelf overlaps popup {bounds:?}: {shelf:?}"
+        );
+    }
     let row = window.update(|window, _| {
         snapshots(window)
             .into_iter()
@@ -390,7 +509,19 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
             .unwrap()
             .bounds()
     });
-    eprintln!("focused row={row:?} shelf={shelf:?}");
+    let manage_button = window.update(|window, _| {
+        snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Manage OpenAI-compatible 4 models"))
+            .unwrap()
+            .bounds()
+    });
+    assert!(
+        actionable
+            .iter()
+            .any(|bounds| bounds.contains(&manage_button.center())),
+        "provider Manage button is registered: button={manage_button:?}, actionable={actionable:?}"
+    );
     window.simulate_event(ScrollWheelEvent {
         position: point(gpui_kit::px(600.), gpui_kit::px(350.)),
         delta: ScrollDelta::Pixels(point(gpui_kit::px(0.), gpui_kit::px(-10000.))),
@@ -408,13 +539,12 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
             .unwrap()
             .bounds()
     });
-    eprintln!("max-scroll row={max_row:?} shelf={shelf:?}");
     assert!(
-        row.bottom() + gpui_kit::px(12.) <= shelf.top(),
+        row.top() >= shelf.bottom() + gpui_kit::px(12.),
         "focused row clears shelf"
     );
     assert!(
-        max_row.bottom() + gpui_kit::px(12.) <= shelf.top(),
+        max_row.top() >= shelf.bottom() + gpui_kit::px(12.),
         "last row can clear shelf at max scroll"
     );
 
@@ -442,7 +572,7 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
                                     .id("modal-target")
                                     .debug_selector(|| "modal-target".into())
                                     .ml(gpui_kit::px(150.))
-                                    .mt(gpui_kit::px(410.))
+                                    .mt(gpui_kit::px(100.))
                                     .size(gpui_kit::px(24.))
                                     .track_focus(&focus)
                                     .on_prepaint(crate::components::reveal_focused(
@@ -469,17 +599,21 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
     window.update(|window, _| assert!(focus.is_focused(window), "Tab reaches modal target"));
     let modal = window.debug_bounds("modal-scroll").unwrap();
     let target = window.debug_bounds("modal-target").unwrap();
-    eprintln!(
-        "modal={modal:?} target={target:?} shelf={shelf:?} offset={:?}",
-        scroll.offset()
-    );
     assert!(target.bottom() <= modal.bottom() - gpui_kit::px(4.));
     assert!(target.left() < shelf.right() && target.right() > shelf.left());
-    assert!(shelf.top() > modal.top() && shelf.bottom() < modal.bottom());
-    assert!(target.top() < shelf.bottom() && target.bottom() > shelf.top());
+    assert!(
+        !shelf.intersects(&target),
+        "modal target stays outside the shelf: target={target:?}, shelf={shelf:?}, modal={modal:?}"
+    );
     assert_eq!(
         scroll.offset().y,
         gpui_kit::px(0.),
         "shelf behind dialog must not scroll an already visible target"
     );
+    for (bounds, _) in &obstructions {
+        assert!(
+            !shelf.intersects(bounds),
+            "notice shelf overlaps visible provider content: {shelf:?}, {bounds:?}; all={obstructions:?}"
+        );
+    }
 }

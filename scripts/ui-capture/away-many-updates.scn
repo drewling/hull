@@ -1,0 +1,8 @@
+# HULL_AWAY_CAPTURE=updates, 1280x800; scratch only.
+click-button Open latest Away briefing
+wait-for-focused-button Done
+shot first-page
+hover:700,650
+scroll 0 -24000
+wait-for-visible Synthetic completed work 01
+shot older-updates

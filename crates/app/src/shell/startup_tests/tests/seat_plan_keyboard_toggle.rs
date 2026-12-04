@@ -101,143 +101,66 @@ async fn check_pagination(
     open_focus: &gpui::FocusHandle,
     steps: &[TodoItemId; 20],
 ) {
+    let first = gpui::ElementId::from(gpui::SharedString::from(format!(
+        "seat-plan-item-title-{}",
+        steps[0]
+    )));
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
-        |items| {
-            items
-                .iter()
-                .any(|item| item.label() == Some("Load more saved steps"))
-        },
+        |items| items.iter().any(|item| item.path().last() == Some(&first)),
     )
     .await;
-    let header = snapshots
-        .iter()
-        .find(|item| item.label() == Some("Close work plan"))
-        .unwrap();
-    let scroll_position = header.bounds().center() + gpui::point(gpui::px(-100.), gpui::px(74.));
-    let scroll = |lines| gpui::ScrollWheelEvent {
-        position: scroll_position,
-        delta: gpui::ScrollDelta::Lines(gpui::point(0., lines)),
-        ..Default::default()
-    };
-    let reachable = |item: &gpui_kit::base::test_support::ElementSnapshot| {
-        item.label() == Some("Load more saved steps")
-            && item.visible()
-            && item.bounds().bottom() <= gpui::px(480.)
-    };
-    window.simulate_event(scroll(-60.));
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        Duration::from_secs(5),
-        |items| items.iter().any(reachable),
-    )
-    .await;
-    window.simulate_event(scroll(60.));
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(
-        !window.update(|window, _| gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .any(reachable)),
-        "scrolling back to the top must reset the wheel reveal before Tab"
-    );
-    assert!(
-        window.update(|window, cx| window.focused(cx).as_ref() == Some(open_focus)),
-        "wheel must leave the initial popover focus unchanged"
-    );
-    for tab in 1..=4 {
-        dispatch_matched_platform_key(window, "tab");
-        let (close_focused, focus_moved, continuation) = window.update(|window, cx| {
-            let items = gpui_kit::base::test_support::snapshots(window);
-            let close_focused = items
-                .iter()
-                .find(|item| item.label() == Some("Close work plan"))
-                .and_then(|item| item.focused());
-            let focus_moved = window.focused(cx).as_ref() != Some(open_focus);
-            let continuation = items
-                .iter()
-                .find(|item| item.label() == Some("Load more saved steps"))
-                .map(|item| (item.focused(), reachable(item), item.bounds()));
-            (close_focused, focus_moved, continuation)
-        });
-        eprintln!(
-            "Tab {tab}: Close focused={close_focused:?}; focus moved from dialog={focus_moved}; continuation={continuation:?}"
-        );
-        if tab == 1 {
-            assert_eq!(
-                close_focused,
-                Some(true),
-                "first Tab from the opened popover must focus Close work plan"
-            );
-        }
-        if let Some((Some(true), _, _)) = continuation {
-            window.run_until_parked();
-            window.update(|window, _| {
-                let footer = gpui_kit::base::test_support::snapshots(window)
-                    .into_iter()
-                    .find(|item| item.label() == Some("Load more saved steps"))
-                    .expect("continuation remains mounted after focus");
-                assert_eq!(footer.focused(), Some(true));
-                assert!(
-                    reachable(&footer),
-                    "focused Load more is clipped after pending tasks settle: {:?}",
-                    footer.bounds()
-                );
-            });
-            break;
-        }
-        assert_ne!(tab, 4, "Tab never focused Load more");
-    }
-    dispatch_matched_platform_key(window, "enter");
-    let step = |index: usize| {
-        gpui::ElementId::from(gpui::SharedString::from(format!(
-            "seat-plan-item-title-{}",
-            steps[index]
-        )))
-    };
-    let first_unloaded = step(8);
     assert!(
         !snapshots
             .iter()
-            .any(|item| item.path().last() == Some(&first_unloaded)),
-        "opening the plan must not automatically fetch its second page"
+            .any(|item| item.label() == Some("Load more saved steps"))
     );
-    let (last_appended, next_page) = (step(15), step(16));
-    let appended = crate::notification_test_support::wait_for_rendered_view(
-        window,
-        Duration::from_secs(5),
-        |items| {
-            items
-                .iter()
-                .any(|item| item.path().last() == Some(&last_appended))
-        },
-    )
-    .await;
-    assert!(
-        !appended
-            .iter()
-            .any(|item| item.path().last() == Some(&next_page)),
-        "Return must append just one page"
-    );
-    let footer = appended
-        .iter()
-        .find(|item| reachable(item) && item.focused() == Some(true))
-        .expect("Load more must remain visibly focused after the append");
-    window.simulate_click(footer.bounds().center(), gpui::Modifiers::default());
-    let last_step = step(19);
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        Duration::from_secs(5),
-        |items| {
-            items
-                .iter()
-                .any(|item| item.path().last() == Some(&last_step))
-                && !items
+    assert!(window.update(|window, cx| window.focused(cx).as_ref() == Some(open_focus)));
+    dispatch_matched_platform_key(window, "tab");
+    let focus = window.update(|window, cx| {
+        assert!(
+                gpui_kit::base::test_support::snapshots(window)
                     .iter()
-                    .any(|item| item.label() == Some("Load more saved steps"))
-        },
-    )
-    .await;
+                    .any(|item| item.label() == Some("Close work plan")
+                        && item.focused() == Some(true)),
+                "first Tab must focus Close work plan"
+            );
+        window.focused(cx)
+    });
+    let scroll_position = snapshots
+        .iter()
+        .find(|item| item.label() == Some("Close work plan"))
+        .unwrap()
+        .bounds()
+        .center()
+        + gpui::point(gpui::px(-100.), gpui::px(74.));
+    for index in [8, 16, 19] {
+        let step = gpui::ElementId::from(gpui::SharedString::from(format!(
+            "seat-plan-item-title-{}",
+            steps[index]
+        )));
+        window.simulate_event(gpui::ScrollWheelEvent {
+            position: scroll_position,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0., -60.)),
+            ..Default::default()
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
+        crate::notification_test_support::wait_for_rendered_view(
+            window,
+            Duration::from_secs(5),
+            |items| items.iter().any(|item| item.path().last() == Some(&step)),
+        )
+        .await;
+        assert_eq!(
+            window.update(|window, cx| window.focused(cx)),
+            focus,
+            "scrolling must not steal keyboard focus"
+        );
+    }
 }
 
 #[gpui::test]
@@ -365,38 +288,18 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
             );
         });
     }
-    for _ in 0..3 {
-        dispatch_matched_platform_key(window, "tab");
-    }
+    dispatch_matched_platform_key(window, "tab");
     window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
-        let more = items
-            .iter()
-            .find(|item| item.label() == Some("Load more saved steps"))
-            .expect("continuation remains mounted");
-        assert_eq!(
-            more.focused(),
-            Some(true),
-            "click-opened plan must Tab to continuation"
-        );
-        assert!(
-            more.visible() && more.bounds().bottom() <= gpui::px(480.),
-            "focused continuation must be visible: {:?}",
-            more.bounds()
-        );
-        let first_unloaded = gpui::ElementId::from(gpui::SharedString::from(format!(
-            "seat-plan-item-title-{}",
-            steps[8]
-        )));
-        assert!(
-            !items
-                .iter()
-                .any(|item| item.path().last() == Some(&first_unloaded)),
-            "Tab must not load another page"
-        );
+        assert!(items.iter().any(|item| item.label() == Some("Close work plan") && item.focused() == Some(true)), "click-opened plan must Tab to Close");
+        assert!(!items.iter().any(|item| item.label() == Some("Load more saved steps")), "scroll continuation has no paging button");
     });
+    assert!(
+        window.debug_bounds("seat-todo-plan-scroll").is_some(),
+        "plan scroll viewport remains mounted"
+    );
     let close = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()

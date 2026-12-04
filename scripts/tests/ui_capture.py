@@ -109,6 +109,7 @@ Path(os.environ["CAPTURE_SEED_ENV_OBSERVATION"]).write_text(json.dumps({
 }))
 ''')
     seed.chmod(0o700)
+    Path(str(seed) + ".signed").touch()
     codesign = tools / "codesign"
     codesign.write_text('''#!/bin/sh
 if [ "$1" = --force ]; then
@@ -117,10 +118,14 @@ if [ "$1" = --force ]; then
   [ "$last" != "$CAPTURE_SHARED_SEED" ] || exit 1
   touch "$last.signed"
   printf '%s\\n' "$last" >> "$CAPTURE_SIGN_OBSERVATION"
-elif [ "$1" = --verify ] && [ "${3:-}" = -R ]; then
-  [ "$4" = '=certificate leaf = H"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' ] || exit 1
+elif [ "$1" = --verify ]; then
   [ "${CAPTURE_VERIFY_FAIL:-0}" != 1 ] || exit 1
-  printf '%s\\n' "$5" >> "$CAPTURE_VERIFY_OBSERVATION"
+  if [ "${3:-}" = -R ]; then
+    [ "$4" = '=certificate leaf = H"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' ] || exit 1
+  fi
+  for last do :; done
+  [ "$last" != "$CAPTURE_SHARED_SEED" ] || [ "${CAPTURE_VERIFY_SEED_FAIL:-0}" != 1 ] || exit 1
+  printf '%s\\n' "$last" >> "$CAPTURE_VERIFY_OBSERVATION"
 elif [ "$1" = -dv ]; then
   echo 'Identifier=com.hull.desktop.app'
   # Long output after the identifier: a pipe closed early by grep -q would SIGPIPE under pipefail.
@@ -190,15 +195,21 @@ elif sys.argv[1] in ("kill", "remove"):
         result = run("dev.sh", ["shot", root / "unsafe-out", scenario, "--", *arguments],
                      {"TMPDIR": str(scratch)})
         assert result.returncode == 2 and "private scratch" in result.stderr, result.stderr
-    result = run("dev.sh", ["shot", root / "invalid-identity-out", scenario],
+    result = run("dev.sh", ["shot", root / "unused-identity-out", scenario],
                  {"TMPDIR": str(scratch), "HULL_DEV_SIGN_IDENTITY": "-"})
-    assert result.returncode != 0 and not (root / "seed-observed").exists()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (root / "sign-observed").exists(), "shots must not use a signing identity"
+    (root / "seed-observed").unlink()
     result = run("dev.sh", ["shot", root / "verify-failed-out", scenario],
                  {"TMPDIR": str(scratch), "CAPTURE_VERIFY_FAIL": "1"})
     assert result.returncode != 0 and not (root / "seed-observed").exists()
+    result = run("dev.sh", ["shot", root / "seed-verify-failed-out", scenario],
+                 {"TMPDIR": str(scratch), "CAPTURE_VERIFY_SEED_FAIL": "1"})
+    assert result.returncode != 0 and not (root / "seed-observed").exists()
     result = run("dev.sh", ["shot", root / "sign-failed-out", scenario],
                  {"TMPDIR": str(scratch), "CAPTURE_SIGN_FAIL": "1"})
-    assert result.returncode != 0 and not (root / "seed-observed").exists()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (root / "sign-observed").exists(), "shots must reuse the signed seed"
     concurrent = []
     for index in range(2):
         env = {**environment, "TMPDIR": str(scratch), "CAPTURE_REQUIRE_SCRATCH_HOME": "1",
@@ -228,11 +239,9 @@ elif sys.argv[1] in ("kill", "remove"):
         parallel_tmpdirs.append(app_environment["TMPDIR"])
         parallel_suffixes.append(app_environment["HULL_KEYCHAIN_SERVICE_SUFFIX"])
     assert len(set(parallel_tmpdirs)) == 2 and len(set(parallel_suffixes)) == 2
-    signed = (root / "sign-observed").read_text().splitlines()
-    assert len(signed) == 2 and len(set(signed)) == 2 and all(path != str(seed) for path in signed)
+    assert not (root / "sign-observed").exists(), "concurrent shots must not re-sign the seed"
     verified = (root / "verify-observed").read_text().splitlines()
-    assert verified.count(str(binary)) >= 2 and all(path in verified for path in signed)
-    assert all(not Path(path).exists() for path in signed), "private seed copies must be removed"
+    assert verified.count(str(binary)) >= 2 and verified.count(str(seed)) >= 2
     held = root / "shared-seed-held"
     holder = subprocess.Popen([str(seed)], env={**environment, "CAPTURE_HOLD_SHARED_SEED": str(held)})
     try:
@@ -242,7 +251,7 @@ elif sys.argv[1] in ("kill", "remove"):
         assert held.exists() and holder.poll() is None
         result = run("dev.sh", ["shot", root / "in-use-out", scenario], {"TMPDIR": str(scratch)})
         assert result.returncode == 0 and holder.poll() is None, result.stdout + result.stderr
-        assert str(seed) not in (root / "sign-observed").read_text().splitlines()
+        assert not (root / "sign-observed").exists(), "an in-use seed must not be re-signed"
     finally:
         held.with_suffix(".release").touch()
         holder.wait(timeout=10)

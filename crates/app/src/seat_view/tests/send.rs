@@ -1770,81 +1770,6 @@ async fn hull_chat_shift_enter_keeps_a_draft_until_send_is_clicked(
 }
 
 #[gpui::test]
-async fn attachment_picker_failure_keeps_retry_inside_composer(test_cx: &mut gpui::TestAppContext) {
-    crate::theme::prepare_test_app_context(test_cx);
-    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
-    let (target, view, window) = fixture.mount(test_cx);
-    window
-        .condition(&view, |view, cx| {
-            matches!(view.current_run, Ok(None))
-                && !view.transcript.read(cx).is_initial_hull_history_pending()
-        })
-        .await;
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.attachment_error_toast("Couldn’t open the file picker.", true, window, cx);
-            view.focus_composer(window, cx);
-        });
-    });
-    window.simulate_input("Keep this draft");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(
-            view.read(cx)
-                .composer
-                .read(cx)
-                .focus
-                .attachment_recovery
-                .is_some()
-        );
-    });
-    window.simulate_keystrokes("tab");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let composer = view.read(cx).composer.read(cx);
-        assert!(
-            composer.focus.attach_file.is_focused(window),
-            "first Tab reaches Attach"
-        );
-    });
-    let mut retry_focused = false;
-    for _ in 0..12 {
-        window.simulate_keystrokes("tab");
-        retry_focused = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            view.read(cx)
-                .composer
-                .read(cx)
-                .focus
-                .attachment_recovery
-                .as_ref()
-                .is_some_and(|focus| focus.is_focused(window))
-        });
-        if retry_focused {
-            break;
-        }
-    }
-    assert!(retry_focused, "picker Retry is keyboard reachable");
-    window.simulate_keystrokes("enter");
-    window.simulate_path_prompt_response(|_| None);
-    window
-        .condition(&view, |view, _| view.attachment_task.is_none())
-        .await;
-    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "Keep this draft"));
-    assert!(
-        fixture
-            .executor
-            .block_on(fixture.data.load_seat_transcript_runs(target))
-            .unwrap()
-            .is_empty()
-    );
-    fixture
-        .executor
-        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
-}
-
-#[gpui::test]
 async fn attachment_draft_is_target_scoped_across_seat_view_switches(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -1871,11 +1796,6 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
         })
         .await;
 
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.attachment_error_toast("Couldn’t open the file picker.", true, window, cx);
-        });
-    });
     let (other_target, project_data, seat) = fixture.project_seat("Attachment draft project");
     let host_data = fixture.data.clone();
     window.update(|window, cx| {
@@ -1895,17 +1815,6 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
             view.target == other_target && selected_attachment(view).is_none()
         })
         .await;
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(3),
-        |snapshots| {
-            !snapshots
-                .iter()
-                .any(|snapshot| snapshot.label() == Some("Couldn’t open the file picker."))
-        },
-    )
-    .await;
-
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.set_target(host_data, target, None, window, cx)
@@ -2011,72 +1920,6 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     assert!(!saved_draft.contains(file_text));
     assert!(!saved_draft.contains(file_path.to_string_lossy().as_ref()));
 
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.attachment_error_toast("Couldn’t open the file picker.", true, window, cx);
-        });
-    });
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(3),
-        |snapshots| {
-            snapshots.iter().any(|snapshot| {
-                snapshot.label() == Some("Retry") && snapshot.bounds().origin.y >= gpui::px(0.)
-            })
-        },
-    )
-    .await;
-    window.update(|window, cx| {
-        let focus = view.read(cx).composer.read(cx).focus.send.clone();
-        focus.focus(window, cx);
-    });
-    let mut retry_focused = false;
-    for _ in 0..12 {
-        window.simulate_keystrokes("tab");
-        retry_focused = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|snapshot| {
-                    snapshot.label() == Some("Retry") && snapshot.focused() == Some(true)
-                })
-        });
-        if retry_focused {
-            break;
-        }
-    }
-    assert!(retry_focused, "picker Retry is keyboard reachable");
-    window.simulate_event(gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke::parse("enter").unwrap(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    window.simulate_event(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("enter").unwrap(),
-    });
-    window.simulate_path_prompt_response(|options| {
-        assert!(options.files);
-        assert!(!options.directories);
-        assert!(!options.multiple);
-        None
-    });
-    window
-        .condition(&view, |view, _| view.attachment_task.is_none())
-        .await;
-    window.update(|_, cx| {
-        let view = view.read(cx);
-        assert!(matches!(selected_attachment(view).as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
-        assert_eq!(view.editor.read(cx).value(), "Review this file");
-    });
-    assert!(
-        fixture
-            .executor
-            .block_on(fixture.data.load_seat_transcript_runs(target))
-            .unwrap()
-            .is_empty(),
-        "picker Retry must reopen the chooser without resending"
-    );
-
     let binary_path = fixture.root.path().join("uncommon.xyz");
     std::fs::write(&binary_path, [0xff, 0xfe]).unwrap();
     select_attachment_path(window, Some(binary_path));
@@ -2119,7 +1962,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         |snapshots| {
             snapshots
                 .iter()
-                .any(|snapshot| snapshot.label() == Some("Couldn’t read the file."))
+                .any(|snapshot| snapshot.label() == Some("Couldn’t read file. Try again."))
         },
     )
     .await;
@@ -2465,7 +2308,7 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         |snapshots| {
             snapshots
                 .iter()
-                .any(|item| item.label() == Some("Couldn’t read the file."))
+                .any(|item| item.label() == Some("Couldn’t read file. Try again."))
         },
     )
     .await;
@@ -2487,7 +2330,9 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         assert_eq!(
             snapshots
                 .iter()
-                .filter(|item| item.visible() && item.label() == Some("Couldn’t read the file."))
+                .filter(
+                    |item| item.visible() && item.label() == Some("Couldn’t read file. Try again.")
+                )
                 .count(),
             1
         );
@@ -2497,6 +2342,26 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
                 .any(|item| item.visible() && item.label() == Some("Retry"))
         );
     });
+    let dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Dismiss"))
+            .expect("attachment read error has a Dismiss action")
+            .bounds()
+    });
+    window.simulate_click(dismiss.center(), Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |snapshots| {
+            !snapshots.iter().any(|item| {
+                item.visible() && item.label() == Some("Couldn’t read file. Try again.")
+            })
+        },
+    )
+    .await;
+    window.update(|_, cx| assert!(draft_matches(view.read(cx), cx)));
     assert_eq!(fixture.provider.request_count(), 0);
     let send = window
         .debug_bounds("seat-chat.send")

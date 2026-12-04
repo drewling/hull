@@ -2,7 +2,6 @@
 use super::labels::weekday_label;
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
-use gpui_component::ElementExt as _;
 use gpui_component::button::Button;
 use gpui_kit::TestSupportExt as _;
 

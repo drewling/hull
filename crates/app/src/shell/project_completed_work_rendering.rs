@@ -530,7 +530,7 @@ fn render_paging_controls(
         let enabled = target.is_some() && !busy;
         let context = model.action_context.clone();
         let weak = shell.clone();
-        action_button(id, ActionVariant::Ghost, ActionSize::Small)
+        action_button(id, ActionVariant::Outline, ActionSize::Default)
             .debug_selector(move || id.to_owned())
             .label(label)
             .disabled(!enabled)

@@ -1,7 +1,7 @@
 use super::*;
 use crate::theme::{
     BODY_SIZE, COMPOSER_RADIUS, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
-    INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing,
+    INLINE_ICON_SIZE, META_SIZE, spacing,
 };
 use gpui::AnyElement;
 use gpui_component::tooltip::ManagedTooltipExt as _;
@@ -116,27 +116,7 @@ impl Composer {
     ) -> Option<AnyElement> {
         let name = self.status.attachment_name.clone()?;
         let attachment = self.status.attachment_identity.clone()?;
-        let theme = cx.hull_theme();
-        let chip = self.attachment_chip(&name, attachment, window, cx);
-        let disclosure = div()
-            .id(format!("{}.attachment-disclosure", self.config.id_prefix))
-            .text_size(px(LABEL_SIZE))
-            .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
-            .text_color(theme.text_muted)
-            .child(self.status.attachment_disclosure.unwrap_or(
-                "This file is sent to your provider and saved in this chat when you send.",
-            ))
-            .test_support();
-        Some(
-            div()
-                .id(format!("{}.attachment-tray", self.config.id_prefix))
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XS))
-                .child(chip)
-                .child(disclosure)
-                .into_any_element(),
-        )
+        Some(self.attachment_chip(&name, attachment, window, cx))
     }
 
     fn attachment_chip(

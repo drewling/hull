@@ -331,7 +331,8 @@ impl Runtime {
         }
         match result {
             Ok(models) => {
-                let model_ids = models.model_ids;
+                let model_ids: Vec<String> =
+                    models.models.into_iter().map(|model| model.id).collect();
                 Ok(ProviderRoutePreviewOutcome::Models(
                     ProviderRouteModelPreview {
                         completeness: models.completeness,

@@ -131,7 +131,8 @@ pub use hull_providers::ModelListCompleteness;
 pub mod testing;
 pub use hull_providers::{
     CredentialRef, FailureKind, Provider, ProviderEffort, ProviderError, ProviderEvent,
-    ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteId,
+    ProviderFuture, ProviderId, ProviderModel, ProviderModelPricing, ProviderRequest,
+    ProviderStream, Route, RouteId,
 };
 pub use project_active_work::ProjectCompletedWorkPage;
 pub use project_active_work::{

@@ -99,6 +99,7 @@ impl VoiceInstall {
                     })),
                     Ok(b"verifying") => Some(InstallState::Installing(InstallPhase::Verifying)),
                     Ok(b"cancelling") => Some(InstallState::Cancelling),
+                    Ok(b"failed") => Some(InstallState::Failed(Arc::new(()), "Not installed")),
                     _ => None,
                 }
             })
@@ -433,8 +434,7 @@ impl Render for VoiceInstall {
         let identity = h_flex()
             .when(!active, |row| row.flex_grow_1())
             .gap(px(spacing::MD))
-            .items_start()
-            .when(failed || active, |row| row.items_center())
+            .items_center()
             .child(
                 div()
                     .size(px(ICON_TILE))
@@ -450,7 +450,7 @@ impl Render for VoiceInstall {
             .child(self.render_text(status, cx).children(inline_detail))
             .when_some(action, |row, label| {
                 use crate::components::{ActionSize, ActionVariant};
-                use crate::theme::{CONTROL_HEIGHT_SM, WIDE_RETRY_WIDTH};
+                use crate::theme::WIDE_RETRY_WIDTH;
                 let (variant, size) = match (failed, active) {
                     (true, _) => (ActionVariant::Primary, ActionSize::Default),
                     (false, true) => (ActionVariant::Outline, ActionSize::Default),
@@ -459,9 +459,6 @@ impl Render for VoiceInstall {
                 row.child(
                     crate::components::action_button(ACTION_ID, variant, size)
                         .when(failed, |button| button.w(px(WIDE_RETRY_WIDTH)).max_w_full())
-                        .when(!failed && !active, |button| {
-                            button.mt(px((ICON_TILE - CONTROL_HEIGHT_SM) / 2.0))
-                        })
                         .when(label == "Download voice model", |button| {
                             button.w(px(162.0)).max_w_full()
                         })

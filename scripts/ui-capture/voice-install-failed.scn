@@ -1,0 +1,6 @@
+# 1280x800 light; HULL_CAPTURE_VOICE_PROGRESS=failed. No installer or Retry activation.
+cmd+,
+wait-for-button Add provider
+click:65,262
+wait-for-visible Couldn’t install voice model.
+shot voice-install-failed

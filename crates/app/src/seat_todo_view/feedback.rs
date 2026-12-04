@@ -16,6 +16,10 @@ impl SeatTodoView {
             self.sync_feedback(window, cx);
         } else {
             self.clear_feedback(window, cx);
+            if matches!(&self.state, TodoPlanLoadState::Ready(plan) if plan.continuation_error.is_some())
+            {
+                self.announced_failure = None;
+            }
         }
     }
 
@@ -82,12 +86,13 @@ impl SeatTodoView {
                                 return;
                             }
                             view.feedback_visible = false;
-                            if focused {
-                                let focus = if dismiss_cursor.is_some() {
-                                    view.continuation_focus.clone()
-                                } else {
-                                    view.retry_focus.clone()
-                                };
+                            if dismiss_cursor.is_some() {
+                                view.announced_failure = None;
+                            }
+                            if focused && dismiss_cursor.is_some() {
+                                view.plan_scroll_focus.focus(window, cx);
+                            } else if focused {
+                                let focus = view.retry_focus.clone();
                                 let anchor = view.close_focus.clone();
                                 anchor.focus(window, cx);
                                 let failure = dismiss_failure.clone();

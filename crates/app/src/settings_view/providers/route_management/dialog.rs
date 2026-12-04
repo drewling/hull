@@ -402,6 +402,7 @@ fn render_setup(
             form.child(
                 div()
                     .text_size(px(META_SIZE))
+                    .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                     .text_color(cx.hull_theme().text_muted)
                     .child("Connect a local server or compatible API."),
             )
@@ -706,7 +707,7 @@ fn setup_title(provider: ProviderRouteSetupKind) -> &'static str {
     match provider {
         ProviderRouteSetupKind::OpenAiApiKey => "Add OpenAI with an API key",
         ProviderRouteSetupKind::AnthropicApiKey => "Add Anthropic with an API key",
-        ProviderRouteSetupKind::OpenRouterApiKey => "Add OpenRouter with an API key",
+        ProviderRouteSetupKind::OpenRouterApiKey => "Add OpenRouter",
         ProviderRouteSetupKind::OpenAiCompatible => "Add OpenAI-compatible provider",
     }
 }

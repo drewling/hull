@@ -88,61 +88,44 @@ impl Composer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let status = &self.status;
-        [
-            (
-                status.attachment_recovery.clone(),
-                &self.focus.attachment_recovery,
-                "composer-attachment-content-retry",
-                "Couldn’t open the file picker.",
-                "Retry",
-                status.attachment_busy || status.sending,
-                ComposerEvent::RetryAttachment as fn(Rc<()>) -> ComposerEvent,
-            ),
-            (
-                status.effort_recovery.clone(),
-                &self.focus.effort_recovery,
-                "composer-effort-content-retry",
-                "Couldn’t save reasoning effort.",
-                "Retry saving effort",
-                status.effort_saving || status.sending,
-                ComposerEvent::RetryEffort as fn(Rc<()>) -> ComposerEvent,
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(identity, focus, id, message, label, disabled, action)| {
-            let (identity, focus) = (identity?, focus.as_ref()?);
-            let retry = crate::components::action_button(
-                format!("{id}-{:p}", Rc::as_ptr(&identity)),
-                crate::components::ActionVariant::Outline,
-                crate::components::ActionSize::Small,
-            )
-            .accessibility_id(id)
-            .label(label)
-            .disabled(disabled)
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(action(identity.clone()))));
-            let retry = crate::components::inset_focus_control(
-                retry,
-                focus,
-                window,
-                cx,
-                (crate::theme::CONTROL_RADIUS, true),
-            );
-            Some(
+        self.status
+            .effort_recovery
+            .clone()
+            .zip(self.focus.effort_recovery.as_ref())
+            .map(|(identity, focus)| {
+                let id = "composer-effort-content-retry";
+                let retry = crate::components::action_button(
+                    format!("{id}-{:p}", Rc::as_ptr(&identity)),
+                    crate::components::ActionVariant::Outline,
+                    crate::components::ActionSize::Small,
+                )
+                .accessibility_id(id)
+                .label("Retry saving effort")
+                .disabled(self.status.effort_saving || self.status.sending)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(ComposerEvent::RetryEffort(identity.clone()));
+                }));
+                let retry = crate::components::inset_focus_control(
+                    retry,
+                    focus,
+                    window,
+                    cx,
+                    (crate::theme::CONTROL_RADIUS, true),
+                );
                 div()
                     .flex()
                     .items_center()
                     .gap(px(spacing::SM))
                     .child(crate::components::error_message(
                         format!("{id}.message").into(),
-                        message.into(),
+                        "Couldn’t save reasoning effort.".into(),
                         cx,
                     ))
                     .child(retry)
-                    .into_any_element(),
-            )
-        })
-        .collect()
+                    .into_any_element()
+            })
+            .into_iter()
+            .collect()
     }
 
     pub(super) fn progress_indicator(progress: String, cx: &App) -> impl IntoElement + use<> {

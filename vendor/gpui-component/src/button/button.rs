@@ -9,6 +9,7 @@ use crate::{
     styled::{FocusLine, focus_style, primary_focus_outlines},
     tooltip::{ManagedTooltipExt as _, Tooltip},
 };
+use gpui_base::ElementExt as _;
 use gpui::{
     AnyElement, App, Background, ClickEvent, Corners, Edges, ElementId, Hsla, InteractiveElement,
     Interactivity, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce, Role, SharedString,
@@ -737,6 +738,9 @@ impl RenderOnce for Button {
         }
         let instance_style = base.style().clone();
         let root = base
+            .when(interactive && !disabled, |button| {
+                button.on_prepaint(gpui_base::Root::observe_actionable_bounds)
+            })
             .cursor_default()
             .flex()
             .flex_shrink_0()
@@ -919,6 +923,10 @@ impl RenderOnce for Button {
             .whitespace_nowrap()
             .items_center()
             .justify_center()
+            .when_some(instance_style.justify_content, |mut content, justify| {
+                content.style().justify_content = Some(justify);
+                content
+            })
             .button_text_size(self.size)
             .when(
                 (self.outline && matches!(style, ButtonVariant::Default))
@@ -1429,7 +1437,7 @@ impl ButtonVariant {
                     cx.theme().tokens.button_secondary_active.into()
                 }
             }
-            Self::Ghost => cx.theme().tokens.button_active.into(),
+            Self::Ghost => cx.theme().tokens.list_active.into(),
             Self::Danger => {
                 if outline {
                     self.outline_background(ButtonStyleState::Active, cx)

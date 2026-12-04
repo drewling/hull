@@ -1,0 +1,10 @@
+# 760x480, HULL_CAPTURE_INBOX_HISTORY_ERROR=1, default marked scratch data.
+# Select the seeded Designer question; do not choose, answer, retry, or ask Hull.
+cmd+i
+wait-for-visible Use the Zed or the Linear pattern for the sidebar project switcher?
+click:300,255
+wait-for-button Retry
+shot inbox-compact-history-error-top
+hover:500,300
+scroll 0 -900
+shot inbox-compact-history-error-bottom

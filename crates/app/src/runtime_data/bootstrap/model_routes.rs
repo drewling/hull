@@ -82,6 +82,48 @@ impl RuntimeModelData {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) async fn cached_route_models(
+        &self,
+        route: RouteId,
+    ) -> Result<Option<IdentifiedRouteModelDiscovery>, String> {
+        let Some(data_dir) = self.project_contexts.data_dir() else {
+            return Ok(None);
+        };
+        let data_dir = data_dir.to_path_buf();
+        let runtime = self.runtime.clone();
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                runtime
+                    .cached_route_models(&data_dir, route)
+                    .await
+                    .map_err(|error| error.to_string())
+            })
+            .await
+            .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
+    }
+
+    pub(crate) async fn cache_route_models(
+        &self,
+        route: RouteId,
+        discovered: &IdentifiedRouteModelDiscovery,
+    ) -> Result<(), String> {
+        let Some(data_dir) = self.project_contexts.data_dir() else {
+            return Ok(());
+        };
+        let data_dir = data_dir.to_path_buf();
+        let discovered = discovered.clone();
+        let runtime = self.runtime.clone();
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                runtime
+                    .cache_route_models(&data_dir, route, &discovered)
+                    .await
+                    .map_err(|error| error.to_string())
+            })
+            .await
+            .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
+    }
+
     pub(crate) async fn discover_route_models(
         &self,
         route: RouteId,
