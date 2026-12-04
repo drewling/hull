@@ -352,6 +352,12 @@ impl OpenAiSiwcSessionManager {
         };
         validate_stored_profile(&profile)?;
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
+            tracing::info!(
+                provider = "openai",
+                remaining_seconds = profile.expires_at.saturating_sub(unix_now()),
+                refresh_attempted = false,
+                "provider token lifetime"
+            );
             return Ok(Some(profile.into_access_token()));
         }
         let file_lock = OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
@@ -362,8 +368,20 @@ impl OpenAiSiwcSessionManager {
         };
         validate_stored_profile(&profile)?;
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
+            tracing::info!(
+                provider = "openai",
+                remaining_seconds = profile.expires_at.saturating_sub(unix_now()),
+                refresh_attempted = false,
+                "provider token lifetime"
+            );
             return Ok(Some(profile.into_access_token()));
         }
+        tracing::info!(
+            provider = "openai",
+            remaining_seconds = profile.expires_at.saturating_sub(unix_now()),
+            refresh_attempted = true,
+            "provider token lifetime"
+        );
         let manager = self.clone();
         let reference = reference.clone();
         tokio::spawn(async move {
