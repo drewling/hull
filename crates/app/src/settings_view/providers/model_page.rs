@@ -627,22 +627,7 @@ impl ModelPage {
                                         return;
                                     };
                                     if page.load_error.is_some() && !page.discovery_retryable {
-                                        if let Some(index) = profiles.rows.iter().position(|row| {
-                                            row.option.route_id.as_str() == route.as_str()
-                                        }) {
-                                            let focus = view.focus.clone();
-                                            let context = super::provider_action_context(
-                                                view,
-                                                focus.clone(),
-                                                focus,
-                                            );
-                                            view.provider_profiles.start_action(
-                                                index,
-                                                super::ProfileAction::SignIn,
-                                                context,
-                                                cx,
-                                            );
-                                        } else {
+                                        if !view.sign_in_provider(&route, cx) {
                                             view.provider_profiles.open_models(
                                                 route.clone(),
                                                 window,

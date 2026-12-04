@@ -158,7 +158,7 @@ fn disconnected_action(
 
 fn connect_choice() -> ModelPickerChoice {
     ModelPickerChoice {
-        label: "Sign in".to_owned(),
+        label: "Manage providers".to_owned(),
         target: Some(ModelChoiceTarget::OpenSettings),
         ..Default::default()
     }

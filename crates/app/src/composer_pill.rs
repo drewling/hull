@@ -49,6 +49,7 @@ pub(crate) enum ModelMenuNotice {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ModelChoiceTarget {
     OpenSettings,
+    SignIn(hull_runtime::RouteId),
     RefreshSelection,
     RetryDiscovery(tokio_util::sync::CancellationToken),
     Configured(SeatModelRoute),

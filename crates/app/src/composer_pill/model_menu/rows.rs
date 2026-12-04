@@ -248,13 +248,11 @@ impl ModelMenu {
                             .id(("model-retry", index))
                             .debug_selector(|| "model-selection-retry".to_owned())
                             .underline()
-                            .child(
-                                if matches!(choice.target, Some(ModelChoiceTarget::OpenSettings)) {
-                                    "Sign in"
-                                } else {
-                                    "Retry"
-                                },
-                            ),
+                            .child(match choice.target {
+                                Some(ModelChoiceTarget::SignIn(_)) => "Sign in",
+                                Some(ModelChoiceTarget::OpenSettings) => "Manage providers",
+                                _ => "Retry",
+                            }),
                     ),
             )
             .into_any_element()
@@ -379,10 +377,10 @@ pub(super) fn choice_accessible_label(
         label.push_str(reason);
     }
     if choice.style == ModelPickerChoiceStyle::InlineRetry {
-        let action = if matches!(choice.target, Some(ModelChoiceTarget::OpenSettings)) {
-            "Sign in"
-        } else {
-            "Retry"
+        let action = match choice.target {
+            Some(ModelChoiceTarget::SignIn(_)) => "Sign in",
+            Some(ModelChoiceTarget::OpenSettings) => "Manage providers",
+            _ => "Retry",
         };
         format!("{} {action}", choice.label)
     } else {

@@ -292,7 +292,11 @@ impl ModelMenu {
             .get(index)
             .filter(|choice| enabled(choice))
             .and_then(|choice| choice.target.as_ref());
-        if (self.has_settings_footer() && index == self.choices.len())
+        if let Some(super::ModelChoiceTarget::SignIn(route)) = target {
+            let route = route.clone();
+            self.dismiss_to_return_focus(window, cx);
+            window.dispatch_action(Box::new(crate::settings_view::SignInProvider(route)), cx);
+        } else if (self.has_settings_footer() && index == self.choices.len())
             || matches!(target, Some(super::ModelChoiceTarget::OpenSettings))
         {
             self.dismiss_to_return_focus(window, cx);

@@ -929,6 +929,28 @@ async fn complete_profile_action(
     }
 }
 
+impl SettingsView {
+    pub(crate) fn sign_in_provider(
+        &mut self,
+        route: &hull_runtime::RouteId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(index) = self
+            .provider_profiles
+            .rows
+            .iter()
+            .position(|row| &row.option.route_id == route)
+        else {
+            return false;
+        };
+        let focus = self.focus.clone();
+        let context = provider_action_context(self, focus.clone(), focus);
+        self.provider_profiles
+            .start_action(index, ProfileAction::SignIn, context, cx);
+        true
+    }
+}
+
 fn provider_action_context(
     view: &SettingsView,
     restore_focus: FocusHandle,

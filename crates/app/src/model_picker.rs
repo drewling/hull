@@ -320,7 +320,10 @@ impl ModelPicker {
         };
         if (self.loading && self.retry_choice.as_deref() != Some(&target))
             || self.saving
-            || matches!(target, ModelChoiceTarget::OpenSettings)
+            || matches!(
+                target,
+                ModelChoiceTarget::OpenSettings | ModelChoiceTarget::SignIn(_)
+            )
         {
             return;
         }
@@ -557,6 +560,7 @@ async fn save_model_choice(
             .await
         }
         ModelChoiceTarget::OpenSettings
+        | ModelChoiceTarget::SignIn(_)
         | ModelChoiceTarget::RefreshSelection
         | ModelChoiceTarget::RetryDiscovery(_) => {
             return Err(());

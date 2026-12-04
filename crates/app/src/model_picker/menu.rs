@@ -232,11 +232,30 @@ impl ModelPicker {
                 || !self.discovery_reopen_routes.is_empty())
             && let Some(status) = &self.status
         {
+            let sign_in = self.settings.as_ref().and_then(|settings| {
+                self.discovery_denied_routes
+                    .iter()
+                    .map(|(route, _)| route)
+                    .chain(self.discovery_reopen_routes.iter())
+                    .find_map(|route| {
+                        settings.route_summaries.iter().find(|summary| {
+                            &summary.id == route && summary.oauth_provider.is_some()
+                        })
+                    })
+                    .map(|summary| {
+                        summary
+                            .credential_route
+                            .clone()
+                            .unwrap_or_else(|| summary.id.clone())
+                    })
+            });
             choices.insert(
                 0,
                 ModelPickerChoice {
                     label: status.clone(),
-                    target: Some(ModelChoiceTarget::OpenSettings),
+                    target: Some(
+                        sign_in.map_or(ModelChoiceTarget::OpenSettings, ModelChoiceTarget::SignIn),
+                    ),
                     style: ModelPickerChoiceStyle::InlineRetry,
                     ..Default::default()
                 },
@@ -244,7 +263,10 @@ impl ModelPicker {
         }
         if self.loading || self.saving || self.selection.is_none() {
             for choice in &mut choices {
-                if matches!(choice.target, Some(ModelChoiceTarget::OpenSettings)) {
+                if matches!(
+                    choice.target,
+                    Some(ModelChoiceTarget::OpenSettings | ModelChoiceTarget::SignIn(_))
+                ) {
                     continue;
                 }
                 if matches!(

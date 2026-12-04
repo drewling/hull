@@ -23,6 +23,7 @@ struct ModelMenuHarness {
     _subscription: gpui::Subscription,
     selected: Option<ModelChoiceTarget>,
     provider_settings_opened: bool,
+    sign_in_route: Option<hull_runtime::RouteId>,
     retry_requested: bool,
     effort_changes: usize,
     sends: usize,
@@ -38,6 +39,12 @@ impl Render for ModelMenuHarness {
                 this.provider_settings_opened = true;
                 cx.notify();
             }))
+            .on_action(cx.listener(
+                |this, action: &crate::settings_view::SignInProvider, _, cx| {
+                    this.sign_in_route = Some(action.0.clone());
+                    cx.notify();
+                },
+            ))
             .child(self.composer.clone())
     }
 }
@@ -84,6 +91,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
     ModelMenuHarness {
         selected: None,
         provider_settings_opened: false,
+        sign_in_route: None,
         retry_requested: false,
         effort_changes: 0,
         sends: 0,
@@ -737,7 +745,7 @@ fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.props.model_choices = vec![ModelPickerChoice {
-                label: "Sign in".to_owned(),
+                label: "Manage providers".to_owned(),
                 target: Some(ModelChoiceTarget::OpenSettings),
                 ..Default::default()
             }];
@@ -782,7 +790,7 @@ fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
         assert!(
             snapshots
                 .iter()
-                .any(|snapshot| { snapshot.label() == Some("Sign in") })
+                .any(|snapshot| { snapshot.label() == Some("Manage providers") })
         );
         assert!(!snapshots.iter().any(|snapshot| {
             snapshot.role() == Some(gpui::Role::MenuItem)
@@ -814,6 +822,43 @@ fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
     window.update(|_, cx| {
         assert!(view.read(cx).provider_settings_opened);
         assert!(view.read(cx).selected.is_none());
+    });
+}
+
+#[gpui::test]
+fn model_auth_error_routes_sign_in_to_the_affected_provider(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    let route = hull_runtime::RouteId::from("fixture-account");
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.props.model_choices = vec![ModelPickerChoice {
+                label: "Couldn’t load models: sign-in expired.".to_owned(),
+                target: Some(ModelChoiceTarget::SignIn(route.clone())),
+                style: ModelPickerChoiceStyle::InlineRetry,
+                ..Default::default()
+            }];
+            view.props.model_menu_status = None;
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let chip = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    let action = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Couldn’t load models: sign-in expired. Sign in"))
+            .expect("sign-in action")
+            .bounds()
+    });
+    window.simulate_click(action.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).sign_in_route.as_ref(), Some(&route));
+        assert!(!view.read(cx).provider_settings_opened);
     });
 }
 

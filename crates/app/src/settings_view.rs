@@ -78,6 +78,10 @@ const SETTINGS_COLUMN_FRAME_WIDTH: f32 = 728.0;
 /// Space from the titlebar to the page title in the approved frames (title top at y 84 under a 38px bar).
 const SETTINGS_PAGE_TOP: f32 = 46.0;
 
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = hull_settings, no_json)]
+pub(crate) struct SignInProvider(pub hull_runtime::RouteId);
+
 pub(crate) enum SettingsEvent {
     RetryRuntime,
     ProviderChanged,
