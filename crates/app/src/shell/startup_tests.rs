@@ -3144,7 +3144,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         gpui_kit::base::test_support::snapshots(window)
     });
     window.simulate_resize(size(px(760.), px(800.)));
-    for target in ["Retry", "Details"] {
+    for target in ["Retry starting Hull", "Details"] {
         assert!(
             (0..32).any(|_| {
                 window.simulate_keystrokes("tab");
@@ -3165,12 +3165,18 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         );
     }
     {
-        for expected in ["Couldn’t start agents.", "Retry", "Details"] {
+        for expected in ["Retry starting Hull", "Details"] {
             assert!(
                 snapshots.iter().any(|item| item.label() == Some(expected)),
-                "the collapsed page shows: {expected}"
+                "the expired notice leaves inline recovery action: {expected}"
             );
         }
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| { item.label() == Some("Couldn’t start agents.") }),
+            "startup toast expires after eight seconds"
+        );
         assert!(!snapshots.iter().any(|item| {
             item.label().is_some_and(|label| {
                 label.contains("prepare your environment") || label.contains("private-shell-output")

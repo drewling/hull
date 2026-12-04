@@ -131,11 +131,6 @@ impl ToastLayer {
         let (height, minimum) = layer.shelf_metrics(content.size.height, cx);
         let obstructions = window
             .popup_obstructions()
-            .chain(
-                root.content_obstructions()
-                    .iter()
-                    .map(|(bounds, _)| *bounds),
-            )
             .chain(root.actionable_bounds().iter().copied());
         let (width, shelf_top, available) =
             shelf_placement(content, obstructions, minimum, height, true)?;
