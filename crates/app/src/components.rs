@@ -275,7 +275,9 @@ pub(crate) fn text_input_state(
             input.bg(theme.disabled_surface.opacity(0.6))
         })
         .when(invalid && !disabled, |input| {
-            input.border_color(theme.status_error)
+            input
+                .border_color(theme.status_error)
+                .focus_border_color(theme.status_error.into())
         })
 }
 
