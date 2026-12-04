@@ -79,44 +79,52 @@ build)
     cargo build -j4 --release -p hull-cli -p hull-app \
       --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
-  generation=$(mktemp -d "$TARGET/signed-$(git rev-parse --short HEAD).XXXXXX")
+  generation=$(mktemp -d "$TARGET/.signed-candidate-$(git rev-parse --short HEAD).XXXXXX")
+  candidate=$generation
+  trap 'rm -rf -- "$candidate"' EXIT
   cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$TARGET/debug/examples/capture_seed" "$generation/"
   "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull" "$generation/capture_seed"
   codesign --verify --strict "$generation/capture_seed"
   git rev-parse --short HEAD >"$generation/hull-app.sha"
   promotion=$(python3 - "$generation" "$TARGET/signed" "$ROOT" <<'PYTHON'
-import os, shutil, subprocess, sys
+import fcntl, os, shutil, subprocess, sys
 from pathlib import Path
 generation, link, root = map(Path, sys.argv[1:])
-previous = link.parent / os.readlink(link) if link.is_symlink() else None
-if previous is not None:
-    current_sha = (previous / "hull-app.sha").read_text().strip()
-    candidate_sha = (generation / "hull-app.sha").read_text().strip()
-    result = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", current_sha, candidate_sha],
-        cwd=root,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    if result.returncode != 0:
-        shutil.rmtree(generation)
-        print(f"kept:{current_sha}")
-        raise SystemExit(0)
-staging = link.with_name(f"{link.name}.link-{os.getpid()}")
-staging.unlink(missing_ok=True)
-staging.symlink_to(generation.name)
-os.replace(staging, link)
-for old in link.parent.glob("signed-*"):
-    if old not in (generation, previous) and old.is_dir():
-        shutil.rmtree(old)
-print("promoted")
+with link.with_name("signed.publish.lock").open("a") as lock:
+    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    previous = link.parent / os.readlink(link) if link.is_symlink() else None
+    if previous is not None:
+        current_sha = (previous / "hull-app.sha").read_text().strip()
+        candidate_sha = (generation / "hull-app.sha").read_text().strip()
+        result = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", current_sha, candidate_sha],
+            cwd=root,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if result.returncode != 0:
+            shutil.rmtree(generation)
+            print(f"kept:{current_sha}")
+            raise SystemExit(0)
+    published = link.parent / f"signed-{generation.name.removeprefix('.signed-candidate-')}"
+    generation.rename(published)
+    generation = published
+    staging = link.with_name(f"{link.name}.link-{os.getpid()}")
+    staging.unlink(missing_ok=True)
+    staging.symlink_to(generation.name)
+    os.replace(staging, link)
+    for old in link.parent.glob("signed-*"):
+        if old not in (generation, previous) and old.is_dir():
+            shutil.rmtree(old)
+    print(f"promoted:{generation.name}")
 PYTHON
   )
-  if [[ $promotion != promoted ]]; then
+  if [[ $promotion != promoted:* ]]; then
     echo "kept shared signed generation ${promotion#kept:}"
     exit 0
   fi
+  generation="$TARGET/${promotion#promoted:}"
   BIN="$generation/hull-app"
   CLI_BIN="$generation/hull"
   STAMP="$generation/hull-app.sha"

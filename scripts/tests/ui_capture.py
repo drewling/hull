@@ -1,7 +1,9 @@
 """Exercise capture script boundaries without launchd, credentials or a microphone."""
+import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -478,17 +480,45 @@ printf fixture > "$CARGO_TARGET_DIR/debug/examples/capture_seed"
     codesign = fake_tools / "codesign"
     codesign.write_text("#!/bin/sh\nexit 0\n")
     codesign.chmod(0o700)
+    real_git = shutil.which("git")
+    assert real_git is not None
+    fake_git = fake_tools / "git"
+    fake_git.write_text(f'''#!/usr/bin/env python3
+import os
+import sys
+import time
+from pathlib import Path
+arguments = sys.argv[1:]
+tag = os.environ.get("PROMOTION_BUILD_TAG")
+if arguments[:2] == ["merge-base", "--is-ancestor"]:
+    if tag == "older":
+        marker = Path(os.environ["OLDER_MERGE"])
+        release = Path(os.environ["OLDER_RELEASE"])
+    elif tag == "newer":
+        marker = Path(os.environ["NEWER_MERGE"])
+        release = Path(os.environ["NEWER_RELEASE"])
+    else:
+        marker = None
+        release = None
+    if marker is not None:
+        marker.touch()
+        while not release.exists():
+            time.sleep(0.01)
+os.execv({real_git!r}, [{real_git!r}, *arguments])
+''')
+    fake_git.chmod(0o700)
 
-    def build(checkout, target):
-        result = subprocess.run(
-            ["bash", str(checkout / "scripts/ui-capture/dev.sh"), "build"],
-            cwd=checkout,
-            env={**os.environ, "PATH": f"{fake_tools}:{os.environ['PATH']}",
-                 "HULL_DEV_TARGET": str(target)},
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
+    def build(checkout, target, overrides=None, *, wait=True):
+        command = ["bash", str(checkout / "scripts/ui-capture/dev.sh"), "build"]
+        environment = {**os.environ, "PATH": f"{fake_tools}:{os.environ['PATH']}",
+                       "HULL_DEV_TARGET": str(target), **(overrides or {})}
+        if wait:
+            result = subprocess.run(command, cwd=checkout, env=environment,
+                                    capture_output=True, text=True)
+            assert result.returncode == 0, result.stdout + result.stderr
+            return result
+        return subprocess.Popen(command, cwd=checkout, env=environment,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     target = root / "newer-then-older"
     build(source, target)
@@ -497,6 +527,7 @@ printf fixture > "$CARGO_TARGET_DIR/debug/examples/capture_seed"
     build(older_checkout, target)
     assert (target / "signed").resolve() == current
     assert not list(target.glob(f"signed-{older}.*"))
+    assert not list(target.glob(f".signed-candidate-{older}.*"))
 
     target = root / "older-then-newer"
     build(older_checkout, target)
@@ -515,4 +546,82 @@ printf fixture > "$CARGO_TARGET_DIR/debug/examples/capture_seed"
     assert (target / "signed").resolve() == current
     assert (current / "hull-app.sha").read_text().strip() == "deadbeef"
 
-print("PASS dev build ordering: stale or unknown commits preserve the shared signed generation")
+    target = root / "concurrent-promotion"
+    build(older_checkout, target)
+    older_at_merge = root / "older-at-merge"
+    older_release = root / "older-release"
+    newer_at_merge = root / "newer-at-merge"
+    newer_release = root / "newer-release"
+    older_process = build(
+        older_checkout,
+        target,
+        {"PROMOTION_BUILD_TAG": "older", "OLDER_MERGE": str(older_at_merge),
+         "OLDER_RELEASE": str(older_release)},
+        wait=False,
+    )
+    newer_process = None
+    older_holds_lock = False
+    newer_reached_before_older_release = False
+    try:
+        deadline = time.monotonic() + 30
+        while not older_at_merge.exists() and older_process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert older_at_merge.exists(), "older build did not reach its ancestry check"
+        with (target / "signed.publish.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                older_holds_lock = True
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+        newer_process = build(
+            source,
+            target,
+            {"PROMOTION_BUILD_TAG": "newer", "NEWER_MERGE": str(newer_at_merge),
+             "NEWER_RELEASE": str(newer_release)},
+            wait=False,
+        )
+        deadline = time.monotonic() + 3
+        while (not newer_at_merge.exists() and newer_process.poll() is None
+               and time.monotonic() < deadline):
+            time.sleep(0.01)
+        newer_reached_before_older_release = newer_at_merge.exists()
+        if newer_reached_before_older_release:
+            newer_release.touch()
+            stdout, stderr = newer_process.communicate(timeout=30)
+            assert newer_process.returncode == 0, stdout + stderr
+
+        older_release.touch()
+        stdout, stderr = older_process.communicate(timeout=30)
+        assert older_process.returncode == 0, stdout + stderr
+        if not newer_reached_before_older_release:
+            deadline = time.monotonic() + 30
+            while (not newer_at_merge.exists() and newer_process.poll() is None
+                   and time.monotonic() < deadline):
+                time.sleep(0.01)
+            if not newer_at_merge.exists():
+                stdout, stderr = newer_process.communicate(timeout=30)
+                raise AssertionError(
+                    f"newer build did not reach its ancestry check; rc={newer_process.returncode}; "
+                    f"stdout={stdout}; stderr={stderr}; "
+                    f"target={sorted(path.name for path in target.iterdir())}"
+                )
+            newer_release.touch()
+            stdout, stderr = newer_process.communicate(timeout=30)
+            assert newer_process.returncode == 0, stdout + stderr
+    finally:
+        older_release.touch()
+        newer_release.touch()
+        if older_process.poll() is None:
+            older_process.communicate(timeout=30)
+        if newer_process is not None and newer_process.poll() is None:
+            newer_process.communicate(timeout=30)
+
+    assert older_holds_lock, "older build must hold the publication lock during ancestry check"
+    assert not newer_reached_before_older_release, "newer build entered publication before older finished"
+    current = (target / "signed").resolve()
+    assert (current / "hull-app.sha").read_text().strip() == newer
+    assert not list(target.glob(".signed-candidate-*"))
+
+print("PASS dev build ordering: stale, unknown, and concurrent publications preserve the newest signed generation")
