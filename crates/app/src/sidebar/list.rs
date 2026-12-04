@@ -60,7 +60,11 @@ impl Sidebar {
                     let scroll = scroll.clone();
                     window.on_next_frame(move |_, cx| {
                         weak.update(cx, |sidebar, cx| {
-                            if !sidebar.error
+                            if sidebar
+                                .props
+                                .as_ref()
+                                .is_some_and(|props| !props.command_busy)
+                                && !sidebar.error
                                 && !sidebar.loading
                                 && !sidebar.refreshing
                                 && sidebar.next_offset == Some(offset)

@@ -658,6 +658,20 @@ fn sidebar_scroll_cannot_page_a_new_host_or_offset(test_cx: &mut gpui::TestAppCo
     window.update(|window, cx| {
         sidebar.update(cx, |sidebar, _| sidebar.data = Some(host_a.clone()));
         window.draw(cx).clear(cx);
+        sidebar.update(cx, |sidebar, _| {
+            sidebar.props.as_mut().unwrap().command_busy = true
+        });
+        window.simulate_next_frame(cx);
+        assert!(
+            sidebar.read(cx).loading_offset.is_none(),
+            "a newly busy command must suppress paging"
+        );
+    });
+    window.update(|window, cx| {
+        sidebar.update(cx, |sidebar, _| {
+            sidebar.props.as_mut().unwrap().command_busy = false
+        });
+        window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         assert_eq!(
             sidebar.read(cx).loading_offset,
