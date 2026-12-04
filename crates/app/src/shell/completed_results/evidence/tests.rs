@@ -5,7 +5,7 @@ use hull_core::{
 use hull_runtime::{Runtime, ShutdownMode};
 
 #[gpui::test]
-async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
+async fn completed_result_links_require_confirmation_and_evidence_retries_reject_stale_outcomes(
     test_cx: &mut gpui::TestAppContext,
 ) {
     let clock = test_cx.executor();
@@ -212,7 +212,103 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
                 })
         })
         .await;
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    let full_result = window.update(|_, cx| {
+        results
+            .read(cx)
+            .details
+            .get(&task)
+            .and_then(|detail| detail.outcome.as_ref())
+            .expect("loaded outcome")
+            .text
+            .clone()
+    });
+    let link_label = "Review the reserved synthetic checklist and confirm this destination before any browser launch";
+    let safe_link = format!("[{link_label}](https://example.invalid/review)");
+    window.update(|window, cx| {
+        results.update(cx, |results, cx| {
+            results
+                .details
+                .get_mut(&task)
+                .unwrap()
+                .outcome
+                .as_mut()
+                .unwrap()
+                .text = safe_link.clone();
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let link = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some(safe_link.as_str()))
+            .expect("loaded Markdown link is visible")
+            .bounds()
+    });
+    window.simulate_click(link.center(), gpui::Modifiers::default());
+    assert_eq!(
+        window.pending_prompt(),
+        Some((
+            "Open this link in your browser?".into(),
+            "https://example.invalid/review".into(),
+        ))
+    );
+    window.simulate_prompt_answer("Cancel");
+    window.run_until_parked();
+    assert!(!window.has_pending_prompt());
+    assert_eq!(window.opened_url(), None);
+    assert!(window.update(|_, cx| {
+        results
+            .read(cx)
+            .details
+            .get(&task)
+            .and_then(|detail| detail.outcome.as_ref())
+            .is_some_and(|outcome| {
+                outcome.content == OutcomeContentState::Loaded && outcome.text == safe_link
+            })
+    }));
+
+    let unsafe_link = format!("[{link_label}](https://example.invalid/review%0Ahidden)");
+    window.update(|window, cx| {
+        results.update(cx, |results, cx| {
+            results
+                .details
+                .get_mut(&task)
+                .unwrap()
+                .outcome
+                .as_mut()
+                .unwrap()
+                .text = unsafe_link.clone();
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let unsafe_bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some(unsafe_link.as_str()))
+            .expect("encoded-control link remains visible")
+            .bounds()
+    });
+    window.simulate_click(unsafe_bounds.center(), gpui::Modifiers::default());
+    assert!(!window.has_pending_prompt());
+    assert_eq!(window.opened_url(), None);
+    window.update(|window, cx| {
+        results.update(cx, |results, cx| {
+            results
+                .details
+                .get_mut(&task)
+                .unwrap()
+                .outcome
+                .as_mut()
+                .unwrap()
+                .text = full_result.clone();
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
     let button = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
