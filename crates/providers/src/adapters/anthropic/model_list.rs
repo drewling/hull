@@ -80,7 +80,6 @@ pub(super) async fn list_models(
         .await?;
         models.extend(page.models);
         let Some(next_cursor) = page.next_cursor else {
-            models.retain(|model| super::super::model_list::is_chat_model(&model.id));
             return Ok(ProviderModelList {
                 models,
                 completeness: ModelListCompleteness::Complete,
@@ -143,8 +142,22 @@ pub(super) async fn request_models_page(
         .ok_or(ProviderError::Protocol)?;
     let models = page
         .iter()
-        .filter(|model| super::super::model_list::is_visible(model))
-        .map(super::super::model_list::parse_model)
+        .map(|value| {
+            let mut model = super::super::model_list::parse_model(value)?;
+            if let Some(effort) = value
+                .pointer("/capabilities/effort")
+                .and_then(Value::as_object)
+            {
+                model.supported_efforts = effort
+                    .iter()
+                    .filter(|(_, capability)| {
+                        capability.get("supported").and_then(Value::as_bool) == Some(true)
+                    })
+                    .map(|(level, _)| level.clone())
+                    .collect();
+            }
+            Ok(model)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let has_more = value
         .get("has_more")

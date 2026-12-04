@@ -139,6 +139,7 @@ impl ScriptedProvider {
             native_results: None,
             model_list: Ok(ProviderModelList {
                 models: vec![crate::ProviderModel {
+                    supported_efforts: Vec::new(),
                     id: "scripted-model".to_owned(),
                     display_name: None,
                     context_window_tokens: None,
@@ -228,6 +229,7 @@ impl ScriptedProvider {
             models: model_ids
                 .into_iter()
                 .map(|id| crate::ProviderModel {
+                    supported_efforts: Vec::new(),
                     id,
                     display_name: None,
                     context_window_tokens: None,

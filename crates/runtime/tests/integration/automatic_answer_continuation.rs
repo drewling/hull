@@ -567,7 +567,7 @@ async fn assert_dispatched_continuation(h: &Harness) {
             project: Some(h.project),
             wake: pending[0].clone(),
             route: Some(h.route.clone()),
-            effort: Some(hull_providers::ProviderEffort::Low),
+            effort: Some("low".into()),
             max_output_tokens: Some(32),
         })
         .await

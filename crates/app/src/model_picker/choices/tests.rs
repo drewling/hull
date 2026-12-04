@@ -8,6 +8,7 @@ fn catalog_models(models: impl IntoIterator<Item = (RouteId, String)>) -> Vec<Di
         .map(|(route_id, id)| DiscoveredModel {
             route_id,
             model: hull_runtime::ProviderModel {
+                supported_efforts: Vec::new(),
                 id,
                 display_name: None,
                 context_window_tokens: None,

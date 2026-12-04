@@ -140,7 +140,7 @@ impl Runtime {
                 adapter: adapter.clone(),
                 history,
                 limits,
-                effort: input.effort,
+                effort: input.effort.clone(),
             })
             .await?;
         Ok(PreparedManualCompaction {

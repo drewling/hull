@@ -144,13 +144,13 @@ pub(super) async fn send(
         .into_iter()
         .flat_map(|config| config.request_defaults.iter())
         .find(|(configured_route, _)| configured_route == &route)
-        .map(|(_, defaults)| *defaults)
+        .map(|(_, defaults)| defaults.clone())
         .unwrap_or_default();
     let (effort, max_output_tokens) = send_request_defaults(
         defaults,
         explicit_route_override,
         compact.is_some(),
-        *effort_override,
+        effort_override.clone(),
         *max_output_tokens_override,
     );
     if compact.is_none() {
@@ -466,32 +466,29 @@ fn command_diagnostic_error(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ProviderEffort, ProviderRequestDefaults, TaskId, generation_cli_error,
-        send_request_defaults,
-    };
+    use super::{ProviderRequestDefaults, TaskId, generation_cli_error, send_request_defaults};
 
     #[test]
     fn compact_uses_host_route_defaults_without_explicit_route_flags() {
         let defaults = ProviderRequestDefaults {
-            effort: Some(ProviderEffort::High),
+            effort: Some("high".into()),
             max_output_tokens: Some(222),
         };
         assert_eq!(
             send_request_defaults(defaults, false, true, None, None),
-            (Some(ProviderEffort::High), Some(222))
+            (Some("high".into()), Some(222))
         );
     }
 
     #[test]
     fn authored_request_options_override_host_route_defaults() {
         let defaults = ProviderRequestDefaults {
-            effort: Some(ProviderEffort::High),
+            effort: Some("high".into()),
             max_output_tokens: Some(222),
         };
         assert_eq!(
-            send_request_defaults(defaults, false, true, Some(ProviderEffort::Low), Some(128),),
-            (Some(ProviderEffort::Low), Some(128))
+            send_request_defaults(defaults, false, true, Some("low".into()), Some(128),),
+            (Some("low".into()), Some(128))
         );
     }
 

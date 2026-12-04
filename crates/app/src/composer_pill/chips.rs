@@ -194,7 +194,7 @@ impl Composer {
             selectors = selectors.child(self.model_chip(window, cx));
         }
         if let Some((route, effort)) = &self.status.effort {
-            selectors = selectors.child(self.effort_chip(route, *effort, window, cx));
+            selectors = selectors.child(self.effort_chip(route, effort.clone(), window, cx));
         }
         let actions = self.action_controls(presentation, dictate_shortcut, window, cx);
 

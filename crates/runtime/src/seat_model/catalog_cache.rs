@@ -173,11 +173,7 @@ impl Runtime {
                     .lock()
                     .map_err(|_| RuntimeError::StoreWorkerFailed)?;
                 if let Some((_, result)) = recent.as_ref()
-                    && matches!(
-                        &result.outcome,
-                        RouteModelDiscovery::Complete { .. }
-                            | RouteModelDiscovery::Incomplete { .. }
-                    )
+                    && matches!(&result.outcome, RouteModelDiscovery::Complete { .. })
                 {
                     let mut result = result.clone();
                     result.cached = true;
@@ -194,7 +190,9 @@ impl Runtime {
             if bytes.len() as u64 > MAX_CACHE_BYTES {
                 return None;
             }
-            serde_json::from_slice::<CachedModels>(&bytes).ok()
+            serde_json::from_slice::<CachedModels>(&bytes)
+                .ok()
+                .filter(|cached| cached.complete)
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?;
@@ -203,14 +201,8 @@ impl Runtime {
         }
         Ok(cached.map(|cached| IdentifiedRouteModelDiscovery {
             identity: Some(super::CatalogRequestIdentity(key)),
-            outcome: if cached.complete {
-                RouteModelDiscovery::Complete {
-                    models: cached.models,
-                }
-            } else {
-                RouteModelDiscovery::Incomplete {
-                    models: cached.models,
-                }
+            outcome: RouteModelDiscovery::Complete {
+                models: cached.models,
             },
             built_in: false,
             cached: true,
@@ -241,14 +233,12 @@ impl Runtime {
         let Some(path) = cache_path(data_dir, &key) else {
             return Ok(());
         };
-        let (models, complete) = match &discovered.outcome {
-            RouteModelDiscovery::Complete { models } => (models, true),
-            RouteModelDiscovery::Incomplete { models } => (models, false),
-            RouteModelDiscovery::Failed { .. } => return Ok(()),
+        let RouteModelDiscovery::Complete { models } = &discovered.outcome else {
+            return Ok(());
         };
         let bytes = serde_json::to_vec(&CachedModels {
             models: models.clone(),
-            complete,
+            complete: true,
         })
         .map_err(|_| RuntimeError::StoreWorkerFailed)?;
         if bytes.len() as u64 > MAX_CACHE_BYTES {

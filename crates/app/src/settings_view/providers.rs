@@ -638,6 +638,7 @@ impl ProviderProfiles {
                 page.selected.insert(model.clone());
                 if !page.models.iter().any(|item| item.id == *model) {
                     page.models.push(hull_runtime::ProviderModel {
+                        supported_efforts: Vec::new(),
                         id: model.clone(),
                         display_name: None,
                         context_window_tokens: None,
