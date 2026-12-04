@@ -121,9 +121,17 @@ fn retry_toast(
 ) {
     use crate::toast_stack::ToastWindowExt as _;
     let retry = Rc::new(retry);
+    let notice = crate::toast_stack::Notice::error().id1::<DecisionsView>(message);
+    let notice = if view
+        .upgrade()
+        .is_some_and(|view| view.read(cx).retained_load_failure().is_some())
+    {
+        notice.persistent()
+    } else {
+        notice
+    };
     window.push_toast(
-        crate::toast_stack::Notice::error()
-            .id1::<DecisionsView>(message)
+        notice
             .content(move || {
                 div()
                     .id("inbox-toast-message")

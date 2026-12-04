@@ -193,7 +193,7 @@ async fn definitive_retry_rejection_removes_the_old_retry_toast(
             "read toast has fully expired"
         );
         let id = if view.read(cx).retained_load_failure().is_some() {
-            "retry-inbox-refresh"
+            "retry-inbox-toast"
         } else {
             "retry-inbox-load"
         };
