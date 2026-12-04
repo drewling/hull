@@ -51,6 +51,23 @@ impl ToastLayer {
         (height.min(cap), minimum.min(content_height))
     }
 
+    pub(super) fn popup_blocks(&self, window: &Window, cx: &App) -> bool {
+        let Some(root) = window.root::<Root>().flatten() else {
+            return false;
+        };
+        let Some(content) = root.read(cx).content_bounds() else {
+            return false;
+        };
+        let width = (content.size.width - px(2. * spacing::LG))
+            .max(px(0.))
+            .min(px(WIDE_TOAST_WIDTH));
+        let left = content.origin.x + (content.size.width - width) / 2.;
+        let (_, minimum) = self.shelf_metrics(content.size.height, cx);
+        !free_gaps(content, (left, left + width), window.popup_obstructions())
+            .iter()
+            .any(|(start, end)| *end - *start >= minimum)
+    }
+
     pub(crate) fn reserved_height(window: &Window, cx: &App) -> gpui::Pixels {
         let Some(layer) = Self::get(window, cx) else {
             return px(0.);

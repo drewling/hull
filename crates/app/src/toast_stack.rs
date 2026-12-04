@@ -469,8 +469,8 @@ impl Lane {
         }
     }
 
-    fn advance(&mut self, window: &mut Window, cx: &mut App) -> bool {
-        let advance = self.notices.advance(cx.background_executor().now(), false);
+    fn advance(&mut self, window: &mut Window, cx: &mut App, paused: bool) -> bool {
+        let advance = self.notices.advance(cx.background_executor().now(), paused);
         if advance.removed.iter().any(|(_, notice)| {
             notice
                 .read(cx)
@@ -559,7 +559,8 @@ impl ToastLayer {
                     .timer(Duration::from_millis(50))
                     .await;
                 let active = layer.update_in(cx, |layer, window, cx| {
-                    if layer.top.advance(window, cx) {
+                    let paused = Self::flow_host(window, cx) && layer.popup_blocks(window, cx);
+                    if layer.top.advance(window, cx, paused) {
                         cx.notify();
                         cx.refresh_windows();
                     }
