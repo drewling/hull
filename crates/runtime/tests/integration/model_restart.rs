@@ -958,7 +958,7 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
             let response = if server_fail.load(Ordering::Acquire) {
                 "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
             } else {
-                let body = r#"{"data":[{"id":"live-older","name":"Older model","context_length":32768,"max_tokens":4096,"pricing":{"prompt":"0.000001"}},{"id":"live-new"}]}"#;
+                let body = r#"{"data":[{"id":"live-older","name":"Older model","context_length":32768,"max_tokens":4096,"pricing":{"prompt":"0.000001"}},{"id":"live-new"}],"has_more":false}"#;
                 format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
@@ -998,10 +998,10 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
         .await
         .unwrap();
     assert!(
-        matches!(&live.outcome, hull_runtime::RouteModelDiscovery::Incomplete { models } if models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>() == ["live-older", "live-new"])
+        matches!(&live.outcome, hull_runtime::RouteModelDiscovery::Complete { models } if models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>() == ["live-older", "live-new"])
     );
     assert!(
-        matches!(&live.outcome, hull_runtime::RouteModelDiscovery::Incomplete { models }
+        matches!(&live.outcome, hull_runtime::RouteModelDiscovery::Complete { models }
         if models[0].display_name.as_deref() == Some("Older model")
         && models[0].context_window_tokens == Some(32768)
         && models[0].max_output_tokens == Some(4096)
@@ -1009,6 +1009,12 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
     );
     runtime
         .cache_route_models(root.path(), route.clone(), &live)
+        .await
+        .unwrap();
+    let mut partial = live.clone();
+    partial.outcome = hull_runtime::RouteModelDiscovery::Incomplete { models: vec![] };
+    runtime
+        .cache_route_models(root.path(), route.clone(), &partial)
         .await
         .unwrap();
     fail.store(true, Ordering::Release);
@@ -1054,6 +1060,23 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
         .unwrap()
         .unwrap();
     assert_eq!(cached.outcome, live.outcome);
+    let cache_file = std::fs::read_dir(root.path().join("model-catalogs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut old_cache: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache_file).unwrap()).unwrap();
+    old_cache["complete"] = false.into();
+    std::fs::write(&cache_file, serde_json::to_vec(&old_cache).unwrap()).unwrap();
+    assert!(
+        reopened
+            .cached_route_models(root.path(), route.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
     std::fs::write(
         &path,
         serde_json::to_vec(&config("http://127.0.0.1:1/v1")).unwrap(),
