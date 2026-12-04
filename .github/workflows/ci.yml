@@ -68,6 +68,9 @@ jobs:
       - name: Run Clippy
         if: needs.classify.outputs.skip_compiled != 'true'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Check offscreen capture feature
+        if: needs.classify.outputs.skip_compiled != 'true'
+        run: time cargo check --locked -p hull-app --features offscreen-capture
       - name: Quality ratchet
         env:
           DOCS_ONLY_FAST_PATH: ${{ needs.classify.outputs.skip_compiled == 'true' }}
