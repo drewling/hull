@@ -58,16 +58,17 @@ pub(super) async fn list_codex_models(
         .expose()
         .split('.')
         .nth(1)
-        .ok_or(ProviderError::Protocol)?;
+        .ok_or(ProviderError::CodexAccountUnavailable)?;
     let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(payload.trim_end_matches('='))
-        .map_err(|_| ProviderError::Protocol)?;
-    let claims: Value = serde_json::from_slice(&decoded).map_err(|_| ProviderError::Protocol)?;
+        .map_err(|_| ProviderError::CodexAccountUnavailable)?;
+    let claims: Value =
+        serde_json::from_slice(&decoded).map_err(|_| ProviderError::CodexAccountUnavailable)?;
     let account = claims
         .pointer("/https:~1~1api.openai.com~1auth/chatgpt_account_id")
         .and_then(Value::as_str)
         .filter(|account| !account.is_empty())
-        .ok_or(ProviderError::Protocol)?;
+        .ok_or(ProviderError::CodexAccountUnavailable)?;
     let response = shared::send_cancellable(
         client
             .get(url)

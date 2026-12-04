@@ -67,7 +67,20 @@ pub(super) async fn log_fetch(
             match error {
                 ProviderError::MissingOAuthProfile => "no_saved_sign_in",
                 ProviderError::KeychainAccessDenied => "keychain_access_denied",
-                _ => "local_or_transport_error",
+                ProviderError::CredentialStateUnavailable => "credential_state_unavailable",
+                ProviderError::CodexAccountUnavailable => "codex_account_id_unavailable",
+                ProviderError::Protocol => "response_protocol",
+                ProviderError::Cancelled => "cancelled",
+                ProviderError::Caused {
+                    kind: hull_providers::FailureKind::Authentication,
+                    ..
+                } => "credential_or_refresh",
+                ProviderError::Caused {
+                    kind: hull_providers::FailureKind::Transient,
+                    ..
+                }
+                | ProviderError::Transient => "transport",
+                _ => "local_error",
             },
         ),
     };
@@ -161,26 +174,6 @@ impl Runtime {
         let Some(path) = cache_path(data_dir, &key) else {
             return Ok(None);
         };
-        {
-            let gates = self
-                .inner
-                .catalog_refusals
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            if let Some((_, gate)) = gates.iter().find(|(known, _)| known == &key) {
-                let recent = gate
-                    .recent
-                    .lock()
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                if let Some((_, result)) = recent.as_ref()
-                    && matches!(&result.outcome, RouteModelDiscovery::Complete { .. })
-                {
-                    let mut result = result.clone();
-                    result.cached = true;
-                    return Ok(Some(result));
-                }
-            }
-        }
         let cached = tokio::task::spawn_blocking(move || {
             let file = std::fs::File::open(path).ok()?;
             let mut bytes = Vec::new();
