@@ -323,6 +323,7 @@ pub(crate) enum ActionVariant {
     Outline,
     Destructive,
     Quiet,
+    QuietIcon,
     Ghost,
     Icon,
     IconSquare,
@@ -341,6 +342,7 @@ pub(crate) fn apply_action_variant(button: Button, variant: ActionVariant) -> Bu
         ActionVariant::Outline => button.outline().glass(),
         ActionVariant::Destructive => button.danger().glass(),
         ActionVariant::Quiet
+        | ActionVariant::QuietIcon
         | ActionVariant::Ghost
         | ActionVariant::Icon
         | ActionVariant::IconSquare => button.ghost(),
@@ -371,7 +373,10 @@ pub(crate) fn style_action_button(
     let button = apply_action_variant(button, variant);
     if matches!(variant, ActionVariant::Icon) {
         button.size(px(height)).rounded_full()
-    } else if matches!(variant, ActionVariant::IconSquare) {
+    } else if matches!(
+        variant,
+        ActionVariant::QuietIcon | ActionVariant::IconSquare
+    ) {
         button
             .xsmall()
             .w(px(height))
