@@ -69,69 +69,7 @@ pub(super) fn choices(
         choices.extend(group);
     }
     annotate_choices(&mut choices, settings, selection, selected, failed);
-    if include_catalog {
-        retain_latest_models(&mut choices, settings, selected);
-    }
     choices
-}
-
-fn retain_latest_models(
-    choices: &mut Vec<ModelPickerChoice>,
-    settings: &HostProviderRouteSettings,
-    selected: Option<&SeatModelRoute>,
-) {
-    let identity = |choice: &ModelPickerChoice| {
-        let (route_id, model) = match choice.target.as_ref()? {
-            ModelChoiceTarget::Configured(route) => {
-                let summary = settings
-                    .route_summaries
-                    .iter()
-                    .find(|item| item.id.as_str() == route.route_id)?;
-                (summary.id.as_str(), summary.model.as_str())
-            }
-            ModelChoiceTarget::Catalog {
-                source_route,
-                model,
-            } => (source_route.as_str(), model.as_str()),
-            _ => return None,
-        };
-        let route = settings
-            .route_summaries
-            .iter()
-            .find(|item| item.id.as_str() == route_id)?;
-        Some((route.provider_name.to_owned(), model.to_owned()))
-    };
-    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
-    for choice in choices.iter() {
-        if let Some((provider, model)) = identity(choice) {
-            groups.entry(provider).or_default().push(model);
-        }
-    }
-    let latest: HashSet<(String, String)> = groups
-        .iter()
-        .flat_map(|(provider, models)| {
-            crate::model_display::latest(models.iter().map(String::as_str))
-                .into_iter()
-                .map(|model| (provider.clone(), model.to_owned()))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let selected_route = selected.map(|route| route.route_id.as_str());
-    let mut pending_heading = None;
-    choices.retain_mut(|choice| {
-        let saved = matches!(&choice.target, Some(ModelChoiceTarget::Configured(route)) if Some(route.route_id.as_str()) == selected_route);
-        if choice.selected
-            || saved
-            || choice.tags.contains(&ModelTag::Active)
-            || identity(choice).is_none_or(|item| latest.contains(&item))
-        {
-            if choice.heading.is_none() { choice.heading = pending_heading.take(); } else { pending_heading = None; }
-            true
-        } else {
-            if choice.heading.is_some() { pending_heading = choice.heading.take(); }
-            false
-        }
-    });
 }
 
 pub(super) fn route_display_names(settings: &HostProviderRouteSettings) -> HashMap<String, String> {
