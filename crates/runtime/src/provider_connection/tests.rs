@@ -218,7 +218,7 @@ async fn explicit_model_list_retry_can_recover_after_refusal() {
             ProviderError::HttpResponse {
                 status,
                 message: (status == 400).then(|| "invalid_grant".to_owned()),
-                source: Box::new(if matches!(status, Some(400 | 403)) {
+                source: Box::new(if matches!(status, 400 | 403) {
                     ProviderError::Authentication
                 } else {
                     ProviderError::with_source(FailureKind::Other, std::io::Error::other("fixture"))
