@@ -56,7 +56,7 @@ impl RuntimeHostData {
             .request_defaults
             .iter()
             .find(|(configured, _)| *configured == route)
-            .map(|(_, defaults)| *defaults)
+            .map(|(_, defaults)| defaults.clone())
             .unwrap_or_default();
         Ok(ResolvedStartRoute { route, defaults })
     }

@@ -103,6 +103,7 @@ fn discovered(route_id: RouteId, id: &str) -> DiscoveredModel {
     DiscoveredModel {
         route_id,
         model: hull_runtime::ProviderModel {
+            supported_efforts: Vec::new(),
             id: id.to_owned(),
             display_name: None,
             context_window_tokens: None,
@@ -172,6 +173,7 @@ fn models(list: &[&str]) -> Listing {
     let models = list
         .iter()
         .map(|id| hull_runtime::ProviderModel {
+            supported_efforts: Vec::new(),
             id: (*id).to_owned(),
             display_name: None,
             context_window_tokens: None,
@@ -186,6 +188,7 @@ fn incomplete_models(list: &[&str]) -> Listing {
     let models = list
         .iter()
         .map(|id| hull_runtime::ProviderModel {
+            supported_efforts: Vec::new(),
             id: (*id).to_owned(),
             display_name: None,
             context_window_tokens: None,
@@ -324,6 +327,7 @@ fn credential_denial_discards_fallback_payload_without_retry() {
     let denied_route = route("denied");
     let mut result = identified(RouteModelDiscovery::Complete {
         models: vec![hull_runtime::ProviderModel {
+            supported_efforts: Vec::new(),
             id: "fallback-model".to_owned(),
             display_name: None,
             context_window_tokens: None,
@@ -475,6 +479,7 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
             models: hull_runtime::catalog_models("openai")
                 .into_iter()
                 .map(|model| hull_runtime::ProviderModel {
+                    supported_efforts: Vec::new(),
                     id: model.id.to_owned(),
                     display_name: None,
                     context_window_tokens: Some(model.context_window_tokens),
@@ -938,6 +943,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
             let route = route("a");
             let mut fallback = identified(RouteModelDiscovery::Incomplete {
                 models: vec![hull_runtime::ProviderModel {
+                    supported_efforts: Vec::new(),
                     id: "fallback-model".to_owned(),
                     display_name: None,
                     context_window_tokens: None,

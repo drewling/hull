@@ -361,7 +361,7 @@ impl SeatView {
                 }
             }
             ComposerEvent::EffortChanged(route, effort) => {
-                self.save_effort(route.clone(), *effort, window, cx);
+                self.save_effort(route.clone(), effort.clone(), window, cx);
             }
             ComposerEvent::Stop => {
                 if let Some(run) = self.active_run() {

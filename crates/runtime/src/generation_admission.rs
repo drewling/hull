@@ -255,7 +255,9 @@ fn apply_selected_route_request_defaults(
                 .is_some_and(|route| configured_route == route)
         })
     {
-        input.effort = input.effort.or(defaults.effort);
+        if input.effort.is_none() {
+            input.effort.clone_from(&defaults.effort);
+        }
         input.max_output_tokens = input.max_output_tokens.or(defaults.max_output_tokens);
     }
 }

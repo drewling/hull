@@ -228,7 +228,7 @@ impl OpenHostRuntimeError {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProviderRequestDefaults {
     pub effort: Option<ProviderEffort>,
     pub max_output_tokens: Option<u32>,
