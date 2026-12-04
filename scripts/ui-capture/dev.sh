@@ -397,7 +397,7 @@ elif sys.argv[2] == "source":
     filename = "viewer-source.rs"
     (root / filename).write_text("".join(
         f'const ROW_{row:03}: &str = "' + " ".join(f"row-{row:03}-col-{col:02}" for col in range(1, 18)) + '";\n'
-        for row in range(1, 121)
+        for row in range(1, 51)
     ))
 else:
     filename = "viewer-preview.md"
