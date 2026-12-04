@@ -41,7 +41,8 @@ impl ToastLayer {
                     .read(cx)
                     .pill_bounds
                     .get()
-                    .map_or(px(TOAST_MAX_HEIGHT), |bounds| bounds.size.height);
+                    // The measurement canvas is inside the pill's one-pixel border.
+                    .map_or(px(TOAST_MAX_HEIGHT), |bounds| bounds.size.height + px(2.));
                 (height + pill, minimum.max(pill))
             },
         );
@@ -102,13 +103,16 @@ impl ToastLayer {
                 ),
         );
         let (height, minimum) = layer.shelf_metrics(content.size.height, cx);
-        if !gaps.iter().any(|(start, end)| *end - *start >= minimum) {
+        let preferred = content.top() + px(TOAST_OBSTRUCTION_GAP);
+        if !gaps
+            .iter()
+            .any(|(start, end)| *start <= preferred && *end >= preferred + minimum)
+        {
             layer.reserving_flow.set(true);
         }
         if !layer.reserving_flow.get() {
             return px(0.);
         }
-        let preferred = content.top() + px(TOAST_OBSTRUCTION_GAP);
         let gaps = free_gaps(content, (left, right), window.popup_obstructions());
         let Some((start, end)) = gaps
             .into_iter()

@@ -52,7 +52,10 @@ fn short_notices_fit_with_actions_at_supported_width(cx: &mut gpui::TestAppConte
                 .map(|item| item.bounds())
                 .collect::<Vec<_>>()
         });
-        assert!(text_box.size.height <= px(18.));
+        assert!(
+            text_box.size.height <= px(18.),
+            "{actions} actions: {text_box:?}"
+        );
         assert_eq!(targets.len(), actions);
         assert!(targets.iter().all(|target| target.size.height == px(28.)));
     }
