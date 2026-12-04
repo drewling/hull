@@ -1310,6 +1310,19 @@ async fn reopening_model_discovery_can_recover_after_denial(test_cx: &mut TestAp
             .any(|page| !page.loading && page.models.iter().any(|model| model.id == "recovered"))
     })
     .await;
+    let labels = rendered_labels(&mut window);
+    assert!(labels.iter().any(|label| label == "Manage providers"));
+    assert!(
+        !labels
+            .iter()
+            .any(|label| label == "Retry" || label == "Dismiss")
+    );
+    click_label(&mut window, "Manage providers");
+    window.update(|_, cx| assert!(settings.read(cx).provider_profiles.model_page.is_none()));
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    let labels = rendered_labels(&mut window);
+    assert!(labels.iter().any(|label| label == "Manage providers"));
+    assert!(!labels.iter().any(|label| label == "Retry"));
     server.join().unwrap();
 }
 

@@ -149,6 +149,10 @@ fn render_provider_card(
                         .model_drafts
                         .values()
                         .any(ModelPage::has_save_failure),
+                    profiles
+                        .rows
+                        .iter()
+                        .any(|row| &row.option.route_id == route),
                     &profiles.scroll,
                     cx,
                 ),
@@ -440,6 +444,7 @@ impl ModelPage {
     pub(super) fn render(
         &self,
         has_save_error: bool,
+        sign_in_available: bool,
         scroll: &gpui::ScrollHandle,
         cx: &mut Context<SettingsView>,
     ) -> gpui::AnyElement {
@@ -602,8 +607,10 @@ impl ModelPage {
                             "Find models"
                         } else if self.discovery_retryable {
                             "Retry"
-                        } else {
+                        } else if sign_in_available {
                             "Sign in"
+                        } else {
+                            "Manage providers"
                         };
                         row.child(
                             crate::components::action_button(
