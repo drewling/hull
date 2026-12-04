@@ -811,18 +811,22 @@ impl RenderOnce for Dialog {
                                             v_flex()
                                                 .flex_1()
                                                 .overflow_hidden()
-                                                .gap_y(px(12.))
+                                                .gap_y(px(8.))
                                                 .when_some(self.header, |this, header| {
                                                     this.child(
                                                         div()
                                                             .pl(paddings.left)
                                                             .pr(paddings.right)
+                                                            .pb(px(4.))
                                                             .child(header),
                                                     )
                                                 })
                                                 .when_some(self.title, |this, title| {
                                                     this.child(
                                                         DialogTitle::new()
+                                                            .min_h(px(28.))
+                                                            .flex()
+                                                            .items_center()
                                                             .pl(paddings.left)
                                                             .pr(if self.props.close_button { paddings.right.max(px(8.)) + px(36.) } else { paddings.right })
                                                             .child(title),
@@ -858,7 +862,7 @@ impl RenderOnce for Dialog {
                                         )
                                         .children(self.footer)
                                         .children(self.props.close_button.then(|| {
-                                            let top = (paddings.top - px(4.)).max(px(8.));
+                                            let top = paddings.top.max(px(8.));
                                             let right = paddings.right.max(px(8.));
 
                                             gpui_base::DialogClose::new()
