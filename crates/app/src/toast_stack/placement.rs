@@ -93,7 +93,15 @@ impl ToastLayer {
         let right = left + width;
         top = top.min((content.size.height - minimum).max(px(0.)));
         let preferred = content.top() + top;
-        let gaps = free_gaps(content, (left, right), window.popup_obstructions());
+        let obstructions = window
+            .popup_obstructions()
+            .chain(
+                root.content_obstructions()
+                    .iter()
+                    .map(|(bounds, _)| *bounds),
+            )
+            .chain(root.actionable_bounds().iter().copied());
+        let gaps = free_gaps(content, (left, right), obstructions);
         let mut choice = None;
         for (start, end) in gaps {
             let available = end - start;
