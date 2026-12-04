@@ -48,27 +48,27 @@ pub(super) fn safe_cursor(value: &str, secret: Option<&Secret>) -> bool {
         && !encoded.iter().any(|encoded| value.contains(encoded))
 }
 
+pub(super) fn codex_account_id(token: &str) -> Option<String> {
+    let payload = token.split('.').nth(1)?;
+    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    let claims: Value = serde_json::from_slice(&decoded).ok()?;
+    claims
+        .pointer("/https:~1~1api.openai.com~1auth/chatgpt_account_id")
+        .and_then(Value::as_str)
+        .filter(|account| !account.is_empty())
+        .map(str::to_owned)
+}
+
 pub(super) async fn list_codex_models(
     client: &Client,
     url: &str,
     secret: &Secret,
+    account: Option<&str>,
     cancellation: &CancellationToken,
 ) -> Result<ProviderModelList, ProviderError> {
-    let payload = secret
-        .expose()
-        .split('.')
-        .nth(1)
-        .ok_or(ProviderError::CodexAccountUnavailable)?;
-    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload.trim_end_matches('='))
-        .map_err(|_| ProviderError::CodexAccountUnavailable)?;
-    let claims: Value =
-        serde_json::from_slice(&decoded).map_err(|_| ProviderError::CodexAccountUnavailable)?;
-    let account = claims
-        .pointer("/https:~1~1api.openai.com~1auth/chatgpt_account_id")
-        .and_then(Value::as_str)
-        .filter(|account| !account.is_empty())
-        .ok_or(ProviderError::CodexAccountUnavailable)?;
+    let account = account.ok_or(ProviderError::CodexAccountUnavailable)?;
     let response = shared::send_cancellable(
         client
             .get(url)

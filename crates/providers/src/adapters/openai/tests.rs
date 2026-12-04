@@ -108,7 +108,7 @@ async fn codex_failure_never_falls_back_to_another_endpoint() {
         let result = super::list_openai_models(
             &reqwest::Client::new(),
             &base_url,
-            Some(&codex_url),
+            Some((&codex_url, Some("fixture-account"))),
             &secret,
             &CancellationToken::new(),
         )

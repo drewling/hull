@@ -147,7 +147,7 @@ async fn refresh_persists_new_access_token_and_retains_omitted_refresh_token() {
 
     let token = sessions.valid_access_token(&reference).await.unwrap();
     let token = token.unwrap();
-    assert_eq!(token.expose(), "new-access-test");
+    assert_eq!(token.0.expose(), "new-access-test");
     let request = server.await.expect("refresh fixture task");
     let request = String::from_utf8_lossy(&request);
     let form = request.split_once("\r\n\r\n").expect("refresh form body").1;
@@ -413,7 +413,7 @@ async fn refresh_reloads_profile_rotated_after_its_initial_read() {
         .expect("refresh task")
         .expect("fresh access token")
         .expect("profile exists");
-    assert_eq!(token.expose(), "rotated-access-from-other-process");
+    assert_eq!(token.0.expose(), "rotated-access-from-other-process");
 }
 
 #[tokio::test]
