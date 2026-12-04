@@ -178,10 +178,7 @@ async fn revoked_presenter_never_writes_the_pinned_destination() {
         .unwrap()
         .unwrap();
     let expected = fixture.target_root.join("example");
-    assert_eq!(
-        request.destination(),
-        format!("Installing skill to {}", expected.display())
-    );
+    assert_eq!(request.destination(), expected.to_str().unwrap());
     assert!(!expected.exists());
     presenter.set_available(false);
     request.acknowledge();
