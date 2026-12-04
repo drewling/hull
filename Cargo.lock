@@ -3622,6 +3622,7 @@ dependencies = [
  "percent-encoding",
  "raw-window-handle",
  "rusqlite",
+ "security-framework-sys",
  "serde",
  "serde_json",
  "tempfile",
