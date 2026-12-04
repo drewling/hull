@@ -413,6 +413,10 @@ impl AppShell {
             .track_focus(&self.main_content_focus)
             .tab_group()
             .tab_stop(false);
+        #[cfg(target_os = "macos")]
+        if crate::composer_pill::control_glass::enabled(window) {
+            main_panel = main_panel.child(crate::composer_pill::control_glass::backdrop(theme.bg));
+        }
         for (id, failure) in [
             ("last-screen-read-error", &self.destination_read_error),
             ("last-screen-restore-error", &self.destination_restore_error),
