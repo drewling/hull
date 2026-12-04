@@ -385,14 +385,17 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (plan,))
 PYTHON
     fi
-    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == read-error || ${HULL_CAPTURE_VIEWER:-} == loading || ${HULL_CAPTURE_VIEWER:-} == source ]]; then
-      python3 - "$DATA" "$HULL_CAPTURE_VIEWER" <<'PYTHON'
-import json, sqlite3, sys
+    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == read-error || ${HULL_CAPTURE_VIEWER:-} == loading || ${HULL_CAPTURE_VIEWER:-} == source || ${HULL_CAPTURE_VIEWER:-} == image ]]; then
+      python3 - "$DATA" "$HULL_CAPTURE_VIEWER" "$ROOT" <<'PYTHON'
+import json, shutil, sqlite3, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 if sys.argv[2] == "unsupported":
     filename = "project-archive.zip"
     (root / filename).write_bytes(bytes.fromhex("504b0506") + bytes(18))
+elif sys.argv[2] == "image":
+    filename = "about.png"
+    shutil.copyfile(Path(sys.argv[3]) / "assets/icon/about.png", root / filename)
 elif sys.argv[2] == "source":
     filename = "viewer-source.rs"
     (root / filename).write_text("".join(
