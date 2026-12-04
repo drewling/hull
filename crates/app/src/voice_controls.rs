@@ -9,11 +9,7 @@ use std::{
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, KeyDownEvent, Styled, Window, div, prelude::*, px,
 };
-use gpui_component::{
-    Colorize as _, Disableable as _, Icon, IconName, Sizable,
-    button::{ButtonCustomVariant, ButtonVariant, ButtonVariants},
-    tooltip::Tooltip,
-};
+use gpui_component::{Disableable as _, Icon, IconName, Sizable, tooltip::Tooltip};
 
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::{
@@ -95,7 +91,6 @@ struct ButtonSpec {
     focus: Option<FocusHandle>,
     tooltip: String,
     show_shortcut: bool,
-    variant: ButtonVariant,
     pointer_started: Option<Rc<Cell<Option<Instant>>>>,
     hold_click_pending: Option<Rc<Cell<bool>>>,
     hold_press: Option<Listener>,
@@ -211,15 +206,14 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         (Some(reason), "voice-record") => format!("{} unavailable: {reason}", spec.label),
         _ => spec.label.to_owned(),
     };
-    let round = matches!(spec.suffix, "voice-record" | "voice-stop" | "voice-cancel");
-    let mut control = crate::components::action_button(
+    let tone = if spec.suffix == "voice-stop" {
+        crate::components::ButtonTone::Destructive
+    } else {
+        crate::components::ButtonTone::Default
+    };
+    let mut control = crate::components::action_button_with_style(
         id.clone(),
-        if round {
-            crate::components::ActionVariant::Icon
-        } else {
-            crate::components::ActionVariant::IconSquare
-        },
-        crate::components::ActionSize::Default,
+        crate::components::ActionButtonStyle::icon(tone, crate::components::ButtonSize::Regular),
     )
     .debug_selector(move || selector)
     .accessibility_id(id.clone())
@@ -228,7 +222,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         ButtonContent::Icon(icon) => button.icon(Icon::new(icon)),
         ButtonContent::Element(child) => button.child(child).p_0(),
     })
-    .size(px(CONTROL_HEIGHT))
     .border_1()
     .disabled(props.interactions_disabled)
     .tab_stop(spec.focus.is_none())
@@ -252,13 +245,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
             }
         });
     }
-    control = control.with_variant(spec.variant).when(
-        spec.suffix == "voice-stop" && !props.interactions_disabled,
-        |button| {
-            // The custom variant's resting fill is blended with transparency.
-            button.bg(props.cx.hull_theme().status_error).border_0()
-        },
-    );
     control = control.when(spec.suffix == "voice-record", |button| button.glass());
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);
@@ -489,7 +475,6 @@ fn render_ready_control(
                 .clone()
                 .unwrap_or_else(|| "Dictate".into()),
             show_shortcut: true,
-            variant: ButtonVariant::Ghost,
             pointer_started: hold_press.as_ref().map(|_| pointer_started),
             hold_click_pending: hold_press.as_ref().map(|_| hold_click_pending),
             hold_press,
@@ -520,7 +505,6 @@ fn render_cancel_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
                 .or_else(|| props.focus_handles.map(|handles| handles.voice.clone())),
             tooltip: label.into(),
             show_shortcut: false,
-            variant: ButtonVariant::Ghost,
             pointer_started: None,
             hold_click_pending: None,
             hold_press: None,
@@ -529,9 +513,6 @@ fn render_cancel_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
 }
 
 fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
-    let theme = props.cx.hull_theme();
-    let fill: gpui::Hsla = theme.status_error.into();
-    let foreground = theme.on_accent.into();
     render_button(
         props,
         ButtonSpec {
@@ -550,13 +531,6 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
                 .or_else(|| props.focus_handles.map(|handles| handles.voice.clone())),
             tooltip: "Stop and transcribe · Esc to cancel".into(),
             show_shortcut: false,
-            variant: ButtonVariant::Custom(
-                ButtonCustomVariant::new(props.cx)
-                    .color(fill)
-                    .foreground(foreground)
-                    .hover(fill.mix_oklab(foreground, crate::theme::BUTTON_HOVER_BASE_WEIGHT))
-                    .active(fill.mix_oklab(foreground, crate::theme::BUTTON_ACTIVE_BASE_WEIGHT)),
-            ),
             pointer_started: None,
             hold_click_pending: None,
             hold_press: None,

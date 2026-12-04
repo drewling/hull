@@ -315,10 +315,12 @@ impl SeatView {
                                 }
                             });
                             header.child(
-                                crate::components::action_button(
+                                crate::components::action_button_with_style(
                                     "toggle-project-file-tree",
-                                    crate::components::ActionVariant::Icon,
-                                    crate::components::ActionSize::Small,
+                                    crate::components::ActionButtonStyle::icon(
+                                        crate::components::ButtonTone::Default,
+                                        crate::components::ButtonSize::Compact,
+                                    ),
                                 )
                                 .accessibility_label(label)
                                 .child(Icon::new(IconName::PanelLeft).size(px(INLINE_ICON_SIZE)))
@@ -330,10 +332,12 @@ impl SeatView {
                         },
                     )
                     .child(
-                        crate::components::action_button(
+                        crate::components::action_button_with_style(
                             "close-file-viewer",
-                            crate::components::ActionVariant::Icon,
-                            crate::components::ActionSize::Small,
+                            crate::components::ActionButtonStyle::icon(
+                                crate::components::ButtonTone::Default,
+                                crate::components::ButtonSize::Compact,
+                            ),
                         )
                         .accessibility_label("Close file")
                         .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
