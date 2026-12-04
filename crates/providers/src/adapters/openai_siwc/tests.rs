@@ -38,19 +38,6 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TraceBuffer {
     }
 }
 
-pub(in crate::adapters) fn catalog_session() -> (OpenAiSiwcSessionManager, CredentialRef) {
-    let store = memory_store();
-    let reference = CredentialRef::from("synthetic-catalog-session");
-    store
-        .save_profile(
-            &reference,
-            &stored_profile(&required_scopes(), unix_now() + 3600),
-        )
-        .expect("save synthetic session");
-    let sessions = manager(store, Url::parse("http://127.0.0.1:1/token").unwrap());
-    (sessions.sessions.clone(), reference)
-}
-
 fn memory_store() -> KeychainOpenAiSiwcStore {
     let backend: Arc<CredentialStore> =
         mock::Store::new().expect("create in-memory Keychain store");
