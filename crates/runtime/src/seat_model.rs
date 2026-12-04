@@ -53,29 +53,6 @@ impl CatalogKey {
         }
     }
 
-    fn built_in_models(&self) -> Option<RouteModelDiscovery> {
-        let Self::Host(identity) = self else {
-            return None;
-        };
-        let provider = match identity.provider {
-            hull_providers::ProviderKind::Anthropic => "anthropic",
-            hull_providers::ProviderKind::Openai => "openai",
-            _ => return None,
-        };
-        Some(RouteModelDiscovery::Incomplete {
-            models: catalog_models(provider)
-                .into_iter()
-                .map(|model| hull_providers::ProviderModel {
-                    id: model.id.to_owned(),
-                    display_name: None,
-                    context_window_tokens: Some(model.context_window_tokens),
-                    max_output_tokens: Some(model.max_output_tokens),
-                    pricing: None,
-                })
-                .collect(),
-        })
-    }
-
     pub(crate) fn matches_saved_transition(
         &self,
         other: &Self,
@@ -350,11 +327,6 @@ impl Runtime {
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?
         };
         if let Some(denial) = denial {
-            if denial == CatalogDenial::Provider
-                && let Some(fallback) = key.built_in_models()
-            {
-                return Ok(identified(fallback, true, true));
-            }
             let mut result = identified(RouteModelDiscovery::Failed {
                 reason: if denial == CatalogDenial::Credential { "Credential access was denied." } else { "The provider denied access. Check the credentials and permissions, then try again." }.to_owned(),
                 retryable: false,
@@ -406,14 +378,6 @@ impl Runtime {
         }
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
-        }
-        if matches!(&result, Err(error)
-            if refused || (!matches!(error, ProviderError::Cancelled | ProviderError::CredentialStateUnavailable | ProviderError::KeychainAccessDenied)
-                && !error.is_local_credential_failure()
-                && error.failure_kind() != FailureKind::Authentication))
-            && let Some(fallback) = key.built_in_models()
-        {
-            return Ok(identified(fallback, refused, true));
         }
         let result = match result {
             Ok(models) => Ok(match models.completeness {
