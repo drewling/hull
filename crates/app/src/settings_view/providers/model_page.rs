@@ -582,7 +582,12 @@ impl ModelPage {
         let status = match (self.load_error.as_ref(), self.source) {
             (Some(reason), _) => format!("Couldn’t fetch the live list ({reason})."),
             (None, Some(ModelCatalogSource::Live)) => {
-                format!("Live list: {} models", self.discovered_count)
+                let label = if self.discovery_incomplete {
+                    "Partial live list"
+                } else {
+                    "Live list"
+                };
+                format!("{label}: {} models", self.discovered_count)
             }
             (None, Some(ModelCatalogSource::BuiltIn)) => format!(
                 "Couldn’t fetch the live list ({}); showing built-in models.",
@@ -593,7 +598,12 @@ impl ModelPage {
                 }
             ),
             (None, Some(ModelCatalogSource::LastRecorded)) => {
-                format!("Last recorded list: {} models", self.discovered_count)
+                let label = if self.discovery_incomplete {
+                    "Partial last recorded list"
+                } else {
+                    "Last recorded list"
+                };
+                format!("{label}: {} models", self.discovered_count)
             }
             (None, None) => "Choose the models you want to use.".to_owned(),
         };
