@@ -291,7 +291,7 @@ pub(super) fn not_connected_status(cx: &App) -> impl IntoElement + use<> {
     div()
         .id("model-not-connected-status")
         .role(gpui::Role::Status)
-        .aria_label("No provider connected")
+        .aria_label("Sign in to see models")
         .h(px(MODEL_NOT_CONNECTED_HEIGHT))
         .mb(px(super::MODEL_ROW_GAP))
         .flex()
@@ -306,7 +306,7 @@ pub(super) fn not_connected_status(cx: &App) -> impl IntoElement + use<> {
                 .size(px(super::MODEL_ICON_SIZE))
                 .text_color(theme.text_faint),
         )
-        .child("No provider connected")
+        .child("Sign in to see models")
         .test_support()
 }
 

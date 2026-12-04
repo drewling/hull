@@ -737,7 +737,7 @@ fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.props.model_choices = vec![ModelPickerChoice {
-                label: "Connect a provider to choose a model".to_owned(),
+                label: "Sign in".to_owned(),
                 target: Some(ModelChoiceTarget::OpenSettings),
                 ..Default::default()
             }];
@@ -771,7 +771,7 @@ fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
         assert!(
             snapshots.iter().any(|snapshot| {
                 snapshot.role() == Some(gpui::Role::Status)
-                    && snapshot.label() == Some("No provider connected")
+                    && snapshot.label() == Some("Sign in to see models")
             }),
             "disconnected status missing: {:?}",
             snapshots
@@ -780,9 +780,9 @@ fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
                 .collect::<Vec<_>>()
         );
         assert!(
-            snapshots.iter().any(|snapshot| {
-                snapshot.label() == Some("Connect a provider to choose a model")
-            })
+            snapshots
+                .iter()
+                .any(|snapshot| { snapshot.label() == Some("Sign in") })
         );
         assert!(!snapshots.iter().any(|snapshot| {
             snapshot.role() == Some(gpui::Role::MenuItem)

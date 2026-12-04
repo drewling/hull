@@ -293,7 +293,7 @@ fn oauth_route_summary(
 fn empty_route_snapshot_offers_generic_connect_action_and_unreadable_stays_empty() {
     let no_routes = choices(&HostProviderRouteSettings::default(), None, true, &[]);
     assert_eq!(no_routes.len(), 1);
-    assert_eq!(no_routes[0].label, "Connect a provider to choose a model");
+    assert_eq!(no_routes[0].label, "Sign in");
     let unreadable = HostProviderRouteSettings {
         provider_config_unavailable: true,
         ..HostProviderRouteSettings::default()
@@ -313,7 +313,7 @@ fn disconnected_oauth_route_offers_generic_connect_action() {
     };
     let choice = choices(&anthropic, None, true, &[]);
     assert_eq!(choice.len(), 1);
-    assert_eq!(choice[0].label, "Connect a provider to choose a model");
+    assert_eq!(choice[0].label, "Sign in");
     assert_eq!(choice[0].target, Some(ModelChoiceTarget::OpenSettings));
 }
 
@@ -428,7 +428,7 @@ fn multiple_disconnected_oauth_routes_share_one_generic_connect_action() {
     let choices = choices(&settings, None, true, &[]);
 
     assert_eq!(choices.len(), 1);
-    assert_eq!(choices[0].label, "Connect a provider to choose a model");
+    assert_eq!(choices[0].label, "Sign in");
 }
 
 #[test]
