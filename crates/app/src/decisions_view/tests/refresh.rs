@@ -335,10 +335,26 @@ async fn compact_failed_refresh_keeps_draft_and_offers_read_retry(cx: &mut gpui:
         assert!(!view.state.can_answer());
     });
     let previous = window.update(|_, cx| view.read(cx).failed_load.expect("failed read").0);
-    let retry = window
-        .debug_bounds("retry-inbox-toast")
-        .expect("read Retry");
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    window.run_until_parked();
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| {
+                item.visible()
+                    && item.label() == Some("Retry")
+                    && item
+                        .path()
+                        .contains(&gpui::ElementId::from("retry-inbox-refresh"))
+            })
+            .expect("compact read Retry after notice expires")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(retry, gpui::Modifiers::default());
     window
         .condition(&view, |view, _| {
             view.failed_load

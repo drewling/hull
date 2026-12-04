@@ -892,6 +892,19 @@ impl DecisionsView {
             );
         }
         use crate::toast_stack::ToastWindowExt as _;
+        if window.bounds().size.width < px(super::INBOX_DETAIL_BREAKPOINT)
+            && self.detail_open
+            && let Some(request) = self.retained_load_failure()
+            && !window.has_toast1::<DecisionsView>("Couldn’t refresh the Inbox.", cx)
+        {
+            content = content.child(crate::components::error_state(
+                "retry-inbox-refresh",
+                "Couldn’t refresh the Inbox.",
+                false,
+                cx.listener(move |this, _, _, cx| this.retry_list_load(request, cx)),
+                cx,
+            ));
+        }
         if self.state.can_retry_answer()
             && !window.has_toast1::<DecisionsView>(super::answer::ANSWER_FAILURE_STATUS, cx)
         {

@@ -306,13 +306,14 @@ impl DecisionsView {
         use crate::toast_stack::ToastWindowExt as _;
         let page_error = self.failed_load.is_some_and(|(_, append)| append)
             && self.state.status == InboxStatus::Ready;
-        let error_message = if page_error {
+        let error_message = if retained_failure.is_some() {
+            "Couldn’t refresh the Inbox."
+        } else if page_error {
             "Couldn’t load more questions."
         } else {
             "Couldn’t load the Inbox."
         };
         if let Some((request, _)) = self.failed_load
-            && retained_failure.is_none()
             && !window.has_toast1::<DecisionsView>(error_message, cx)
         {
             list = list.child(crate::components::error_state(
