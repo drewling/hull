@@ -6,6 +6,16 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 unsafe extern "C" {
     fn hull_control_glass_available(view: *mut c_void) -> bool;
+    fn hull_control_glass_backdrop_create(view: *mut c_void) -> *mut c_void;
+    fn hull_control_glass_backdrop_frame(
+        backdrop: *mut c_void,
+        view: *mut c_void,
+        x: f32,
+        width: f32,
+        red: f32,
+        green: f32,
+        blue: f32,
+    );
     fn hull_control_glass_create(view: *mut c_void, radius: f32, below: bool) -> *mut c_void;
     fn hull_control_glass_frame(
         glass: *mut c_void,
@@ -54,6 +64,39 @@ pub(crate) fn enabled(window: &Window) -> bool {
             // SAFETY: GPUI exposes its live NSView during rendering on the UI thread.
             unsafe { hull_control_glass_available(view.as_ptr()) }
         })
+}
+
+pub(crate) fn backdrop(color: gpui::Rgba) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let Some(view) = native_view(window) else {
+                return;
+            };
+            let backdrop = window.use_keyed_state("control-glass-backdrop", cx, |_, _| {
+                // SAFETY: The NSView is live on the UI thread; the shim returns an owned view.
+                Glass(NonNull::new(unsafe {
+                    hull_control_glass_backdrop_create(view.as_ptr())
+                }))
+            });
+            if let Some(backdrop) = backdrop.read(cx).0 {
+                // SAFETY: Both NSViews are live on the UI thread.
+                unsafe {
+                    hull_control_glass_backdrop_frame(
+                        backdrop.as_ptr(),
+                        view.as_ptr(),
+                        bounds.origin.x.into(),
+                        bounds.size.width.into(),
+                        color.r,
+                        color.g,
+                        color.b,
+                    );
+                }
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 pub(crate) fn backplate(id: String, radius: f32) -> impl IntoElement {

@@ -126,6 +126,7 @@ pub struct Input {
     readonly: bool,
     bordered: bool,
     focus_bordered: bool,
+    focus_border_color: Option<Hsla>,
     tab_index: isize,
     selected: bool,
     content_type: Option<InputContentType>,
@@ -238,6 +239,7 @@ impl Input {
             readonly: false,
             bordered: true,
             focus_bordered: true,
+            focus_border_color: None,
             tab_index: 0,
             selected: false,
             content_type: None,
@@ -304,6 +306,12 @@ impl Input {
     /// Set the bordered for the input, default: true
     pub fn bordered(mut self, bordered: bool) -> Self {
         self.bordered = bordered;
+        self
+    }
+
+    /// Override the focused border without changing the focus halo.
+    pub fn focus_border_color(mut self, color: Hsla) -> Self {
+        self.focus_border_color = Some(color);
         self
     }
 
@@ -771,7 +779,7 @@ impl RenderOnce for Input {
                 styles.focused(|style| {
                     style.when(
                         self.appearance && self.bordered && self.focus_bordered,
-                        |style| style.border_1().border_color(cx.theme().ring),
+                        |style| style.border_1().border_color(self.focus_border_color.unwrap_or(cx.theme().ring)),
                     )
                 })
             })

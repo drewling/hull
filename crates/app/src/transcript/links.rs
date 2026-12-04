@@ -1,5 +1,8 @@
-use gpui::{App, PromptButton, PromptLevel, WeakEntity, Window};
-use std::{path::PathBuf, sync::Arc};
+use gpui::{App, WeakEntity, Window};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use super::{TranscriptEvent, TranscriptView, without_control_and_bidi};
 
@@ -58,11 +61,11 @@ fn valid_escapes(value: &str) -> bool {
     })
 }
 
-pub(crate) fn confirm_link(
+pub(crate) fn open_link(
     weak: &WeakEntity<TranscriptView>,
     value: &str,
     base: Option<&std::path::Path>,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut App,
 ) {
     let Some(target) = link_target(value) else {
@@ -83,31 +86,14 @@ pub(crate) fn confirm_link(
                 return;
             };
             let target = transcript.read(cx).target;
-            let weak = weak.clone();
-            let response = window.prompt(
-                PromptLevel::Info,
-                "Open this file in Hull?",
-                Some(label),
-                &[PromptButton::cancel("Cancel"), PromptButton::new("Open")],
-                cx,
-            );
-            cx.spawn(async move |cx| {
-                if response.await == Ok(1) {
-                    // A dismissed or retargeted transcript no longer owns this confirmation.
-                    weak.update(cx, |view, cx| {
-                        if view.target == target {
-                            cx.emit(TranscriptEvent::OpenFileRequested { target, path });
-                        }
-                    })
-                    .ok();
-                }
-            })
-            .detach();
+            transcript.update(cx, |_, cx| {
+                cx.emit(TranscriptEvent::OpenFileRequested { target, path });
+            });
             return;
         }
         LinkTarget::Web(url) => url,
     };
-    confirm_browser_open(url, window, cx);
+    open_browser(url, cx);
 }
 
 pub(crate) fn review_web_destination(value: &str) -> Option<String> {
@@ -117,52 +103,71 @@ pub(crate) fn review_web_destination(value: &str) -> Option<String> {
     }
 }
 
-pub(crate) fn confirm_browser_open(url: String, window: &mut Window, cx: &mut App) {
-    confirm_open("Open this link in your browser?", &url, window, cx, {
-        let url = url.clone();
-        move |cx| cx.open_url(&url)
-    });
+pub(crate) fn open_browser(url: String, cx: &mut App) {
+    if let Some(LinkTarget::Web(url)) = link_target(&url) {
+        cx.open_url(&url);
+    }
 }
 
-pub(crate) fn confirm_external_file(path: PathBuf, window: &mut Window, cx: &mut App) {
+pub(crate) fn open_external_file(path: PathBuf, window: &mut Window, cx: &mut App) {
     let Some(label) = path.to_str() else {
         return;
     };
     if !path.is_absolute() || without_control_and_bidi(label) != label {
         return;
     }
-    let label = label.to_owned();
-    confirm_open(
-        "Open this file in its default app?",
-        &label,
-        window,
-        cx,
-        move |cx| {
-            cx.open_with_system(&path);
-        },
-    );
+    if let Some(path) = safe_external_file(&path) {
+        cx.open_with_system(&path);
+    } else {
+        use crate::toast_stack::ToastWindowExt as _;
+        window.push_toast(
+            crate::toast_stack::Notice::error()
+                .message("Couldn’t open this file.")
+                .with_dismiss("external-file-open-dismiss"),
+            cx,
+        );
+    }
 }
 
-fn confirm_open(
-    question: &str,
-    destination: &str,
-    window: &mut Window,
-    cx: &mut App,
-    open: impl FnOnce(&mut App) + 'static,
-) {
-    let response = window.prompt(
-        PromptLevel::Info,
-        question,
-        Some(destination),
-        &[PromptButton::cancel("Cancel"), PromptButton::new("Open")],
-        cx,
-    );
-    cx.spawn(async move |cx| {
-        if response.await == Ok(1) {
-            cx.update(open);
-        }
-    })
-    .detach();
+fn safe_external_file(path: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let canonical = path.canonicalize().ok()?;
+    let text = canonical.to_str()?;
+    if without_control_and_bidi(text) != text
+        || [path, canonical.as_path()].into_iter().any(|path| {
+            path.ancestors().any(|part| {
+                part.extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| {
+                        matches!(
+                            extension.to_ascii_lowercase().as_str(),
+                            "app"
+                                | "command"
+                                | "sh"
+                                | "zsh"
+                                | "bash"
+                                | "pkg"
+                                | "dmg"
+                                | "scpt"
+                                | "workflow"
+                                | "terminal"
+                                | "jar"
+                                | "exe"
+                                | "bat"
+                                | "py"
+                                | "pl"
+                                | "rb"
+                                | "js"
+                        )
+                    })
+            })
+        })
+    {
+        return None;
+    }
+    let metadata = canonical.metadata().ok()?;
+    (metadata.is_file() && metadata.permissions().mode() & 0o111 == 0).then_some(canonical)
 }
 
 #[cfg(test)]
@@ -221,6 +226,50 @@ mod tests {
                 gpui::ImageSource::Custom(_)
             ));
         }
+    }
+
+    #[test]
+    fn system_open_refuses_executables_and_symlinks_to_them() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let directory = tempfile::tempdir().unwrap();
+        let document = directory.path().join("report.pdf");
+        std::fs::write(&document, b"document").unwrap();
+        assert_eq!(
+            super::safe_external_file(&document),
+            document.canonicalize().ok()
+        );
+
+        for name in [
+            "file.app",
+            "run.command",
+            "run.sh",
+            "run.zsh",
+            "run.bash",
+            "installer.pkg",
+            "image.dmg",
+            "script.scpt",
+            "flow.workflow",
+            "session.terminal",
+            "program.jar",
+            "program.exe",
+            "run.bat",
+            "run.PY",
+            "run.pl",
+            "run.rb",
+            "run.js",
+        ] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, b"test").unwrap();
+            assert!(super::safe_external_file(&path).is_none(), "{name}");
+        }
+        let executable = directory.path().join("program");
+        std::fs::write(&executable, b"test").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let link = directory.path().join("report.txt");
+        symlink(&executable, &link).unwrap();
+        assert!(super::safe_external_file(&executable).is_none());
+        assert!(super::safe_external_file(&link).is_none());
     }
 
     #[test]
