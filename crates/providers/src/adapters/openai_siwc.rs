@@ -447,8 +447,7 @@ impl OpenAiSiwcSessionManager {
         }
         profile.expires_at = token_expiry(response.expires_in)?;
         let token = Secret::new(profile.access_token.clone());
-        let account = super::model_list::codex_account_id(&profile.id_token)
-            .or_else(|| super::model_list::codex_account_id(&profile.access_token));
+        let account = profile.account_id();
         self.save_profile_locked(reference, profile, guard, None, false)
             .await?;
         Ok((token, account))
@@ -711,9 +710,18 @@ struct StoredProfile {
 }
 
 impl StoredProfile {
-    fn into_access_token(self) -> (Secret, Option<String>) {
+    fn account_id(&self) -> Option<String> {
         let account = super::model_list::codex_account_id(&self.id_token)
             .or_else(|| super::model_list::codex_account_id(&self.access_token));
+        if account.is_none() {
+            super::model_list::log_codex_claim_keys(&self.id_token, "id_token");
+            super::model_list::log_codex_claim_keys(&self.access_token, "access_token");
+        }
+        account
+    }
+
+    fn into_access_token(self) -> (Secret, Option<String>) {
+        let account = self.account_id();
         (Secret::new(self.access_token), account)
     }
 }
