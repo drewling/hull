@@ -107,8 +107,13 @@ pub(crate) fn backplate_with_opacity(id: String, radius: f32, opacity: f32) -> i
     surface(id, radius, opacity, None)
 }
 
-pub(crate) fn underlay(id: String, radius: f32, tint: gpui::Hsla) -> impl IntoElement {
-    surface(id, radius, 1., Some(tint.into()))
+pub(crate) fn underlay(
+    id: String,
+    radius: f32,
+    tint: gpui::Hsla,
+    opacity: f32,
+) -> impl IntoElement {
+    surface(id, radius, opacity, Some(tint.into()))
 }
 
 fn surface(id: String, radius: f32, opacity: f32, tint: Option<gpui::Rgba>) -> impl IntoElement {
@@ -128,7 +133,9 @@ fn surface(id: String, radius: f32, opacity: f32, tint: Option<gpui::Rgba>) -> i
             });
             if let Some(glass) = glass.read(cx).0 {
                 let clip = bounds.intersect(&window.content_mask().bounds);
-                let visible = clip.size.width > gpui::px(0.) && clip.size.height > gpui::px(0.);
+                let visible = opacity > 0.
+                    && clip.size.width > gpui::px(0.)
+                    && clip.size.height > gpui::px(0.);
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
                 unsafe {
                     if let Some(tint) = tint {
