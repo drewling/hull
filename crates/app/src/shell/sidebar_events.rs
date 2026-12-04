@@ -309,10 +309,16 @@ impl AppShell {
         let destination = self.destination;
         let roster = &self.ui.roster;
         let props = SidebarProps {
-            project_name: self
-                .snapshot
-                .project_name
-                .clone()
+            project_name: selected_project
+                .and_then(|project| {
+                    self.sidebar
+                        .read(cx)
+                        .projects()
+                        .iter()
+                        .find(|item| item.id == project)
+                        .map(|item| item.name.clone())
+                })
+                .or_else(|| self.snapshot.project_name.clone())
                 .unwrap_or_else(|| "Hull".to_owned()),
             selected_project,
             active: match destination {
