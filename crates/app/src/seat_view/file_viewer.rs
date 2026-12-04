@@ -35,6 +35,7 @@ const FILE_VIEWER_RETRY_WIDTH: f32 = 64.0;
 const FILE_VIEWER_SOURCE_LINE_HEIGHT: f32 = 20.0;
 const FILE_VIEWER_GUTTER_WIDTH: f32 = 43.0;
 const FILE_VIEWER_MARKDOWN_LINE_HEIGHT: f32 = 22.0;
+const FILE_VIEWER_MARKDOWN_MAX_WIDTH: f32 = 560.0;
 const FILE_VIEWER_STATUS_ICON_SIZE: f32 = 24.0;
 const FILE_VIEWER_STATUS_LINE_HEIGHT: f32 = 17.0;
 
@@ -629,7 +630,7 @@ impl SeatView {
                     .rounded(px(crate::theme::SURFACE_RADIUS))
                     .style()
                     .clone();
-                TextView::markdown("file-viewer-markdown", text.clone())
+                let markdown = TextView::markdown("file-viewer-markdown", text.clone())
                     .style(
                         TextViewStyle::from_theme(&PreviewTheme::global(cx))
                             .with_section_gap(px(44.))
@@ -658,7 +659,12 @@ impl SeatView {
                     })
                     .selectable(true)
                     .text_size(px(crate::theme::LARGE_BODY_SIZE))
-                    .line_height(px(FILE_VIEWER_MARKDOWN_LINE_HEIGHT))
+                    .line_height(px(FILE_VIEWER_MARKDOWN_LINE_HEIGHT));
+                div()
+                    .w_full()
+                    .max_w(px(FILE_VIEWER_MARKDOWN_MAX_WIDTH))
+                    .mx_auto()
+                    .child(markdown)
                     .into_any_element()
             }
         }
