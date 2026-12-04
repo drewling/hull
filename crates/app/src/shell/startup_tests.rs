@@ -1689,12 +1689,12 @@ async fn settings_controls_name_their_provider_and_their_switch(
         })
         .await;
     window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(window, cx)));
-    // Two providers each have a Connect button; assistive technology must tell them apart.
+    // Assistive technology must distinguish the two providers.
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
         |items| {
-            ["Connect OpenAI / ChatGPT", "Connect Anthropic"]
+            ["Sign in to OpenAI / ChatGPT", "Sign in to Anthropic"]
                 .iter()
                 .all(|name| items.iter().any(|item| item.label() == Some(name)))
         },

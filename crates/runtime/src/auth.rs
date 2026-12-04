@@ -21,9 +21,6 @@ use std::{
 };
 use thiserror::Error;
 
-/// Shown to the user when Claude Code has no login to import.
-pub const NO_CLAUDE_CODE_LOGIN_MESSAGE: &str =
-    "No Claude Code login found on this Mac. Sign in with the claude command first.";
 const AUTH_FILE: &str = "provider-auth.json";
 const AUTH_FILE_VERSION: u32 = 1;
 mod metadata;
@@ -123,8 +120,6 @@ pub enum AuthError {
     NoDefaultKeychain,
     #[error("provider sign-in was cancelled")]
     SignInCancelled,
-    #[error("{}", NO_CLAUDE_CODE_LOGIN_MESSAGE)]
-    NoClaudeCodeLogin,
     #[error("could not confirm provider sign-out; the route remains saved for retry")]
     LogoutIncomplete,
     #[error("OpenAI local sign-out completed, but remote revocation could not be confirmed")]
@@ -273,25 +268,17 @@ pub async fn login(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
-    import_claude_code: bool,
 ) -> Result<(), AuthError> {
     let receipt = begin_auth_receipt(data_dir, route_profile)?;
-    login_with_receipt(
-        data_dir,
-        provider,
-        route_profile,
-        import_claude_code,
-        &receipt,
-    )
-    .await
-    .map(|_| ())
+    login_with_receipt(data_dir, provider, route_profile, &receipt)
+        .await
+        .map(|_| ())
 }
 
 pub(crate) async fn login_with_receipt(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
-    import_claude_code: bool,
     receipt: &AuthReceipt,
 ) -> Result<CredentialRef, AuthError> {
     let existing = credential_for_async(data_dir, provider, route_profile)
@@ -323,13 +310,7 @@ pub(crate) async fn login_with_receipt(
             let reference = existing
                 .clone()
                 .unwrap_or_else(|| CredentialRef::from(route_profile));
-            login_anthropic(
-                data_dir,
-                &reference,
-                import_claude_code,
-                guarded_commit(receipt),
-            )
-            .await?;
+            login_anthropic(data_dir, &reference, guarded_commit(receipt)).await?;
             reference
         }
     };
@@ -349,38 +330,27 @@ pub(crate) async fn login_with_receipt(
 async fn login_anthropic(
     data_dir: &Path,
     reference: &CredentialRef,
-    import_claude_code: bool,
     commit: hull_providers::adapters::CredentialCommit,
 ) -> Result<(), AuthError> {
     let sessions = Arc::new(
         AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
             .map_err(|error| provider_auth_failure("manager", &error))?,
     );
-    if import_claude_code {
-        sessions
-            .import_claude_code_login(reference, Some(commit))
-            .await
-            .map_err(|error| match error {
-                OAuthError::NoClaudeCodeLogin => AuthError::NoClaudeCodeLogin,
-                error => provider_auth_failure("import", &error),
-            })?;
-    } else {
-        let attempt = sessions
-            .begin_sign_in(reference.clone())
-            .await
-            .map_err(|error| provider_auth_failure("begin", &error))?;
-        open_browser(attempt.authorization_url().as_str()).await?;
-        sessions
-            .complete_sign_in(attempt, Some(commit))
-            .await
-            .map_err(|error| {
-                if error.is_user_cancelled() {
-                    AuthError::SignInCancelled
-                } else {
-                    provider_auth_failure("complete", &error)
-                }
-            })?;
-    }
+    let attempt = sessions
+        .begin_sign_in(reference.clone())
+        .await
+        .map_err(|error| provider_auth_failure("begin", &error))?;
+    open_browser(attempt.authorization_url().as_str()).await?;
+    sessions
+        .complete_sign_in(attempt, Some(commit))
+        .await
+        .map_err(|error| {
+            if error.is_user_cancelled() {
+                AuthError::SignInCancelled
+            } else {
+                provider_auth_failure("complete", &error)
+            }
+        })?;
     Ok(())
 }
 

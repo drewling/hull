@@ -54,7 +54,6 @@ impl RuntimeHostData {
     pub(crate) async fn reconnect_provider(
         &self,
         route_id: RouteId,
-        import_claude_code: bool,
     ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
         let data_dir = self.provider_data_dir()?;
         let guard = self
@@ -65,9 +64,7 @@ impl RuntimeHostData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                runtime
-                    .reconnect_provider(&data_dir, route_id, import_claude_code)
-                    .await
+                runtime.reconnect_provider(&data_dir, route_id).await
             })
             .await
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
