@@ -128,7 +128,7 @@ impl TranscriptView {
 
     pub(super) fn follow_latest_overlay(
         &self,
-        _window: &gpui::Window,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         if self.list.is_following_tail()
@@ -143,15 +143,9 @@ impl TranscriptView {
         let run = self.run;
         let selection = self.navigator.selection;
         #[cfg(target_os = "macos")]
-        let glass = crate::composer_pill::control_glass::enabled(_window).then(|| {
-            crate::composer_pill::control_glass::backplate(
-                "transcript-follow-latest-glass".into(),
-                crate::theme::LIST_ROW_HEIGHT / 2.,
-            )
-            .into_any_element()
-        });
+        let glass = crate::composer_pill::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]
-        let glass: Option<gpui::AnyElement> = None;
+        let glass = false;
         let button = BaseButton::new("transcript-follow-latest")
             .track_focus(&self.follow_latest_focus)
             .accessibility_label("Follow latest")
@@ -159,8 +153,6 @@ impl TranscriptView {
             .w(px(FOLLOW_LATEST_WIDTH))
             .h(px(crate::theme::LIST_ROW_HEIGHT))
             .rounded_full()
-            .relative()
-            .children(glass)
             .border_1()
             .border_color(theme.border)
             .bg(theme.raised)
@@ -173,6 +165,7 @@ impl TranscriptView {
                 shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.raised));
                 style.shadow(shadows)
             })
+            .when(glass, |button| button.glass())
             .on_click(cx.listener(move |this, event, window, cx| {
                 if this.target == target
                     && this.run == run
