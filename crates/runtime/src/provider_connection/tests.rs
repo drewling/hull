@@ -298,6 +298,58 @@ async fn explicit_model_list_retry_can_recover_after_refusal() {
 }
 
 #[tokio::test]
+async fn codex_refresh_403_requires_sign_in_without_refusing_catalog_request() {
+    use hull_providers::ProviderError;
+
+    let directory = tempfile::tempdir().unwrap();
+    initialize_host_provider_routes(directory.path()).unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
+    runtime
+        .refresh_host_provider_routes(directory.path())
+        .unwrap();
+    let route = RouteId::from("openai_siwc");
+
+    for (refresh, expected_refused, expected_authentication_required) in
+        [(false, true, false), (true, false, true)]
+    {
+        let error = if refresh {
+            ProviderError::oauth_refresh_error(403, None)
+        } else {
+            ProviderError::HttpResponse {
+                status: 403,
+                message: None,
+                source: Box::new(ProviderError::Authentication),
+            }
+        };
+        let provider =
+            Arc::new(crate::testing::ScriptedProvider::new(vec![]).with_model_list_error(error));
+        {
+            let mut registry = runtime.inner.route_registry.write().unwrap();
+            let provider_id = registry.routes.get(&route).unwrap().provider.clone();
+            registry.providers.get_mut(&provider_id).unwrap().adapter = provider;
+        }
+        let result = runtime
+            .discover_route_models_identified(
+                route.clone(),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.refused, expected_refused);
+        assert_eq!(
+            result.authentication_required,
+            expected_authentication_required
+        );
+        assert!(matches!(
+            result.outcome,
+            crate::RouteModelDiscovery::Failed { .. }
+        ));
+    }
+
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn explicit_keyless_refresh_fetches_after_success() {
     for first_models in [vec![], vec!["partial".into()]] {
         let directory = tempfile::tempdir().unwrap();
