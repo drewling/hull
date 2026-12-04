@@ -78,6 +78,8 @@ pub(super) async fn list_codex_models(
         cancellation,
     )
     .await?;
+    let source_host = response.url().host_str().map(str::to_owned);
+    let http_status = Some(response.status().as_u16());
     let mut budget = MAX_CATALOG_BYTES;
     let value = shared::response_json_with_budget(
         shared::checked_response(response, cancellation, false).await?,
@@ -112,6 +114,8 @@ pub(super) async fn list_codex_models(
     Ok(ProviderModelList {
         models,
         completeness: ModelListCompleteness::Complete,
+        source_host,
+        http_status,
     })
 }
 
@@ -253,6 +257,8 @@ pub(super) async fn list_compatible_models(
             request = request.bearer_auth(secret.expose());
         }
         let response = shared::send_cancellable(request, cancellation).await?;
+        let source_host = response.url().host_str().map(str::to_owned);
+        let http_status = Some(response.status().as_u16());
         let value = shared::response_json_with_budget(
             shared::checked_response(response, cancellation, secret.is_none()).await?,
             cancellation,
@@ -362,6 +368,8 @@ pub(super) async fn list_compatible_models(
         return Ok(ProviderModelList {
             models,
             completeness,
+            source_host,
+            http_status,
         });
     }
 }

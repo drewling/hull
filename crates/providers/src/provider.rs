@@ -59,6 +59,10 @@ pub struct ProviderModelPricing {
 pub struct ProviderModelList {
     pub models: Vec<ProviderModel>,
     pub completeness: ModelListCompleteness,
+    /// Host of the final successful HTTP response, if observed.
+    pub source_host: Option<String>,
+    /// Status of the final successful HTTP response, if observed.
+    pub http_status: Option<u16>,
 }
 
 impl std::str::FromStr for ProviderEffort {

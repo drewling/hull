@@ -220,6 +220,8 @@ impl Provider for OpenAiAdapter {
                 &cancellation,
             )
             .await?;
+            let source_host = response.url().host_str().map(str::to_owned);
+            let http_status = Some(response.status().as_u16());
             let mut body_budget = super::model_list::MAX_CATALOG_BYTES;
             let value = super::shared::response_json_with_budget(
                 super::shared::checked_response(response, &cancellation, false).await?,
@@ -247,6 +249,8 @@ impl Provider for OpenAiAdapter {
                 .collect();
             Ok(crate::ProviderModelList {
                 models,
+                source_host,
+                http_status,
                 completeness: if base_url == "https://api.openai.com/v1" && !has_more {
                     crate::ModelListCompleteness::Complete
                 } else {
