@@ -15,7 +15,10 @@ async fn answered_inbox_distinguishes_automatic_and_manual_answers(cx: &mut gpui
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let (_root, runtime, executor, data) = test_support::routed_question_runtime_fixture();
     let mut automatic = test_support::ask_routed_question(&data);
-    let manual = test_support::ask_routed_question(&data);
+    let mut manual = test_support::ask_routed_question(&data);
+    manual.answer.payload = hull_core::DecisionResponsePayload::Choose {
+        value: hull_core::DecisionValue::Text("Keep the original plan".into()),
+    };
     let automatic_id = automatic.answer.decision;
     let manual_id = manual.answer.decision;
     executor.block_on(async {
@@ -72,6 +75,13 @@ async fn answered_inbox_distinguishes_automatic_and_manual_answers(cx: &mut gpui
         })
         .await;
     window.update(|window, cx| {
+        assert!(
+            view.read(cx)
+                .history
+                .iter()
+                .any(|entry| entry.contains("Keep the original plan")),
+            "the timeline retains the full manual answer, not just the option label"
+        );
         assert!(
             view.read(cx)
                 .history
