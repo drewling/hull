@@ -35,6 +35,7 @@ const FILE_VIEWER_RETRY_WIDTH: f32 = 64.0;
 const FILE_VIEWER_SOURCE_LINE_HEIGHT: f32 = 20.0;
 const FILE_VIEWER_GUTTER_WIDTH: f32 = 43.0;
 const FILE_VIEWER_MARKDOWN_LINE_HEIGHT: f32 = 22.0;
+const FILE_VIEWER_MARKDOWN_MAX_WIDTH: f32 = 560.0;
 const FILE_VIEWER_STATUS_ICON_SIZE: f32 = 24.0;
 const FILE_VIEWER_STATUS_LINE_HEIGHT: f32 = 17.0;
 
@@ -659,6 +660,9 @@ impl SeatView {
                     .selectable(true)
                     .text_size(px(crate::theme::LARGE_BODY_SIZE))
                     .line_height(px(FILE_VIEWER_MARKDOWN_LINE_HEIGHT))
+                    .w_full()
+                    .max_w(px(FILE_VIEWER_MARKDOWN_MAX_WIDTH))
+                    .mx_auto()
                     .into_any_element()
             }
         }
