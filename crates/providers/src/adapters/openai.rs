@@ -190,7 +190,8 @@ impl Provider for OpenAiAdapter {
                     Ok(models) => return Ok(models),
                     Err(
                         error @ (ProviderError::HttpResponse {
-                            status: 401 | 403, ..
+                            status: 401 | 402 | 403 | 429,
+                            ..
                         }
                         | ProviderError::Cancelled),
                     ) => return Err(error),
