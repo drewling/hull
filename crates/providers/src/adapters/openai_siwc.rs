@@ -313,10 +313,7 @@ impl OpenAiSiwcSessionManager {
             return Err(OAuthError::Other);
         }
         let reference = CredentialRef::from(client_id.as_str());
-        let account_id = super::model_list::codex_account_id(&response.id_token)
-            .or_else(|| super::model_list::codex_account_id(&response.access_token));
         let profile = StoredProfile {
-            account_id,
             client_id,
             subject: identity.subject,
             email: identity.email,
@@ -449,12 +446,9 @@ impl OpenAiSiwcSessionManager {
             profile.refresh_token = refresh_token;
         }
         profile.expires_at = token_expiry(response.expires_in)?;
-        if profile.account_id.is_none() {
-            profile.account_id = super::model_list::codex_account_id(&profile.id_token)
-                .or_else(|| super::model_list::codex_account_id(&profile.access_token));
-        }
         let token = Secret::new(profile.access_token.clone());
-        let account = profile.account_id.clone();
+        let account = super::model_list::codex_account_id(&profile.id_token)
+            .or_else(|| super::model_list::codex_account_id(&profile.access_token));
         self.save_profile_locked(reference, profile, guard, None, false)
             .await?;
         Ok((token, account))
@@ -705,8 +699,6 @@ impl fmt::Debug for OpenAiSiwcSignInAttempt {
 
 #[derive(Clone, Deserialize, Serialize)]
 struct StoredProfile {
-    #[serde(default)]
-    account_id: Option<String>,
     client_id: String,
     subject: String,
     email: Option<String>,
@@ -720,9 +712,7 @@ struct StoredProfile {
 
 impl StoredProfile {
     fn into_access_token(self) -> (Secret, Option<String>) {
-        let account = self
-            .account_id
-            .or_else(|| super::model_list::codex_account_id(&self.id_token))
+        let account = super::model_list::codex_account_id(&self.id_token)
             .or_else(|| super::model_list::codex_account_id(&self.access_token));
         (Secret::new(self.access_token), account)
     }
