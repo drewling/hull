@@ -461,7 +461,7 @@ impl Render for Notice {
                                     crate::composer_pill::control_glass::underlay(
                                         id.clone(),
                                         TOAST_RADIUS,
-                                        glass_tint,
+                                        glass_tint.into(),
                                         opacity,
                                     ),
                                 )
