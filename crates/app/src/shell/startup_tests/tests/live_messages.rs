@@ -474,7 +474,6 @@ async fn opening_an_active_external_seat_shows_early_output(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-#[ignore = "CI-only flaky live-message refresh; follow-up qitem-hull-ci-live-message-refresh-followup"]
 #[expect(
     clippy::too_many_lines,
     reason = "Mounted live messaging covers the real seat, Hull response, and sidebar without navigation."
@@ -507,10 +506,8 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
     .unwrap();
     let (finished, completion) = tokio::sync::oneshot::channel();
     let (started, first) = tokio::sync::oneshot::channel();
-    let (blocked_done, blocked_wait) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
         serve_messages(&listener, project, lead, seat, started);
-        blocked_done.send(()).unwrap();
         finished.send(()).expect("test remains active");
     });
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
@@ -543,11 +540,6 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
         ),
         "first provider request did not start"
     );
-    window.update(|_, _| {
-        blocked_wait
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .unwrap()
-    });
     let timeout = window.executor().timer(std::time::Duration::from_secs(10));
     match futures_util::future::select(Box::pin(completion), Box::pin(timeout)).await {
         futures_util::future::Either::Left((Ok(()), _)) => server.join().unwrap(),

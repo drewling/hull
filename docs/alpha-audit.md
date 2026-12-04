@@ -16,18 +16,17 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 3. A tool call from an interrupted run, or from an attempt that already dispatched a tool, is never re-dispatched automatically.
 4. Secrets never reach transcripts, logs, error text or headers.
 5. File tools are unrestricted by default; the planned project-folder limit, when implemented, rejects escapes outside the selected root, including through symlinks.
-6. Agent-supplied URLs and paths are sanitised and confirmed before they are opened.
+6. Agent-supplied URLs and paths are sanitised and opened only on user action; browser links use HTTP(S), and default-app opening rejects executables.
 7. Manual answers stay available; Away answers only while the user's Away switch is on; work starts only on explicit user acceptance; seats cannot write as another seat.
 
 ## 3. Remaining work
 
 - **Providers · Runtime, QA:** Code verified with fake servers (live lists, refusal latch, fallback); real accounts: user checks his own connected build (OpenAI/ChatGPT, Anthropic, OpenRouter, images).
-- **Shared controls · App, Cleanup:** Button and native glass controls have scoped comparisons; left: shared parity on a signed build, including Ghost pressed and accessible fallback.
+- **Shared controls · App, Cleanup:** Ghost pressed matched in light and dark; left: shared Button, native glass and accessible fallback parity.
 - **Shared toast · QA:** Shared variants exist; left: unobstructed placement and wrapping without content jumps.
 - **Shared dialog and forms · App:** Shared composition exists; left: land and compare shared title/close alignment in representative forms.
 - **Shared lists · Store:** Scroll continuation and guarded Retry are implemented; left: confirm shared list parity in representative states.
 - **Skill installation · Runtime, QA:** Preview and destination checks exist; left: prove the complete pinned path was presented before any write, or fail without writing.
-- **Owner threads · Design, FigCraft:** Work Plan and MCP directions are applied; left: finish and close remaining user threads only after their changes land.
 
 ### P6 page slices
 
@@ -36,13 +35,13 @@ Each unfinished page needs its main states compared in light and dark, plus its 
 - **00 Design system · Cleanup:** Shared controls partly compared; left: signed Button, glass and toast parity.
 - **01 Shell · Design:** Sidebar and switcher partly compared; left: main states in both themes and shared notices.
 - **01a Project home · FigCraft:** Completed results and recovery partly compared; left: main states in both themes and safe links.
-- **01b Lifecycle · Store:** Rename and Restore partly compared; left: land stale titlebar fix and check main states in both themes.
+- **01b Lifecycle · Store:** Rename Retry updates the titlebar; left: check main states in both themes.
 - **01c Away · FigCraft, Runtime:** Scroll continuation and recovery checked in scratch; left: main states in both themes.
-- **02 Transcript · Store:** Tool rows and failed-image Edit partly compared; left: main states in both themes and open user threads.
+- **02 Transcript · Store:** Tool rows and failed-image Edit partly compared; left: main states in both themes.
 - **02a Viewer · Review:** Shared grip and unsupported file partly compared; left: main states in both themes.
 - **03 Work plan · Review:** Scroll continuation and partial-count removal landed; left: compare main states and recovery in both themes.
-- **04 Composer · App:** Main controls partly compared; left: land user-requested picker and warning removal, then compare main states in both themes.
-- **05 Models and commands · App:** Picker and command menu partly compared; left: main states in both themes and shared pressed behaviour.
+- **04 Composer · App:** Picker and warning removal landed; left: compare main states in both themes.
+- **05 Models and commands · App:** Ghost pressed matched in both themes; left: picker and command main states in both themes.
 - **06 Providers · FigCraft:** Catalog and save recovery partly compared; left: main states in both themes.
 - **07 Provider forms · Runtime:** Forms and footer partly compared; left: shared dialog and main states in both themes.
 - **09 Learned · QA:** Empty, populated and recovery states partly compared; left: main states in both themes.
@@ -61,12 +60,12 @@ All 21 pages remain listed. Evidence and unobserved actions are recorded in the 
 | 00 Design system | `64424514014` | Cleanup | partly compared: shared controls and material remain |
 | 01 Shell & navigation | `1` | Design | partly compared: sidebar, switcher and notices |
 | 01a Project home | `90194326061` | FigCraft | partly compared: results and recovery |
-| 01b Project lifecycle | `90194326062` | Store | difference recorded: Rename titlebar can stay stale |
+| 01b Project lifecycle | `90194326062` | Store | partly compared: Rename Retry updates the titlebar |
 | 01c Away & briefing | `90194326063` | FigCraft | partly compared: briefing and scroll recovery |
 | 02 Chat & transcript | `68719480651` | Store | partly compared: tools, attachments and recovery |
 | 02a File viewer | `128849023456` | Review | partly compared: grip and unsupported file |
 | 03 Seat header & work plan | `77309427660` | Review | partly compared: scrolling and failure recovery |
-| 04 Composer | `68719480652` | App | difference recorded: user-directed warning removal pending |
+| 04 Composer | `68719480652` | App | partly compared: warning removal landed, attachment retained |
 | 05 Models & skill commands | `64424514012` | App | partly compared: picker and command menu |
 | 06 Settings / Providers | `64424514013` | FigCraft | partly compared: catalog and selection |
 | 07 Settings / Provider forms | `77309420719` | Runtime | difference recorded: shared dialog alignment |
