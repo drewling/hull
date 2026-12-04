@@ -4,7 +4,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-/// One saved reconnect; stale or consumed receipts cannot clear catalog refusals.
+/// One saved reconnect; stale or consumed receipts cannot change provider settings.
 #[derive(Clone)]
 pub struct ProviderReconnectReceipt(Arc<ReconnectReceipt>);
 
@@ -16,7 +16,6 @@ pub(super) struct PendingReconnect {
     pub(super) auth: auth::AuthReceipt,
     key: crate::seat_model::CatalogKey,
     gate: Arc<crate::seat_model::CatalogGate>,
-    denial: Option<crate::seat_model::CatalogDenial>,
 }
 
 struct ReconnectReceipt {
@@ -28,7 +27,6 @@ struct ReconnectReceipt {
     auth: auth::AuthReceipt,
     key: crate::seat_model::CatalogKey,
     gate: Arc<crate::seat_model::CatalogGate>,
-    denial: Option<crate::seat_model::CatalogDenial>,
     consumed: AtomicBool,
 }
 impl PendingReconnect {
@@ -45,7 +43,6 @@ impl PendingReconnect {
             auth: self.auth,
             key: self.key,
             gate: self.gate,
-            denial: self.denial,
             consumed: AtomicBool::new(false),
         }))
     }
@@ -129,29 +126,11 @@ impl Runtime {
             } else {
                 let gate = Arc::new(crate::seat_model::CatalogGate {
                     admission: Arc::new(tokio::sync::Semaphore::new(1)),
-                    denial: std::sync::Mutex::new(None),
-                    recent: std::sync::Mutex::new(None),
                 });
                 gates.push((key.clone(), gate.clone()));
                 gate
             }
         };
-        let admission = gate
-            .admission
-            .acquire()
-            .await
-            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
-        let denial = *gate
-            .denial
-            .lock()
-            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
-        let credential_denied = self
-            .catalog_credential_denied(&key)
-            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
-        drop(admission);
-        if credential_denied {
-            return Err(ProviderConnectionError::SafeUpdateUnavailable);
-        }
         Ok(PendingReconnect {
             data_dir: data_dir.to_owned(),
             route_id,
@@ -160,7 +139,6 @@ impl Runtime {
             auth,
             key,
             gate,
-            denial,
         })
     }
 
@@ -271,8 +249,7 @@ impl Runtime {
                 {
                     return None;
                 }
-                let mut denial = receipt.0.gate.denial.lock().ok()?;
-                if receipt.0.consumed.load(Ordering::Acquire) || *denial != receipt.0.denial {
+                if receipt.0.consumed.load(Ordering::Acquire) {
                     return None;
                 }
                 self.retry_provider_routes_locked(
@@ -291,8 +268,7 @@ impl Runtime {
                     return None;
                 }
                 receipt.0.consumed.store(true, Ordering::Release);
-                *denial = None;
-                Some(key == receipt.0.key)
+                Some(true)
             },
         )
         .ok_or(ProviderConnectionError::SafeUpdateUnavailable)

@@ -1237,7 +1237,7 @@ async fn model_discovery_keeps_saved_selection_when_live_list_changes(
 }
 
 #[gpui::test]
-async fn denied_model_discovery_has_no_retry_after_dismiss_or_reopen(test_cx: &mut TestAppContext) {
+async fn reopening_model_discovery_can_recover_after_denial(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (root, runtime, executor, project_data) =
@@ -1251,6 +1251,15 @@ async fn denied_model_discovery_has_no_retry_after_dismiss_or_reopen(test_cx: &m
         socket
             .write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
             .unwrap();
+        let (mut socket, _) = listener.accept().unwrap();
+        let _ = socket.read(&mut buffer).unwrap();
+        let body = r#"{"data":[{"id":"recovered"}],"has_more":false}"#;
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
     });
     let config = serde_json::json!({"default_route":"a","routes":[
         {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
@@ -1294,27 +1303,13 @@ async fn denied_model_discovery_has_no_retry_after_dismiss_or_reopen(test_cx: &m
     click_label(&mut window, "Dismiss");
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    assert!(
-        !rendered_labels(&mut window)
-            .iter()
-            .any(|label| label == "Retry model discovery")
-    );
-    let route_path = hull_runtime::host_provider_routes_path(root.path());
-    std::fs::write(&route_path, b"invalid provider config").unwrap();
-    click_label(&mut window, "Save");
-    wait_for_route_management_state(&mut window, &settings, "model save fails", |view| {
+    wait_for_route_management_state(&mut window, &settings, "model discovery recovers", |view| {
         view.provider_profiles
             .model_drafts
             .values()
-            .any(|page| page.failed_models.is_some())
+            .any(|page| !page.loading && page.models.iter().any(|model| model.id == "recovered"))
     })
     .await;
-    assert!(
-        !rendered_labels(&mut window)
-            .iter()
-            .any(|label| label == "Find models")
-    );
-    std::fs::write(&route_path, serde_json::to_vec(&config).unwrap()).unwrap();
     server.join().unwrap();
 }
 

@@ -146,134 +146,6 @@ async fn metadata_retry_saves_the_same_reference_without_sign_in() {
 }
 
 #[tokio::test]
-async fn saved_reconnect_refresh_failure_and_replay_never_clear_a_newer_refusal() {
-    let directory = tempfile::tempdir().unwrap();
-    let data_dir = directory.path();
-    initialize_host_provider_routes(data_dir).unwrap();
-    let runtime = Runtime::open_local(data_dir).await.unwrap();
-    runtime.refresh_host_provider_routes(data_dir).unwrap();
-    let route = RouteId::from("anthropic_subscription_oauth");
-    let key = crate::seat_model::catalog_key(&runtime.route_registry_snapshot().unwrap(), &route)
-        .unwrap();
-    let gate = Arc::new(crate::seat_model::CatalogGate {
-        admission: Arc::new(tokio::sync::Semaphore::new(1)),
-        denial: std::sync::Mutex::new(Some(crate::seat_model::CatalogDenial::Provider)),
-        recent: std::sync::Mutex::new(None),
-    });
-    runtime
-        .inner
-        .catalog_refusals
-        .lock()
-        .unwrap()
-        .push((key, gate.clone()));
-    let profile = find_profile(data_dir, &route).unwrap();
-    let pending = runtime
-        .begin_reconnect(data_dir, route.clone(), &profile)
-        .await
-        .unwrap();
-    let credential = hull_providers::CredentialRef::from("synthetic-saved-reconnect");
-    auth::set_credential_async(
-        data_dir,
-        profile.provider,
-        &profile.route_id,
-        &credential,
-        &pending.auth,
-    )
-    .await
-    .unwrap();
-    let receipt = pending.saved(credential);
-    let path = host_provider_routes_path(data_dir);
-    let original = fs::read(&path).unwrap();
-    fs::write(&path, b"invalid").unwrap();
-    assert!(
-        runtime
-            .retry_saved_reconnect(data_dir, &receipt)
-            .await
-            .is_err()
-    );
-    assert!(*gate.denial.lock().unwrap() == Some(crate::seat_model::CatalogDenial::Provider));
-    fs::write(&path, original).unwrap();
-    runtime
-        .retry_saved_reconnect(data_dir, &receipt)
-        .await
-        .unwrap();
-    assert!(gate.denial.lock().unwrap().is_none());
-    *gate.denial.lock().unwrap() = Some(crate::seat_model::CatalogDenial::Provider);
-    assert!(
-        runtime
-            .retry_saved_reconnect(data_dir, &receipt)
-            .await
-            .is_err()
-    );
-    assert!(*gate.denial.lock().unwrap() == Some(crate::seat_model::CatalogDenial::Provider));
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn reconnect_to_new_identity_does_not_clear_a_denied_new_catalog() {
-    let directory = tempfile::tempdir().unwrap();
-    let data_dir = directory.path();
-    initialize_host_provider_routes(data_dir).unwrap();
-    let runtime = Runtime::open_local(data_dir).await.unwrap();
-    runtime.refresh_host_provider_routes(data_dir).unwrap();
-    let route = RouteId::from("anthropic_subscription_oauth");
-    let profile = find_profile(data_dir, &route).unwrap();
-    let pending = runtime
-        .begin_reconnect(data_dir, route.clone(), &profile)
-        .await
-        .unwrap();
-    let credential = hull_providers::CredentialRef::from("synthetic-new-identity");
-    auth::set_credential_async(
-        data_dir,
-        profile.provider,
-        &profile.route_id,
-        &credential,
-        &pending.auth,
-    )
-    .await
-    .unwrap();
-    let receipt = pending.saved(credential);
-    let loaded = load_host_provider_routes(data_dir).unwrap();
-    let identity = loaded
-        .catalog_identities
-        .iter()
-        .find(|(id, _)| id == &route)
-        .unwrap()
-        .1
-        .clone();
-    let denied = Arc::new(crate::seat_model::CatalogGate {
-        admission: Arc::new(tokio::sync::Semaphore::new(1)),
-        denial: std::sync::Mutex::new(Some(crate::seat_model::CatalogDenial::Provider)),
-        recent: std::sync::Mutex::new(None),
-    });
-    runtime.inner.catalog_refusals.lock().unwrap().push((
-        crate::seat_model::CatalogKey::Host(identity),
-        denied.clone(),
-    ));
-    assert!(
-        !runtime
-            .retry_saved_reconnect(data_dir, &receipt)
-            .await
-            .unwrap()
-    );
-    assert!(*denied.denial.lock().unwrap() == Some(crate::seat_model::CatalogDenial::Provider));
-    let result = runtime
-        .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
-        .await
-        .unwrap()
-        .outcome;
-    assert!(matches!(
-        result,
-        crate::RouteModelDiscovery::Failed {
-            retryable: false,
-            ..
-        }
-    ));
-    assert!(*denied.denial.lock().unwrap() == Some(crate::seat_model::CatalogDenial::Provider));
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn keyless_catalog_http_statuses_distinguish_denials_from_missing_endpoint() {
     use std::{
         io::{Read, Write},
@@ -332,7 +204,7 @@ async fn keyless_catalog_http_statuses_distinguish_denials_from_missing_endpoint
 }
 
 #[tokio::test]
-async fn list_failures_do_not_invent_models_or_repeat_refusals() {
+async fn explicit_model_list_retry_can_recover_after_refusal() {
     use hull_providers::{FailureKind, ProviderError};
     for status in [Some(401), Some(403), Some(404), None] {
         let directory = tempfile::tempdir().unwrap();
@@ -377,7 +249,7 @@ async fn list_failures_do_not_invent_models_or_repeat_refusals() {
                 let provider_id = registry.routes.get(&route).unwrap().provider.clone();
                 registry.providers.get_mut(&provider_id).unwrap().adapter = Arc::new(
                     crate::testing::ScriptedProvider::new(vec![]).with_model_list(
-                        vec!["unexpected".into()],
+                        vec!["recovered".into()],
                         hull_providers::ModelListCompleteness::Complete,
                     ),
                 );
@@ -386,10 +258,10 @@ async fn list_failures_do_not_invent_models_or_repeat_refusals() {
                 .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
                 .await
                 .unwrap();
-            assert!(again.refused);
+            assert!(!again.refused);
             assert!(matches!(
                 again.outcome,
-                crate::RouteModelDiscovery::Failed { .. }
+                crate::RouteModelDiscovery::Complete { models } if models[0].id == "recovered"
             ));
         }
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
@@ -397,7 +269,7 @@ async fn list_failures_do_not_invent_models_or_repeat_refusals() {
 }
 
 #[tokio::test]
-async fn incomplete_keyless_catalogs_refresh_and_complete_catalogs_are_cached() {
+async fn explicit_keyless_refresh_fetches_after_success() {
     for first_models in [vec![], vec!["partial".into()]] {
         let directory = tempfile::tempdir().unwrap();
         let config = serde_json::json!({"default_route":"local","routes":[
@@ -463,20 +335,21 @@ async fn incomplete_keyless_catalogs_refresh_and_complete_catalogs_are_cached() 
                     .with_model_list_error(hull_providers::ProviderError::Protocol),
             );
         }
-        let cached = runtime
+        let failed = runtime
             .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
             .await
             .unwrap();
-        assert!(cached.cached);
-        assert!(
-            matches!(cached.outcome, crate::RouteModelDiscovery::Complete { models } if models.iter().any(|model| model.id == "fresh"))
-        );
+        assert!(!failed.cached);
+        assert!(matches!(
+            failed.outcome,
+            crate::RouteModelDiscovery::Failed { .. }
+        ));
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 }
 
 #[tokio::test]
-async fn explicit_keychain_denial_blocks_repeated_catalog_access_without_provider_refusal() {
+async fn explicit_retry_can_recover_after_keychain_denial() {
     let directory = tempfile::tempdir().unwrap();
     initialize_host_provider_routes(directory.path()).unwrap();
     let runtime = Runtime::open_local(directory.path()).await.unwrap();
@@ -514,7 +387,7 @@ async fn explicit_keychain_denial_blocks_repeated_catalog_access_without_provide
         let provider = registry.routes.get(&route).unwrap().provider.clone();
         registry.providers.get_mut(&provider).unwrap().adapter = Arc::new(
             crate::testing::ScriptedProvider::new(vec![]).with_model_list(
-                vec!["must-not-dispatch".into()],
+                vec!["recovered".into()],
                 hull_providers::ModelListCompleteness::Complete,
             ),
         );
@@ -523,42 +396,9 @@ async fn explicit_keychain_denial_blocks_repeated_catalog_access_without_provide
         .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
         .await
         .unwrap();
-    assert!(again.credential_denied && !again.refused && !again.built_in);
-    assert!(matches!(
-        again.outcome,
-        crate::RouteModelDiscovery::Failed {
-            retryable: false,
-            ..
-        }
-    ));
-    {
-        let mut registry = runtime.inner.route_registry.write().unwrap();
-        registry
-            .catalog_identities
-            .get_mut(&route)
-            .unwrap()
-            .endpoint = "https://changed.example".to_owned();
-    }
-    let same_credential = runtime
-        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
-        .await
-        .unwrap();
-    assert!(same_credential.credential_denied && !same_credential.refused);
-    {
-        let mut registry = runtime.inner.route_registry.write().unwrap();
-        registry
-            .catalog_identities
-            .get_mut(&route)
-            .unwrap()
-            .credential = Some("opaque-profile-b".into());
-    }
-    let changed = runtime
-        .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
-        .await
-        .unwrap();
-    assert!(!changed.credential_denied);
+    assert!(!again.credential_denied);
     assert!(
-        matches!(changed.outcome, crate::RouteModelDiscovery::Complete { models } if models.iter().any(|model| model.id == "must-not-dispatch"))
+        matches!(again.outcome, crate::RouteModelDiscovery::Complete { models } if models.iter().any(|model| model.id == "recovered"))
     );
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }

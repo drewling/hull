@@ -1217,7 +1217,7 @@ async fn model_discovery_distinguishes_local_credentials_from_provider_rejection
 }
 
 #[tokio::test]
-async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
+async fn host_catalog_refusal_does_not_block_later_requests() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let root = tempfile::tempdir().unwrap();
@@ -1311,7 +1311,7 @@ async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
             ..
         }
     ));
-    assert_eq!(count.load(Ordering::Acquire), 1);
+    assert_eq!(count.load(Ordering::Acquire), 3);
     runtime.refresh_host_provider_routes(root.path()).unwrap();
     assert_eq!(
         runtime
@@ -1334,7 +1334,7 @@ async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
             ..
         }
     ));
-    assert_eq!(count.load(Ordering::Acquire), 1);
+    assert_eq!(count.load(Ordering::Acquire), 4);
     std::fs::write(
         &path,
         serde_json::to_vec(&config(&format!("{endpoint}/new"))).unwrap(),
@@ -1362,7 +1362,7 @@ async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
             ..
         }
     ));
-    assert_eq!(count.load(Ordering::Acquire), 2);
+    assert_eq!(count.load(Ordering::Acquire), 5);
     let loaded = hull_runtime::load_host_provider_routes(root.path()).unwrap();
     let mut routes = loaded.routes;
     for route in &mut routes {
@@ -1396,7 +1396,7 @@ async fn host_catalog_refusal_is_shared_until_catalog_configuration_changes() {
             ..
         }
     ));
-    assert_eq!(count.load(Ordering::Acquire), 3);
+    assert_eq!(count.load(Ordering::Acquire), 7);
     injected.shutdown(ShutdownMode::Drain).await.unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     server.abort();

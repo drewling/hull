@@ -179,7 +179,6 @@ pub(super) struct ModelPage {
     pub(super) loading: bool,
     pub(super) load_error: Option<Rc<str>>,
     pub(super) discovery_retryable: bool,
-    discovery_blocked: Option<hull_runtime::CatalogRequestIdentity>,
     model_visit: Rc<()>,
     pub(super) discovery_dismissed: bool,
     discovery_incomplete: bool,
@@ -203,7 +202,6 @@ impl ProviderProfiles {
             if matches {
                 page.cancellation.cancel();
                 page.loading = false;
-                page.discovery_blocked = None;
                 page.discovery_retryable = true;
             }
         }
@@ -253,26 +251,14 @@ impl ProviderProfiles {
             cx.notify();
             return;
         }
-        let current_identity = self.data.as_ref().and_then(|data| {
-            crate::runtime_data::RuntimeModelData::new(data.clone(), None)
-                .catalog_request_identity(&base)
-                .ok()
-                .flatten()
-        });
         if let Some(page) = self.model_drafts.get_mut(&base) {
-            if let (Some(blocked), Some(current)) = (&page.discovery_blocked, &current_identity)
-                && blocked != current
-            {
-                page.discovery_blocked = None;
-            }
             page.model_visit = Rc::new(());
             if page.loading {
                 page.cancellation.cancel();
                 page.loading = false;
             }
             let refresh = !page.has_save_failure()
-                && (page.load_error.is_none()
-                    || (page.discovery_blocked.is_none() && !page.discovery_retryable));
+                && (page.load_error.is_none() || !page.discovery_retryable);
             self.model_page = Some(base);
             if !refresh {
                 self.refresh_model_toast(window, cx);
@@ -343,7 +329,6 @@ impl ProviderProfiles {
                 loading: false,
                 load_error: None,
                 discovery_retryable: true,
-                discovery_blocked: None,
                 model_visit: Rc::new(()),
                 discovery_dismissed: false,
                 discovery_incomplete: false,
@@ -364,15 +349,6 @@ impl ProviderProfiles {
             return;
         };
         let data = crate::runtime_data::RuntimeModelData::new(data, None);
-        let Some(current) = data.catalog_request_identity(&page.route).ok().flatten() else {
-            return;
-        };
-        if let Some(blocked) = &page.discovery_blocked {
-            if current == *blocked {
-                return;
-            }
-            page.discovery_blocked = None;
-        }
         page.cancellation.cancel();
         page.cancellation = CancellationToken::new();
         page.loading = true;
@@ -402,9 +378,6 @@ impl ProviderProfiles {
                         if identified.identity.is_none() || identified.identity != current {
                             page.discovery_retryable = current.is_some();
                             return Err("Provider settings changed.".to_owned());
-                        }
-                        if identified.refused || identified.credential_denied {
-                            page.discovery_blocked = identified.identity.clone();
                         }
                         if identified.credential_denied {
                             page.discovery_retryable = false;
