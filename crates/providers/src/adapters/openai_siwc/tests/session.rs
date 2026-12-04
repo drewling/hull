@@ -94,25 +94,6 @@ async fn subscription_model_discovery_requires_a_saved_session() {
 }
 
 #[tokio::test]
-async fn cached_access_token_is_not_returned_without_direct_use_grants() {
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from("oaiapp_hull-test");
-    store
-        .save_profile(
-            &reference,
-            &stored_profile(&["resource.invoke"], unix_now() + 3600),
-        )
-        .expect("save profile fixture");
-    let sessions = manager(
-        KeychainOpenAiSiwcStore::with_store(backend),
-        Url::parse("http://127.0.0.1:1/token").expect("token fixture URL"),
-    );
-
-    assert!(sessions.valid_access_token(&reference).await.is_err());
-}
-
-#[tokio::test]
 async fn refresh_persists_new_access_token_and_retains_omitted_refresh_token() {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -139,9 +120,9 @@ async fn refresh_persists_new_access_token_and_retains_omitted_refresh_token() {
     });
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from("oaiapp_hull-test");
+    let reference = CredentialRef::from(CLIENT_ID);
     store
-        .save_profile(&reference, &stored_profile(&required_scopes(), 1))
+        .save_profile(&reference, &stored_profile(1))
         .expect("save expired profile");
     let sessions = manager(store.clone(), endpoint);
 
@@ -156,10 +137,7 @@ async fn refresh_persists_new_access_token_and_retains_omitted_refresh_token() {
         fields.get("grant_type").map(AsRef::as_ref),
         Some("refresh_token")
     );
-    assert_eq!(
-        fields.get("client_id").map(AsRef::as_ref),
-        Some("oaiapp_hull-test")
-    );
+    assert_eq!(fields.get("client_id").map(AsRef::as_ref), Some(CLIENT_ID));
     assert_eq!(
         fields.get("refresh_token").map(AsRef::as_ref),
         Some("old-refresh-test")
@@ -197,9 +175,7 @@ async fn subscription_catalog_preserves_refresh_denial_status_without_secrets() 
         });
         let store = memory_store();
         let reference = CredentialRef::from("synthetic-refusal");
-        store
-            .save_profile(&reference, &stored_profile(&required_scopes(), 1))
-            .unwrap();
+        store.save_profile(&reference, &stored_profile(1)).unwrap();
         let sessions = manager(store, endpoint);
         let adapter = OpenAiAdapter::with_siwc_and_timeouts(
             ProviderId::from("openai"),
@@ -255,9 +231,9 @@ async fn invalid_refresh_responses_do_not_replace_the_stored_session() {
         });
         let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
         let store = KeychainOpenAiSiwcStore::with_store(backend);
-        let reference = CredentialRef::from("oaiapp_hull-test");
+        let reference = CredentialRef::from(CLIENT_ID);
         store
-            .save_profile(&reference, &stored_profile(&required_scopes(), 1))
+            .save_profile(&reference, &stored_profile(1))
             .expect("save expired profile");
         let sessions = manager(store.clone(), endpoint);
 
@@ -357,7 +333,7 @@ async fn refresh_reloads_profile_rotated_after_its_initial_read() {
     use super::super::super::oauth_file_lock::OAuthFileLock;
 
     let root = tempfile::tempdir().expect("temporary lock root");
-    let reference = CredentialRef::from("oaiapp_cross-process-refresh-test");
+    let reference = CredentialRef::from(CLIENT_ID);
     let process_a_lock = OAuthFileLock::acquire(root.path(), "openai", reference.as_str())
         .await
         .expect("hold the other process lock");
@@ -382,7 +358,7 @@ async fn refresh_reloads_profile_rotated_after_its_initial_read() {
     });
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
     store
-        .save_profile(&reference, &stored_profile(&required_scopes(), 1))
+        .save_profile(&reference, &stored_profile(1))
         .expect("save expired profile");
     let sessions = manager_with_jwks_at_lock_root(
         store.clone(),
@@ -399,7 +375,7 @@ async fn refresh_reloads_profile_rotated_after_its_initial_read() {
         .expect("refresh reads the expired profile")
         .expect("initial profile read signal");
 
-    let mut rotated = stored_profile(&required_scopes(), unix_now().saturating_add(3600));
+    let mut rotated = stored_profile(unix_now().saturating_add(3600));
     rotated.access_token = "rotated-access-from-other-process".to_owned();
     rotated.refresh_token = "rotated-refresh-from-other-process".to_owned();
     store
@@ -420,12 +396,8 @@ async fn refresh_reloads_profile_rotated_after_its_initial_read() {
 async fn superseded_sign_out_cannot_clear_tokens_or_advance_profile() {
     let backend: Arc<CredentialStore> = mock::Store::new().unwrap();
     let store = KeychainOpenAiSiwcStore::with_store(backend);
-    let reference = CredentialRef::from("oaiapp-synthetic-superseded");
-    let profile = stored_profile_for(
-        "oaiapp-synthetic-superseded",
-        &required_scopes(),
-        unix_now() + 3600,
-    );
+    let reference = CredentialRef::from(CLIENT_ID);
+    let profile = stored_profile(unix_now() + 3600);
     store.save_profile(&reference, &profile).unwrap();
     let sessions = manager_with_discovery(
         store.clone(),
@@ -454,6 +426,7 @@ async fn superseded_sign_out_cannot_clear_tokens_or_advance_profile() {
 
 #[tokio::test]
 async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthentication() {
+    let _port_lock = SIGN_IN_PORT_LOCK.lock().await;
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("bind discovery fixture");
@@ -474,16 +447,9 @@ async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthen
     });
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from("oaiapp_signout-retain-test");
+    let reference = CredentialRef::from(CLIENT_ID);
     store
-        .save_profile(
-            &reference,
-            &stored_profile_for(
-                "oaiapp_signout-retain-test",
-                &required_scopes(),
-                unix_now() + 3600,
-            ),
-        )
+        .save_profile(&reference, &stored_profile(unix_now() + 3600))
         .expect("save signed-in profile");
     let sessions = manager_with_discovery(
         store.clone(),
@@ -503,22 +469,26 @@ async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthen
     assert_eq!(retained.access_token, "");
     assert_eq!(retained.refresh_token, "");
     assert_eq!(retained.id_token, "");
-    assert_eq!(retained.client_id, "oaiapp_signout-retain-test");
-    assert_eq!(retained.host_id, "hull-host-test");
+    assert_eq!(retained.client_id, CLIENT_ID);
 
     let attempt = sessions
         .begin_sign_in(Some(reference))
         .await
         .expect("reauthorize retained registration");
+    assert_eq!(
+        attempt
+            .listener
+            .local_addr()
+            .expect("callback address")
+            .port(),
+        1455
+    );
     let query = attempt
         .authorization_url()
         .query_pairs()
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect::<HashMap<_, _>>();
-    assert_eq!(
-        query.get("client_id").map(AsRef::as_ref),
-        Some("oaiapp_signout-retain-test")
-    );
+    assert_eq!(query.get("client_id").map(AsRef::as_ref), Some(CLIENT_ID));
     assert!(!query.contains_key("id_token_hint"));
 }
 
@@ -528,6 +498,7 @@ async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthen
     reason = "One integration scenario verifies the sign-out race across exchange, validation, and token persistence."
 )]
 async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
+    let _port_lock = SIGN_IN_PORT_LOCK.lock().await;
     let token_listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("bind token fixture");
@@ -555,16 +526,9 @@ async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
 
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from("oaiapp_signout-race-test");
+    let reference = CredentialRef::from(CLIENT_ID);
     store
-        .save_profile(
-            &reference,
-            &stored_profile_for(
-                "oaiapp_signout-race-test",
-                &required_scopes(),
-                unix_now() + 3600,
-            ),
-        )
+        .save_profile(&reference, &stored_profile(unix_now() + 3600))
         .expect("save existing registration");
     let sessions = manager_with_jwks(
         store.clone(),
@@ -578,9 +542,10 @@ async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
         .expect("begin reauthorization");
     let state = attempt.state.clone();
     let callback_address = attempt.listener.local_addr().expect("callback address");
+    assert_eq!(callback_address.port(), 1455);
     let id_token = signed_id_token(
         &attempt.nonce,
-        "oaiapp_signout-race-test",
+        CLIENT_ID,
         ISSUER,
         unix_now() + 3600,
         "subject-test",
@@ -592,8 +557,7 @@ async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
         "refresh_token": "late-refresh-token",
         "id_token": id_token,
         "token_type": "Bearer",
-        "expires_in": 3600,
-        "scope": "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+        "expires_in": 3600
     })
     .to_string();
     let (exchange_started_tx, exchange_started_rx) = tokio::sync::oneshot::channel();
@@ -630,7 +594,7 @@ async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
         let sessions = sessions.clone();
         tokio::spawn(async move { sessions.complete_sign_in(attempt, None).await })
     };
-    send_callback(callback_address, &state, Some("oaiapp_signout-race-test")).await;
+    send_callback(callback_address, &state, Some(CLIENT_ID)).await;
     exchange_started_rx.await.expect("code exchange started");
 
     assert_eq!(
@@ -649,5 +613,5 @@ async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
         .expect("registration remains stored");
     assert_eq!(after_sign_out.access_token, "");
     assert_eq!(after_sign_out.refresh_token, "");
-    assert_eq!(after_sign_out.client_id, "oaiapp_signout-race-test");
+    assert_eq!(after_sign_out.client_id, CLIENT_ID);
 }
