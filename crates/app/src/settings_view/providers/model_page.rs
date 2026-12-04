@@ -13,7 +13,6 @@ use hull_runtime::{RouteId, RouteModelDiscovery};
 use tokio_util::sync::CancellationToken;
 
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
-use crate::model_picker::ModelCatalogSource;
 use crate::theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, spacing};
 use gpui_kit::{TestSupportExt, base::CheckboxState};
 
@@ -162,7 +161,6 @@ pub(super) struct ModelPage {
     route: RouteId,
     pub(super) name: String,
     pub(super) models: Vec<hull_runtime::ProviderModel>,
-    source: Option<ModelCatalogSource>,
     pub(super) selected: HashSet<String>,
     pub(super) failed_models: Option<Rc<[String]>>,
     save_retry_cancellation: CancellationToken,
@@ -303,7 +301,6 @@ impl ProviderProfiles {
                         pricing: None,
                     })
                     .collect(),
-                source: None,
                 selected: routes
                     .iter()
                     .filter(|item| item.enabled)
@@ -357,6 +354,7 @@ impl ProviderProfiles {
         let visit = page.model_visit.clone();
         let window_handle = window.window_handle();
         page.task = Some(cx.spawn(async move |this, cx| {
+            let cached = data.cached_route_models(route.clone()).await.ok().flatten();
             let result = data
                 .discover_route_models(route.clone(), cancellation.clone())
                 .await;
@@ -369,6 +367,18 @@ impl ProviderProfiles {
                         return;
                     }
                     page.loading = false;
+                    if let Some(cached) = cached
+                        && cached.identity.is_some()
+                        && cached.identity == data.catalog_request_identity(&route).ok().flatten()
+                        && let RouteModelDiscovery::Complete { models }
+                        | RouteModelDiscovery::Incomplete { models } = cached.outcome
+                    {
+                        for model in models {
+                            if !page.models.iter().any(|existing| existing.id == model.id) {
+                                page.models.push(model);
+                            }
+                        }
+                    }
                     let result = result.and_then(|identified| {
                         let current = data.catalog_request_identity(&route)?;
                         if identified.identity.is_none() || identified.identity != current {
@@ -377,15 +387,6 @@ impl ProviderProfiles {
                         }
                         if identified.credential_denied {
                             page.discovery_retryable = false;
-                            if page.source == Some(ModelCatalogSource::BuiltIn) {
-                                page.source = None;
-                                let selected = &page.selected;
-                                let default_model = &page.default_model;
-                                page.models.retain(|model| {
-                                    selected.contains(&model.id)
-                                        || default_model.as_ref() == Some(&model.id)
-                                });
-                            }
                         }
                         Ok(identified)
                     });
@@ -408,13 +409,6 @@ impl ProviderProfiles {
                                             || default_model.as_ref() == Some(&model.id)
                                     });
                                 }
-                                page.source = Some(if identified.built_in {
-                                    ModelCatalogSource::BuiltIn
-                                } else if identified.cached {
-                                    ModelCatalogSource::LastRecorded
-                                } else {
-                                    ModelCatalogSource::Live
-                                });
                                 for model in models {
                                     if let Some(existing) =
                                         page.models.iter_mut().find(|saved| saved.id == model.id)
