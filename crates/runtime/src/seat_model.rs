@@ -39,20 +39,6 @@ impl CatalogKey {
                 && identity.credential.is_none())
     }
 
-    fn same_credential(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Host(a), Self::Host(b)) => {
-                a.credential.is_some() && a.credential == b.credential && a.auth == b.auth
-            }
-            (Self::Registered(a, ap), Self::Registered(b, bp)) => {
-                a.credential.is_some()
-                    && a.credential == b.credential
-                    && std::sync::Arc::ptr_eq(ap, bp)
-            }
-            _ => false,
-        }
-    }
-
     pub(crate) fn matches_saved_transition(
         &self,
         other: &Self,
@@ -86,15 +72,8 @@ impl PartialEq for CatalogKey {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CatalogDenial {
-    Provider,
-    Credential,
-}
-
 pub(crate) struct CatalogGate {
     pub(crate) admission: std::sync::Arc<tokio::sync::Semaphore>,
-    pub(crate) denial: std::sync::Mutex<Option<CatalogDenial>>,
     pub(crate) recent:
         std::sync::Mutex<Option<(std::time::Instant, IdentifiedRouteModelDiscovery)>>,
 }
@@ -190,26 +169,6 @@ pub fn catalog_models(provider: &str) -> Vec<&'static hull_providers::ModelInfo>
 }
 
 impl Runtime {
-    pub(crate) fn catalog_credential_denied(&self, key: &CatalogKey) -> Result<bool, RuntimeError> {
-        let gates = self
-            .inner
-            .catalog_refusals
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        for (known, gate) in gates.iter() {
-            if (known == key || known.same_credential(key))
-                && *gate
-                    .denial
-                    .lock()
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                    == Some(CatalogDenial::Credential)
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     pub(crate) async fn load_seat_model(
         &self,
         project: impl Into<Option<ProjectId>>,
@@ -293,7 +252,6 @@ impl Runtime {
             } else {
                 let gate = std::sync::Arc::new(CatalogGate {
                     admission: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
-                    denial: std::sync::Mutex::new(None),
                     recent: std::sync::Mutex::new(None),
                 });
                 gates.push((key.clone(), gate.clone()));
@@ -317,22 +275,6 @@ impl Runtime {
                 false,
                 false,
             ));
-        }
-        let denial = if self.catalog_credential_denied(&key)? {
-            Some(CatalogDenial::Credential)
-        } else {
-            *gate
-                .denial
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-        };
-        if let Some(denial) = denial {
-            let mut result = identified(RouteModelDiscovery::Failed {
-                reason: if denial == CatalogDenial::Credential { "Credential access was denied." } else { "The provider denied access. Check the credentials and permissions, then try again." }.to_owned(),
-                retryable: false,
-            }, denial == CatalogDenial::Provider, false);
-            result.credential_denied = denial == CatalogDenial::Credential;
-            return Ok(result);
         }
         if key.keyless() {
             let recent = gate
@@ -366,16 +308,6 @@ impl Runtime {
                     if matches!(source.as_ref(), ProviderError::Authentication)
             );
         let credential_denied = matches!(&result, Err(ProviderError::KeychainAccessDenied));
-        if refused || credential_denied {
-            *gate
-                .denial
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)? = Some(if refused {
-                CatalogDenial::Provider
-            } else {
-                CatalogDenial::Credential
-            });
-        }
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
