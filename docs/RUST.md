@@ -1,165 +1,52 @@
 # Rust and GPUI rules
 
-Each rule names its check. "ratchet" means a `scripts/check` count that may only go down;
-"deny" means a workspace lint that fails CI now.
+Build the simplest thing through existing seams. Ratchets in `scripts/check` only go down; workspace deny lints fail CI.
 
-## Size
-- Production file: at most 600 lines, counted before a trailing inline `#[cfg(test)] mod tests {`.
-  Check: `files_over_600` ratchet.
-- An inline test module over 150 lines moves to `<module>/tests.rs`. Test-only files are named
-  `tests.rs`, `tests/*.rs` or `test_support.rs` so size counts skip them.
-- Function: at most 60 lines, at most 5 arguments, at most 1 bool parameter; structs at most 2 bool fields.
-  Check: `clippy:too_many_lines` / `too_many_arguments` / `fn_params_excessive_bools` /
-  `struct_excessive_bools` ratchet (strict config in `scripts/ratchet/clippy.toml`); Clippy
-  thresholds match the ratchet targets.
-- Split a large file by feature (`inbox/{model,view,detail}.rs`), not by technical layer.
-- Crate README: at most 15 lines (review).
+## Shape
 
-## Modules
-- `name.rs` plus `name/`. No new `mod.rs` (lint `mod_module_files`), never `#[path]` (ratchet `path_attr`).
-- Code goes in an existing file unless it is a new logical component. `pub(crate)` by default.
-- A `pub fn` needs a production caller somewhere besides its own definition (ratchet `dead_pub_fn`).
+- Production files: at most 600 lines; functions: at most 60 lines, 5 arguments and 1 bool parameter; structs: at most 2 bool fields. Move inline test modules over 150 lines to `<module>/tests.rs`. Test-only files use `tests.rs`, `tests/*.rs` or `test_support.rs`. Split large files by feature, not technical layer; crate READMEs are at most 15 lines.
+- Use `name.rs` plus `name/`, no new `mod.rs` or `#[path]`. Prefer existing files, default to `pub(crate)`, and require another production caller for a `pub fn`.
+- Full-word names say what a thing is; no `hull_` module prefixes, process codes, `legacy` paths or `serde(default)` on persisted-only types while alpha has no migrations.
+- Borrow unless storing; clone an `Arc`, not its data. Restructure rather than clone in loops. No `Rc<RefCell<..>>` in props. Shared mutable state is `Arc<Mutex<T>>` owned by one subsystem, not a god struct field.
 
-## Errors
-- Library crates (core, store, providers, mcp, voice, runtime): one `thiserror` enum per crate
-  boundary, at most 15 variants, each constructed in production code. Callers match on a `kind()`
-  (NotFound, Conflict, Unauthorized, Unavailable, Invalid), not on dozens of variants.
-  Check: `store_error_variants` ratchet; review for others.
-- `anyhow` only in binaries (`hull-app` main, `hull-cli`). Check: `scripts/check-deps`.
-- Errors carry the failing thing (server name, path, provider) and reach the UI. Provider error
-  text is shown to users after truncating to 300 chars and scrubbing `sk-`/`Bearer`/`key=`, never
-  replaced by an allowlist summary.
-- No `Result<_, String>` across a crate boundary.
+## Errors and async
 
-## Panics and ignored results
-- No `unwrap`, `expect`, `panic!`, or indexing that can panic in production. Tests may.
-  Check: `unwrap_used|expect_used` deny; `clippy:panic|indexing_slicing` ratchet.
-- Never `let _ =` on a `Result` or future. Use `.log_err()` (one 15-line `ResultExt` per crate that
-  needs it), `if let Err(error) = ... { tracing::warn!(...) }`, or `.ok()` with a comment for a
-  gpui `update` on a released entity. Best-effort process kills go through one
-  `kill_group_best_effort` that ignores ESRCH and warns on anything else.
-  Check: `let_underscore_must_use` deny; `clippy:let_underscore_future` ratchet.
-- Suppress a lint only with `#[expect(lint, reason = "...")]`. Check: `allow_attributes` deny,
-  `allow_attributes_without_reason` ratchet.
+- Libraries have one `thiserror` enum per crate boundary, at most 15 variants, all constructed in production; callers match `kind()`, not dozens of variants. `anyhow` is for binaries only. No `Result<_, String>` across crate boundaries. Errors identify the failing provider, server or path and reach the UI; scrub secrets and truncate provider errors to 300 characters, not an allowlist summary.
+- No production `unwrap`, `expect`, `panic!` or indexing that can panic. Never ignore a `Result` or future: log it, or explain `.ok()` for an update on a released gpui entity. Best-effort process kills ignore ESRCH and warn otherwise. Suppress lints only with `#[expect(lint, reason = "...")]`.
+- One Tokio host per surface binary; libraries receive a `Handle`, never construct runtimes. Store is synchronous, one `Mutex<Connection>`; Runtime uses `spawn_blocking`, with read-modify-write in one transaction. Never hold a lock or `RefCell` guard across `.await`, or block the UI thread with sync Store/file IO or `block_on`.
+- Cancel through a run's `CancellationToken`, shutdown `TaskTracker` or owning gpui `Task`. No generation counters, redundant admission semaphores or operation counters.
+- One coarse `RuntimeEvent` broadcast; re-read snapshots on lag. Per-run streams come from the start method, not polling an event table. Tests use deterministic waits, not sleeps; production waits use a computed deadline and a reasoned lint expectation.
+- Child shell, hook and MCP processes use `project_shell_environment`, captured from the login shell once. No `env_clear()` elsewhere or `std::env::set_var`.
 
-## Async and threads
-- One tokio host per surface binary (app: a gpui_tokio-style host thread; CLI: `main`). Libraries
-  take a `Handle`; they never build runtimes. Check: `tokio_runtime_builder` ratchet.
-- Store is synchronous, one `Mutex<Connection>`, called from runtime via `spawn_blocking`.
-  A read-modify-write happens inside one Store transaction, not across two calls.
-- Never hold a std `Mutex`/`RefCell` guard across `.await` (deny `await_holding_lock`,
-  `await_holding_refcell_ref`). Never hold any shared lock across a network or child-process await.
-- Cancellation: a `CancellationToken` per run, a `TaskTracker` for shutdown drain, or dropping the
-  owning gpui `Task`. No generation/epoch counters (ratchet `generation_counter`), no admission
-  semaphores in front of one connection, no operation counters.
-- No UI-thread blocking: no `block_on`, no sync Store calls, no file IO in `render`.
-- Events: one `RuntimeEvent` broadcast for coarse invalidation; on `RecvError::Lagged` re-read the
-  snapshot. Per-run streams come from the method that starts the run. No cursor-paged polling of
-  the event table for in-process consumers.
-- No `std::thread::sleep`/`tokio::time::sleep` in tests (ratchet `clippy:disallowed_methods`).
-  Production waits use `sleep_until` a computed deadline with `#[expect(..., reason)]`.
-- Child processes Hull spawns for the user (shell, hooks, MCP) get their environment from
-  `project_shell_environment`, built from the login-shell env captured once at startup. Never
-  `env_clear()` anywhere else; never `std::env::set_var`.
+## Layers and tests
 
-## Ownership
-- Take `&T`/`&str`/`&[T]`; take ownership only when you store it. Clone an `Arc`, not the data.
-- No `.clone()` to quiet the borrow checker in a loop; restructure. No `Rc<RefCell<..>>` in props.
-- Shared mutable state is `Arc<Mutex<T>>` owned by one subsystem, never a field on a god struct.
+Dependencies flow `core <- store/providers/mcp/voice <- runtime <- app/cli`; `voice` is also used directly by app behind its feature and by CLI for model install. `scripts/check-deps` enforces edges. gpui, tracing-subscriber, dotenvy, clap and anyhow are surface-only.
 
-## Layering
-```
-hull-core  <-  hull-store, hull-providers, hull-mcp, hull-voice  <-  hull-runtime  <-  hull-app, hull-cli
-(hull-voice is also used directly by hull-app, behind its `voice` feature, and by hull-cli for the model install)
-```
-- Edges are enforced by `scripts/check-deps` (cargo metadata). gpui, tracing-subscriber, dotenvy,
-  clap and anyhow are surface-only.
-- `hull-core`: ids, messages, domain records, pure validation. No IO, UI formatting, audio or provider code.
-- `hull-store`: tables and queries. No project-filesystem IO outside `persistence.rs`
-  (ratchet `store_fs_io`). Queried or constrained data is a real column, never `json_extract`
-  (ratchet `store_json_extract`). Every `CREATE TABLE` is preceded by `-- GOAL <n>: <why>`
-  (ratchet `schema_tables_without_goal`); the table count only goes down (`schema_tables`).
-- `hull-runtime`: the only API the app and CLI use. It exposes intent methods (send_to_seat,
-  start_work, answer_decision, set_away) and DTOs; it picks run ids. It never `pub use`s store
-  types (ratchet `runtime_reexports_store`, `app_store_types`).
-- `hull-cli`: the `hull` binary (clap grammar, tracing init), on the runtime public API only
-  (plus `hull-voice` for `hull voice install`).
-- `hull-app`: views and entity models only. No orchestration loops, wake dispatch or retry policy.
-
-## Naming
-- Full words. Names say what a thing is, not where it came from (`settings_view`, not `shortcuts_view`
-  for the Settings screen). No `hull_` prefixes on modules inside Hull.
-- No slice, mission or work-package codes (`F5c`, `Slice04`, `SLICE06`, `WP2`) anywhere in code,
-  test names, env vars or fixtures. Check: `process_code` ratchet.
-- No `legacy` paths or `serde(default)` on persisted-only types while there are no migrations.
-  Check: `legacy` ratchet.
-
-## Tools and tests
-- A tool is one file implementing `RuntimeTool { name, schema, scope, execute }` plus one
-  registration line. No closed tool enum, no per-tool `else if` arm in dispatch.
-- One fake provider in `hull_providers::testing` behind a `test-support` feature, re-exported as
-  `hull_runtime::testing`. Check: `fake_provider` ratchet.
-- One integration test binary per crate (`tests/integration.rs` with `mod`s), no `autotests = false`.
-  Check: `test_targets` ratchet.
-- `#[cfg(test)]` only on `mod` and `use` items. No `*_for_test` functions (ratchet `for_test_fn`).
-- Never write a transcript record that the prompt builder must filter back out; use a typed entry kind.
+- Core owns domain records and pure validation; no IO, UI formatting, audio or provider code. Store owns tables/queries, with project filesystem IO only in `persistence.rs`. Queried/constrained data is a column, not `json_extract`; each table names its GOAL item and the table count only falls.
+- Runtime is the app/CLI API: intent methods and DTOs, run IDs assigned there, no store type re-exports. App owns views/entity models, not orchestration, wake dispatch or retry policy. CLI uses Runtime, plus voice for model installation.
+- Tools use one `RuntimeTool` implementation and registration, not a closed enum or per-tool dispatch chain. One fake provider is re-exported as `hull_runtime::testing`; one integration binary per crate. No `*_for_test` methods or test-only production fields. Tests protect user behavior or costly silent failures, not wiring. `#[cfg(test)]` is for `mod` and `use` items.
+- Transcript records use typed entry kinds, not records the prompt builder must later filter out.
 
 ## Machinery
-Off by default: idempotency keys (`CommandId`), revision CAS, event sourcing and fat event
-payloads, outboxes and effect ledgers, leases and fences, reconciliation passes, receipts, replay
-hashes and source-revision pins, generation counters, admission gates and semaphores, retry and
-backoff state machines, per-field byte or count caps on local files, capability negotiation,
-extra broadcast channels, many-state enums (`State|Phase|Stage|Disposition`).
 
-Allowed only when all three hold:
-1. The PR body names the GOAL item and links an observed failure (issue or log). Checked in review.
-2. The definition has a `// why: <race or failure it prevents>` comment.
-3. A behaviour test fails without it.
-
-`CommandId` survives only on user commands the UI holds across a pending state and a retry.
-`expected_revision` survives only where a user edit races an agent edit (drafts, routine edit,
-profile text). Ratchets: `command_id_new`, `source_revision_new`.
+Idempotency keys, revision CAS, ledgers, leases, reconciliation, replay hashes, generation counters, admission gates, retry state machines, local file caps, extra channels and many-state enums are off by default. Introduce one only when the PR identifies a GOAL item and observed failure, the definition explains the prevented race, and a behavior test fails without it. `CommandId` is for user commands held across pending/retry; `expected_revision` is for edits racing agents.
 
 ## Invariants
-These are load-bearing. A PR that removes one says why. Each names the behaviour test that
-fails if it breaks (paths under `crates/`):
-1. File edits and patches reject files changed since the authorized read. Test: `project_edit_rejects_a_file_changed_after_the_authorized_read` (runtime/src/tests/project_file_tools.rs). Mutation serialization uses a shared synchronous mutex only inside blocking work; no mutex spans `.await`.
-2. File writes are atomic (temp file + rename).
-   Test: `failed_write_leaves_original_and_removes_temporary_file` (runtime/src/project_file_write.rs).
-3. A tool call from an interrupted run is never re-dispatched automatically; on restart an
-   unmatched `tool_use` gets a synthetic "interrupted, outcome unknown" result. Provider fallback
-   never retries an attempt that already dispatched a tool.
-   Test: `restart_mid_tool_appends_interrupted_result_and_never_reruns_tool` (store/tests/restart_recovery.rs).
-   The fallback test returns with the fallback wiring (agent loop unit); fallback is unreachable until then.
-4. Secrets never enter transcripts, logs, Debug output or web_fetch headers.
-   Tests: `route_debug_redacts_configured_secrets` (providers/src/lib.rs),
-   `fetch_returns_readable_content_without_exposing_query_secrets` (runtime/src/web_fetch/tests.rs).
-5. File-tool paths default to OS-user access. The planned optional project-folder limit, once implemented, must reject paths outside the selected canonical root, including symlink escapes; other path contexts stay independent.
-   Test: `project_file_tools_accept_parent_absolute_and_symlink_paths` covers current default behavior; the optional limit (#3283) is outside alpha.
-6. web_fetch pins DNS and blocks local redirects.
-   Tests: `fetch_pins_connections_to_the_validated_dns_addresses`,
-   `fetch_stops_a_public_to_loopback_redirect_before_the_second_request` (runtime/src/web_fetch/tests.rs).
-7. Never open agent-supplied URLs or paths without a user action. Reject control/bidi characters, allow only HTTP(S) browser links, and refuse executable files when opening in a default app.
-   Tests: `local_link_rejects_controls_and_decodes_relative_paths` and `system_open_refuses_executables_and_symlinks_to_them` (app/src/transcript/links.rs).
-8. MCP sessions never reinitialize and replay a call after an expired session.
-   Test: `expired_http_session_fails_the_call_without_reinitializing_or_replaying_it` (mcp/tests/protocol.rs).
-9. Store open never deletes a file it cannot identify as Hull's (schema identity check in `persistence.rs`).
-   Tests: `open_does_not_remove_an_unrecognized_database_with_hull_table_names`,
-   `opening_unrecognized_v56_database_preserves_its_contents` (store/src/persistence.rs).
+
+A PR removing one says why. Tests below are under `crates/`.
+
+1. File edits/patches reject changes since authorized read; mutation serialization is synchronous inside blocking work, never across `.await`. `project_edit_rejects_a_file_changed_after_the_authorized_read`.
+2. Writes are atomic (temp file and rename). `failed_write_leaves_original_and_removes_temporary_file`.
+3. Never automatically re-dispatch an interrupted or already-dispatched tool; restart records an unmatched `tool_use` as interrupted/unknown. `restart_mid_tool_appends_interrupted_result_and_never_reruns_tool`.
+4. Secrets never enter transcripts, logs, Debug or web-fetch headers. `route_debug_redacts_configured_secrets`; `fetch_returns_readable_content_without_exposing_query_secrets`.
+5. File tools default to OS-user access; any future optional project-folder limit rejects canonical-root and symlink escapes. `project_file_tools_accept_parent_absolute_and_symlink_paths` protects the current default.
+6. `web_fetch` pins DNS and blocks local redirects. `fetch_pins_connections_to_the_validated_dns_addresses`; `fetch_stops_a_public_to_loopback_redirect_before_the_second_request`.
+7. Open agent-supplied paths/URLs only on user action; reject control/bidi characters, allow HTTP(S) browser links and refuse executable files. `local_link_rejects_controls_and_decodes_relative_paths`; `system_open_refuses_executables_and_symlinks_to_them`.
+8. MCP never reinitializes and replays a call after session expiry. `expired_http_session_fails_the_call_without_reinitializing_or_replaying_it`.
+9. Store open never deletes an unrecognized file. `open_does_not_remove_an_unrecognized_database_with_hull_table_names`; `opening_unrecognized_v56_database_preserves_its_contents`.
 
 ## GPUI
-- `render` reads state. No `cx.new`, `set_global`, theme application, title setting, counter bumps
-  or env reads in `render`; do them in the handler that changed the state.
-- The app root is a thin workspace holding one `Entity` per destination. Each view owns its tasks,
-  focus handles and loading state, and emits events (`EventEmitter`) instead of holding a
-  `WeakEntity` of the shell.
-- Commands are `actions!` with `KeyBinding::new(.., Some(context))`, handled with `.on_action` under
-  a `.key_context`. No raw keystroke matching outside text inputs. Check: `app_key_down` ratchet.
-- Theme is a gpui `Global` read via `cx.hull_theme()`; no `theme: &Theme` parameters.
-- Use the gpui-component widget when 0.8.0 ships one (tab, dialog, notification, empty, skeleton,
-  setting, list, diff, questionnaire, title_bar, spinner). Hand-rolling needs a `ponytail:` comment
-  naming the gap.
-- No `px(` literals or raw colours outside `theme.rs` and `components/`. Check: `ui_px`, `ui_colour` ratchets.
-- Env and argv are read once in `main.rs` (and the capture module behind `offscreen-capture`).
-  Check: `app_env_read` ratchet.
-- One chat renderer: Hull chat and seat chat both render through the transcript view.
+
+- `render` reads state; do not create entities, mutate globals/theme/title, increment counters or read env there. Views own tasks, focus and loading state, emitting events instead of holding a shell `WeakEntity`; the app root is a thin workspace with one entity per destination.
+- Use contextual `actions!` and `KeyBinding`, not raw key matching outside inputs. Theme is a gpui `Global` via `cx.hull_theme()`. Env/argv are read once in `main.rs` (and the offscreen capture module).
+- Reuse gpui-component widgets when available; document a real gap for hand-rolled replacements. Use theme/components tokens, not raw colours or `px` in views. Hull and seat chat share the transcript renderer.
