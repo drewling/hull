@@ -1384,7 +1384,7 @@ impl HullChatResponseFixture {
             ))
             .unwrap();
         runtime
-            .set_initial_host_provider_route_settings(Self::host_route_settings(route_id))
+            .set_initial_host_provider_route_settings(Self::host_route_settings(route_id.clone()))
             .unwrap();
         let data = RuntimeProjectData::for_test_with_data_dir(
             runtime.clone(),
@@ -1394,6 +1394,27 @@ impl HullChatResponseFixture {
             root.path().to_path_buf(),
         )
         .host_data();
+        let model_data = crate::runtime_data::RuntimeModelData::new(data.clone(), None);
+        let cached = hull_runtime::IdentifiedRouteModelDiscovery {
+            identity: model_data.catalog_request_identity(&route_id).unwrap(),
+            outcome: hull_runtime::RouteModelDiscovery::Complete {
+                models: vec![hull_runtime::ProviderModel {
+                    id: "claude-haiku-5-5".into(),
+                    display_name: None,
+                    context_window_tokens: None,
+                    max_output_tokens: None,
+                    pricing: None,
+                    supported_efforts: vec!["low".into(), "high".into()],
+                }],
+            },
+            built_in: false,
+            cached: false,
+            credential_denied: false,
+            refused: false,
+        };
+        executor
+            .block_on(model_data.cache_route_models(route_id, &cached))
+            .unwrap();
         (runtime, data, provider)
     }
 
