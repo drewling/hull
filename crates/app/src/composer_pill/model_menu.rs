@@ -24,7 +24,10 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
-use super::{ModelChoiceListener, ModelChoiceTarget, ModelMenuNotice, ModelPickerChoice};
+use super::{
+    ModelChoiceListener, ModelChoiceTarget, ModelMenuNotice, ModelPickerChoice,
+    ModelPickerChoiceStyle,
+};
 
 type FallbackScroll = (ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>);
 
@@ -175,6 +178,7 @@ impl ModelMenu {
             && self.choices.len() == 1
             && self.choices.first().is_some_and(|choice| {
                 matches!(choice.target, Some(ModelChoiceTarget::OpenSettings))
+                    && choice.style != ModelPickerChoiceStyle::InlineRetry
             })
     }
 
@@ -204,7 +208,11 @@ impl ModelMenu {
         let query = self.search.read(cx).value().to_lowercase();
         let searching = !self.no_search_state() && !query.is_empty();
         let current_visible = self.choices.get(self.selected).is_some_and(|choice| {
-            enabled(choice) && Self::visible(choice, &query) && (!searching || is_model(choice))
+            enabled(choice)
+                && Self::visible(choice, &query)
+                && (!searching
+                    || is_model(choice)
+                    || choice.style == ModelPickerChoiceStyle::InlineRetry)
         });
         if (searching || !self.settings_highlighted) && !current_visible {
             self.selected = self
@@ -213,7 +221,9 @@ impl ModelMenu {
                 .position(|choice| {
                     enabled(choice)
                         && Self::visible(choice, &query)
-                        && (!searching || is_model(choice))
+                        && (!searching
+                            || is_model(choice)
+                            || choice.style == ModelPickerChoiceStyle::InlineRetry)
                 })
                 .unwrap_or(self.choices.len() + usize::from(searching));
             self.settings_highlighted = self.selected == self.choices.len();
