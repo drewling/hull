@@ -47,7 +47,7 @@ void hull_control_glass_backdrop_frame(void *handle, void *native_view, float x,
     backdrop.layer.backgroundColor = [NSColor colorWithSRGBRed:red green:green blue:blue alpha:1].CGColor;
 }
 
-void *hull_control_glass_create(void *native_view, float radius, bool below) {
+void *hull_control_glass_create(void *native_view, float radius) {
 #if __has_include(<AppKit/NSGlassEffectView.h>)
     if (@available(macOS 26.0, *)) {
         NSView *view = (__bridge NSView *)native_view;
@@ -63,7 +63,7 @@ void *hull_control_glass_create(void *native_view, float radius, bool below) {
 #endif
         [overlay addSubview:glass];
         [overlay setAccessibilityElement:NO];
-        [view.superview addSubview:overlay positioned:below ? NSWindowBelow : NSWindowAbove relativeTo:view];
+        [view.superview addSubview:overlay positioned:NSWindowBelow relativeTo:view];
         return (__bridge_retained void *)overlay;
     }
 #endif
