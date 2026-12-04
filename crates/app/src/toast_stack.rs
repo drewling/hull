@@ -50,6 +50,7 @@ const TOAST_MAX_HEIGHT: f32 = 56.;
 const TOAST_RADIUS: f32 = 24.;
 
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
+type FullMessageCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 type SecondaryActionBuilder =
     Rc<dyn Fn(Option<gpui::Bounds<gpui::Pixels>>, &Window, &App) -> AnyElement>;
 
@@ -90,7 +91,7 @@ pub(crate) struct Notice {
     key: Option<Key>,
     error: bool,
     message: Option<SharedString>,
-    on_full_message: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_full_message: Option<FullMessageCallback>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
     secondary_action: Option<SecondaryActionBuilder>,
