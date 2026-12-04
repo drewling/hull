@@ -81,10 +81,12 @@ impl ModelMenu {
         keyboard: bool,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        if matches!(
-            choice.target,
-            Some(ModelChoiceTarget::RefreshSelection | ModelChoiceTarget::RetryDiscovery(_))
-        ) {
+        if choice.style == ModelPickerChoiceStyle::InlineRetry
+            || matches!(
+                choice.target,
+                Some(ModelChoiceTarget::RefreshSelection | ModelChoiceTarget::RetryDiscovery(_))
+            )
+        {
             return self.retry_row(index, choice, keyboard, cx);
         }
         let theme = cx.hull_theme();
@@ -246,7 +248,13 @@ impl ModelMenu {
                             .id(("model-retry", index))
                             .debug_selector(|| "model-selection-retry".to_owned())
                             .underline()
-                            .child("Retry"),
+                            .child(
+                                if matches!(choice.target, Some(ModelChoiceTarget::OpenSettings)) {
+                                    "Sign in"
+                                } else {
+                                    "Retry"
+                                },
+                            ),
                     ),
             )
             .into_any_element()
@@ -371,7 +379,12 @@ pub(super) fn choice_accessible_label(
         label.push_str(reason);
     }
     if choice.style == ModelPickerChoiceStyle::InlineRetry {
-        format!("{} Retry", choice.label)
+        let action = if matches!(choice.target, Some(ModelChoiceTarget::OpenSettings)) {
+            "Sign in"
+        } else {
+            "Retry"
+        };
+        format!("{} {action}", choice.label)
     } else {
         label
     }

@@ -14,7 +14,7 @@ use std::rc::Rc;
 #[cfg(test)]
 pub(crate) const LOADING_MODEL_STATUS: &str = "Checking providers…";
 pub(crate) const MODEL_SELECTION_SAVED_FOR_NEXT_TURN: &str = "Saved for the next turn";
-pub(crate) const MODEL_DISCOVERY_FAILED: &str = "Couldn’t load models.";
+pub(crate) const MODEL_DISCOVERY_FAILED: &str = "Couldn’t load models: request failed.";
 pub(crate) const NO_MODEL_SELECTED: &str = "No model selected";
 use tokio_util::sync::CancellationToken;
 

@@ -547,6 +547,7 @@ impl ModelPage {
             .collect::<Vec<_>>();
         let count = rows.len();
         let status = match self.load_error.as_ref() {
+            Some(reason) if reason.starts_with("Couldn’t load models") => reason.to_string(),
             Some(reason) => format!("Couldn’t load models: {reason}"),
             None => "Choose the models you want to use.".to_owned(),
         };

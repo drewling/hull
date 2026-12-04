@@ -588,7 +588,7 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
         assert_eq!(
             picker.menu_status(),
             Some(crate::composer_pill::ModelMenuNotice::Text(
-                "Provider access was denied. Check its connection in Settings.".to_owned()
+                "Couldn’t load models: provider access denied.".to_owned()
             ))
         );
         assert!(picker.discovery_retry_routes.is_empty());
@@ -638,7 +638,7 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
         assert_eq!(
             picker.menu_status(),
             Some(crate::composer_pill::ModelMenuNotice::Text(
-                "macOS denied access to a saved provider credential.".to_owned()
+                "Couldn’t load models: credential access denied.".to_owned()
             ))
         );
         assert!(picker.discovery_retry_routes.is_empty());
@@ -868,7 +868,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
             assert_eq!(
                 picker.menu_status(),
                 Some(crate::composer_pill::ModelMenuNotice::Text(
-                    "This endpoint did not confirm the model list is complete.".to_owned()
+                    "Couldn’t load models: incomplete provider response.".to_owned()
                 ))
             );
             assert!(picker.discovery_error.is_none());
@@ -898,7 +898,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
             );
             assert_eq!(
                 picker.status.as_deref(),
-                Some("This endpoint did not confirm the model list is complete.")
+                Some("Couldn’t load models: incomplete provider response.")
             );
             assert!(picker.discovery_error.is_none());
             assert_eq!(
@@ -965,11 +965,10 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
             assert!(picker.menu_status().is_none());
             assert!(picker.reload_task.is_none());
             assert!(picker.choices().iter().any(|choice| {
-                choice.label == "Refresh models"
-                    && matches!(
-                        choice.target,
-                        Some(crate::composer_pill::ModelChoiceTarget::RetryDiscovery(_))
-                    )
+                matches!(
+                    choice.target,
+                    Some(crate::composer_pill::ModelChoiceTarget::RetryDiscovery(_))
+                )
             }));
         });
     });

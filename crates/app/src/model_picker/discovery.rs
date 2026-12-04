@@ -748,11 +748,11 @@ fn update_discovered_models(
     .then(|| request.discovery_cancellation.clone());
     if !this.saved_notice_pending {
         this.status = if credential_denied {
-            Some("macOS denied access to a saved provider credential.".to_owned())
+            Some("Couldn’t load models: credential access denied.".to_owned())
         } else if provider_denied {
-            Some("Provider access was denied. Check its connection in Settings.".to_owned())
+            Some("Couldn’t load models: provider access denied.".to_owned())
         } else if live_incomplete {
-            Some("This endpoint did not confirm the model list is complete.".to_owned())
+            Some("Couldn’t load models: incomplete provider response.".to_owned())
         } else if matches!(result, Ok(DiscoveryStatus::Failed) | Err(())) {
             Some(super::MODEL_DISCOVERY_FAILED.to_owned())
         } else {
