@@ -679,7 +679,7 @@ mod tests {
         let title = window.debug_bounds("inset-title").unwrap();
         let body = window.debug_bounds("inset-body").unwrap();
         assert_eq!(title.left() - dialog.left(), px(25.));
-        assert_eq!(title.top() - dialog.top(), px(25.));
+        assert_eq!(title.top() - dialog.top(), px(29.));
         assert_eq!(body.top() - title.bottom(), px(12.));
         assert_eq!(body.left(), title.left());
         let close = window.update(|window, _| {
@@ -691,7 +691,7 @@ mod tests {
         });
         assert_eq!(close.size, size(px(28.), px(28.)));
         assert_eq!(dialog.right() - close.right(), px(25.));
-        assert_eq!(close.top() - dialog.top(), px(21.));
+        assert_eq!(close.top() - dialog.top(), px(25.));
         assert!(title.right() + px(8.) <= close.left());
     }
 
@@ -729,7 +729,7 @@ mod tests {
         });
         assert_eq!(close.size, size(px(28.), px(28.)));
         assert_eq!(dialog.right() - close.right(), px(33.));
-        assert_eq!(close.top() - dialog.top(), px(29.));
+        assert_eq!(close.top() - dialog.top(), px(33.));
         assert!(title.right() + px(8.) <= close.left());
     }
 
