@@ -67,6 +67,36 @@ async fn codex_catalog_uses_account_and_excludes_hidden_models() {
     assert_eq!(result.models[1].id, "gpt-other");
 }
 
+#[tokio::test]
+async fn codex_catalog_preserves_quota_status() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/codex/models", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        read_request(&mut socket);
+        write!(
+            socket,
+            "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        )
+        .unwrap();
+    });
+    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(r#"{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture-account"}}"#);
+    let secret = Secret::new(format!("fixture.{payload}.signature"));
+    let result = list_codex_models(
+        &Client::new(),
+        &endpoint,
+        &secret,
+        &CancellationToken::new(),
+    )
+    .await;
+    server.join().unwrap();
+    assert!(matches!(
+        result,
+        Err(ProviderError::HttpResponse { status: 429, .. })
+    ));
+}
+
 #[test]
 fn discovery_excludes_non_chat_ids_without_rejecting_chat_names() {
     for id in [
