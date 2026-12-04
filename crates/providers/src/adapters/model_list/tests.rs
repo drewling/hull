@@ -236,6 +236,38 @@ async fn catalog_response_budget_applies_across_pages() {
 }
 
 #[tokio::test]
+async fn compatible_models_use_provider_creation_order_across_pages() {
+    let (endpoint, server) = fixture(vec![
+        (
+            "GET /v1/models ",
+            r#"{"data":[{"id":"old","created":1}],"has_more":true,"last_id":"old"}"#,
+        ),
+        (
+            "GET /v1/models?after=old ",
+            r#"{"data":[{"id":"new","created":3},{"id":"middle","created":2}],"has_more":false}"#,
+        ),
+    ]);
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(
+        result
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["new", "middle", "old"]
+    );
+}
+
+#[tokio::test]
 async fn compatible_catalogs_keep_full_empty_and_cursor_responses() {
     let (endpoint, server) = fixture(vec![
         (
