@@ -435,7 +435,7 @@ async fn configured_work_route(
         .request_defaults
         .iter()
         .find(|(configured, _)| configured == &route)
-        .map(|(_, defaults)| *defaults)
+        .map(|(_, defaults)| defaults.clone())
         .unwrap_or_default();
     Ok(Some(CliWorkRoute {
         route,

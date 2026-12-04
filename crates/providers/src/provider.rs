@@ -5,30 +5,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{FailureKind, Route};
 
-/// Provider-neutral generation effort levels understood by the configured adapters.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ProviderEffort {
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
-}
-
-impl ProviderEffort {
-    /// Returns the lowercase provider wire value.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Xhigh => "xhigh",
-            Self::Max => "max",
-        }
-    }
-}
+/// Provider-reported generation effort wire value.
+pub type ProviderEffort = String;
 
 /// Whether an adapter's successful model response exhausts its provider pagination protocol.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,21 +47,6 @@ pub struct ProviderModelList {
     pub source_host: Option<String>,
     /// Status of the final successful HTTP response, if observed.
     pub http_status: Option<u16>,
-}
-
-impl std::str::FromStr for ProviderEffort {
-    type Err = ();
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "low" => Ok(Self::Low),
-            "medium" => Ok(Self::Medium),
-            "high" => Ok(Self::High),
-            "xhigh" => Ok(Self::Xhigh),
-            "max" => Ok(Self::Max),
-            _ => Err(()),
-        }
-    }
 }
 
 /// Boxed future used to keep [`Provider`] object-safe without an async-trait dependency.
@@ -166,7 +129,7 @@ impl ProviderRequest {
 
     /// Sets an optional provider-supported reasoning effort.
     #[must_use]
-    pub const fn with_effort(mut self, effort: Option<ProviderEffort>) -> Self {
+    pub fn with_effort(mut self, effort: Option<ProviderEffort>) -> Self {
         self.effort = effort;
         self
     }
@@ -227,8 +190,8 @@ impl ProviderRequest {
     }
 
     #[must_use]
-    pub const fn effort(&self) -> Option<ProviderEffort> {
-        self.effort
+    pub fn effort(&self) -> Option<ProviderEffort> {
+        self.effort.clone()
     }
 }
 
