@@ -387,6 +387,12 @@ impl Runtime {
                 ..
             }) | Err(ProviderError::Refused)
         );
+        let refused = refused
+            || matches!(
+                &result,
+                Err(ProviderError::HttpResponse { status: 400..=499, source, .. })
+                    if matches!(source.as_ref(), ProviderError::Authentication)
+            );
         let credential_denied = matches!(&result, Err(ProviderError::KeychainAccessDenied));
         if refused || credential_denied {
             *gate
@@ -432,6 +438,16 @@ impl Runtime {
                 Ok(RouteModelDiscovery::Failed {
                     reason: "Hull couldn’t access the provider credential. Check the connection in Settings, then try again.".to_owned(),
                     retryable: true,
+                })
+            }
+            Err(ProviderError::HttpResponse { status, source, .. })
+                if (400..=499).contains(&status)
+                    && !matches!(status, 401 | 403)
+                    && matches!(source.as_ref(), ProviderError::Authentication) =>
+            {
+                Ok(RouteModelDiscovery::Failed {
+                    reason: format!("The provider rejected the sign-in (HTTP {status})."),
+                    retryable: false,
                 })
             }
             Err(ProviderError::HttpResponse { status: 401 | 403, .. } | ProviderError::Refused) => {

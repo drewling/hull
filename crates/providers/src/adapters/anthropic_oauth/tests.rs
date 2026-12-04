@@ -490,7 +490,7 @@ async fn subscription_catalog_preserves_http_failure_statuses() {
 
 #[tokio::test]
 async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
-    for status in [403, 503] {
+    for status in [400, 403, 503] {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let token_url = Url::parse(&format!(
             "http://{}/oauth/token",
@@ -528,10 +528,16 @@ async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
             let (mut stream, _) = listener.accept().await.unwrap();
             let _ = read_request(&mut stream).await;
             use tokio::io::AsyncWriteExt as _;
+            let body = match status {
+                400 => r#"{"error":"invalid_grant"}"#,
+                403 => r#"{"error":"synthetic-secret-must-not-leak"}"#,
+                _ => "",
+            };
             stream
                 .write_all(
                     format!(
-                        "HTTP/1.1 {status} Test\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        "HTTP/1.1 {status} Test\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
                     )
                     .as_bytes(),
                 )
@@ -545,20 +551,11 @@ async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
         )
         .await;
         server.await.unwrap();
-        if status == 403 {
-            assert!(matches!(
-                result,
-                Err(crate::ProviderError::HttpResponse { status: 403, .. })
-            ));
-        } else {
-            assert!(matches!(
-                result,
-                Err(crate::ProviderError::Caused {
-                    kind: crate::FailureKind::Authentication,
-                    ..
-                })
-            ));
-        }
+        assert!(matches!(
+            result,
+            Err(crate::ProviderError::HttpResponse { status: actual, ref message, .. })
+                if actual == status && message.as_deref() == (status == 400).then_some("invalid_grant")
+        ));
     }
 }
 

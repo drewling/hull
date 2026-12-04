@@ -3,7 +3,7 @@ const ERR_SEC_INTERACTION_NOT_ALLOWED: i32 = -25308;
 /// Security.framework's `errSecNoDefaultKeychain` status code.
 pub(crate) const ERR_SEC_NO_DEFAULT_KEYCHAIN: i32 = -25307;
 
-fn security_status(error: &keyring_core::error::Error) -> Option<i32> {
+pub(crate) fn security_status(error: &keyring_core::error::Error) -> Option<i32> {
     match error {
         keyring_core::error::Error::PlatformFailure(source)
         | keyring_core::error::Error::NoStorageAccess(source) => source
