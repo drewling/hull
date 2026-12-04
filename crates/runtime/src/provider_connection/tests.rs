@@ -264,8 +264,10 @@ async fn reconnect_to_new_identity_does_not_clear_a_denied_new_catalog() {
         .outcome;
     assert!(matches!(
         result,
-        crate::RouteModelDiscovery::Incomplete { models }
-            if models.iter().any(|model| model.id == hull_providers::DEFAULT_ANTHROPIC_MODEL)
+        crate::RouteModelDiscovery::Failed {
+            retryable: false,
+            ..
+        }
     ));
     assert!(*denied.denial.lock().unwrap() == Some(crate::seat_model::CatalogDenial::Provider));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
@@ -330,7 +332,7 @@ async fn keyless_catalog_http_statuses_distinguish_denials_from_missing_endpoint
 }
 
 #[tokio::test]
-async fn builtin_catalog_survives_list_failures_without_repeating_refusals() {
+async fn list_failures_do_not_invent_models_or_repeat_refusals() {
     use hull_providers::{FailureKind, ProviderError};
     for status in [Some(401), Some(403), Some(404), None] {
         let directory = tempfile::tempdir().unwrap();
@@ -365,10 +367,10 @@ async fn builtin_catalog_survives_list_failures_without_repeating_refusals() {
             .await
             .unwrap();
         assert_eq!(result.refused, matches!(status, Some(401 | 403)));
-        assert!(
-            matches!(result.outcome, crate::RouteModelDiscovery::Incomplete { models }
-            if models.iter().any(|model| model.id == hull_providers::DEFAULT_ANTHROPIC_MODEL))
-        );
+        assert!(matches!(
+            result.outcome,
+            crate::RouteModelDiscovery::Failed { .. }
+        ));
         if result.refused {
             {
                 let mut registry = runtime.inner.route_registry.write().unwrap();
@@ -385,10 +387,10 @@ async fn builtin_catalog_survives_list_failures_without_repeating_refusals() {
                 .await
                 .unwrap();
             assert!(again.refused);
-            assert!(
-                matches!(again.outcome, crate::RouteModelDiscovery::Incomplete { models }
-                if models.iter().any(|model| model.id == hull_providers::DEFAULT_ANTHROPIC_MODEL))
-            );
+            assert!(matches!(
+                again.outcome,
+                crate::RouteModelDiscovery::Failed { .. }
+            ));
         }
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
