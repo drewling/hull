@@ -919,6 +919,10 @@ impl RenderOnce for Button {
             .whitespace_nowrap()
             .items_center()
             .justify_center()
+            .when_some(instance_style.justify_content, |mut content, justify| {
+                content.style().justify_content = Some(justify);
+                content
+            })
             .button_text_size(self.size)
             .when(
                 (self.outline && matches!(style, ButtonVariant::Default))
@@ -1429,7 +1433,7 @@ impl ButtonVariant {
                     cx.theme().tokens.button_secondary_active.into()
                 }
             }
-            Self::Ghost => cx.theme().tokens.button_active.into(),
+            Self::Ghost => cx.theme().tokens.list_active.into(),
             Self::Danger => {
                 if outline {
                     self.outline_background(ButtonStyleState::Active, cx)

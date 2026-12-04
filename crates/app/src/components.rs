@@ -575,6 +575,50 @@ mod tests {
     }
 
     #[gpui::test]
+    fn explicit_button_justification_moves_content_without_changing_default(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct AlignmentHarness;
+        impl gpui::Render for AlignmentHarness {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        action_button("leading", ActionVariant::Ghost, ActionSize::Default)
+                            .w(px(180.))
+                            .justify_start()
+                            .child(
+                                div()
+                                    .debug_selector(|| "leading-label".into())
+                                    .child("Choice"),
+                            ),
+                    )
+                    .child(
+                        action_button("centered", ActionVariant::Ghost, ActionSize::Default)
+                            .w(px(180.))
+                            .child(
+                                div()
+                                    .debug_selector(|| "centered-label".into())
+                                    .child("Choice"),
+                            ),
+                    )
+            }
+        }
+
+        cx.update(crate::theme::init_test_app);
+        let (_, window) = cx.add_window_view(|_, _| AlignmentHarness);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let leading = window.debug_bounds("leading-label").unwrap();
+        let centered = window.debug_bounds("centered-label").unwrap();
+        assert!(leading.left() + px(40.) < centered.left());
+    }
+
+    #[gpui::test]
     fn small_outline_edit_keeps_its_compact_target_and_keyboard_action(
         cx: &mut gpui::TestAppContext,
     ) {
