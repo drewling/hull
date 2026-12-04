@@ -699,16 +699,17 @@ fn update_discovered_models(
     this.discovery_error = (!this.discovery_retry_routes.is_empty()
         || !this.discovery_reopen_routes.is_empty())
     .then(|| request.discovery_cancellation.clone());
-    if !this.saved_notice_pending {
-        this.status = if credential_denied {
-            Some("Couldn’t load models: credential access denied.".to_owned())
-        } else if provider_denied {
-            Some("Couldn’t load models: provider access denied.".to_owned())
-        } else if matches!(result, Ok(DiscoveryStatus::Failed) | Err(())) {
-            Some(super::MODEL_DISCOVERY_FAILED.to_owned())
-        } else {
-            None
-        };
+    let error = if credential_denied {
+        Some("Couldn’t load models: credential access denied.".to_owned())
+    } else if provider_denied {
+        Some("Couldn’t load models: provider access denied.".to_owned())
+    } else if matches!(result, Ok(DiscoveryStatus::Failed) | Err(())) {
+        Some(super::MODEL_DISCOVERY_FAILED.to_owned())
+    } else {
+        None
+    };
+    if error.is_some() || !this.saved_notice_pending {
+        this.status = error;
     }
     this.sync_open_menu(cx);
     cx.notify();
