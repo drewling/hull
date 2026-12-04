@@ -411,7 +411,6 @@ impl ProviderProfiles {
                                 } else {
                                     page.models.push(model);
                                 }
-                                }
                             }
                         }
                         RouteModelDiscovery::Incomplete { .. } => {
