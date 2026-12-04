@@ -703,6 +703,9 @@ impl RenderOnce for Dialog {
         paddings.top = self.style.padding.top.map_or(px(24.), |pt| {
             pt.to_pixels(base_size, rem_size)
         });
+        if self.header.is_some() && self.title.is_some() {
+            paddings.top = (paddings.top - px(4.)).max(px(8.));
+        }
         if let Some(pb) = self.style.padding.bottom {
             paddings.bottom = pb.to_pixels(base_size, rem_size);
         }
@@ -817,17 +820,16 @@ impl RenderOnce for Dialog {
                                                         div()
                                                             .pl(paddings.left)
                                                             .pr(paddings.right)
-                                                            .pb(px(4.))
+                                                            .pb(if self.title.is_some() { px(10.) } else { px(4.) })
                                                             .child(header),
                                                     )
                                                 })
                                                 .when_some(self.title, |this, title| {
                                                     this.child(
                                                         DialogTitle::new()
-                                                            .min_h(px(28.))
-                                                            .flex()
-                                                            .flex_col()
-                                                            .justify_center()
+                                                            .when(self.props.close_button, |title| {
+                                                                title.min_h(px(28.)).flex().flex_col().justify_center()
+                                                            })
                                                             .pl(paddings.left)
                                                             .pr(if self.props.close_button { paddings.right.max(px(8.)) + px(36.) } else { paddings.right })
                                                             .child(title),
