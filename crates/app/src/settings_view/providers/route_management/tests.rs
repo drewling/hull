@@ -1516,6 +1516,12 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
             .any(|row| row.label() == Some("Model Haiku 4.5")),
         "the catalog includes older discovered models"
     );
+    assert!(
+        snapshots
+            .iter()
+            .any(|row| row.label() == Some("Live list: 3 models")),
+        "the provider reports the live catalog count"
+    );
     click_label(&mut window, "Search models");
     window.simulate_input("model-haiku-4-5");
     let labels = rendered_labels(&mut window);
