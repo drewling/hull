@@ -11,10 +11,19 @@ lints="panic indexing_slicing let_underscore_future \
 allow_attributes allow_attributes_without_reason too_many_lines too_many_arguments \
 fn_params_excessive_bools struct_excessive_bools disallowed_methods needless_pass_by_value"
 flags=(); for lint in $lints; do flags+=(-W "clippy::$lint"); done
-CLIPPY_CONF_DIR=scripts/ratchet cargo clippy --locked --workspace --all-targets --message-format=json --quiet -- "${flags[@]}" 2>/dev/null \
+lint_counts=$(CLIPPY_CONF_DIR=scripts/ratchet cargo clippy --locked --workspace --all-targets --message-format=json --quiet -- "${flags[@]}" 2>/dev/null \
   | jq -r 'select(.reason == "compiler-message") | .message
            | select((.code.code // "") | startswith("clippy::")) | .code.code as $lint
            | .spans[] | select(.is_primary) | "\($lint) \(.file_name):\(.line_start):\(.column_start)"' \
   | sort -u \
   | awk -v want="$lints" 'BEGIN { n = split(want, w, /[ \t\n]+/); for (i = 1; i <= n; i++) keep["clippy::" w[i]] = 1 }
-                         ($1 in keep) { c[substr($1, 9)]++ } END { for (k in c) print "clippy:" k " " c[k] }'
+                         ($1 in keep) { c[substr($1, 9)]++ } END { for (k in c) print "clippy:" k " " c[k] }')
+file_counts=$(git ls-files 'crates/*.rs' | grep -vE '/tests/|(^|/|_)tests\.rs$|/test_support\.rs$' \
+  | while IFS= read -r file; do
+      [ -f "$file" ] || continue
+      lines=$(awk '/^#\[cfg\(test\)\]$/ { if ((getline next_line) > 0 && next_line ~ /^(pub(\(crate\))? )?mod [a-z_0-9]+ *\{/) exit; n += 2; next } { n++ } END { print n + 0 }' "$file")
+      [ "$lines" -le 600 ] || printf 'file:%s %s\n' "$file" "$lines"
+    done)
+counts=$(printf '%s\n%s\n' "$lint_counts" "$file_counts" | sed '/^$/d' | sort)
+printf '%s\n' "$counts"
+printf '%s\n' "$counts" | python3 scripts/ratchet/check.py

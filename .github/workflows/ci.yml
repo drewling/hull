@@ -69,7 +69,6 @@ jobs:
         if: needs.classify.outputs.skip_compiled != 'true'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Quality ratchet
-        continue-on-error: true
         env:
           DOCS_ONLY_FAST_PATH: ${{ needs.classify.outputs.skip_compiled == 'true' }}
         run: |
