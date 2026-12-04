@@ -291,7 +291,7 @@ pub(crate) async fn login_with_receipt(
                     .map_err(|error| provider_auth_failure("manager", &error))?,
             );
             let attempt = sessions
-                .begin_sign_in(existing.clone())
+                .begin_sign_in(existing)
                 .await
                 .map_err(|error| provider_auth_failure("begin", &error))?;
             open_browser(attempt.authorization_url().as_str()).await?;
@@ -307,9 +307,7 @@ pub(crate) async fn login_with_receipt(
                 })?
         }
         AuthProvider::Anthropic => {
-            let reference = existing
-                .clone()
-                .unwrap_or_else(|| CredentialRef::from(route_profile));
+            let reference = existing.unwrap_or_else(|| CredentialRef::from(route_profile));
             login_anthropic(data_dir, &reference, guarded_commit(receipt)).await?;
             reference
         }
