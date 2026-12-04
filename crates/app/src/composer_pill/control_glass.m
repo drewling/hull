@@ -21,6 +21,32 @@ bool hull_control_glass_available(void *native_view) {
     return false;
 }
 
+void *hull_control_glass_backdrop_create(void *native_view) {
+#if __has_include(<AppKit/NSGlassEffectView.h>)
+    if (@available(macOS 26.0, *)) {
+        NSView *view = (__bridge NSView *)native_view;
+        HullControlGlass *backdrop = [[HullControlGlass alloc] initWithFrame:NSZeroRect];
+        backdrop.wantsLayer = YES;
+        [backdrop setAccessibilityElement:NO];
+        [view.superview addSubview:backdrop positioned:NSWindowBelow relativeTo:nil];
+        return (__bridge_retained void *)backdrop;
+    }
+#endif
+    return NULL;
+}
+
+void hull_control_glass_backdrop_frame(void *handle, void *native_view, float x, float width,
+                                       float red, float green, float blue) {
+    NSView *backdrop = (__bridge NSView *)handle;
+    NSView *view = (__bridge NSView *)native_view;
+    if (backdrop.superview == nil || backdrop.superview != view.superview) return;
+    NSRect bounds = view.bounds;
+    NSRect rect = NSMakeRect(NSMinX(bounds) + x, NSMinY(bounds), width, NSHeight(bounds));
+    NSRect frame = [view convertRect:rect toView:backdrop.superview];
+    if (!NSEqualRects(backdrop.frame, frame)) backdrop.frame = frame;
+    backdrop.layer.backgroundColor = [NSColor colorWithSRGBRed:red green:green blue:blue alpha:1].CGColor;
+}
+
 void *hull_control_glass_create(void *native_view, float radius, bool below) {
 #if __has_include(<AppKit/NSGlassEffectView.h>)
     if (@available(macOS 26.0, *)) {
