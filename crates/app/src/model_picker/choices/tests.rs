@@ -61,7 +61,7 @@ fn disabled_models_are_hidden_unless_saved() {
 }
 
 #[test]
-fn latest_menu_keeps_saved_older_model_and_unchanged_targets() {
+fn live_menu_keeps_older_models_and_saved_selection() {
     let route_id = RouteId::from("primary");
     let settings = HostProviderRouteSettings {
         route_summaries: vec![configured_summary(
@@ -96,7 +96,7 @@ fn latest_menu_keeps_saved_older_model_and_unchanged_targets() {
     );
     let without_selection = choices(&settings, None, true, &models);
     assert!(
-        !without_selection
+        without_selection
             .iter()
             .any(|choice| choice.label == "Model Haiku 4.5")
     );
