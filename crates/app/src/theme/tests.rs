@@ -156,7 +156,6 @@ fn native_glass_uses_disabled_and_selected_material_roles(cx: &mut gpui::TestApp
 #[gpui::test]
 fn shared_buttons_use_glass_and_24_28_point_sizes(cx: &mut gpui::TestAppContext) {
     use crate::components::{ActionSize, ActionVariant, action_button};
-    use gpui_kit::TestSupportExt as _;
 
     struct Harness;
     impl Render for Harness {
@@ -167,16 +166,25 @@ fn shared_buttons_use_glass_and_24_28_point_sizes(cx: &mut gpui::TestAppContext)
         ) -> impl IntoElement {
             div()
                 .child(
-                    action_button("attach", ActionVariant::Icon, ActionSize::Small)
-                        .debug_selector(|| "shared-button-small".to_owned()),
+                    action_button(
+                        "shared-button-small",
+                        ActionVariant::Outline,
+                        ActionSize::Small,
+                    )
+                    .label("Compact")
+                    .debug_selector(|| "shared-button-small".to_owned()),
                 )
                 .child(
-                    action_button("mic", ActionVariant::Icon, ActionSize::Default)
-                        .debug_selector(|| "shared-button-medium".to_owned()),
+                    action_button(
+                        "shared-button-medium",
+                        ActionVariant::Outline,
+                        ActionSize::Default,
+                    )
+                    .label("Regular")
+                    .debug_selector(|| "shared-button-medium".to_owned()),
                 )
                 .child(
                     action_button("send", ActionVariant::Primary, ActionSize::Default)
-                        .size(px(28.))
                         .rounded_full(),
                 )
                 .child(action_button(
