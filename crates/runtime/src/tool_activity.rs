@@ -222,9 +222,7 @@ impl SkillInstallPresentation {
                 && Arc::ptr_eq(&pending.identity, &self.identity)
                 && !pending.revoked.is_cancelled()
             {
-                pending.acknowledged = true;
-                // The caller may have cancelled before the frame completed.
-                let _ = self.acknowledged.send(());
+                pending.acknowledged = self.acknowledged.send(()).is_ok();
             }
         }
     }

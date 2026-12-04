@@ -20,7 +20,7 @@ use std::{
 
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
-const WIDE_TOAST_WIDTH: f32 = 400.0;
+const WIDE_TOAST_WIDTH: f32 = 440.0;
 const TOAST_OBSTRUCTION_GAP: f32 = 12.0;
 pub(crate) const COMPACT_SHELF_MAX_HEIGHT: f32 = 480.0;
 
