@@ -45,7 +45,7 @@ file:crates/app/src/shell/project_events.rs 742
 file:crates/app/src/shell/project_home_rendering.rs 766
 file:crates/app/src/shell/project_management.rs 636
 file:crates/app/src/shell/render.rs 1208
-file:crates/app/src/sidebar/list.rs 610
+file:crates/app/src/sidebar/list.rs 614
 file:crates/app/src/toast_stack.rs 752
 file:crates/app/src/transcript.rs 1129
 file:crates/app/src/transcript/history.rs 782

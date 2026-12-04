@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory() as temporary:
     fake_codesign.write_text(
         "#!/usr/bin/env bash\n"
         'for argument in "$@"; do target=$argument; done\n'
-        'printf "%s\\n" "$target" > "$CODESIGN_TARGET_RECORD"\n'
+        'printf "%s\\n" "$target" >> "$CODESIGN_TARGET_RECORD"\n'
     )
     fake_codesign.chmod(0o755)
     fake_stat = fake_bin / "stat"
@@ -179,8 +179,15 @@ with tempfile.TemporaryDirectory() as temporary:
     assert Path(stat_record.read_text().strip()).resolve() == expected_binary.resolve(), (
         "shot must resolve the relative target against the worktree before stat"
     )
-    assert Path(codesign_record.read_text().strip()).resolve() == expected_binary.resolve(), (
+    codesigned_paths = [
+        Path(path).resolve() for path in codesign_record.read_text().splitlines()
+    ]
+    assert expected_binary.resolve() in codesigned_paths, (
         "shot must resolve the relative target against the worktree before code signing"
+    )
+    expected_seed = (relative_target_root / "signed/capture_seed").resolve()
+    assert expected_seed in codesigned_paths, (
+        "shot must resolve the capture seed against the worktree before code signing"
     )
 
 check = (repository / "scripts/check").read_text()
