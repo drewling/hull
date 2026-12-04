@@ -13,22 +13,21 @@ use begin_diagnostics::{BeginFailureStep, record_begin_failure};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{collections::BTreeSet, fmt, path::PathBuf, sync::Arc, time::Duration};
+use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::Mutex as AsyncMutex};
 use url::Url;
 
-const AUTHORIZATION_ENDPOINT: &str = "https://auth.openai.com/api/accounts/authorize";
-const TOKEN_ENDPOINT: &str = "https://auth.openai.com/api/accounts/oauth/token";
+const AUTHORIZATION_ENDPOINT: &str = "https://auth.openai.com/oauth/authorize";
+const TOKEN_ENDPOINT: &str = "https://auth.openai.com/oauth/token";
+const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
 const JWKS_ENDPOINT: &str = "https://auth.openai.com/.well-known/jwks.json";
 const DISCOVERY_ENDPOINT: &str = "https://auth.openai.com/.well-known/openid-configuration";
 const ISSUER: &str = "https://auth.openai.com";
-const RESOURCE: &str = "https://api.openai.com/v1";
-const CALLBACK_PATH: &str = "/auth/callback";
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
 const EARLY_REFRESH: Duration = Duration::from_secs(60);
-const REQUIRED_SCOPES: [&str; 2] = ["resource.invoke", "chatgpt.tokens.use.direct"];
 const IDENTITY_SCOPES: &str =
-    "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+    "openid profile email offline_access api.connectors.read api.connectors.invoke";
 pub(super) const KEYCHAIN_SERVICE: &str = "com.hull.desktop.openai-siwc";
 const HOST_ID_ACCOUNT: &str = "ext-agent-host-id";
 
@@ -160,6 +159,7 @@ impl OpenAiSiwcSessionManager {
         &self,
         existing: Option<CredentialRef>,
     ) -> Result<OpenAiSiwcSignInAttempt, OAuthError> {
+        let existing = existing.filter(|reference| reference.as_str() == CLIENT_ID);
         let (saved, epoch) = if let Some(reference) = existing.as_ref() {
             let guard = profile_lock(reference).lock_owned().await;
             let saved = self
@@ -174,12 +174,14 @@ impl OpenAiSiwcSessionManager {
             (None, 0)
         };
         let host_id = self.host_id().await?;
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|error| {
-            record_begin_failure(
-                BeginFailureStep::LoopbackBind,
-                OAuthError::with_source(error),
-            )
-        })?;
+        let listener = TcpListener::bind(("127.0.0.1", 1455))
+            .await
+            .map_err(|error| {
+                record_begin_failure(
+                    BeginFailureStep::LoopbackBind,
+                    OAuthError::with_source(error),
+                )
+            })?;
         let address = listener.local_addr().map_err(|error| {
             record_begin_failure(
                 BeginFailureStep::LoopbackAddress,
@@ -192,7 +194,7 @@ impl OpenAiSiwcSessionManager {
                 OAuthError::Other,
             ));
         }
-        let redirect_uri = format!("http://127.0.0.1:{}{CALLBACK_PATH}", address.port());
+        let redirect_uri = REDIRECT_URI.to_owned();
         let state = random_value(32)
             .map_err(|error| record_begin_failure(BeginFailureStep::Entropy, error))?;
         let nonce = random_value(32)
@@ -201,33 +203,21 @@ impl OpenAiSiwcSessionManager {
             .map_err(|error| record_begin_failure(BeginFailureStep::Entropy, error))?;
         let challenge = pkce_challenge(&verifier);
 
-        let client_id = saved
-            .as_ref()
-            .map_or("dynamic_agent_client", |profile| profile.client_id.as_str());
         let mut authorization_url = self.inner.endpoints.authorization.clone();
         {
             let mut query = authorization_url.query_pairs_mut();
             query
-                .append_pair("client_id", client_id)
-                .append_pair("ext_agent_host_id", &host_id)
+                .append_pair("client_id", CLIENT_ID)
                 .append_pair("response_type", "code")
                 .append_pair("redirect_uri", &redirect_uri)
                 .append_pair("scope", IDENTITY_SCOPES)
-                .append_pair("resource", RESOURCE)
+                .append_pair("id_token_add_organizations", "true")
+                .append_pair("codex_cli_simplified_flow", "true")
+                .append_pair("originator", "codex_cli_rs")
                 .append_pair("state", &state)
                 .append_pair("nonce", &nonce)
                 .append_pair("code_challenge_method", "S256")
                 .append_pair("code_challenge", &challenge);
-            if let Some(profile) = saved.as_ref() {
-                if !profile.id_token.is_empty() {
-                    query.append_pair("id_token_hint", &profile.id_token);
-                }
-                if let Some(email) = profile.email.as_deref() {
-                    query.append_pair("login_hint", email);
-                }
-            } else {
-                query.append_pair("agent_name_hint", "Hull");
-            }
         }
         Ok(OpenAiSiwcSignInAttempt {
             listener,
@@ -273,18 +263,14 @@ impl OpenAiSiwcSessionManager {
             return Err(OAuthError::Other);
         }
         let code = callback.code.ok_or(OAuthError::Other)?;
-        let client_id = match (attempt.saved.as_ref(), callback.client_id.as_deref()) {
-            (Some(saved), Some(returned)) if returned != saved.client_id => {
-                return Err(OAuthError::Other);
-            }
-            (Some(saved), _) => saved.client_id.clone(),
-            (None, Some(returned))
-                if !returned.trim().is_empty() && returned != "dynamic_agent_client" =>
-            {
-                returned.to_owned()
-            }
-            (None, _) => return Err(OAuthError::Other),
-        };
+        if callback
+            .client_id
+            .as_deref()
+            .is_some_and(|id| id != CLIENT_ID)
+        {
+            return Err(OAuthError::Other);
+        }
+        let client_id = CLIENT_ID.to_owned();
         let response: TokenResponse = self
             .token_request(&[
                 ("grant_type", "authorization_code"),
@@ -292,7 +278,6 @@ impl OpenAiSiwcSessionManager {
                 ("code", &code),
                 ("code_verifier", &attempt.verifier),
                 ("redirect_uri", &attempt.redirect_uri),
-                ("resource", RESOURCE),
             ])
             .await?;
         validate_access_token(
@@ -302,8 +287,7 @@ impl OpenAiSiwcSessionManager {
         )?;
         validate_token_value(&response.refresh_token)?;
         validate_token_value(&response.id_token)?;
-        let grants = parse_scope_tokens(&response.scope).into_iter().collect();
-        require_plan_scopes(&grants)?;
+        let grants = parse_scope_tokens(response.scope.as_deref().unwrap_or(IDENTITY_SCOPES));
         let identity = self
             .validate_id_token(&response.id_token, &client_id, &attempt.nonce)
             .await?;
@@ -321,7 +305,7 @@ impl OpenAiSiwcSessionManager {
             refresh_token: response.refresh_token,
             id_token: response.id_token,
             expires_at: token_expiry(response.expires_in)?,
-            scopes: grants.into_iter().collect(),
+            scopes: grants,
             host_id: attempt.host_id,
         };
         let guard = profile_lock(&reference).lock_owned().await;
@@ -427,7 +411,6 @@ impl OpenAiSiwcSessionManager {
                 ("grant_type", "refresh_token"),
                 ("client_id", profile.client_id.as_str()),
                 ("refresh_token", profile.refresh_token.as_str()),
-                ("resource", RESOURCE),
             ])
             .await?;
         validate_access_token(
@@ -436,9 +419,7 @@ impl OpenAiSiwcSessionManager {
             response.expires_in,
         )?;
         if let Some(scopes) = response.scope.as_deref() {
-            let scopes = parse_scope_tokens(scopes).into_iter().collect();
-            require_plan_scopes(&scopes)?;
-            profile.scopes = scopes.into_iter().collect();
+            profile.scopes = parse_scope_tokens(scopes);
         }
         profile.access_token = response.access_token;
         if let Some(refresh_token) = response.refresh_token {
@@ -725,7 +706,7 @@ struct TokenResponse {
     id_token: String,
     token_type: String,
     expires_in: u64,
-    scope: String,
+    scope: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -758,17 +739,6 @@ fn random_host_id() -> Result<String, OAuthError> {
     Ok(format!("urn:uuid:{}", uuid::Uuid::from_bytes(bytes)))
 }
 
-fn require_plan_scopes(scopes: &BTreeSet<String>) -> Result<(), OAuthError> {
-    if REQUIRED_SCOPES
-        .iter()
-        .all(|required| scopes.contains(*required))
-    {
-        Ok(())
-    } else {
-        Err(OAuthError::Other)
-    }
-}
-
 fn validate_access_token(token: &str, token_type: &str, expires_in: u64) -> Result<(), OAuthError> {
     validate_token_value(token)?;
     if expires_in == 0 || !token_type.eq_ignore_ascii_case("bearer") {
@@ -799,7 +769,7 @@ fn validate_stored_profile(profile: &StoredProfile) -> Result<(), OAuthError> {
     if profile.expires_at == 0 {
         return Err(OAuthError::Other);
     }
-    require_plan_scopes(&profile.scopes.iter().cloned().collect())
+    Ok(())
 }
 
 #[cfg(test)]
