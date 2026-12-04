@@ -311,6 +311,7 @@ impl ProviderProfiles {
                 models: routes
                     .iter()
                     .map(|item| hull_runtime::ProviderModel {
+                        supported_efforts: Vec::new(),
                         id: item.model.clone(),
                         display_name: None,
                         context_window_tokens: None,

@@ -500,6 +500,7 @@ async fn discover_models(
             .map(|route| super::DiscoveredModel {
                 route_id: route.clone(),
                 model: hull_runtime::ProviderModel {
+                    supported_efforts: Vec::new(),
                     id: "claude-haiku-4-5".to_owned(),
                     display_name: None,
                     context_window_tokens: None,

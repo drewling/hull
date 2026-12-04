@@ -926,6 +926,7 @@ async fn runtime_discovers_models_from_a_configured_provider_route() {
         discovered.outcome,
         hull_runtime::RouteModelDiscovery::Complete {
             models: vec![hull_providers::ProviderModel {
+                supported_efforts: Vec::new(),
                 id: "scripted-model".to_owned(),
                 display_name: None,
                 context_window_tokens: None,
@@ -1092,6 +1093,7 @@ async fn runtime_preserves_incomplete_model_list_status() {
         discovered,
         hull_runtime::RouteModelDiscovery::Incomplete {
             models: vec![hull_providers::ProviderModel {
+                supported_efforts: Vec::new(),
                 id: "first-page-model".to_owned(),
                 display_name: None,
                 context_window_tokens: None,
@@ -1417,6 +1419,7 @@ async fn transient_authentication_failure_does_not_permanently_block_catalog() {
                 } else {
                     Ok(hull_providers::ProviderModelList {
                         models: vec![hull_providers::ProviderModel {
+                            supported_efforts: Vec::new(),
                             id: "recovered".into(),
                             display_name: None,
                             context_window_tokens: None,

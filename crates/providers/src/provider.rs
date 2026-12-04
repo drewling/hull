@@ -12,6 +12,8 @@ pub enum ProviderEffort {
     Low,
     Medium,
     High,
+    Xhigh,
+    Max,
 }
 
 impl ProviderEffort {
@@ -22,6 +24,8 @@ impl ProviderEffort {
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
         }
     }
 }
@@ -43,6 +47,8 @@ pub struct ProviderModel {
     pub context_window_tokens: Option<u32>,
     pub max_output_tokens: Option<u32>,
     pub pricing: Option<ProviderModelPricing>,
+    #[serde(default)]
+    pub supported_efforts: Vec<String>,
 }
 
 /// Exact provider-reported USD per-token prices, when available.
@@ -73,6 +79,8 @@ impl std::str::FromStr for ProviderEffort {
             "low" => Ok(Self::Low),
             "medium" => Ok(Self::Medium),
             "high" => Ok(Self::High),
+            "xhigh" => Ok(Self::Xhigh),
+            "max" => Ok(Self::Max),
             _ => Err(()),
         }
     }

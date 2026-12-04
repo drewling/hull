@@ -159,11 +159,11 @@ async fn model_discovery_follows_anthropic_model_list_pages() {
         vec![
             (
                 "get /v1/models?limit=1000 http/1.1",
-                r#"{"data":[{"id":"claude-first","display_name":"Claude First","max_input_tokens":200000,"max_tokens":8000}],"has_more":true,"first_id":"claude-first","last_id":"claude-first"}"#,
+                r#"{"data":[{"id":"claude-first","display_name":"Claude First","max_input_tokens":200000,"max_tokens":8000,"capabilities":{"effort":{"supported":true,"high":{"supported":true},"max":{"supported":true},"low":{"supported":false}}}}],"has_more":true,"first_id":"claude-first","last_id":"claude-first"}"#,
             ),
             (
                 "get /v1/models?limit=1000&after_id=claude-first http/1.1",
-                r#"{"data":[{"id":"claude-second"}],"has_more":false,"first_id":"claude-second","last_id":"claude-second"}"#,
+                r#"{"data":[{"id":"other-model","visibility":"hidden"}],"has_more":false,"first_id":"other-model","last_id":"other-model"}"#,
             ),
         ],
         &["x-api-key: fixture-key"],
@@ -181,12 +181,14 @@ async fn model_discovery_follows_anthropic_model_list_pages() {
             .iter()
             .map(|model| model.id.as_str())
             .collect::<Vec<_>>(),
-        ["claude-first", "claude-second"]
+        ["claude-first", "other-model"]
     );
     let first = models.models.first().unwrap();
     assert_eq!(first.display_name.as_deref(), Some("Claude First"));
     assert_eq!(first.context_window_tokens, Some(200000));
     assert_eq!(first.max_output_tokens, Some(8000));
+    assert_eq!(first.supported_efforts, ["high", "max"]);
+    assert!(models.models[1].supported_efforts.is_empty());
     assert_eq!(models.completeness, crate::ModelListCompleteness::Complete);
     server.join().expect("fixture joins");
 }
