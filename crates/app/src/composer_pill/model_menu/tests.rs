@@ -1506,7 +1506,7 @@ fn effort_dismiss_preserves_newer_focus_after_choice(cx: &mut TestAppContext) {
             view.props.effort = Some((
                 hull_runtime::RouteId::from("fixture"),
                 None,
-                vec!["low".into(), "medium".into(), "high".into()],
+                vec!["low".into(), "medium".into(), "xhigh".into()],
             ));
             cx.notify();
         });
@@ -1526,8 +1526,8 @@ fn effort_dismiss_preserves_newer_focus_after_choice(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.label() == Some("High"))
-            .expect("High")
+            .find(|item| item.label() == Some("Xhigh"))
+            .expect("provider-reported Xhigh")
             .bounds()
     });
     let editor_focus = window.update(|window, cx| {
@@ -1567,8 +1567,8 @@ fn effort_dismiss_preserves_newer_focus_after_choice(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.label() == Some("High"))
-            .expect("High")
+            .find(|item| item.label() == Some("Xhigh"))
+            .expect("provider-reported Xhigh")
             .bounds()
     });
     window.simulate_click(high.center(), gpui::Modifiers::default());
