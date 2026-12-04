@@ -1356,6 +1356,9 @@ async fn failed_model_discovery_keeps_manual_retry_after_expiry(test_cx: &mut Te
         },
     )
     .await;
+    let during_toast = rendered_labels(&mut window);
+    assert!(during_toast.iter().any(|label| label == "Retry"));
+    assert!(during_toast.iter().any(|label| label == "Dismiss"));
     let (search, save) = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
