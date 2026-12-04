@@ -205,7 +205,7 @@ impl Composer {
                     .child(super::control_glass::underlay(
                         format!("{}.attachment-glass", self.config.id_prefix),
                         CONTROL_RADIUS,
-                        theme.raised.opacity(0.),
+                        theme.raised.opacity(0.).into(),
                         1.,
                     ))
             },
