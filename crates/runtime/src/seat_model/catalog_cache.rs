@@ -116,10 +116,6 @@ fn cache_path(data_dir: &Path, key: &CatalogKey) -> Option<PathBuf> {
     let CatalogKey::Host(identity) = key else {
         return None;
     };
-    // Credentials can be replaced outside Hull without changing their reference.
-    if !key.keyless() {
-        return None;
-    }
     let provider = provider_name(identity.provider);
     let auth = auth_name(identity.auth);
     let mut hash = Sha256::new();
@@ -250,21 +246,6 @@ impl Runtime {
             RouteModelDiscovery::Incomplete { models } => (models, false),
             RouteModelDiscovery::Failed { .. } => return Ok(()),
         };
-        if models.iter().any(|model| {
-            let id = &model.id;
-            model
-                .display_name
-                .as_ref()
-                .is_some_and(|name| name.contains("://"))
-                || id.is_empty()
-                || id.len() > 128
-                || id.contains("://")
-                || !id.bytes().all(|byte| {
-                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/' | b':')
-                })
-        }) {
-            return Ok(());
-        }
         let bytes = serde_json::to_vec(&CachedModels {
             models: models.clone(),
             complete,
@@ -286,7 +267,7 @@ mod tests {
     use crate::host_config::CatalogIdentity;
 
     #[test]
-    fn credentialed_routes_never_reuse_persistent_catalogs() {
+    fn provider_routes_have_separate_persistent_catalogs() {
         let root = Path::new("/scratch");
         let key = |provider, api_key_env, credential| {
             CatalogKey::Host(CatalogIdentity {
@@ -297,23 +278,16 @@ mod tests {
                 credential,
             })
         };
-        assert!(cache_path(root, &key(ProviderKind::Openai, None, None)).is_none());
-        assert!(cache_path(root, &key(ProviderKind::Openrouter, None, None)).is_none());
-        assert!(cache_path(root, &key(ProviderKind::Anthropic, None, None)).is_none());
-        assert!(
-            cache_path(
-                root,
-                &key(ProviderKind::ChatCompletions, Some("KEY".to_owned()), None)
-            )
-            .is_none()
+        let openai = cache_path(root, &key(ProviderKind::Openai, None, None));
+        let anthropic = cache_path(root, &key(ProviderKind::Anthropic, None, None));
+        let credentialed = cache_path(
+            root,
+            &key(ProviderKind::ChatCompletions, None, Some("profile".into())),
         );
-        assert!(
-            cache_path(
-                root,
-                &key(ProviderKind::ChatCompletions, None, Some("profile".into()))
-            )
-            .is_none()
-        );
-        assert!(cache_path(root, &key(ProviderKind::ChatCompletions, None, None)).is_some());
+        assert!(openai.is_some());
+        assert!(anthropic.is_some());
+        assert!(credentialed.is_some());
+        assert_ne!(openai, anthropic);
+        assert_ne!(openai, credentialed);
     }
 }
