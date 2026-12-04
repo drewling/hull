@@ -28,6 +28,16 @@ const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
 const EARLY_REFRESH: Duration = Duration::from_secs(60);
 const MAX_TOKEN_RESPONSE_BYTES: usize = 32 * 1024;
 
+fn log_session_lifetime(expires_at: u64, refresh_attempted: bool) {
+    let seconds_remaining = i128::from(expires_at) - i128::from(unix_now());
+    tracing::info!(
+        provider = "anthropic",
+        seconds_remaining = %seconds_remaining,
+        refresh_attempted,
+        "provider OAuth lifetime at use"
+    );
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct StoredTokens {
     access_token: String,
@@ -260,6 +270,7 @@ impl AnthropicOAuthSessionManager {
                 return Err(OAuthError::Other);
             }
             if tokens.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
+                log_session_lifetime(tokens.expires_at, false);
                 return Ok(Secret::new(tokens.access_token));
             }
             let manager = self.clone();
@@ -272,6 +283,7 @@ impl AnthropicOAuthSessionManager {
             .await
             .map_err(OAuthError::with_source)?;
         }
+        log_session_lifetime(tokens.expires_at, false);
         Ok(Secret::new(tokens.access_token))
     }
 
@@ -299,6 +311,7 @@ impl AnthropicOAuthSessionManager {
         guard: OwnedMutexGuard<u64>,
         _file_lock: OAuthFileLock,
     ) -> Result<Secret, OAuthError> {
+        log_session_lifetime(tokens.expires_at, true);
         let rotated = self.refresh(&tokens.refresh_token).await?;
         if !rotated.token_type.eq_ignore_ascii_case("bearer") || rotated.expires_in == 0 {
             return Err(OAuthError::Other);
