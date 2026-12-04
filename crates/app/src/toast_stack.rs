@@ -304,6 +304,8 @@ impl Render for Notice {
                 .into_any_element()
         });
         let persistent = self.persistent;
+        #[cfg(target_os = "macos")]
+        let glass_tint = theme.bg;
         let measured_message = self.message.clone().map(|message| {
             let text = gpui::StyledText::new(message.clone());
             let layout = text.layout().clone();
@@ -456,9 +458,10 @@ impl Render for Notice {
                             #[cfg(target_os = "macos")]
                             let card = if let Some(id) = &glass_id {
                                 card.bg(gpui::transparent_black()).child(
-                                    crate::composer_pill::control_glass::backplate_with_opacity(
+                                    crate::composer_pill::control_glass::underlay(
                                         id.clone(),
                                         TOAST_RADIUS,
+                                        glass_tint,
                                         opacity,
                                     ),
                                 )
