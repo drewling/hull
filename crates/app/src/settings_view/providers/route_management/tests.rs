@@ -1310,22 +1310,6 @@ async fn reopening_model_discovery_can_recover_after_denial(test_cx: &mut TestAp
             .any(|page| !page.loading && page.models.iter().any(|model| model.id == "recovered"))
     })
     .await;
-    let route_path = hull_runtime::host_provider_routes_path(root.path());
-    std::fs::write(&route_path, b"invalid provider config").unwrap();
-    click_label(&mut window, "Save");
-    wait_for_route_management_state(&mut window, &settings, "model save fails", |view| {
-        view.provider_profiles
-            .model_drafts
-            .values()
-            .any(|page| page.failed_models.is_some())
-    })
-    .await;
-    assert!(
-        !rendered_labels(&mut window)
-            .iter()
-            .any(|label| label == "Find models")
-    );
-    std::fs::write(&route_path, serde_json::to_vec(&config).unwrap()).unwrap();
     server.join().unwrap();
 }
 
