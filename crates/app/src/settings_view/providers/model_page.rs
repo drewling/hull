@@ -177,7 +177,6 @@ pub(super) struct ModelPage {
     pub(super) discovery_retryable: bool,
     model_visit: Rc<()>,
     pub(super) discovery_dismissed: bool,
-    discovery_incomplete: bool,
     cancellation: CancellationToken,
     task: Option<Task<()>>,
 }
@@ -324,7 +323,6 @@ impl ProviderProfiles {
                 discovery_retryable: true,
                 model_visit: Rc::new(()),
                 discovery_dismissed: false,
-                discovery_incomplete: false,
                 cancellation: CancellationToken::new(),
                 task: None,
             },
@@ -348,7 +346,6 @@ impl ProviderProfiles {
         page.load_error = None;
         page.discovery_retryable = true;
         page.discovery_dismissed = false;
-        page.discovery_incomplete = false;
         let route = page.route.clone();
         let cancellation = page.cancellation.clone();
         let visit = page.model_visit.clone();
@@ -370,8 +367,7 @@ impl ProviderProfiles {
                     if let Some(cached) = cached
                         && cached.identity.is_some()
                         && cached.identity == data.catalog_request_identity(&route).ok().flatten()
-                        && let RouteModelDiscovery::Complete { models }
-                        | RouteModelDiscovery::Incomplete { models } = cached.outcome
+                        && let RouteModelDiscovery::Complete { models } = cached.outcome
                     {
                         for model in models {
                             if !page.models.iter().any(|existing| existing.id == model.id) {
@@ -390,25 +386,18 @@ impl ProviderProfiles {
                         }
                         Ok(identified)
                     });
-                    page.discovery_incomplete = matches!(
-                        result.as_ref().map(|identified| &identified.outcome),
-                        Ok(RouteModelDiscovery::Incomplete { .. })
-                    );
                     match result {
                         Ok(identified) if identified.credential_denied => {
                             page.load_error = Some("Credential access was denied.".into());
                         }
                         Ok(identified) => match identified.outcome {
-                            RouteModelDiscovery::Complete { models }
-                            | RouteModelDiscovery::Incomplete { models } => {
-                                if !page.discovery_incomplete {
-                                    let selected = &page.selected;
-                                    let default_model = &page.default_model;
-                                    page.models.retain(|model| {
-                                        selected.contains(&model.id)
-                                            || default_model.as_ref() == Some(&model.id)
-                                    });
-                                }
+                            RouteModelDiscovery::Complete { models } => {
+                                let selected = &page.selected;
+                                let default_model = &page.default_model;
+                                page.models.retain(|model| {
+                                    selected.contains(&model.id)
+                                        || default_model.as_ref() == Some(&model.id)
+                                });
                                 for model in models {
                                     if let Some(existing) =
                                         page.models.iter_mut().find(|saved| saved.id == model.id)
@@ -418,6 +407,10 @@ impl ProviderProfiles {
                                         page.models.push(model);
                                     }
                                 }
+                            }
+                            RouteModelDiscovery::Incomplete { .. } => {
+                                page.load_error = Some("Incomplete provider response.".into());
+                                page.discovery_retryable = true;
                             }
                             RouteModelDiscovery::Failed { reason, retryable } => {
                                 page.load_error = Some(reason.into());
@@ -674,9 +667,7 @@ impl ModelPage {
             return page
                 .child(
                     div()
-                        .when(!self.discovery_incomplete, |empty| {
-                            empty.mt(px(spacing::SM))
-                        })
+                        .mt(px(spacing::SM))
                         .text_size(px(BODY_SIZE))
                         .text_color(theme.text_muted)
                         .child("No models found. Try another search or Find models."),

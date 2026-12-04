@@ -255,15 +255,10 @@ async fn load_cached_models(
         {
             continue;
         }
-        let source = if cached.built_in {
-            super::ModelCatalogSource::BuiltIn
-        } else {
-            super::ModelCatalogSource::LastRecorded
-        };
+        let source = super::ModelCatalogSource::LastRecorded;
         let models = match cached.outcome {
-            RouteModelDiscovery::Complete { models }
-            | RouteModelDiscovery::Incomplete { models } => models,
-            RouteModelDiscovery::Failed { .. } => continue,
+            RouteModelDiscovery::Complete { models } => models,
+            RouteModelDiscovery::Incomplete { .. } | RouteModelDiscovery::Failed { .. } => continue,
         };
         discovered.extend(models.into_iter().map(|model| super::DiscoveredModel {
             route_id: route.clone(),
@@ -375,7 +370,6 @@ fn install_selection(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum DiscoveryStatus {
     Complete,
-    Incomplete,
     Failed,
 }
 
@@ -428,9 +422,7 @@ where
                     status = DiscoveryStatus::Failed;
                     continue;
                 }
-                let source = if identified.built_in {
-                    super::ModelCatalogSource::BuiltIn
-                } else if identified.cached {
+                let source = if identified.cached {
                     super::ModelCatalogSource::LastRecorded
                 } else {
                     super::ModelCatalogSource::Live
@@ -444,24 +436,13 @@ where
                             source,
                         }));
                     }
-                    RouteModelDiscovery::Incomplete { models } => {
-                        if !identified.refused && (models.is_empty() || identified.built_in) {
+                    RouteModelDiscovery::Incomplete { .. } => {
+                        if identified.refused {
+                            denied_routes.push(route.clone());
+                        } else {
                             retry_routes.push(route.clone());
                         }
-                        if !models.is_empty() {
-                            completed_routes.push(route.clone());
-                        }
-                        if identified.refused && models.is_empty() {
-                            denied_routes.push(route.clone());
-                        }
-                        discovered.extend(models.into_iter().map(|model| super::DiscoveredModel {
-                            route_id: route.clone(),
-                            model,
-                            source,
-                        }));
-                        if status == DiscoveryStatus::Complete {
-                            status = DiscoveryStatus::Incomplete;
-                        }
+                        status = DiscoveryStatus::Failed;
                     }
                     RouteModelDiscovery::Failed { retryable, .. } => {
                         if retryable {
@@ -582,15 +563,10 @@ async fn discover_models(
                     };
                     denials.borrow_mut().push((route.clone(), identity, denial));
                 }
-                if !result.built_in
-                    && !result.cached
+                if !result.cached
                     && !result.refused
                     && !result.credential_denied
-                    && matches!(
-                        result.outcome,
-                        RouteModelDiscovery::Complete { .. }
-                            | RouteModelDiscovery::Incomplete { .. }
-                    )
+                    && matches!(result.outcome, RouteModelDiscovery::Complete { .. })
                 {
                     // A disk-cache failure must not discard a live provider response.
                     drop(data.cache_route_models(route, &result).await);
@@ -673,7 +649,6 @@ fn update_discovered_models(
         .collect();
     let mut provider_denied = false;
     let mut credential_denied = false;
-    let mut credential_denied_routes = Vec::new();
     for (route, identity, denial) in denials {
         let current = this.data.catalog_request_identity(&route).ok().flatten();
         if current.as_ref() != Some(&identity) {
@@ -686,9 +661,6 @@ fn update_discovered_models(
         } else {
             provider_denied |= matches!(denial, Some(RouteDiscoveryDenial::Provider));
             credential_denied |= matches!(denial, Some(RouteDiscoveryDenial::Credential));
-            if matches!(denial, Some(RouteDiscoveryDenial::Credential)) {
-                credential_denied_routes.push(route.clone());
-            }
             if models.iter().any(|model| model.route_id == route)
                 || completed_routes.contains(&route)
             {
@@ -709,28 +681,9 @@ fn update_discovered_models(
             }
         }
     }
-    let live_incomplete = matches!(result, Ok(DiscoveryStatus::Incomplete))
-        && models
-            .iter()
-            .any(|model| model.source == super::ModelCatalogSource::Live);
-    let fallback_routes: Vec<_> = models
-        .iter()
-        .filter(|model| model.source == super::ModelCatalogSource::BuiltIn)
-        .map(|model| model.route_id.clone())
-        .collect();
-    for route in fallback_routes {
-        if this.discovered_models.iter().any(|model| {
-            model.route_id == route && model.source != super::ModelCatalogSource::BuiltIn
-        }) {
-            models.retain(|model| model.route_id != route);
-            completed_routes.retain(|completed| completed != &route);
-        }
-    }
     this.discovered_models.retain(|model| {
         let route = &model.route_id;
         !completed_routes.contains(route)
-            && !(credential_denied_routes.contains(route)
-                && model.source == super::ModelCatalogSource::BuiltIn)
             && !models
                 .iter()
                 .any(|discovered| &discovered.route_id == route)
@@ -751,8 +704,6 @@ fn update_discovered_models(
             Some("Couldn’t load models: credential access denied.".to_owned())
         } else if provider_denied {
             Some("Couldn’t load models: provider access denied.".to_owned())
-        } else if live_incomplete {
-            Some("Couldn’t load models: incomplete provider response.".to_owned())
         } else if matches!(result, Ok(DiscoveryStatus::Failed) | Err(())) {
             Some(super::MODEL_DISCOVERY_FAILED.to_owned())
         } else {
@@ -766,7 +717,7 @@ fn update_discovered_models(
 #[cfg(test)]
 pub(super) fn discovery_status(result: Result<DiscoveryStatus, ()>) -> Option<&'static str> {
     match result {
-        Ok(DiscoveryStatus::Complete | DiscoveryStatus::Incomplete) => None,
+        Ok(DiscoveryStatus::Complete) => None,
         Ok(DiscoveryStatus::Failed) | Err(()) => Some(super::MODEL_DISCOVERY_FAILED),
     }
 }

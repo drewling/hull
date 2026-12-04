@@ -30,7 +30,6 @@ pub(super) use menu::pending_failure_message;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ModelCatalogSource {
     Live,
-    BuiltIn,
     LastRecorded,
 }
 

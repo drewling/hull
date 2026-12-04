@@ -78,15 +78,6 @@ fn failed_pending_model_still_allows_live_choices(cx: &mut TestAppContext) {
             Some(crate::composer_pill::ModelChoiceTarget::Catalog { model, .. }) if model == "gpt-new"
         )));
         assert!(picker.menu_status().is_some());
-        picker.discovered_models[0].source = ModelCatalogSource::BuiltIn;
-        picker.status = Some("Fetch failed · Built-in models".to_owned());
-        let Some(crate::composer_pill::ModelMenuNotice::PendingModelFailed(Some(message))) =
-            picker.menu_status()
-        else {
-            panic!("failed selection and fallback remain visible");
-        };
-        assert!(message.contains("Couldn’t apply"));
-        assert!(message.contains("Fetch failed · Built-in models"));
         cx.notify();
     });
 }
@@ -323,45 +314,15 @@ fn denied_only_route_has_no_retry_target() {
 }
 
 #[test]
-fn credential_denial_discards_fallback_payload_without_retry() {
-    let denied_route = route("denied");
-    let mut result = identified(RouteModelDiscovery::Complete {
-        models: vec![hull_runtime::ProviderModel {
-            supported_efforts: Vec::new(),
-            id: "fallback-model".to_owned(),
-            display_name: None,
-            context_window_tokens: None,
-            max_output_tokens: None,
-            pricing: None,
-        }],
-    });
-    result.built_in = true;
-    result.credential_denied = true;
-    let (models, status, retry, completed, denied) = list_routes_until(
-        std::slice::from_ref(&denied_route),
-        |_| {
-            let result = result.clone();
-            Box::pin(async move { Ok(result) })
-        },
-        budget_never,
-        || false,
-    )
-    .now_or_never()
-    .expect("synthetic discovery completes");
-    assert!(models.is_empty());
-    assert_eq!(status, Ok(DiscoveryStatus::Failed));
-    assert!(retry.is_empty());
-    assert!(completed.is_empty());
-    assert_eq!(denied, vec![denied_route]);
-}
-
-#[test]
-fn incomplete_route_keeps_returned_models_without_an_error() {
+fn incomplete_route_does_not_replace_the_last_complete_list() {
     let routes = [route("a")];
     let (found, status) = run(&routes, |_| incomplete_models(&["m1"]), budget_never, false);
-    assert_eq!(found, vec![(route("a"), "m1".to_owned())]);
-    assert_eq!(status, Ok(DiscoveryStatus::Incomplete));
-    assert_eq!(discovery_status(status), None);
+    assert!(found.is_empty());
+    assert_eq!(status, Ok(DiscoveryStatus::Failed));
+    assert_eq!(
+        discovery_status(status),
+        Some(super::super::MODEL_DISCOVERY_FAILED)
+    );
 }
 
 #[test]
@@ -420,234 +381,6 @@ fn a_cancelled_listing_starts_no_route() {
     let (found, status) = run(&routes, |_| models(&["m1"]), budget_never, true);
     assert!(found.is_empty());
     assert_eq!(status, Ok(DiscoveryStatus::Complete));
-}
-
-#[gpui::test]
-async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_keychain(
-    test_cx: &mut TestAppContext,
-) {
-    crate::theme::prepare_test_app_context(test_cx);
-    let root = tempfile::tempdir().unwrap();
-    let executor = tokio::runtime::Runtime::new().unwrap();
-    let route = route("openai:standard");
-    let provider = hull_runtime::ProviderId::from("openai");
-    let runtime = executor
-        .block_on(hull_runtime::Runtime::open_with_providers(
-            root.path(),
-            vec![hull_runtime::Route::new(
-                route.clone(),
-                provider.clone(),
-                "https://example.invalid/v1",
-                "saved-older-model",
-                None,
-            )],
-            vec![hull_runtime::ProviderRegistration {
-                id: provider.clone(),
-                name: "OpenAI".to_owned(),
-                adapter: Arc::new(
-                    hull_runtime::testing::ScriptedProvider::new(vec![]).with_model_list_error(
-                        hull_runtime::ProviderError::HttpResponse {
-                            status: 403,
-                            message: None,
-                            source: Box::new(hull_runtime::ProviderError::with_source(
-                                hull_runtime::FailureKind::Other,
-                                std::io::Error::other("fixture"),
-                            )),
-                        },
-                    ),
-                ),
-            }],
-        ))
-        .unwrap();
-    let project = hull_core::ProjectId::new();
-    let data = crate::runtime_data::RuntimeProjectData::for_test(
-        runtime.clone(),
-        executor.handle().clone(),
-        project,
-        "Test project",
-    );
-    let model_data = RuntimeModelData::new(data.host_data(), Some(project));
-    let refusal = model_data
-        .discover_route_models(route.clone(), tokio_util::sync::CancellationToken::new())
-        .await
-        .unwrap();
-    assert!(refusal.refused);
-    assert!(!refusal.built_in);
-    let identified = hull_runtime::IdentifiedRouteModelDiscovery {
-        identity: refusal.identity,
-        outcome: RouteModelDiscovery::Incomplete {
-            models: vec![hull_runtime::ProviderModel {
-                id: "fixture-model".to_owned(),
-                display_name: None,
-                context_window_tokens: None,
-                max_output_tokens: None,
-                pricing: None,
-                supported_efforts: Vec::new(),
-            }],
-        },
-        built_in: true,
-        cached: false,
-        credential_denied: false,
-        refused: true,
-    };
-    assert!(matches!(
-        &identified.outcome,
-        RouteModelDiscovery::Incomplete { models } if !models.is_empty()
-    ));
-    let identity = identified.identity.clone().expect("catalog identity");
-    let settings = hull_runtime::HostProviderRouteSettings {
-        default_route: Some(route.clone()),
-        route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
-            id: route.clone(),
-            enabled: true,
-            provider_id: provider.as_str().to_owned(),
-            credential_route: None,
-            model: "saved-older-model".to_owned(),
-            provider_name: "OpenAI",
-            oauth_provider: None,
-            supports_effort: true,
-            allows_keyless: true,
-            has_credential_metadata: false,
-        }],
-        ..Default::default()
-    };
-    let seat = hull_core::SeatId::new();
-    let selection = hull_runtime::SeatModelSelectionView {
-        selection: hull_core::SeatModelSelection {
-            project: Some(project),
-            seat,
-            revision: 1,
-            current: Some(hull_core::SeatModelRoute {
-                route_id: route.as_str().to_owned(),
-            }),
-            pending: None,
-            pending_failed: false,
-        },
-        route_settings: Some(settings.clone()),
-        current_route: hull_runtime::SeatModelRouteStatus::Configured {
-            route_id: route.clone(),
-            provider_id: provider.as_str().to_owned(),
-            provider_name: "OpenAI".to_owned(),
-            model: "saved-older-model".to_owned(),
-        },
-        pending_route: None,
-    };
-    let picker = test_cx.update(|cx| cx.new(|_| ModelPicker::new(model_data.clone())));
-    let cancellation = tokio_util::sync::CancellationToken::new();
-    let request = super::ReloadRequest {
-        data: model_data,
-        seat,
-        discover_models: true,
-        discovery_routes: vec![route.clone()],
-        route_cancellations: vec![(route.clone(), cancellation.child_token())],
-        request_cancellation: cancellation.child_token(),
-        discovery_cancellation: cancellation,
-        window: None,
-    };
-    let result = list_routes_until(
-        std::slice::from_ref(&route),
-        |_| {
-            let identified = identified.clone();
-            Box::pin(async move { Ok(identified) })
-        },
-        budget_never,
-        || false,
-    )
-    .await;
-    picker.update(test_cx, |picker, cx| {
-        picker.open = true;
-        picker.status = None;
-        picker.selection = Some(selection);
-        picker.settings = Some(settings);
-        picker.seat = Some(seat);
-        picker.include_catalog = true;
-        super::update_discovered_models(
-            picker,
-            &request,
-            result,
-            vec![(
-                route.clone(),
-                identity.clone(),
-                if identified.credential_denied {
-                    Some(super::RouteDiscoveryDenial::Credential)
-                } else if identified.refused {
-                    Some(super::RouteDiscoveryDenial::Provider)
-                } else {
-                    None
-                },
-            )],
-            None,
-            cx,
-        );
-        let choices = picker.choices();
-        let saved = choices
-            .iter()
-            .find(|choice| choice.label == "Saved Older Model")
-            .expect("saved older configured model");
-        assert!(saved.selected);
-        assert_eq!(
-            picker.menu_status(),
-            Some(crate::composer_pill::ModelMenuNotice::Text(
-                "Couldn’t load models: provider access denied.".to_owned()
-            ))
-        );
-        assert!(picker.discovery_retry_routes.is_empty());
-        assert!(
-            picker
-                .discovery_denied_routes
-                .iter()
-                .any(|(id, _)| id == &route)
-        );
-        assert!(!choices.iter().any(|choice| matches!(
-            choice.target,
-            Some(crate::composer_pill::ModelChoiceTarget::RetryDiscovery(_))
-        )));
-    });
-    let mut credential_denied = identified.clone();
-    credential_denied.credential_denied = true;
-    credential_denied.refused = false;
-    let result = list_routes_until(
-        std::slice::from_ref(&route),
-        |_| {
-            let identified = credential_denied.clone();
-            Box::pin(async move { Ok(identified) })
-        },
-        budget_never,
-        || false,
-    )
-    .await;
-    picker.update(test_cx, |picker, cx| {
-        super::update_discovered_models(
-            picker,
-            &request,
-            result,
-            vec![(
-                route.clone(),
-                identity,
-                Some(super::RouteDiscoveryDenial::Credential),
-            )],
-            None,
-            cx,
-        );
-        let choices = picker.choices();
-        assert!(
-            choices
-                .iter()
-                .any(|choice| { choice.label == "Saved Older Model" && choice.selected })
-        );
-        assert_eq!(
-            picker.menu_status(),
-            Some(crate::composer_pill::ModelMenuNotice::Text(
-                "Couldn’t load models: credential access denied.".to_owned()
-            ))
-        );
-        assert!(picker.discovery_retry_routes.is_empty());
-        assert!(picker.discovery_reopen_routes.is_empty());
-    });
-    drop(picker);
-    executor
-        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
-        .unwrap();
 }
 
 #[gpui::test]
@@ -822,7 +555,7 @@ async fn refreshing_keeps_cached_models_visible(test_cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut TestAppContext) {
+async fn discovery_failure_keeps_last_good_models_and_retry_reloads(test_cx: &mut TestAppContext) {
     crate::theme::prepare_test_app_context(test_cx);
     let (_root, runtime, executor, data) =
         crate::runtime_data::test_support::local_project_fixture();
@@ -851,67 +584,14 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 discovery_cancellation: cancellation.clone(),
                 window: Some(window.window_handle()),
             };
+            picker.discovered_models = vec![discovered(route("a"), "last-good")];
             super::update_discovered_models(
                 picker,
                 &request,
                 (
-                    vec![discovered(route("a"), "partial")],
-                    Ok(DiscoveryStatus::Incomplete),
                     vec![],
-                    vec![route("a")],
-                    vec![],
-                ),
-                vec![],
-                Some(window),
-                cx,
-            );
-            assert_eq!(
-                picker.menu_status(),
-                Some(crate::composer_pill::ModelMenuNotice::Text(
-                    "Couldn’t load models: incomplete provider response.".to_owned()
-                ))
-            );
-            assert!(picker.discovery_error.is_none());
-            assert!(!picker.choices().iter().any(|choice| {
-                matches!(
-                    choice.target,
-                    Some(crate::composer_pill::ModelChoiceTarget::RetryDiscovery(_))
-                )
-            }));
-            assert_eq!(
-                picker.discovered_models,
-                vec![(route("a"), "partial".to_owned())]
-            );
-            super::update_discovered_models(
-                picker,
-                &request,
-                (
-                    vec![discovered(route("a"), "partial")],
-                    Ok(DiscoveryStatus::Incomplete),
-                    vec![],
-                    vec![route("a")],
-                    vec![],
-                ),
-                vec![],
-                None,
-                cx,
-            );
-            assert_eq!(
-                picker.status.as_deref(),
-                Some("Couldn’t load models: incomplete provider response.")
-            );
-            assert!(picker.discovery_error.is_none());
-            assert_eq!(
-                picker.discovered_models,
-                vec![(route("a"), "partial".to_owned())]
-            );
-            super::update_discovered_models(
-                picker,
-                &request,
-                (
-                    vec![discovered(route("a"), "partial")],
                     Ok(DiscoveryStatus::Failed),
-                    vec![],
+                    vec![route("a")],
                     vec![],
                     vec![],
                 ),
@@ -919,51 +599,10 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 Some(window),
                 cx,
             );
-            assert!(!picker.can_retry_discovery(&cancellation));
-            assert!(!picker.choices().iter().any(|choice| {
-                matches!(
-                    choice.target,
-                    Some(crate::composer_pill::ModelChoiceTarget::RetryDiscovery(_))
-                )
-            }));
-            picker.discovered_models.clear();
-            let route = route("a");
-            let mut fallback = identified(RouteModelDiscovery::Incomplete {
-                models: vec![hull_runtime::ProviderModel {
-                    supported_efforts: Vec::new(),
-                    id: "fallback-model".to_owned(),
-                    display_name: None,
-                    context_window_tokens: None,
-                    max_output_tokens: None,
-                    pricing: None,
-                }],
-            });
-            fallback.built_in = true;
-            let (models, result, retry, completed, denied) = list_routes_until(
-                std::slice::from_ref(&route),
-                |_| {
-                    let fallback = fallback.clone();
-                    Box::pin(async move { Ok(fallback) })
-                },
-                budget_never,
-                || false,
-            )
-            .now_or_never()
-            .expect("synthetic fallback completes");
-            super::update_discovered_models(
-                picker,
-                &request,
-                (models, result, retry, completed, denied),
-                vec![],
-                Some(window),
-                cx,
+            assert_eq!(
+                picker.discovered_models,
+                vec![(route("a"), "last-good".to_owned())]
             );
-            assert!(picker.discovered_models.iter().any(|model| {
-                model.model.id == "fallback-model" && model.source == ModelCatalogSource::BuiltIn
-            }));
-            assert!(picker.status.is_none());
-            assert!(picker.menu_status().is_none());
-            assert!(picker.reload_task.is_none());
             assert!(picker.choices().iter().any(|choice| {
                 matches!(
                     choice.target,
