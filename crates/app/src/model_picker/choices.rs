@@ -48,7 +48,7 @@ pub(super) fn choices(
     let mut choices = disconnected_action(settings, selected, include_catalog)
         .into_iter()
         .collect::<Vec<_>>();
-    let mut groups = if choices.is_empty() {
+    let mut groups = if choices.is_empty() && !include_catalog {
         provider_choices(
             settings,
             (selected, saved.and_then(|saved| saved.current.as_ref())),
@@ -159,10 +159,11 @@ fn disconnected_action(
     if settings.route_summaries.is_empty() {
         return Some(connect_choice());
     }
-    if selected_route_is_present || !settings.route_summaries.iter().all(is_disconnected_route) {
-        return None;
-    }
-    Some(connect_choice())
+    settings
+        .route_summaries
+        .iter()
+        .all(is_disconnected_route)
+        .then(connect_choice)
 }
 
 fn connect_choice() -> ModelPickerChoice {
@@ -265,14 +266,8 @@ fn discovered_choices(
             continue;
         };
         let model = &discovered.model.id;
-        if route.oauth_provider.is_some() && !route.has_credential_metadata {
-            continue;
-        }
         let identity = model_identity(route, model);
-        if settings.route_summaries.iter().any(|configured| {
-            !configured.enabled && model_identity(configured, &configured.model) == identity
-        }) || !seen.insert(identity.clone())
-        {
+        if !seen.insert(identity.clone()) {
             continue;
         }
         let source_route = route
