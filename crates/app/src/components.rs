@@ -369,13 +369,12 @@ pub(crate) fn style_action_button(
             .h(px(height))
             .rounded(px(crate::theme::CONTROL_RADIUS))
     } else {
-        button.h(px(height)).rounded(px(height / 2.)).px(px(
-            if matches!((variant, size), (ActionVariant::Outline, ActionSize::Small)) {
-                crate::theme::spacing::XS
-            } else {
-                crate::theme::spacing::SM
-            },
-        ))
+        let button = button.h(px(height)).rounded(px(height / 2.));
+        if matches!((variant, size), (ActionVariant::Outline, ActionSize::Small)) {
+            button.min_w(px(72.)).px(px(crate::theme::spacing::XS))
+        } else {
+            button.px(px(crate::theme::spacing::SM))
+        }
     }
 }
 
@@ -627,9 +626,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn small_outline_edit_keeps_its_compact_target_and_keyboard_action(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn small_outline_edit_keeps_height_and_keyboard_action(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;
         use std::{cell::Cell, rc::Rc};
         struct Host(Rc<Cell<bool>>);
@@ -640,29 +637,15 @@ mod tests {
                 _: &mut gpui::Context<Self>,
             ) -> impl IntoElement {
                 let clicked = self.0.clone();
-                div()
-                    .font_family("Inter")
-                    .flex()
-                    .items_start()
-                    .child(
-                        action_button(
-                            "small-outline-edit",
-                            ActionVariant::Outline,
-                            ActionSize::Small,
-                        )
-                        .label("Edit")
-                        .on_click(move |_, _, _| clicked.set(true)),
+                div().font_family("Inter").flex().items_start().child(
+                    action_button(
+                        "small-outline-edit",
+                        ActionVariant::Outline,
+                        ActionSize::Small,
                     )
-                    .child(
-                        action_button(
-                            "old-outline-edit",
-                            ActionVariant::Outline,
-                            ActionSize::Small,
-                        )
-                        .label("Edit")
-                        .accessibility_label("Previous Edit")
-                        .px(px(crate::theme::spacing::SM)),
-                    )
+                    .label("Edit")
+                    .on_click(move |_, _, _| clicked.set(true)),
+                )
             }
         }
         cx.update(crate::theme::init_test_app);
@@ -676,19 +659,14 @@ mod tests {
             window.activate_window();
             window.draw(cx).clear(cx);
         });
-        let (bounds, previous) = window.update(|window, _| {
-            let items = gpui_kit::base::test_support::snapshots(window);
-            let bounds = |label| {
-                items
-                    .iter()
-                    .find(|item| item.label() == Some(label))
-                    .expect("action is accessible")
-                    .bounds()
-            };
-            (bounds("Edit"), bounds("Previous Edit"))
+        let bounds = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.label() == Some("Edit"))
+                .expect("action is accessible")
+                .bounds()
         });
         assert_eq!(bounds.size.height, px(24.));
-        assert_eq!(previous.size.width - bounds.size.width, px(8.));
         window.update(|window, cx| {
             window.focus_next(cx);
             window.draw(cx).clear(cx);
