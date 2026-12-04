@@ -638,6 +638,7 @@ where
                             window,
                             format!("select-menu-glass-{:?}", cx.entity_id()),
                             cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius),
+                            cx.theme().popover,
                         )
                     });
                     this.child(

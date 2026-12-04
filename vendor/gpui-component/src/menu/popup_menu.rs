@@ -1579,6 +1579,7 @@ impl Render for PopupMenu {
                 window,
                 format!("popup-menu-glass-{:?}", cx.entity_id()),
                 cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius),
+                cx.theme().popover,
             )
         });
 
