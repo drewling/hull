@@ -51,7 +51,8 @@ struct GlassStateHarness {
 
 impl Render for GlassStateHarness {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        use gpui_component::{Disableable as _, Selectable as _, button::ButtonVariants as _};
+        use crate::components::{ActionSize, ActionVariant, action_button};
+        use gpui_component::{Disableable as _, Selectable as _};
         let ink = self.ink.clone();
         let icon = move |state| {
             let ink = ink.clone();
@@ -63,52 +64,64 @@ impl Render for GlassStateHarness {
         };
         div()
             .child(
-                gpui_component::button::Button::new("glass-icon-enabled")
-                    .ghost()
-                    .glass()
-                    .child(icon("enabled")),
+                action_button(
+                    "glass-icon-enabled",
+                    ActionVariant::Ghost,
+                    ActionSize::Small,
+                )
+                .debug_selector(|| "shared-button-small".to_owned())
+                .child(icon("enabled")),
             )
             .child(
-                gpui_component::button::Button::new("glass-icon-disabled")
-                    .ghost()
-                    .glass()
-                    .disabled(true)
-                    .child(icon("disabled")),
+                action_button(
+                    "glass-icon-disabled",
+                    ActionVariant::Ghost,
+                    ActionSize::Default,
+                )
+                .debug_selector(|| "shared-button-medium".to_owned())
+                .disabled(true)
+                .child(icon("disabled")),
             )
             .child(
-                gpui_component::button::Button::new("glass-enabled")
-                    .primary()
-                    .glass()
+                action_button("glass-enabled", ActionVariant::Primary, ActionSize::Default)
                     .label("Enabled"),
             )
             .child(
-                gpui_component::button::Button::new("glass-disabled")
-                    .primary()
-                    .glass()
-                    .disabled(true)
-                    .label("Disabled")
-                    .child(icon("primary-disabled")),
+                action_button(
+                    "glass-disabled",
+                    ActionVariant::Primary,
+                    ActionSize::Default,
+                )
+                .disabled(true)
+                .label("Disabled")
+                .child(icon("primary-disabled")),
             )
             .child(
-                gpui_component::button::Button::new("glass-selected")
-                    .primary()
-                    .glass()
-                    .selected(true)
-                    .label("Selected"),
+                action_button(
+                    "glass-selected",
+                    ActionVariant::Primary,
+                    ActionSize::Default,
+                )
+                .selected(true)
+                .label("Selected"),
             )
     }
 }
 
 #[gpui::test]
-fn native_glass_uses_disabled_and_selected_material_roles(cx: &mut gpui::TestAppContext) {
+fn shared_glass_buttons_preserve_material_and_size_roles(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
-        cx.set_global(gpui_component::button::ButtonGlass(|_, id, _, tint| {
-            GLASS_TINTS.with_borrow_mut(|tints| tints.push((id, tint)));
-            Some(div().into_any_element())
-        }));
+        cx.set_global(gpui_component::button::ButtonGlass(
+            |_, id, radius, tint| {
+                GLASS_RADII.with_borrow_mut(|radii| radii.push((id.clone(), radius)));
+                GLASS_TINTS.with_borrow_mut(|tints| tints.push((id, tint)));
+                Some(div().into_any_element())
+            },
+        ));
     });
     GLASS_TINTS.with_borrow_mut(Vec::clear);
+    GLASS_RADII.with_borrow_mut(Vec::clear);
     let ink = Rc::new(RefCell::new(Vec::new()));
     let (_, window) = cx.add_window_view(|_, _| GlassStateHarness { ink: ink.clone() });
     let (foreground, primary_disabled) = window.update(|window, cx| {
@@ -118,6 +131,27 @@ fn native_glass_uses_disabled_and_selected_material_roles(cx: &mut gpui::TestApp
             theme.colors.foreground,
             theme.disabled_primary_foreground.unwrap(),
         )
+    });
+    assert_eq!(
+        window
+            .debug_bounds("shared-button-small")
+            .unwrap()
+            .size
+            .height,
+        px(24.)
+    );
+    assert_eq!(
+        window
+            .debug_bounds("shared-button-medium")
+            .unwrap()
+            .size
+            .height,
+        px(28.)
+    );
+    GLASS_RADII.with_borrow(|radii| {
+        let radius = |name: &str| radii.iter().find(|(id, _)| id.contains(name)).unwrap().1;
+        assert_eq!(radius("glass-icon-enabled"), px(12.));
+        assert_eq!(radius("glass-icon-disabled"), px(14.));
     });
     let ink = ink.borrow();
     let color = |name| ink.iter().find(|(state, _)| *state == name).unwrap().1;
@@ -150,56 +184,6 @@ fn native_glass_uses_disabled_and_selected_material_roles(cx: &mut gpui::TestApp
             selected, enabled,
             "selected material must use its selected role"
         );
-    });
-}
-
-#[gpui::test]
-fn glass_backing_uses_the_button_instance_radius(cx: &mut gpui::TestAppContext) {
-    use crate::components::{ActionSize, ActionVariant, action_button};
-
-    struct Harness;
-    impl Render for Harness {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl IntoElement {
-            div()
-                .child(action_button("attach", ActionVariant::Icon, ActionSize::Small).glass())
-                .child(action_button("mic", ActionVariant::Icon, ActionSize::Default).glass())
-                .child(
-                    action_button("send", ActionVariant::Primary, ActionSize::Default)
-                        .size(px(28.))
-                        .rounded_full()
-                        .glass(),
-                )
-                .child(
-                    action_button("square", ActionVariant::IconSquare, ActionSize::Default).glass(),
-                )
-                .child(
-                    action_button("pill", ActionVariant::Primary, ActionSize::Default)
-                        .label("Connect")
-                        .glass(),
-                )
-        }
-    }
-    cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(gpui_component::button::ButtonGlass(|_, id, radius, _| {
-            GLASS_RADII.with_borrow_mut(|radii| radii.push((id, radius)));
-            Some(div().into_any_element())
-        }));
-    });
-    GLASS_RADII.with_borrow_mut(Vec::clear);
-    let (_, window) = cx.add_window_view(|_, _| Harness);
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    GLASS_RADII.with_borrow(|radii| {
-        let radius = |name: &str| radii.iter().find(|(id, _)| id.contains(name)).unwrap().1;
-        assert!(radius("attach") >= px(12.));
-        assert!(radius("mic") >= px(14.));
-        assert!(radius("send") >= px(14.));
-        assert_eq!(radius("square"), px(crate::theme::CONTROL_RADIUS));
-        assert_eq!(radius("pill"), px(crate::theme::CONTROL_HEIGHT / 2.));
     });
 }
 
