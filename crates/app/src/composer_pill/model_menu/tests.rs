@@ -1656,7 +1656,7 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
         };
         assert_eq!(gap, gpui::px(4.));
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let rows: Vec<_> = ["Low", "Medium", "High"]
+        let rows: Vec<_> = ["Default", "Low", "Medium", "High"]
             .into_iter()
             .map(|label| {
                 snapshots
@@ -1708,7 +1708,7 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
             "High starts clipped by effort viewport"
         );
     });
-    window.simulate_keystrokes("down down down");
+    window.simulate_keystrokes("down down down down");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);

@@ -62,7 +62,7 @@ impl EffortMenu {
         if event.keystroke.modifiers != gpui::Modifiers::default() {
             return;
         }
-        let last = self.levels.len().saturating_sub(1);
+        let last = self.levels.len();
         match event.keystroke.key.as_str() {
             "up" => {
                 self.highlighted = Some(
@@ -78,9 +78,11 @@ impl EffortMenu {
             }
             "enter" | "space" => {
                 if let Some(index) = self.highlighted {
-                    if let Some(choice) = self.levels.get(index) {
-                        self.choose(Some(choice.clone()), cx);
-                    }
+                    let choice = index
+                        .checked_sub(1)
+                        .and_then(|index| self.levels.get(index))
+                        .cloned();
+                    self.choose(choice, cx);
                 }
             }
             "escape" => cx.emit(DismissEvent),
@@ -110,44 +112,51 @@ impl Render for EffortMenu {
             .track_focus(&self.focus)
             .focusable()
             .capture_key_down(cx.listener(Self::key_down))
-            .children(self.levels.iter().enumerate().map(|(index, choice)| {
-                let label = effort_label(Some(choice));
-                let checked = self.effort.as_deref() == Some(choice.as_str());
-                let choice = choice.clone();
-                gpui_kit::base::Button::new(("effort-choice", index))
-                    .role(gpui::Role::MenuItemRadio)
-                    .aria_toggled(checked.into())
-                    .accessibility_label(label.clone())
-                    .focusable(false)
-                    .tab_stop(false)
-                    .w_full()
-                    .menu_row_style(cx)
-                    .px_0()
-                    .hover(|row| row.bg(theme.hover))
-                    .active(|row| row.bg(theme.selected))
-                    .child(
-                        crate::components::composer_menu_row(
-                            self.highlighted == Some(index) && window.last_input_was_keyboard(),
-                            cx,
-                        )
-                        .justify_between()
-                        .when(
-                            self.highlighted == Some(index) && window.last_input_was_keyboard(),
-                            |row| row.bg(theme.hover),
-                        )
-                        .child(label)
-                        .when(checked, |row| {
-                            row.child(
-                                Icon::new(IconName::Check)
-                                    .with_size(px(INLINE_ICON_SIZE))
-                                    .text_color(theme.text),
+            .children(
+                std::iter::once(None)
+                    .chain(self.levels.iter().map(|level| Some(level.as_str())))
+                    .enumerate()
+                    .map(|(index, choice)| {
+                        let label = effort_label(choice);
+                        let checked = self.effort.as_deref() == choice;
+                        let choice = choice.map(str::to_owned);
+                        gpui_kit::base::Button::new(("effort-choice", index))
+                            .role(gpui::Role::MenuItemRadio)
+                            .aria_toggled(checked.into())
+                            .accessibility_label(label.clone())
+                            .focusable(false)
+                            .tab_stop(false)
+                            .w_full()
+                            .menu_row_style(cx)
+                            .px_0()
+                            .hover(|row| row.bg(theme.hover))
+                            .active(|row| row.bg(theme.selected))
+                            .child(
+                                crate::components::composer_menu_row(
+                                    self.highlighted == Some(index)
+                                        && window.last_input_was_keyboard(),
+                                    cx,
+                                )
+                                .justify_between()
+                                .when(
+                                    self.highlighted == Some(index)
+                                        && window.last_input_was_keyboard(),
+                                    |row| row.bg(theme.hover),
+                                )
+                                .child(label)
+                                .when(checked, |row| {
+                                    row.child(
+                                        Icon::new(IconName::Check)
+                                            .with_size(px(INLINE_ICON_SIZE))
+                                            .text_color(theme.text),
+                                    )
+                                }),
                             )
-                        }),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.choose(Some(choice.clone()), cx);
-                    }))
-            }))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.choose(choice.clone(), cx);
+                            }))
+                    }),
+            )
     }
 }
 
