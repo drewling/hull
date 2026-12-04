@@ -18,39 +18,51 @@ impl TranscriptView {
         if let Some(mut presentations) = activity.take_skill_install_presentations() {
             self.skill_install_presentation_task = Some(cx.spawn(async move |this, cx| {
                 while let Some(presentation) = presentations.recv().await {
-                    let _ = this.update(cx, |view, cx| {
-                        let window = view.window;
-                        let weak = cx.weak_entity();
-                        cx.defer(move |cx| {
-                            let _ = window.update(cx, |_, window, cx| {
-                                use crate::toast_stack::ToastWindowExt as _;
-                                let message =
-                                    format!("Installing skill to {}", presentation.destination());
-                                let presentation = Rc::new(RefCell::new(Some(presentation)));
-                                window.push_toast(
-                                    crate::toast_stack::Notice::default()
-                                        .message(message)
-                                        .on_full_message(move |window, _| {
-                                            let pending = presentation.clone();
-                                            let weak = weak.clone();
-                                            window.on_next_frame(move |window, cx| {
-                                                let _ = weak.update(cx, |view, _| {
-                                                    if view.active
-                                                        && window.is_visible()
-                                                        && window.is_window_active()
-                                                        && let Some(presentation) =
-                                                            pending.borrow_mut().take()
-                                                    {
-                                                        presentation.acknowledge();
-                                                    }
-                                                });
-                                            });
-                                        }),
-                                    cx,
-                                );
+                    if this
+                        .update(cx, |view, cx| {
+                            let window = view.window;
+                            let weak = cx.weak_entity();
+                            cx.defer(move |cx| {
+                                // A closed window drops the pending presentation without acknowledgement.
+                                window
+                                    .update(cx, |_, window, cx| {
+                                        use crate::toast_stack::ToastWindowExt as _;
+                                        let message = format!(
+                                            "Installing skill to {}",
+                                            presentation.destination()
+                                        );
+                                        let presentation =
+                                            Rc::new(RefCell::new(Some(presentation)));
+                                        window.push_toast(
+                                            crate::toast_stack::Notice::default()
+                                                .message(message)
+                                                .on_full_message(move |window, _| {
+                                                    let pending = presentation.clone();
+                                                    let weak = weak.clone();
+                                                    window.on_next_frame(move |window, cx| {
+                                                        weak.update(cx, |view, _| {
+                                                            if view.active
+                                                                && window.is_visible()
+                                                                && window.is_window_active()
+                                                                && let Some(presentation) =
+                                                                    pending.borrow_mut().take()
+                                                            {
+                                                                presentation.acknowledge();
+                                                            }
+                                                        })
+                                                        .ok();
+                                                    });
+                                                }),
+                                            cx,
+                                        );
+                                    })
+                                    .ok();
                             });
-                        });
-                    });
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
             }));
         }
