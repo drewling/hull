@@ -534,7 +534,7 @@ impl SeatView {
                                 .text_size(px(BODY_SIZE))
                                 .on_click(move |_, window, cx| {
                                     if let Some(path) = open_path(cx) {
-                                        crate::transcript::links::confirm_external_file(
+                                        crate::transcript::links::open_external_file(
                                             path, window, cx,
                                         );
                                     }
@@ -654,13 +654,7 @@ impl SeatView {
                     )
                     .image_source(crate::transcript::links::suppress_image)
                     .on_link_click(move |url, _, window, cx| {
-                        crate::transcript::links::confirm_link(
-                            &weak,
-                            url,
-                            base.as_deref(),
-                            window,
-                            cx,
-                        )
+                        crate::transcript::links::open_link(&weak, url, base.as_deref(), window, cx)
                     })
                     .selectable(true)
                     .text_size(px(crate::theme::LARGE_BODY_SIZE))

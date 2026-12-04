@@ -5,7 +5,7 @@ use hull_core::{
 use hull_runtime::{Runtime, ShutdownMode};
 
 #[gpui::test]
-async fn completed_result_links_require_confirmation_and_evidence_retries_reject_stale_outcomes(
+async fn completed_result_links_open_safely_and_evidence_retries_reject_stale_outcomes(
     test_cx: &mut gpui::TestAppContext,
 ) {
     let clock = test_cx.executor();
@@ -247,17 +247,11 @@ async fn completed_result_links_require_confirmation_and_evidence_retries_reject
             .bounds()
     });
     window.simulate_click(link.center(), gpui::Modifiers::default());
-    assert_eq!(
-        window.pending_prompt(),
-        Some((
-            "Open this link in your browser?".into(),
-            "https://example.invalid/review".into(),
-        ))
-    );
-    window.simulate_prompt_answer("Cancel");
-    window.run_until_parked();
     assert!(!window.has_pending_prompt());
-    assert_eq!(window.opened_url(), None);
+    assert_eq!(
+        window.opened_url().as_deref(),
+        Some("https://example.invalid/review")
+    );
     assert!(window.update(|_, cx| {
         results
             .read(cx)
@@ -294,7 +288,10 @@ async fn completed_result_links_require_confirmation_and_evidence_retries_reject
     });
     window.simulate_click(unsafe_bounds.center(), gpui::Modifiers::default());
     assert!(!window.has_pending_prompt());
-    assert_eq!(window.opened_url(), None);
+    assert_eq!(
+        window.opened_url().as_deref(),
+        Some("https://example.invalid/review")
+    );
     window.update(|window, cx| {
         results.update(cx, |results, cx| {
             results
