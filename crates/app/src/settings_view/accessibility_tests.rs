@@ -132,14 +132,12 @@ fn learned_compact_shelf_does_not_resize_when_notice_changes(cx: &mut gpui::Test
         window.push_toast(
             Notice::error()
                 .message("Couldn’t load profile.")
-                .persistent()
                 .with_dismiss("dismiss-profile"),
             cx,
         );
         window.push_toast(
             Notice::error()
                 .message("Couldn’t refresh profile.")
-                .persistent()
                 .with_dismiss("dismiss-refresh"),
             cx,
         );
@@ -259,7 +257,6 @@ async fn learned_loaded_focus_and_scroll_survive_notice(test_cx: &mut gpui::Test
         window.push_toast(
             Notice::error()
                 .message("Couldn’t refresh profile.")
-                .persistent()
                 .with_dismiss("loaded-profile-dismiss"),
             cx,
         );

@@ -236,7 +236,6 @@ fn notice_reports_only_fully_visible_message(cx: &mut gpui::TestAppContext) {
         window.push_toast(
             Notice::default()
                 .message("Installing /tmp/skill")
-                .persistent()
                 .on_full_message(move |_, _| observed.set(true)),
             cx,
         );
@@ -257,7 +256,6 @@ fn notice_reports_only_fully_visible_message(cx: &mut gpui::TestAppContext) {
         window.push_toast(
             Notice::default()
                 .message(format!("Installing /tmp/{}", "long-path/".repeat(100)))
-                .persistent()
                 .on_full_message(move |_, _| observed.set(true)),
             cx,
         );
@@ -288,10 +286,7 @@ fn top_notice_clears_heading_without_moving_it(cx: &mut gpui::TestAppContext) {
     });
     let before = window.debug_bounds("notice-test-heading").unwrap();
     window.update(|window, cx| {
-        window.push_toast(
-            Notice::error().message("Couldn’t load items.").persistent(),
-            cx,
-        );
+        window.push_toast(Notice::error().message("Couldn’t load items."), cx);
         for _ in 0..4 {
             window.draw(cx).clear(cx);
         }
@@ -372,12 +367,7 @@ fn notice_shelf_avoids_an_opted_in_popup_without_moving_it(cx: &mut gpui::TestAp
     });
     let popup = window.update(|window, _| window.popup_obstructions().next().unwrap());
     window.update(|window, cx| {
-        window.push_toast(
-            Notice::error()
-                .message("Couldn’t load models.")
-                .persistent(),
-            cx,
-        );
+        window.push_toast(Notice::error().message("Couldn’t load models."), cx);
         for _ in 0..4 {
             window.draw(cx).clear(cx);
         }
@@ -460,18 +450,14 @@ fn owned_toast_action_receives_pointer_over_its_popover(cx: &mut gpui::TestAppCo
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
         window.push_toast(
-            Notice::error()
-                .message("Failed")
-                .persistent()
-                .scoped(scope)
-                .action({
+            Notice::error().message("Failed").scoped(scope).action({
+                let calls = calls.clone();
+                move |_, _| {
                     let calls = calls.clone();
-                    move |_, _| {
-                        let calls = calls.clone();
-                        crate::theme::toast_retry("overlap-retry")
-                            .on_click(move |_, _, _| calls.set(calls.get() + 1))
-                    }
-                }),
+                    crate::theme::toast_retry("overlap-retry")
+                        .on_click(move |_, _, _| calls.set(calls.get() + 1))
+                }
+            }),
             cx,
         );
         window.draw(cx).clear(cx);
@@ -732,8 +718,7 @@ fn long_notice_wraps_actions_and_clears_root_content(cx: &mut gpui::TestAppConte
             Notice::error()
                 .message(message)
                 .action(|_, _| crate::theme::toast_retry("long-notice-retry"))
-                .with_dismiss("long-notice-dismiss")
-                .persistent(),
+                .with_dismiss("long-notice-dismiss"),
             cx,
         );
         for _ in 0..4 {
@@ -776,68 +761,6 @@ fn long_notice_wraps_actions_and_clears_root_content(cx: &mut gpui::TestAppConte
         assert!(button.left() >= pill.left() && button.right() <= pill.right());
         assert!(button.top() >= pill.top() && button.bottom() <= pill.bottom());
     }
-}
-
-#[gpui::test]
-fn persistent_recovery_keeps_retry_and_dismiss_after_plain_notice_expires(
-    cx: &mut gpui::TestAppContext,
-) {
-    use std::{cell::Cell, rc::Rc, time::Duration};
-    let clock = cx.executor();
-    clock.allow_parking();
-    cx.update(crate::theme::init_test_app);
-    let (_, window) = cx.add_window_view(|window, cx| {
-        let content = cx.new(|_| Empty);
-        gpui_kit::base::Root::new(content, window, cx)
-    });
-    let called = Rc::new(Cell::new(false));
-    let dismissed = Rc::new(Cell::new(false));
-    window.update(|window, cx| {
-        window.push_toast(Notice::default().message("Plain"), cx);
-        let called = called.clone();
-        let dismissed = dismissed.clone();
-        window.push_toast(
-            Notice::error()
-                .message("Recovery")
-                .action(move |_, _| {
-                    let called = called.clone();
-                    crate::theme::toast_retry("persistent-retry")
-                        .on_click(move |_, _, _| called.set(true))
-                })
-                .with_dismiss("persistent-dismiss")
-                .on_dismiss(move |_, _| dismissed.set(true))
-                .persistent(),
-            cx,
-        );
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    clock.advance_clock(Duration::from_secs(10));
-    window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert_eq!(window.toasts(cx).len(), 1);
-    });
-    let (retry, dismiss) = window.update(|window, _| {
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let bounds = |label| {
-            snapshots
-                .iter()
-                .find(|item| item.label() == Some(label))
-                .unwrap()
-                .bounds()
-        };
-        (bounds("Retry"), bounds("Dismiss"))
-    });
-    assert!(!called.get(), "expiry must not invoke recovery");
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
-    assert!(called.get(), "Retry stays available");
-    assert!(!dismissed.get(), "Retry is not explicit dismissal");
-    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
-    assert!(dismissed.get(), "Dismiss notifies the owner");
-    clock.advance_clock(Duration::from_secs(1));
-    window.run_until_parked();
-    window.update(|window, cx| assert!(window.toasts(cx).is_empty()));
 }
 
 #[gpui::test]

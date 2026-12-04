@@ -356,8 +356,7 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
         window.push_toast(
             Notice::error()
                 .message("Catalog failed")
-                .with_dismiss("provider-notice-dismiss")
-                .persistent(),
+                .with_dismiss("provider-notice-dismiss"),
             cx,
         );
         (bounds, viewport)
@@ -422,8 +421,7 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
         window.push_toast(
             Notice::error()
                 .message("Catalog failed")
-                .with_dismiss("provider-notice-dismiss-again")
-                .persistent(),
+                .with_dismiss("provider-notice-dismiss-again"),
             cx,
         );
         for _ in 0..4 {

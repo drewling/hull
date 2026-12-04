@@ -79,7 +79,6 @@ impl SettingsView {
             Notice::error()
                 .id::<ToolsCatalogToast>()
                 .message("Couldn’t load built-in tools.")
-                .persistent()
                 .with_dismiss("dismiss-tools-catalog-error")
                 .on_dismiss(move |window, cx| {
                     dismiss_view

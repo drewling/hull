@@ -156,7 +156,6 @@ impl SeatView {
             Notice::error()
                 .id1::<EffortSaveNotice>(("effort", cx.entity_id()))
                 .message("Couldn’t save reasoning effort.")
-                .persistent()
                 .with_dismiss("dismiss-effort-save")
                 .on_dismiss(move |_, cx| {
                     // The seat can close before the toast is dismissed.

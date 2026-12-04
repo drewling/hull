@@ -173,7 +173,6 @@ impl UserModelView {
         let mut toast = crate::toast_stack::Notice::error()
             .id1::<Self>(key)
             .message(message.to_owned())
-            .persistent()
             .with_dismiss("profile-toast-dismiss")
             .on_dismiss(move |_, cx| {
                 view.update(cx, |view, cx| {

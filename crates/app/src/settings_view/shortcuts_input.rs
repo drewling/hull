@@ -317,7 +317,6 @@ impl SettingsView {
             Notice::error()
                 .id::<ShortcutSaveToast>()
                 .message("Couldn’t save shortcut settings.")
-                .persistent()
                 .with_dismiss("dismiss-shortcut-save")
                 .on_dismiss(move |_, cx| {
                     drop(dismiss_view.update(cx, |view, cx| {

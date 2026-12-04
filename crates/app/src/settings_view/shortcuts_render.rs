@@ -79,7 +79,6 @@ impl SettingsView {
             Notice::error()
                 .id::<KeymapFileErrorToast>()
                 .message("Keymap error. Defaults active; reopen after fixing.")
-                .persistent()
                 .with_dismiss("dismiss-keymap-file-error"),
             cx,
         );

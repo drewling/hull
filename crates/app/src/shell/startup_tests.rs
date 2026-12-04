@@ -685,8 +685,7 @@ fn persistent_toast_retry_and_dismiss_are_keyboard_reachable(test_cx: &mut gpui:
             Notice::error()
                 .message("Could not refresh")
                 .action(|_, _| crate::theme::toast_retry("persistent-keyboard-retry"))
-                .with_dismiss("persistent-keyboard-dismiss")
-                .persistent(),
+                .with_dismiss("persistent-keyboard-dismiss"),
             cx,
         );
         window.draw(cx).clear(cx);
@@ -772,7 +771,7 @@ fn toast_shelf_avoids_current_owner_and_clears_stale_geometry(test_cx: &mut gpui
     let probe = slot.borrow().clone().unwrap();
     window.simulate_resize(size(px(1000.), px(800.)));
     window.update(|window, cx| {
-        window.push_toast(Notice::default().message("Probe").persistent(), cx);
+        window.push_toast(Notice::default().message("Probe"), cx);
         window.draw(cx).clear(cx);
     });
     clock.advance_clock(Duration::from_secs(1));
@@ -899,23 +898,19 @@ fn compact_learned_notice_stack_remains_scrollable_and_keyboard_reachable(
     window.simulate_click(learned.center(), Modifiers::default());
     window.update(|window, cx| {
         window.push_toast(
-            Notice::default()
-                .message("First notice")
-                .persistent()
-                .action(|_, _| {
-                    gpui_component::button::Button::new("compact-shelf-retry")
-                        .label("Retry")
-                        .on_click(|_, _, _| {})
-                }),
+            Notice::default().message("First notice").action(|_, _| {
+                gpui_component::button::Button::new("compact-shelf-retry")
+                    .label("Retry")
+                    .on_click(|_, _, _| {})
+            }),
             cx,
         );
         for label in ["Second notice", "Third notice", "Fourth notice"] {
-            window.push_toast(Notice::default().message(label).persistent(), cx);
+            window.push_toast(Notice::default().message(label), cx);
         }
         window.push_toast(
             Notice::default()
                 .message("Last notice")
-                .persistent()
                 .with_dismiss("compact-shelf-dismiss"),
             cx,
         );
@@ -1101,8 +1096,7 @@ async fn routines_viewport_keeps_notice_clear_of_page_actions(test_cx: &mut gpui
         window.push_toast(
             Notice::error()
                 .message("Couldn’t load routines.")
-                .with_dismiss("routines-toast-dismiss")
-                .persistent(),
+                .with_dismiss("routines-toast-dismiss"),
             cx,
         );
         for _ in 0..4 {
@@ -1320,8 +1314,7 @@ async fn flow_popup_pauses_transient_and_reveals_recovery_actions(
                         .on_click(move |_, _, _| retried.set(true))
                 })
                 .with_dismiss("popup-recovery-dismiss")
-                .on_dismiss(move |_, _| dismissed.set(true))
-                .persistent(),
+                .on_dismiss(move |_, _| dismissed.set(true)),
             cx,
         );
     });
@@ -2024,7 +2017,6 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
         window.push_toast(
             Notice::default()
                 .message("Notice")
-                .persistent()
                 .with_dismiss("welcome-compact-dismiss"),
             cx,
         );
@@ -2035,34 +2027,13 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
     let reserved_viewport = window.debug_bounds("hull-welcome-scroll").unwrap();
     let reserved_composer = window.debug_bounds("composer-surface").unwrap();
     let reserved_title = window.debug_bounds("hull-welcome-title").unwrap();
-    assert!(reserved_viewport.top() > before.top());
-    assert!(reserved_viewport.size.height < before.size.height);
+    assert_eq!(
+        reserved_viewport, before,
+        "toast must not move page content"
+    );
     assert_eq!(reserved_composer.size, composer.size);
     assert_eq!(reserved_title.size, title.size);
-    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    assert!(
-        shelf.bottom() + px(12.) <= reserved_viewport.top(),
-        "compact notice must precede the reserved Welcome viewport {reserved_viewport:?}: {shelf:?}"
-    );
-    let visible_content = window.update(|window, cx| {
-        window
-            .root::<gpui_kit::base::Root>()
-            .flatten()
-            .unwrap()
-            .read(cx)
-            .content_obstructions()
-            .to_vec()
-    });
-    assert!(
-        !visible_content.is_empty(),
-        "Welcome content remains measured"
-    );
-    for (bounds, _) in visible_content {
-        assert!(
-            shelf.bottom() + px(12.) <= bounds.top() || bounds.bottom() + px(12.) <= shelf.top(),
-            "notice overlaps visible Welcome content: {shelf:?}, {bounds:?}"
-        );
-    }
+    assert!(window.debug_bounds("hull-toasts-flow-scroll").is_some());
     window.update(|window, _| {
         assert!(
             gpui_kit::base::test_support::snapshots(window)
@@ -2138,7 +2109,6 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
         window.push_toast(
             Notice::default()
                 .message("Another notice")
-                .persistent()
                 .with_dismiss("welcome-draft-dismiss"),
             cx,
         );
@@ -2164,10 +2134,9 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
         window.debug_bounds("hull-welcome-title").unwrap().size,
         title.size
     );
-    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    assert!(
-        shelf.bottom() + px(12.) <= reserved_viewport.top(),
-        "notice clears the reserved Welcome viewport: {shelf:?}, {reserved_viewport:?}"
+    assert_eq!(
+        reserved_viewport, viewport,
+        "toast must not move page content"
     );
 }
 

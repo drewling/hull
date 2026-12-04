@@ -69,62 +69,6 @@ impl ToastLayer {
             .any(|(start, end)| *end - *start >= minimum)
     }
 
-    pub(crate) fn reserved_height(window: &Window, cx: &App) -> gpui::Pixels {
-        let Some(layer) = Self::get(window, cx) else {
-            return px(0.);
-        };
-        let layer = layer.read(cx);
-        if layer.top.notices.is_empty() {
-            layer.reserving_flow.set(false);
-            return px(0.);
-        }
-        let Some(root) = window.root::<Root>().flatten() else {
-            return px(0.);
-        };
-        let root = root.read(cx);
-        let Some(content) = root.content_bounds() else {
-            return px(0.);
-        };
-        let width = (content.size.width - px(2. * spacing::LG))
-            .max(px(0.))
-            .min(px(WIDE_TOAST_WIDTH));
-        let left = content.origin.x + (content.size.width - width) / 2.;
-        let right = left + width;
-        let gaps = free_gaps(
-            content,
-            (left, right),
-            window
-                .popup_obstructions()
-                .chain(root.actionable_bounds().iter().copied())
-                .chain(
-                    root.content_obstructions()
-                        .iter()
-                        .map(|(bounds, _)| *bounds),
-                ),
-        );
-        let (height, minimum) = layer.shelf_metrics(content.size.height, cx);
-        let preferred = content.top() + px(TOAST_OBSTRUCTION_GAP);
-        if !gaps
-            .iter()
-            .any(|(start, end)| *start <= preferred && *end >= preferred + minimum)
-        {
-            layer.reserving_flow.set(true);
-        }
-        if !layer.reserving_flow.get() {
-            return px(0.);
-        }
-        let gaps = free_gaps(content, (left, right), window.popup_obstructions());
-        let Some((start, end)) = gaps
-            .into_iter()
-            .find(|(start, end)| *end - *start >= minimum)
-        else {
-            return px(0.);
-        };
-        let top = preferred.max(start).min(end - minimum);
-        (top - content.top() + height.min(end - top) + px(TOAST_OBSTRUCTION_GAP))
-            .min(content.size.height)
-    }
-
     pub(crate) fn overlay(window: &Window, cx: &App) -> Option<impl gpui::IntoElement + use<>> {
         let layer = Self::get(window, cx)?;
         let layer = layer.read(cx);
@@ -149,18 +93,7 @@ impl ToastLayer {
         let right = left + width;
         top = top.min((content.size.height - minimum).max(px(0.)));
         let preferred = content.top() + top;
-        let gaps = free_gaps(
-            content,
-            (left, right),
-            window
-                .popup_obstructions()
-                .chain(root.actionable_bounds().iter().copied())
-                .chain(
-                    root.content_obstructions()
-                        .iter()
-                        .map(|(bounds, _)| *bounds),
-                ),
-        );
+        let gaps = free_gaps(content, (left, right), window.popup_obstructions());
         let mut choice = None;
         for (start, end) in gaps {
             let available = end - start;

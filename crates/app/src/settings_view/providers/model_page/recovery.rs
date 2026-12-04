@@ -14,7 +14,6 @@ fn discovery_notice(
     let notice = crate::toast_stack::Notice::error()
         .id::<ProviderProfiles>()
         .message(message)
-        .persistent()
         .with_dismiss("dismiss-provider-model-discovery")
         .on_dismiss(move |_, cx| {
             drop(dismiss_view.update(cx, |view, cx| {

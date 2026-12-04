@@ -189,7 +189,6 @@ impl McpSettingsView {
             crate::toast_stack::Notice::error()
                 .id1::<Self>(key)
                 .message("Couldn’t load MCP servers.")
-                .persistent()
                 .with_dismiss("mcp-read-dismiss")
                 .on_dismiss(move |_, cx| {
                     dismiss_view
