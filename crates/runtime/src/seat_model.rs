@@ -440,6 +440,15 @@ impl Runtime {
                     retryable: true,
                 })
             }
+            Err(ProviderError::HttpResponse { status, source, .. })
+                if (400..=499).contains(&status)
+                    && matches!(source.as_ref(), ProviderError::Authentication) =>
+            {
+                Ok(RouteModelDiscovery::Failed {
+                    reason: format!("The provider rejected the sign-in (HTTP {status})."),
+                    retryable: false,
+                })
+            }
             Err(ProviderError::HttpResponse { status: 401 | 403, .. } | ProviderError::Refused) => {
                 Ok(RouteModelDiscovery::Failed {
                     reason: "The provider denied access. Check the credentials and permissions, then try again.".to_owned(),
