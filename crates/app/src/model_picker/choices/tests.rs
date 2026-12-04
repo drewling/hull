@@ -166,9 +166,10 @@ fn picker_shows_every_model_discovered_from_connected_routes() {
 
 #[test]
 fn an_unselected_seat_does_not_mark_the_host_default_as_selected() {
-    let (settings, mut selection, _) = selected_catalog_fixture();
+    let (settings, mut selection, models) = selected_catalog_fixture();
     selection.selection.current = None;
-    let shown = choices(&settings, Some(&selection), false, &[]);
+    let shown = choices(&settings, Some(&selection), true, &models);
+    assert!(!shown.is_empty());
     assert!(!shown.iter().any(|choice| choice.selected));
 }
 

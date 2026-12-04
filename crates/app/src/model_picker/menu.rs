@@ -228,7 +228,8 @@ impl ModelPicker {
             );
         }
         if self.discovery_retry_routes.is_empty()
-            && !self.discovery_denied_routes.is_empty()
+            && (!self.discovery_denied_routes.is_empty()
+                || !self.discovery_reopen_routes.is_empty())
             && let Some(status) = &self.status
         {
             choices.insert(
@@ -285,6 +286,7 @@ impl ModelPicker {
             .or_else(|| {
                 if (self.discovery_error.is_some() && !self.discovery_retry_routes.is_empty())
                     || !self.discovery_denied_routes.is_empty()
+                    || !self.discovery_reopen_routes.is_empty()
                 {
                     None
                 } else {

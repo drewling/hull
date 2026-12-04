@@ -169,13 +169,12 @@ impl ModelPicker {
             self.cancel_discovery();
             *self.menu.borrow_mut() = None;
         }
-        if open && !self.saving && self.discovery_cancellation.is_none() {
-            if self.discovery_error.is_none() {
-                self.reload_selection(true, None, Some(window.window_handle()), cx);
-            } else if !self.discovery_reopen_routes.is_empty() {
-                let routes = self.discovery_reopen_routes.clone();
-                self.reload_selection(true, Some(routes), Some(window.window_handle()), cx);
-            }
+        if open
+            && !self.saving
+            && self.discovery_cancellation.is_none()
+            && self.discovery_error.is_none()
+        {
+            self.reload_selection(true, None, Some(window.window_handle()), cx);
         }
         cx.notify();
     }
@@ -223,6 +222,11 @@ impl ModelPicker {
                     })
                 })
         };
+        if self.discovery_reopen_routes.iter().any(&matches_route) {
+            self.discovery_reopen_routes
+                .retain(|route| !matches_route(route));
+            self.discovery_error = None;
+        }
         for (route, cancellation) in &self.discovery_route_cancellations {
             if matches_route(route) {
                 cancellation.cancel();
