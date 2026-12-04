@@ -182,7 +182,6 @@ impl SeatView {
             self.provider_recovery.is_some() && self.provider_feedback_visible(cx);
         let provider_recovery_primary = self.provider_recovery_blocks_send_now(cx);
         self.sync_send_blocked_placeholder(window, cx);
-        let attachment_recovery = self.active.then(|| self.attachment_retry.clone()).flatten();
         let effort_recovery = self.dismissed_effort_recovery(cx);
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
         let error = self
@@ -225,15 +224,7 @@ impl SeatView {
                 .as_ref()
                 .map(|attachment| attachment.display_name.clone()),
             attachment_identity: attachment.clone(),
-            attachment_disclosure: attachment.as_ref().and_then(|attachment| {
-                matches!(
-                    &attachment.contents,
-                    crate::runtime_data::AttachmentContent::Image { .. }
-                )
-                .then_some("Images up to 5 MiB are sent to your provider when you send.")
-            }),
             attachment_busy: self.attachment_task.is_some(),
-            attachment_recovery,
             effort_recovery,
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_provider: picker.and_then(crate::model_picker::ModelPicker::configured_provider),
@@ -291,15 +282,6 @@ impl SeatView {
             ComposerEvent::AttachFile => self.select_attachment(window, cx),
             ComposerEvent::RetryEffort(identity) => {
                 self.retry_dismissed_effort(identity, window, cx);
-            }
-            ComposerEvent::RetryAttachment(identity)
-                if self.active
-                    && self
-                        .attachment_retry
-                        .as_ref()
-                        .is_some_and(|current| std::rc::Rc::ptr_eq(current, identity)) =>
-            {
-                self.retry_attachment(self.target, identity, window, cx);
             }
             ComposerEvent::RemoveAttachment(attachment) => {
                 self.remove_attachment(attachment, window, cx);

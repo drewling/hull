@@ -12,7 +12,6 @@ Project / Pod / Seat                         Cost · cache   [plan] [...]
                  [Follow latest, centered 12px above composer when paused]
 [ composer card: "Message Builder"                                  ]
 [ file chip (when selected)                                          ]
-[ This file is sent to your provider and saved in this chat when you send. ]
 [ +    model chip                                           Send     ]
 ```
 The 49px header is one row. It keeps the breadcrumb left, truthful usage right, and the plan trigger immediately before Seat actions. The plan trigger stays visible during loading or read failure; only a successful empty read hides it. The 272px popover is anchored to the trigger, scrolls its plan within the available height, and never pushes the composer. Its error Retry is a filled 144×28 primary button.
@@ -24,8 +23,7 @@ Secondary: the `...` menu holds only supported actions (Copy seat id); hover or 
 | Status | Running, waiting, idle, failed and stale status stay on the existing seat and project status surfaces. The seat chat header has no second status chip. Stop appears in the active composer for project seats and Hull chat. |
 | Loading | Real header, three skeleton message blocks, composer. Never "No transcript entries yet" while loading. Retry only after a failure. |
 | Empty (no run yet) | "No messages yet" centred, composer ready; sending starts the seat. |
-| File selected | The chip shows a safe basename, full name in tooltip and accessibility label, and a Remove action that changes only the draft. The disclosure below the chip distinguishes a generic file (original bytes) from a PNG/JPEG image. |
-| File picker error | Show "Couldn’t open the file picker." below the card with a filled Retry. If a file remains selected, keep the disclosure line directly below its chip. Retry reopens the native picker; cancel leaves the current selection and text unchanged, and the + entry remains available. |
+| File selected | The chip shows a safe basename, full name in tooltip and accessibility label, and a Remove action that changes only the draft. |
 | Chat errors | Load: inline line with Retry. Turn failure: one sanitized status row directly below the composer card, outside it (dictation, model and other composer errors keep their place and precedence); Edit restores the admitted message for review without sending, or Copy message preserves a newer draft. The action lasts only for the current view; the original and generic failed status remain in the transcript after reopening. |
 | Plan read | Loading shows the Hull spinner and "Loading work plan…". A failed read says "Couldn't load the work plan." with a filled Retry button that starts one new read. A successful empty plan hides the trigger; loading and errors do not. |
 | Plan steps | Each step shows its title and Done, Working, Next or Waiting status. A stale seat's recovery step uses the waiting colour and user-facing restart wording, never red or system wording. |
