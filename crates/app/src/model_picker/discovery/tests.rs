@@ -78,6 +78,15 @@ fn failed_pending_model_still_allows_live_choices(cx: &mut TestAppContext) {
             Some(crate::composer_pill::ModelChoiceTarget::Catalog { model, .. }) if model == "gpt-new"
         )));
         assert!(picker.menu_status().is_some());
+        picker.discovered_models[0].source = ModelCatalogSource::BuiltIn;
+        picker.status = Some("Fetch failed · Built-in models".to_owned());
+        let Some(crate::composer_pill::ModelMenuNotice::PendingModelFailed(Some(message))) =
+            picker.menu_status()
+        else {
+            panic!("failed selection and fallback remain visible");
+        };
+        assert!(message.contains("Couldn’t apply"));
+        assert!(message.contains("Fetch failed · Built-in models"));
         cx.notify();
     });
 }
