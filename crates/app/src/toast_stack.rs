@@ -307,7 +307,10 @@ impl Render for Notice {
         let measured_message = self.message.clone().map(|message| {
             let text = gpui::StyledText::new(message.clone());
             let layout = text.layout().clone();
-            let callback = self.on_full_message.clone();
+            let callback = (self.status == Some(ToastTransitionStatus::Present)
+                && (self.front || in_flow))
+                .then(|| self.on_full_message.clone())
+                .flatten();
             let witness = callback.map(|callback| {
                 gpui::canvas(
                     move |_, window, cx| {
