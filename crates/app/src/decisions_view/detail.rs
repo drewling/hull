@@ -191,13 +191,7 @@ impl DecisionsView {
         if self.answer_entry_visible() {
             content = content.child(self.render_answer_footer(cx));
         }
-        use crate::toast_stack::ToastWindowExt as _;
         let show_triage = self.answer_entry_visible() && self.state.can_answer();
-        let bottom_padding = if narrow {
-            window.toast_scroll_bottom_padding(self.detail_scroll.bounds(), px(spacing::SM), cx)
-        } else {
-            px(spacing::SM)
-        };
         let body = div()
             .id("decision-detail-scroll")
             .track_scroll(&self.detail_scroll)
@@ -207,7 +201,7 @@ impl DecisionsView {
             .overflow_y_scroll()
             .px(px(spacing::MD))
             .pt(px(spacing::SM))
-            .pb(bottom_padding)
+            .pb(px(spacing::SM))
             .flex()
             .flex_col()
             .items_center()
@@ -279,6 +273,9 @@ impl DecisionsView {
         );
         if !self.inline {
             let source = div()
+                .on_prepaint(|bounds, window, cx| {
+                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+                })
                 .flex()
                 .items_center()
                 .gap(px(spacing::XS))
@@ -327,6 +324,12 @@ impl DecisionsView {
             .child(
                 div()
                     .id("inbox-detail-question")
+                    .debug_selector(|| "inbox-detail-question".to_owned())
+                    .on_prepaint(|bounds, window, cx| {
+                        gpui_kit::base::Root::observe_content_obstruction(
+                            bounds, false, window, cx,
+                        );
+                    })
                     .role(gpui::Role::Label)
                     .aria_label(request.question.clone())
                     .w_full()
@@ -341,6 +344,11 @@ impl DecisionsView {
             )
             .child(
                 div()
+                    .on_prepaint(|bounds, window, cx| {
+                        gpui_kit::base::Root::observe_content_obstruction(
+                            bounds, false, window, cx,
+                        );
+                    })
                     .w_full()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)

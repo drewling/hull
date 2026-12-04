@@ -3,6 +3,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use hull_core::SeatModelRoute;
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelSelectionView};
 
+use super::{DiscoveredModel, ModelCatalogSource};
+
 use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice, ModelTag};
 
 type ModelIdentity = (String, String);
@@ -12,7 +14,7 @@ pub(super) fn choices(
     settings: &HostProviderRouteSettings,
     selection: Option<&SeatModelSelectionView>,
     include_catalog: bool,
-    discovered_models: &[(hull_runtime::RouteId, String)],
+    discovered_models: &[DiscoveredModel],
 ) -> Vec<ModelPickerChoice> {
     let saved = selection.map(|view| &view.selection);
     let failed = saved
@@ -321,7 +323,7 @@ fn provider_choices(
                 route_id: route.id.as_str().to_owned(),
             };
             group.push(ModelPickerChoice {
-                label: crate::model_display::name(&route.model),
+                label: crate::model_display::label(&route.model, None),
                 route_label: route_display_names.get(route.id.as_str()).cloned(),
                 selected: if disconnected {
                     saved
@@ -340,7 +342,7 @@ fn provider_choices(
 
 fn discovered_choices(
     settings: &HostProviderRouteSettings,
-    models: &[(hull_runtime::RouteId, String)],
+    models: &[DiscoveredModel],
     selected_discovered: Option<&ModelIdentity>,
     route_display_names: &HashMap<String, String>,
 ) -> (
@@ -349,14 +351,15 @@ fn discovered_choices(
 ) {
     let mut seen = HashSet::new();
     let mut choices = Vec::new();
-    for (route_id, model) in models {
+    for discovered in models {
         let Some(route) = settings
             .route_summaries
             .iter()
-            .find(|route| route.id == *route_id)
+            .find(|route| route.id == discovered.route_id)
         else {
             continue;
         };
+        let model = &discovered.model.id;
         if route.oauth_provider.is_some() && !route.has_credential_metadata {
             continue;
         }
@@ -374,8 +377,15 @@ fn discovered_choices(
         choices.push((
             route.provider_name,
             ModelPickerChoice {
-                label: crate::model_display::name(model),
+                label: crate::model_display::label(model, discovered.model.display_name.as_deref()),
                 route_label: route_display_names.get(route.id.as_str()).cloned(),
+                tags: match discovered.source {
+                    ModelCatalogSource::Live => Vec::new(),
+                    ModelCatalogSource::BuiltIn => vec![crate::composer_pill::ModelTag::BuiltIn],
+                    ModelCatalogSource::LastRecorded => {
+                        vec![crate::composer_pill::ModelTag::LastRecorded]
+                    }
+                },
                 target: Some(ModelChoiceTarget::Catalog {
                     source_route,
                     model: model.clone(),

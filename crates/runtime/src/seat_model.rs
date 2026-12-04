@@ -4,6 +4,8 @@ use hull_core::{ProjectId, SeatId, SeatModelRoute, SeatModelSelection};
 use hull_providers::{FailureKind, ModelListCompleteness, ProviderError, RouteId};
 use tokio_util::sync::CancellationToken;
 
+mod catalog_cache;
+
 /// Route facts for a saved seat selection. `Configured` describes Runtime configuration only,
 /// not credentials, authentication, provider availability, or request success.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -29,6 +31,28 @@ pub(crate) enum CatalogKey {
 }
 
 impl CatalogKey {
+    fn keyless(&self) -> bool {
+        matches!(self, Self::Host(identity)
+            if identity.provider == hull_providers::ProviderKind::ChatCompletions
+                && identity.auth == hull_providers::RouteAuth::ApiKey
+                && identity.api_key_env.is_none()
+                && identity.credential.is_none())
+    }
+
+    fn same_credential(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Host(a), Self::Host(b)) => {
+                a.credential.is_some() && a.credential == b.credential && a.auth == b.auth
+            }
+            (Self::Registered(a, ap), Self::Registered(b, bp)) => {
+                a.credential.is_some()
+                    && a.credential == b.credential
+                    && std::sync::Arc::ptr_eq(ap, bp)
+            }
+            _ => false,
+        }
+    }
+
     fn built_in_models(&self) -> Option<RouteModelDiscovery> {
         let Self::Host(identity) = self else {
             return None;
@@ -39,9 +63,15 @@ impl CatalogKey {
             _ => return None,
         };
         Some(RouteModelDiscovery::Incomplete {
-            model_ids: catalog_models(provider)
+            models: catalog_models(provider)
                 .into_iter()
-                .map(|model| model.id.to_owned())
+                .map(|model| hull_providers::ProviderModel {
+                    id: model.id.to_owned(),
+                    display_name: None,
+                    context_window_tokens: Some(model.context_window_tokens),
+                    max_output_tokens: Some(model.max_output_tokens),
+                    pricing: None,
+                })
                 .collect(),
         })
     }
@@ -79,9 +109,17 @@ impl PartialEq for CatalogKey {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CatalogDenial {
+    Provider,
+    Credential,
+}
+
 pub(crate) struct CatalogGate {
     pub(crate) admission: std::sync::Arc<tokio::sync::Semaphore>,
-    pub(crate) refused: std::sync::atomic::AtomicBool,
+    pub(crate) denial: std::sync::Mutex<Option<CatalogDenial>>,
+    pub(crate) recent:
+        std::sync::Mutex<Option<(std::time::Instant, IdentifiedRouteModelDiscovery)>>,
 }
 
 pub(crate) fn catalog_key(
@@ -114,6 +152,10 @@ pub struct IdentifiedRouteModelDiscovery {
     pub outcome: RouteModelDiscovery,
     /// True when model IDs come from Hull's built-in catalog, not the provider.
     pub built_in: bool,
+    /// True when this result was reused rather than fetched for this request.
+    pub cached: bool,
+    /// True when the operating system explicitly denied credential access.
+    pub credential_denied: bool,
     /// True only when the provider explicitly refused this catalog request or its token refresh.
     pub refused: bool,
 }
@@ -121,9 +163,16 @@ pub struct IdentifiedRouteModelDiscovery {
 /// Result of explicit model discovery against one configured provider route.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RouteModelDiscovery {
-    Complete { model_ids: Vec<String> },
-    Incomplete { model_ids: Vec<String> },
-    Failed { reason: String, retryable: bool },
+    Complete {
+        models: Vec<hull_providers::ProviderModel>,
+    },
+    Incomplete {
+        models: Vec<hull_providers::ProviderModel>,
+    },
+    Failed {
+        reason: String,
+        retryable: bool,
+    },
 }
 
 /// Why a saved selection cannot be resolved from the Runtime's current host route snapshot.
@@ -164,6 +213,26 @@ pub fn catalog_models(provider: &str) -> Vec<&'static hull_providers::ModelInfo>
 }
 
 impl Runtime {
+    pub(crate) fn catalog_credential_denied(&self, key: &CatalogKey) -> Result<bool, RuntimeError> {
+        let gates = self
+            .inner
+            .catalog_refusals
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        for (known, gate) in gates.iter() {
+            if (known == key || known.same_credential(key))
+                && *gate
+                    .denial
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                    == Some(CatalogDenial::Credential)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(crate) async fn load_seat_model(
         &self,
         project: impl Into<Option<ProjectId>>,
@@ -203,6 +272,8 @@ impl Runtime {
             return Ok(IdentifiedRouteModelDiscovery {
                 identity: None,
                 built_in: false,
+                cached: false,
+                credential_denied: false,
                 refused: false,
                 outcome: RouteModelDiscovery::Failed {
                     reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
@@ -214,6 +285,8 @@ impl Runtime {
             return Ok(IdentifiedRouteModelDiscovery {
                 identity: None,
                 built_in: false,
+                cached: false,
+                credential_denied: false,
                 refused: false,
                 outcome: RouteModelDiscovery::Failed {
                     reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
@@ -228,6 +301,8 @@ impl Runtime {
             identity: Some(CatalogRequestIdentity(key.clone())),
             outcome,
             built_in,
+            cached: false,
+            credential_denied: false,
             refused,
         };
         let gate = {
@@ -241,7 +316,8 @@ impl Runtime {
             } else {
                 let gate = std::sync::Arc::new(CatalogGate {
                     admission: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
-                    refused: std::sync::atomic::AtomicBool::new(false),
+                    denial: std::sync::Mutex::new(None),
+                    recent: std::sync::Mutex::new(None),
                 });
                 gates.push((key.clone(), gate.clone()));
                 gate
@@ -265,14 +341,39 @@ impl Runtime {
                 false,
             ));
         }
-        if gate.refused.load(std::sync::atomic::Ordering::Acquire) {
-            if let Some(fallback) = key.built_in_models() {
+        let denial = if self.catalog_credential_denied(&key)? {
+            Some(CatalogDenial::Credential)
+        } else {
+            *gate
+                .denial
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+        };
+        if let Some(denial) = denial {
+            if denial == CatalogDenial::Provider
+                && let Some(fallback) = key.built_in_models()
+            {
                 return Ok(identified(fallback, true, true));
             }
-            return Ok(identified(RouteModelDiscovery::Failed {
-                reason: "The provider denied access. Check the credentials and permissions, then try again.".to_owned(),
+            let mut result = identified(RouteModelDiscovery::Failed {
+                reason: if denial == CatalogDenial::Credential { "Credential access was denied." } else { "The provider denied access. Check the credentials and permissions, then try again." }.to_owned(),
                 retryable: false,
-            }, true, false));
+            }, denial == CatalogDenial::Provider, false);
+            result.credential_denied = denial == CatalogDenial::Credential;
+            return Ok(result);
+        }
+        if key.keyless() {
+            let recent = gate
+                .recent
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            if let Some((when, result)) = recent.as_ref()
+                && when.elapsed() < std::time::Duration::from_secs(300)
+            {
+                let mut result = result.clone();
+                result.cached = true;
+                return Ok(result);
+            }
         }
         let result = adapter
             .adapter
@@ -283,35 +384,44 @@ impl Runtime {
             Err(ProviderError::HttpResponse {
                 status: 401 | 403,
                 ..
-            })
+            }) | Err(ProviderError::Refused)
         );
-        if refused {
-            gate.refused
-                .store(true, std::sync::atomic::Ordering::Release);
+        let credential_denied = matches!(&result, Err(ProviderError::KeychainAccessDenied));
+        if refused || credential_denied {
+            *gate
+                .denial
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)? = Some(if refused {
+                CatalogDenial::Provider
+            } else {
+                CatalogDenial::Credential
+            });
         }
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
-        if matches!(
-            &result,
-            Err(ProviderError::HttpResponse {
-                status: 401 | 403 | 404,
-                ..
-            }) | Err(ProviderError::Protocol)
-        ) && let Some(fallback) = key.built_in_models()
+        if matches!(&result, Err(error)
+            if refused || (!matches!(error, ProviderError::Cancelled | ProviderError::CredentialStateUnavailable | ProviderError::KeychainAccessDenied)
+                && !error.is_local_credential_failure()
+                && error.failure_kind() != FailureKind::Authentication))
+            && let Some(fallback) = key.built_in_models()
         {
             return Ok(identified(fallback, refused, true));
         }
-        match result {
+        let result = match result {
             Ok(models) => Ok(match models.completeness {
                 ModelListCompleteness::Complete => RouteModelDiscovery::Complete {
-                    model_ids: models.model_ids,
+                    models: models.models,
                 },
                 ModelListCompleteness::Incomplete => RouteModelDiscovery::Incomplete {
-                    model_ids: models.model_ids,
+                    models: models.models,
                 },
             }),
             Err(ProviderError::Cancelled) => Err(RuntimeError::Provider(ProviderError::Cancelled)),
+            Err(ProviderError::KeychainAccessDenied) => Ok(RouteModelDiscovery::Failed {
+                reason: "Credential access was denied.".to_owned(),
+                retryable: false,
+            }),
             Err(ProviderError::ModelCatalogLimit) => Ok(RouteModelDiscovery::Failed {
                 reason: ProviderError::ModelCatalogLimit.to_string(),
                 retryable: true,
@@ -323,7 +433,7 @@ impl Runtime {
                     retryable: true,
                 })
             }
-            Err(ProviderError::HttpResponse { status: 401 | 403, .. }) => {
+            Err(ProviderError::HttpResponse { status: 401 | 403, .. } | ProviderError::Refused) => {
                 Ok(RouteModelDiscovery::Failed {
                     reason: "The provider denied access. Check the credentials and permissions, then try again.".to_owned(),
                     retryable: false,
@@ -343,7 +453,19 @@ impl Runtime {
                 }
                 .to_owned(),
             }),
-        }.map(|outcome| identified(outcome, refused, false))
+        }.map(|outcome| {
+            let mut result = identified(outcome, refused, false);
+            result.credential_denied = credential_denied;
+            result
+        })?;
+        if key.keyless() && matches!(result.outcome, RouteModelDiscovery::Complete { .. }) {
+            *gate
+                .recent
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)? =
+                Some((std::time::Instant::now(), result.clone()));
+        }
+        Ok(result)
     }
 
     /// Creates or reuses the catalog route, refreshes configuration, and saves the seat selection.

@@ -129,7 +129,6 @@ pub(crate) struct SeatView {
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
     attachment_task: Option<Task<()>>,
-    attachment_retry: Option<std::rc::Rc<()>>,
     effort_task: Option<Task<()>>,
     effort_retry: Option<std::rc::Rc<effort::EffortSaveFailure>>,
     effort_save_owner: std::rc::Rc<()>,
@@ -492,10 +491,7 @@ impl SeatView {
             let model_data =
                 crate::runtime_data::RuntimeModelData::new(data.clone(), target.project);
             let picker = crate::model_picker::create(model_data, cx);
-            picker.update(cx, |picker, cx| {
-                picker.set_include_catalog(true);
-                picker.set_discovery_focus(editor.read(cx).focus_handle(cx));
-            });
+            picker.update(cx, |picker, _| picker.set_include_catalog(true));
             cx.observe(&picker, |_, _, cx| cx.notify()).detach();
             picker
         });
@@ -524,7 +520,6 @@ impl SeatView {
             overflow_focus,
             message_task: None,
             attachment_task: None,
-            attachment_retry: None,
             effort_task: None,
             effort_retry: None,
             effort_save_owner: std::rc::Rc::new(()),
@@ -706,7 +701,6 @@ impl SeatView {
             self.file_viewer_resize_owner = std::rc::Rc::new(());
             self.file_viewer_focus = None;
             window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
-            self.attachment_retry = None;
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
             }
@@ -773,11 +767,7 @@ impl SeatView {
                 let model_data =
                     crate::runtime_data::RuntimeModelData::new(data.clone(), target.project);
                 let picker = crate::model_picker::create(model_data, cx);
-                picker.update(cx, |picker, cx| {
-                    picker.set_include_catalog(true);
-                    picker.set_discovery_focus(self.editor.read(cx).focus_handle(cx));
-                    picker.set_discovery_active(self.active, self.window_handle, cx);
-                });
+                picker.update(cx, |picker, _| picker.set_include_catalog(true));
                 cx.observe(&picker, |_, _, cx| cx.notify()).detach();
                 picker
             });
@@ -914,16 +904,30 @@ impl SeatView {
         self.active = active;
         self.transcript
             .update(cx, |transcript, cx| transcript.set_active(active, cx));
-        if let Some(picker) = &self.model_picker {
-            picker.update(cx, |picker, cx| {
-                picker.set_discovery_active(active, self.window_handle, cx);
-            });
-        }
         if active {
             self.unread = false;
             self.restore_effort_retry_toast(cx);
             self.update_command_suggestions(cx);
         } else {
+            if let Some(picker) = self.model_picker.clone() {
+                let view = cx.weak_entity();
+                let window = self.window_handle;
+                cx.defer(move |cx| {
+                    if !view
+                        .read_with(cx, |view, _| {
+                            !view.active && view.model_picker.as_ref() == Some(&picker)
+                        })
+                        .unwrap_or(false)
+                    {
+                        return;
+                    }
+                    window
+                        .update(cx, |_, window, cx| {
+                            picker.update(cx, |picker, cx| picker.deactivate(window, cx));
+                        })
+                        .ok();
+                });
+            }
             self.todo_open = false;
             self.todo_popup_focus = None;
             if let Some(todo) = self.todo_view.clone() {

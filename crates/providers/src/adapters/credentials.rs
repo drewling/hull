@@ -55,7 +55,16 @@ impl AuthError {
     }
 
     pub(crate) fn into_provider_error(self) -> ProviderError {
-        ProviderError::with_source(FailureKind::Authentication, self)
+        if self
+            .source
+            .as_deref()
+            .and_then(|source| source.downcast_ref::<OAuthError>())
+            .is_some_and(OAuthError::is_keychain_denied)
+        {
+            ProviderError::KeychainAccessDenied
+        } else {
+            ProviderError::with_source(FailureKind::Authentication, self)
+        }
     }
 }
 
@@ -263,6 +272,38 @@ impl fmt::Debug for KeychainCredentialSource {
 mod tests {
     use super::*;
     use keyring_core::{api::CredentialStore, mock};
+
+    #[test]
+    fn provider_key_denial_is_distinct_from_missing_and_other_failures() {
+        let backend: Arc<CredentialStore> = mock::Store::new().expect("create memory Keychain");
+        let store = KeychainCredentialStore::with_store(Arc::clone(&backend));
+        let denied = CredentialRef::from("synthetic-denied");
+        backend
+            .build(API_KEY_KEYCHAIN_SERVICE, denied.as_str(), None)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<mock::Cred>()
+            .unwrap()
+            .set_error(keyring_core::error::Error::NoStorageAccess(Box::new(
+                std::io::Error::other("synthetic"),
+            )));
+        assert!(matches!(
+            store.resolve(&denied).err().unwrap().into_provider_error(),
+            ProviderError::KeychainAccessDenied
+        ));
+        let missing = CredentialRef::from("synthetic-missing");
+        assert_eq!(
+            store
+                .resolve(&missing)
+                .err()
+                .unwrap()
+                .into_provider_error()
+                .failure_kind(),
+            FailureKind::Authentication
+        );
+        let other = AuthError::with_source(OAuthError::Other).into_provider_error();
+        assert_eq!(other.failure_kind(), FailureKind::Authentication);
+    }
 
     #[test]
     fn provider_keys_are_stored_cleared_and_never_displayed() {

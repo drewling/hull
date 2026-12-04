@@ -101,7 +101,6 @@ impl Render for EffortMenu {
             .track_scroll(&self.scroll)
             .w(px(EFFORT_MENU_WIDTH))
             .max_w_full()
-            .gap(px(spacing::XXS))
             .role(gpui::Role::Menu)
             .aria_label("Reasoning effort")
             .test_support()
@@ -142,7 +141,7 @@ impl Render for EffortMenu {
                                     row.child(
                                         Icon::new(IconName::Check)
                                             .with_size(px(INLINE_ICON_SIZE))
-                                            .text_color(theme.text_muted),
+                                            .text_color(theme.text),
                                     )
                                 }),
                             )
@@ -185,6 +184,7 @@ impl Composer {
         let trigger_focus = self.focus.effort.clone();
         let return_focus = trigger_focus.clone();
         gpui_kit::base::Popover::new(format!("{id}.popover"))
+            .offset(px(spacing::XXS))
             .constrain_height(true)
             .anchor(Anchor::BottomLeft)
             .trigger_with(move |open, window, cx| {

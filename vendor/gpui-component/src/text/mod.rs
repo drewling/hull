@@ -62,7 +62,7 @@ pub(crate) fn base_text_view_style(theme: &crate::Theme) -> gpui_base::TextViewS
         .with_table(table)
         .with_table_head(table_head)
         .with_inline_code(gpui::HighlightStyle {
-            background_color: Some(theme.accent),
+            background_color: Some(theme.transparent),
             ..Default::default()
         })
         .with_dark(theme.is_dark())
@@ -388,7 +388,10 @@ mod tests {
         assert_eq!(style.muted_foreground(), theme.muted_foreground);
         assert_eq!(style.link(), theme.link);
         assert_eq!(style.selection(), theme.selection);
-        assert_eq!(style.inline_code().background_color, Some(theme.accent));
+        assert_eq!(
+            style.inline_code().background_color,
+            Some(theme.transparent)
+        );
         let radius = theme.semantic_tokens().radius.md;
         assert_eq!(style.table().corner_radii.top_left, Some(radius.into()));
         assert_eq!(style.table().corner_radii.top_right, Some(radius.into()));
@@ -503,7 +506,10 @@ mod tests {
             style.table_head().text.font_weight,
             Some(gpui::FontWeight::BOLD)
         );
-        assert_eq!(style.inline_code().background_color, Some(theme.accent));
+        assert_eq!(
+            style.inline_code().background_color,
+            Some(theme.transparent)
+        );
         assert_eq!(
             style.inline_code().font_style,
             Some(gpui::FontStyle::Italic)

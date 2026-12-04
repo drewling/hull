@@ -564,10 +564,18 @@ async fn provider_rejection_is_visible_and_the_sent_composer_is_cleared(
         );
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            snapshots.iter().any(|item| item
+            snapshots
+                .iter()
+                .any(|item| item.label().is_some_and(|label| {
+                    label.contains("Provider error: The provider returned HTTP 401.")
+                })),
+            "safe provider refusal message must be visible"
+        );
+        assert!(
+            !snapshots.iter().any(|item| item
                 .label()
                 .is_some_and(|label| label.contains("fixture authentication rejected"))),
-            "sanitized provider message must be visible"
+            "credentialed provider response body must stay hidden"
         );
         assert!(
             snapshots

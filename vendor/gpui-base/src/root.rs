@@ -117,7 +117,9 @@ pub struct Root {
     style: StyleRefinement,
     content_bounds: Option<Bounds<Pixels>>,
     content_obstruction: Option<(Bounds<Pixels>, bool)>,
+    content_obstructions: Vec<(Bounds<Pixels>, bool)>,
     pending_obstruction: Option<(Bounds<Pixels>, bool)>,
+    pending_obstructions: Vec<(Bounds<Pixels>, bool)>,
     collecting_obstruction: bool,
     actionable_bounds: Vec<Bounds<Pixels>>,
     pending_actionable_bounds: Vec<Bounds<Pixels>>,
@@ -185,7 +187,9 @@ impl Root {
             style: StyleRefinement::default(),
             content_bounds: None,
             content_obstruction: None,
+            content_obstructions: Vec::new(),
             pending_obstruction: None,
+            pending_obstructions: Vec::new(),
             collecting_obstruction: false,
             actionable_bounds: Vec::new(),
             pending_actionable_bounds: Vec::new(),
@@ -217,6 +221,7 @@ impl Root {
     /// Begin measuring owner-supplied content that overlays must not cover.
     pub fn begin_content_obstruction(&mut self) {
         self.pending_obstruction = None;
+        self.pending_obstructions.clear();
         self.pending_actionable_bounds.clear();
         self.collecting_obstruction = true;
     }
@@ -239,6 +244,7 @@ impl Root {
                         (visible, anchor_above),
                         |(old, above)| (old.union(&visible), above || anchor_above),
                     ));
+                    root.pending_obstructions.push((visible, anchor_above));
                 }
             });
         }
@@ -263,13 +269,20 @@ impl Root {
         &self.actionable_bounds
     }
 
+    /// Visible owner-supplied content bounds from the last completed frame.
+    pub fn content_obstructions(&self) -> &[(Bounds<Pixels>, bool)] {
+        &self.content_obstructions
+    }
+
     /// Publish the measured obstruction after content prepaint.
     pub fn finish_content_obstruction(&mut self, cx: &mut Context<Self>) {
         self.collecting_obstruction = false;
         if self.content_obstruction != self.pending_obstruction
+            || self.content_obstructions != self.pending_obstructions
             || self.actionable_bounds != self.pending_actionable_bounds
         {
             self.content_obstruction = self.pending_obstruction;
+            std::mem::swap(&mut self.content_obstructions, &mut self.pending_obstructions);
             std::mem::swap(&mut self.actionable_bounds, &mut self.pending_actionable_bounds);
             cx.notify();
         }

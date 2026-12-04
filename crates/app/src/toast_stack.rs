@@ -21,15 +21,13 @@ use std::{
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
 const WIDE_TOAST_WIDTH: f32 = 400.0;
-const TOAST_BOTTOM_MARGIN: f32 = 36.0;
 const TOAST_OBSTRUCTION_GAP: f32 = 12.0;
 pub(crate) const COMPACT_SHELF_MAX_HEIGHT: f32 = 480.0;
 
 pub(crate) fn compact_shelf_viewport_height(window: &Window, cx: &App) -> Option<gpui::Pixels> {
     let root = window.root::<Root>().flatten()?;
     let height = root.read(cx).content_bounds()?.size.height;
-    (height <= px(COMPACT_SHELF_MAX_HEIGHT))
-        .then(|| (height - px(TOAST_HEIGHT + 2. * TOAST_OBSTRUCTION_GAP)).max(px(0.)))
+    (height <= px(COMPACT_SHELF_MAX_HEIGHT)).then_some(height)
 }
 
 fn toast_motion(cx: &App) -> ToastMotion {
@@ -47,7 +45,8 @@ enum Key {
     Typed(TypeId, Option<ElementId>),
 }
 
-const TOAST_HEIGHT: f32 = 48.;
+const TOAST_MIN_HEIGHT: f32 = 48.;
+const TOAST_MAX_HEIGHT: f32 = 56.;
 const TOAST_RADIUS: f32 = 24.;
 
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
@@ -223,18 +222,17 @@ impl Render for Notice {
         let theme = cx.hull_theme();
         let entity_id = cx.entity_id();
         let key = self.key.clone().unwrap_or(Key::Unique(entity_id));
-        let action = self
-            .action
-            .as_ref()
-            .map(|build| build(window, cx).text_size(px(META_SIZE)).flex_shrink_0());
+        let action = self.action.as_ref().map(|build| {
+            build(window, cx)
+                .h(px(crate::theme::CONTROL_HEIGHT))
+                .text_size(px(META_SIZE))
+                .flex_shrink_0()
+        });
+        let pill_bounds = self.pill_bounds.clone();
         let secondary_action = self
             .secondary_action
             .as_ref()
-            .map(|build| build(self.pill_bounds.get(), window, cx));
-        let pill_bounds = self
-            .secondary_action
-            .as_ref()
-            .map(|_| self.pill_bounds.clone());
+            .map(|build| build(pill_bounds.get(), window, cx));
         let dismiss = self.dismiss_id.map(|id| {
             crate::components::action_button(
                 id,
@@ -332,7 +330,8 @@ impl Render for Notice {
                     .flex()
                     .items_center()
                     .max_w_full()
-                    .h(px(TOAST_HEIGHT))
+                    .min_h(px(TOAST_MIN_HEIGHT))
+                    .py(px(9.))
                     .relative()
                     .when_some(self.scope.clone(), |card, scope| {
                         let popover = scope.popover.clone();
@@ -368,31 +367,28 @@ impl Render for Notice {
                         div()
                             .debug_selector(|| "hull-toast-message".to_owned())
                             .min_w_0()
-                            .max_h(px(18.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
+                            .max_h(px(36.))
+                            .whitespace_normal()
+                            .line_clamp(2)
                             .text_ellipsis()
-                            .line_clamp(1)
                             .children(self.message.clone())
                             .children(content),
                     )
                     .children(actions)
-                    .when_some(pill_bounds, |card, measured| {
-                        card.child(
-                            gpui::canvas(
-                                move |bounds, _, cx| {
-                                    if measured.replace(Some(bounds)) != Some(bounds) {
-                                        cx.notify(entity_id);
-                                    }
-                                },
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full(),
+                    .child(
+                        gpui::canvas(
+                            move |bounds, _, cx| {
+                                if pill_bounds.replace(Some(bounds)) != Some(bounds) {
+                                    cx.notify(entity_id);
+                                }
+                            },
+                            |_, _, _, _| {},
                         )
-                    })
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
                     .when_some(self.scope.clone(), |card, scope| {
                         card.child(
                             gpui::canvas(
@@ -473,8 +469,8 @@ impl Lane {
         }
     }
 
-    fn advance(&mut self, window: &mut Window, cx: &mut App) -> bool {
-        let advance = self.notices.advance(cx.background_executor().now(), false);
+    fn advance(&mut self, window: &mut Window, cx: &mut App, paused: bool) -> bool {
+        let advance = self.notices.advance(cx.background_executor().now(), paused);
         if advance.removed.iter().any(|(_, notice)| {
             notice
                 .read(cx)
@@ -523,6 +519,7 @@ impl Lane {
 
 pub(crate) struct ToastLayer {
     top: Lane,
+    reserving_flow: Cell<bool>,
     advancing: bool,
 }
 
@@ -532,6 +529,7 @@ impl ToastLayer {
     pub(crate) fn register(cx: &mut App) {
         Root::register_plugin(cx, |_, cx| Self {
             top: Lane::new(cx),
+            reserving_flow: Cell::new(false),
             advancing: false,
         });
     }
@@ -561,7 +559,8 @@ impl ToastLayer {
                     .timer(Duration::from_millis(50))
                     .await;
                 let active = layer.update_in(cx, |layer, window, cx| {
-                    if layer.top.advance(window, cx) {
+                    let paused = Self::flow_host(window, cx) && layer.popup_blocks(window, cx);
+                    if layer.top.advance(window, cx, paused) {
                         cx.notify();
                         cx.refresh_windows();
                     }
@@ -607,16 +606,6 @@ impl Render for ToastLayer {
 pub(crate) trait ToastWindowExt {
     fn toast_shelf_bounds(&self, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>>;
 
-    fn toast_scroll_bottom_padding(
-        &self,
-        viewport: gpui::Bounds<gpui::Pixels>,
-        minimum: gpui::Pixels,
-        cx: &App,
-    ) -> gpui::Pixels {
-        self.toast_shelf_bounds(cx).map_or(minimum, |shelf| {
-            (viewport.bottom() - shelf.top() + px(spacing::SM)).max(minimum)
-        })
-    }
     fn has_toast<T: 'static>(&self, cx: &App) -> bool;
     fn has_toast1<T: 'static>(&self, key: impl Into<ElementId>, cx: &App) -> bool;
     fn push_toast(&self, notice: Notice, cx: &mut App);

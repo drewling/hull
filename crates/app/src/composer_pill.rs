@@ -67,6 +67,10 @@ pub(crate) enum ModelTag {
     Pending,
     /// The saved model's provider cannot be used right now.
     Offline,
+    /// This name comes from Hull's built-in catalog, not a provider response.
+    BuiltIn,
+    /// This name comes from a previously recorded provider catalog.
+    LastRecorded,
 }
 
 impl ModelTag {
@@ -75,6 +79,8 @@ impl ModelTag {
             Self::Active => "Active",
             Self::Pending => "Pending",
             Self::Offline => "Offline",
+            Self::BuiltIn => "Built-in",
+            Self::LastRecorded => "Last recorded",
         }
     }
 
@@ -125,7 +131,6 @@ pub(crate) struct ComposerPillFocusHandles {
     pub remove_attachment: FocusHandle,
     pub routine: FocusHandle,
     pub recovery_actions: Vec<FocusHandle>,
-    pub attachment_recovery: Option<FocusHandle>,
     pub effort_recovery: Option<FocusHandle>,
 }
 
@@ -173,7 +178,6 @@ pub(crate) enum ComposerEvent {
     ModelChanged(ModelChoiceTarget),
     EffortChanged(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>),
     RecoveryAction(usize, Rc<()>),
-    RetryAttachment(Rc<()>),
     RetryEffort(Rc<()>),
 }
 
@@ -218,9 +222,7 @@ pub(crate) struct ComposerStatus {
     pub glow: ComposerGlow,
     pub attachment_name: Option<String>,
     pub attachment_identity: Option<std::sync::Arc<crate::runtime_data::PendingAttachment>>,
-    pub attachment_disclosure: Option<&'static str>,
     pub attachment_busy: bool,
-    pub attachment_recovery: Option<Rc<()>>,
     pub effort_recovery: Option<Rc<()>>,
     pub routine_selected: bool,
     pub model: String,
@@ -333,7 +335,6 @@ impl Composer {
             remove_attachment: cx.focus_handle(),
             routine: cx.focus_handle(),
             recovery_actions: Vec::new(),
-            attachment_recovery: None,
             effort_recovery: None,
         };
         Self {
@@ -420,29 +421,16 @@ impl Composer {
             })
             .into_iter()
             .collect();
-        for (identity, focus, kind) in [
-            (
-                &self.status.attachment_recovery,
-                &mut self.focus.attachment_recovery,
-                "attachment",
-            ),
-            (
-                &self.status.effort_recovery,
-                &mut self.focus.effort_recovery,
-                "effort",
-            ),
-        ] {
-            *focus = identity.as_ref().map(|identity| {
-                window
-                    .use_keyed_state(
-                        format!("{prefix}.{kind}-recovery-{:p}", Rc::as_ptr(identity)),
-                        cx,
-                        |_, cx| cx.focus_handle(),
-                    )
-                    .read(cx)
-                    .clone()
-            });
-        }
+        self.focus.effort_recovery = self.status.effort_recovery.as_ref().map(|identity| {
+            window
+                .use_keyed_state(
+                    format!("{prefix}.effort-recovery-{:p}", Rc::as_ptr(identity)),
+                    cx,
+                    |_, cx| cx.focus_handle(),
+                )
+                .read(cx)
+                .clone()
+        });
     }
 
     fn configure_send_accessibility_label(

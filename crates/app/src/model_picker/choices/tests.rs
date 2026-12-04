@@ -2,6 +2,23 @@ use super::*;
 use hull_core::{ProjectId, SeatId};
 use hull_runtime::RouteId;
 
+fn catalog_models(models: impl IntoIterator<Item = (RouteId, String)>) -> Vec<DiscoveredModel> {
+    models
+        .into_iter()
+        .map(|(route_id, id)| DiscoveredModel {
+            route_id,
+            model: hull_runtime::ProviderModel {
+                id,
+                display_name: None,
+                context_window_tokens: None,
+                max_output_tokens: None,
+                pricing: None,
+            },
+            source: ModelCatalogSource::Live,
+        })
+        .collect()
+}
+
 #[test]
 fn disabled_models_are_hidden_unless_saved() {
     let base = RouteId::from("base");
@@ -26,10 +43,10 @@ fn disabled_models_are_hidden_unless_saved() {
         route_id: base.as_str().to_owned(),
     });
     selection.selection.pending = None;
-    let discovered = vec![
+    let discovered = catalog_models([
         (base.clone(), "model-old".to_owned()),
         (base, "model-new".to_owned()),
-    ];
+    ]);
     let shown = choices(&settings, Some(&selection), true, &discovered);
     assert!(!shown.iter().any(|choice| choice.label == "Model Old"));
     selection.selection.current = Some(SeatModelRoute {
@@ -60,11 +77,11 @@ fn latest_menu_keeps_saved_older_model_and_unchanged_targets() {
         route_id: route_id.as_str().to_owned(),
     });
     selection.route_settings = Some(settings.clone());
-    let models = vec![
+    let models = catalog_models([
         (route_id.clone(), "model-haiku-4-5".to_owned()),
         (route_id.clone(), "model-haiku-5-5".to_owned()),
         (route_id.clone(), "model-sonnet-5-5".to_owned()),
-    ];
+    ]);
     let shown = choices(&settings, Some(&selection), true, &models);
     assert!(
         shown
@@ -107,10 +124,10 @@ fn picker_shows_every_model_discovered_from_connected_routes() {
         &settings,
         None,
         true,
-        &[
+        &catalog_models([
             (route_id.clone(), "gpt-offered".to_owned()),
             (route_id.clone(), "gpt-existing".to_owned()),
-        ],
+        ]),
     );
     assert_eq!(offered.len(), 2);
     assert_eq!(offered[0].label, "GPT-Offered");
@@ -135,7 +152,7 @@ fn picker_shows_every_model_discovered_from_connected_routes() {
         &signed_out,
         None,
         true,
-        &[(route_id, "not-connected".to_owned())],
+        &catalog_models([(route_id, "not-connected".to_owned())]),
     );
     assert!(matches!(
         offered.as_slice(),
@@ -233,10 +250,10 @@ fn duplicate_models_use_safe_route_labels_without_changing_route_targets() {
     assert_eq!(shown[0].heading, None);
     assert_eq!(shown[1].heading, None);
 
-    let discovered = vec![
+    let discovered = catalog_models([
         (first.clone(), "shared-model".to_owned()),
         (second.clone(), "shared-model".to_owned()),
-    ];
+    ]);
     let shown = choices(&settings, None, true, &discovered);
     assert_eq!(shown.len(), 2);
     assert_eq!(shown[0].heading.as_deref(), Some("OpenAI-compatible"));
@@ -463,7 +480,7 @@ fn known_disconnected_selection_keeps_its_saved_model_instead_of_generic_copy() 
 fn selected_catalog_fixture() -> (
     HostProviderRouteSettings,
     SeatModelSelectionView,
-    Vec<(RouteId, String)>,
+    Vec<DiscoveredModel>,
 ) {
     let primary = RouteId::from("primary");
     let catalog = RouteId::from("catalog-large");
@@ -507,15 +524,14 @@ fn selected_catalog_fixture() -> (
         },
         pending_route: None,
     };
-    let models = [
+    let models = catalog_models([
         (primary.clone(), "mock-chat".to_owned()),
         (primary.clone(), "mock-chat-large".to_owned()),
         (primary.clone(), "mock-chat-mini".to_owned()),
         (catalog.clone(), "mock-chat".to_owned()),
         (catalog.clone(), "mock-chat-large".to_owned()),
         (catalog, "mock-chat-mini".to_owned()),
-    ]
-    .into();
+    ]);
     (settings, selection, models)
 }
 
@@ -582,7 +598,7 @@ fn configured_and_discovered_choices_stay_in_their_provider_group() {
     let mut route = configured_summary(other.clone(), "other", None, "other-model");
     route.provider_name = "Anthropic";
     settings.route_summaries.push(route);
-    models.push((other, "other-model-new".to_owned()));
+    models.extend(catalog_models([(other, "other-model-new".to_owned())]));
     let choices = choices(&settings, Some(&selection), true, &models);
     let headings = choices
         .iter()

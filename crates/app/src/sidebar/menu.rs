@@ -53,13 +53,15 @@ impl Sidebar {
             } else if self.loading || self.refreshing || self.data.is_none() {
                 ProjectStatus::Loading
             } else if self.error {
-                ProjectStatus::Failed(if self.failed_offset.is_some_and(|offset| offset > 0) {
-                    "Couldn't load projects."
-                } else if !self.projects.is_empty() {
-                    "Couldn't refresh projects"
-                } else {
-                    "Couldn't load projects"
-                })
+                ProjectStatus::Failed(
+                    if self.failed_offset.is_some_and(|offset| offset > 0)
+                        || self.projects.is_empty()
+                    {
+                        "Couldn't load projects."
+                    } else {
+                        "Couldn't refresh projects"
+                    },
+                )
             } else {
                 ProjectStatus::Ready
             },
@@ -84,6 +86,7 @@ impl Sidebar {
             .unwrap_or_default();
         let content_scroll = fallback_scroll.clone();
         Popover::new("hull-project-switcher-popover")
+            .notice_obstruction()
             .fallback_active(fallback_scroll.1)
             .constrain_height(true)
             .minimum_chrome_height(px(switcher::ROW_HEIGHT * 3. + spacing::XXS * 2. + 3.))

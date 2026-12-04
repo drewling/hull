@@ -30,6 +30,56 @@ fn fixture(pages: Vec<(&'static str, &'static str)>) -> (String, thread::JoinHan
     (endpoint, server)
 }
 
+#[test]
+fn discovery_excludes_non_chat_ids_without_rejecting_chat_names() {
+    for id in [
+        "text-embedding-3",
+        "openai/gpt-audio-preview",
+        "whisper-1",
+        "gpt-image-1",
+        "omni-moderation-latest",
+    ] {
+        assert!(!is_chat_model(id), "{id}");
+    }
+    for id in [
+        "vendor/gpt-next",
+        "claude-sonnet-5-5",
+        "vendor/searchlight-chat",
+    ] {
+        assert!(is_chat_model(id), "{id}");
+    }
+}
+
+#[test]
+fn provider_model_keeps_reported_names_limits_and_exact_prices() {
+    let model = parse_model(&serde_json::json!({
+        "id": "vendor/new-model", "name": "New Model",
+        "top_provider": {"context_length": 200000, "max_completion_tokens": 8000},
+        "pricing": {"prompt": "0.00000015", "completion": "0.0000006", "input_cache_read": "-1"}
+    }))
+    .unwrap();
+    assert_eq!(model.display_name.as_deref(), Some("New Model"));
+    assert_eq!(model.context_window_tokens, Some(200000));
+    assert_eq!(model.max_output_tokens, Some(8000));
+    let pricing = model.pricing.unwrap();
+    assert_eq!(pricing.input.as_deref(), Some("0.00000015"));
+    assert_eq!(pricing.output.as_deref(), Some("0.0000006"));
+    assert_eq!(pricing.cache_read, None);
+}
+
+#[test]
+fn imprecise_numeric_prices_are_not_reported_as_exact() {
+    let value: Value = serde_json::from_str(
+        r#"{"id":"vendor/model","pricing":{"prompt":0.1234567890123456789,"completion":2,"input_cache_read":"0.1234567890123456789","input_cache_write":"-1e-999"}}"#,
+    )
+    .unwrap();
+    let pricing = parse_model(&value).unwrap().pricing.unwrap();
+    assert_eq!(pricing.input, None);
+    assert_eq!(pricing.output.as_deref(), Some("2"));
+    assert_eq!(pricing.cache_read.as_deref(), Some("0.1234567890123456789"));
+    assert_eq!(pricing.cache_write, None);
+}
+
 #[tokio::test]
 async fn openrouter_lists_the_models_available_to_the_key() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -43,7 +93,7 @@ async fn openrouter_lists_the_models_available_to_the_key() {
                 .to_ascii_lowercase()
                 .contains("authorization: bearer fixture-key\r\n")
         );
-        let body = r#"{"data":[{"id":"a/one"},{"id":"b/two"}]}"#;
+        let body = r#"{"data":[{"id":"a/one","name":"Model One","context_length":64000,"pricing":{"prompt":"0.00000015"}},{"id":"b/two"}]}"#;
         write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
     });
     let result = list_compatible_models(
@@ -56,8 +106,84 @@ async fn openrouter_lists_the_models_available_to_the_key() {
     .await
     .unwrap();
     server.join().unwrap();
-    assert_eq!(result.model_ids, ["a/one", "b/two"]);
+    assert_eq!(
+        result
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["a/one", "b/two"]
+    );
+    let first = result.models.first().unwrap();
+    assert_eq!(first.display_name.as_deref(), Some("Model One"));
+    assert_eq!(first.context_window_tokens, Some(64000));
+    assert_eq!(
+        first.pricing.as_ref().unwrap().input.as_deref(),
+        Some("0.00000015")
+    );
     assert_eq!(result.completeness, ModelListCompleteness::Complete);
+}
+
+#[tokio::test]
+async fn account_catalog_accepts_a_large_bounded_model_list() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let request = read_request(&mut socket);
+        assert!(request.starts_with("GET /v1/models/user "));
+        let entries: Vec<_> = (0..1200).map(|index| serde_json::json!({"id":format!("vendor/model-{index}"),"description":"x".repeat(1000)})).collect();
+        let body = serde_json::json!({"data":entries}).to_string();
+        assert!(body.len() > 1024 * 1024);
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .expect("write catalog response");
+    });
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        Some(&Secret::new("fixture-key")),
+        true,
+        &CancellationToken::new(),
+    )
+    .await;
+    server.join().unwrap();
+    assert_eq!(result.unwrap().models.len(), 1200);
+}
+
+#[tokio::test]
+async fn catalog_response_budget_applies_across_pages() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        for page in 1..=2 {
+            let (mut socket, _) = listener.accept().unwrap();
+            read_request(&mut socket);
+            let next = if page == 1 {
+                serde_json::json!("/v1/models?offset=1")
+            } else {
+                serde_json::Value::Null
+            };
+            let body = serde_json::json!({"data":[{"id":"vendor/model", "description":"x".repeat(9 * 1024 * 1024)}], "links":{"next":next}}).to_string();
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len()).unwrap();
+            if page == 1 {
+                socket.write_all(body.as_bytes()).unwrap();
+            }
+        }
+    });
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .await;
+    server.join().unwrap();
+    assert!(matches!(result, Err(ProviderError::ModelCatalogLimit)));
 }
 
 #[tokio::test]
@@ -82,7 +208,14 @@ async fn compatible_catalogs_keep_full_empty_and_cursor_responses() {
     .await
     .unwrap();
     server.join().unwrap();
-    assert_eq!(result.model_ids, ["a", "b", "c"]);
+    assert_eq!(
+        result
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b", "c"]
+    );
     assert_eq!(result.completeness, ModelListCompleteness::Complete);
     let (endpoint, server) = fixture(vec![("GET /v1/models ", r#"{"data":[]}"#)]);
     let result = list_compatible_models(
@@ -95,7 +228,7 @@ async fn compatible_catalogs_keep_full_empty_and_cursor_responses() {
     .await
     .unwrap();
     server.join().unwrap();
-    assert!(result.model_ids.is_empty());
+    assert!(result.models.is_empty());
     assert_eq!(result.completeness, ModelListCompleteness::Incomplete);
 }
 
@@ -165,13 +298,15 @@ async fn oversized_catalog_fails_with_an_explicit_limit_instead_of_partial_model
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     let server = thread::spawn(move || {
-        let id = "a".repeat(1_000_000);
-        for page in 1..=17 {
+        let entry = format!(r#"{{"id":"{}"}}"#, "a".repeat(512));
+        let entries = std::iter::repeat_n(entry, 1000)
+            .collect::<Vec<_>>()
+            .join(",");
+        for page in 1..=33 {
             let (mut socket, _) = listener.accept().unwrap();
             read_request(&mut socket);
-            let body = format!(
-                r#"{{"data":[{{"id":"{id}"}}],"links":{{"next":"/v1/models?offset={page}"}}}}"#
-            );
+            let body =
+                format!(r#"{{"data":[{entries}],"links":{{"next":"/v1/models?offset={page}"}}}}"#);
             write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
     });
@@ -185,6 +320,51 @@ async fn oversized_catalog_fails_with_an_explicit_limit_instead_of_partial_model
     .await;
     server.join().unwrap();
     assert!(matches!(result, Err(ProviderError::ModelCatalogLimit)));
+}
+
+#[tokio::test]
+async fn authenticated_pagination_rejects_credential_queries_and_keeps_safe_cursors() {
+    let secret = Secret::new("fixture-key");
+    for body in [
+        r#"{"data":[{"id":"model-a"}],"links":{"next":"/v1/models?api_key=fixture-key"}}"#,
+        r#"{"data":[{"id":"fixture-key"}],"links":{"next":"/v1/models?after=fixture%2Dkey"}}"#,
+        r#"{"data":[{"id":"Zml4dHVyZS1rZXk"}],"has_more":true,"last_id":"Zml4dHVyZS1rZXk"}"#,
+        r#"{"data":[{"id":"model-a"}],"links":{"next":"/v1/models?offset=1&unknown=2"}}"#,
+    ] {
+        let (endpoint, server) = fixture(vec![("GET /v1/models ", body)]);
+        let result = list_compatible_models(
+            &Client::new(),
+            &endpoint,
+            Some(&secret),
+            false,
+            &CancellationToken::new(),
+        )
+        .await;
+        server.join().unwrap();
+        assert!(matches!(result, Err(ProviderError::Protocol)));
+    }
+    let (endpoint, server) = fixture(vec![
+        (
+            "GET /v1/models ",
+            r#"{"data":[{"id":"vendor/model-a"}],"has_more":true,"last_id":"vendor/model-a"}"#,
+        ),
+        (
+            "GET /v1/models?after=vendor%2Fmodel-a ",
+            r#"{"data":[{"id":"vendor/model-b"}],"has_more":false}"#,
+        ),
+    ]);
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        Some(&secret),
+        false,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(result.models.len(), 2);
+    assert_eq!(result.completeness, ModelListCompleteness::Complete);
 }
 
 #[tokio::test]

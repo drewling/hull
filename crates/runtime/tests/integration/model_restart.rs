@@ -925,10 +925,149 @@ async fn runtime_discovers_models_from_a_configured_provider_route() {
     assert_eq!(
         discovered.outcome,
         hull_runtime::RouteModelDiscovery::Complete {
-            model_ids: vec!["scripted-model".to_owned()]
+            models: vec![hull_providers::ProviderModel {
+                id: "scripted-model".to_owned(),
+                display_name: None,
+                context_window_tokens: None,
+                max_output_tokens: None,
+                pricing: None,
+            }]
         }
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_change() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let fail = Arc::new(AtomicBool::new(false));
+    let server_fail = fail.clone();
+    let server = tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0; 4096];
+            assert!(socket.read(&mut buffer).await.unwrap() > 0);
+            let response = if server_fail.load(Ordering::Acquire) {
+                "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
+            } else {
+                let body = r#"{"data":[{"id":"live-older","name":"Older model","context_length":32768,"max_tokens":4096,"pricing":{"prompt":"0.000001"}},{"id":"live-new"}]}"#;
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            };
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    let path = hull_runtime::host_provider_routes_path(root.path());
+    let config = |endpoint: &str| {
+        serde_json::json!({"default_route":"a","routes":[
+            {"id":"a","provider_id":"a","provider":"chat_completions","endpoint":endpoint,"model":"selected-old"}
+        ]})
+    };
+    std::fs::write(&path, serde_json::to_vec(&config(&endpoint)).unwrap()).unwrap();
+    let environment = hull_runtime::capture_login_shell_environment(
+        std::path::Path::new("/bin/sh"),
+        vec![("HOME".into(), home.into_os_string())],
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let runtime = hull_runtime::open_project_free_host_runtime(root.path(), environment.clone())
+        .await
+        .unwrap()
+        .runtime;
+    let route = RouteId::from("a");
+    assert!(
+        runtime
+            .cached_route_models(root.path(), route.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let live = runtime
+        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(
+        matches!(&live.outcome, hull_runtime::RouteModelDiscovery::Incomplete { models } if models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>() == ["live-older", "live-new"])
+    );
+    assert!(
+        matches!(&live.outcome, hull_runtime::RouteModelDiscovery::Incomplete { models }
+        if models[0].display_name.as_deref() == Some("Older model")
+        && models[0].context_window_tokens == Some(32768)
+        && models[0].max_output_tokens == Some(4096)
+        && models[0].pricing.as_ref().and_then(|price| price.input.as_deref()) == Some("0.000001"))
+    );
+    runtime
+        .cache_route_models(root.path(), route.clone(), &live)
+        .await
+        .unwrap();
+    fail.store(true, Ordering::Release);
+    let failed_refresh = runtime
+        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(!failed_refresh.cached);
+    assert!(matches!(
+        failed_refresh.outcome,
+        hull_runtime::RouteModelDiscovery::Failed { .. }
+    ));
+    assert_eq!(
+        runtime
+            .cached_route_models(root.path(), route.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .outcome,
+        live.outcome
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let reopened = hull_runtime::open_project_free_host_runtime(root.path(), environment)
+        .await
+        .unwrap()
+        .runtime;
+    let failure = reopened
+        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(matches!(
+        failure.outcome,
+        hull_runtime::RouteModelDiscovery::Failed { .. }
+    ));
+    reopened
+        .cache_route_models(root.path(), route.clone(), &failure)
+        .await
+        .unwrap();
+    let cached = reopened
+        .cached_route_models(root.path(), route.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cached.outcome, live.outcome);
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&config("http://127.0.0.1:1/v1")).unwrap(),
+    )
+    .unwrap();
+    reopened.refresh_host_provider_routes(root.path()).unwrap();
+    assert!(
+        reopened
+            .cached_route_models(root.path(), route)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+    server.abort();
 }
 
 #[tokio::test]
@@ -952,7 +1091,13 @@ async fn runtime_preserves_incomplete_model_list_status() {
     assert_eq!(
         discovered,
         hull_runtime::RouteModelDiscovery::Incomplete {
-            model_ids: vec!["first-page-model".to_owned()]
+            models: vec![hull_providers::ProviderModel {
+                id: "first-page-model".to_owned(),
+                display_name: None,
+                context_window_tokens: None,
+                max_output_tokens: None,
+                pricing: None,
+            }]
         }
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -983,6 +1128,33 @@ async fn runtime_maps_model_list_failure_without_partial_ids() {
             retryable: false,
         }
     );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn explicit_catalog_refusal_stays_denied_on_repeat() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![]).with_model_list_error(hull_providers::ProviderError::Refused),
+    );
+    let runtime = open_runtime(root.path(), provider).await;
+    for _ in 0..2 {
+        let result = runtime
+            .discover_route_models_identified(
+                RouteId::from("route-a"),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(result.refused);
+        assert!(matches!(
+            result.outcome,
+            hull_runtime::RouteModelDiscovery::Failed {
+                retryable: false,
+                ..
+            }
+        ));
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -1244,7 +1416,13 @@ async fn transient_authentication_failure_does_not_permanently_block_catalog() {
                     ))
                 } else {
                     Ok(hull_providers::ProviderModelList {
-                        model_ids: vec!["recovered".into()],
+                        models: vec![hull_providers::ProviderModel {
+                            id: "recovered".into(),
+                            display_name: None,
+                            context_window_tokens: None,
+                            max_output_tokens: None,
+                            pricing: None,
+                        }],
                         completeness: hull_providers::ModelListCompleteness::Complete,
                     })
                 }

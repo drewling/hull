@@ -66,6 +66,105 @@ async fn tabbing_through_long_slash_menu_reveals_each_focused_command(
         .unwrap();
 }
 
+#[gpui::test]
+async fn escape_from_focused_command_returns_to_the_unchanged_draft(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let commands = root.path().join(".agents/commands");
+    std::fs::create_dir_all(&commands).unwrap();
+    std::fs::write(commands.join("review.md"), "Review $1").unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) =
+        super::catalog::scripted_model_fixture(root.path(), &executor, provider);
+    let (view, window) = super::catalog::mount_catalog_view(cx, data, target, seat);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("/");
+    window
+        .condition(&view, |view, _| view.command_registry.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let mut headings: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|item| {
+                item.label().is_some_and(|label| {
+                    [
+                        "Project commands",
+                        "User commands",
+                        "Project skills",
+                        "User skills",
+                        "Hull skills",
+                        "Built in",
+                    ]
+                    .contains(&label)
+                })
+            })
+            .map(|item| item.bounds())
+            .collect();
+        headings.sort_by_key(|bounds| bounds.top());
+        assert!(headings.len() >= 2, "multiple command sources are shown");
+        assert_eq!(headings[1].top() - headings[0].top(), gpui::px(60.));
+    });
+    assert!(
+        (0..30).any(|_| {
+            window.simulate_keystrokes("tab");
+            window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| {
+                        item.focused() == Some(true)
+                            && item
+                                .label()
+                                .is_some_and(|label| label.starts_with("/review"))
+                    })
+            })
+        }),
+        "the command row must be keyboard reachable"
+    );
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/");
+        assert!(view.editor.read(cx).focus_handle(cx).is_focused(window));
+        assert!(view.command_dismissed.as_deref() == Some("/"));
+        assert!(matches!(view.current_run, Ok(None)));
+    });
+    window.simulate_input("e");
+    assert!(
+        (0..30).any(|_| {
+            window.simulate_keystrokes("tab");
+            window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| {
+                        item.focused() == Some(true) && item.label() == Some("Manage skills")
+                    })
+            })
+        }),
+        "the menu footer must be keyboard reachable"
+    );
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/e");
+        assert!(view.editor.read(cx).focus_handle(cx).is_focused(window));
+        assert!(view.command_dismissed.as_deref() == Some("/e"));
+        assert!(matches!(view.current_run, Ok(None)));
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
 struct ReleaseProvider(Arc<Notify>);
 
 impl Drop for ReleaseProvider {

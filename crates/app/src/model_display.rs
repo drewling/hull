@@ -30,6 +30,13 @@ pub(crate) fn name(id: &str) -> String {
         .map_or(label.clone(), |rest| format!("GPT-{rest}"))
 }
 
+pub(crate) fn label(id: &str, display_name: Option<&str>) -> String {
+    let label = display_name
+        .filter(|name| !name.trim().is_empty())
+        .map_or_else(|| name(id), str::to_owned);
+    crate::transcript::without_control_and_bidi(&label)
+}
+
 /// Keep the highest numeric version for each inferred family, retaining unversioned identifiers.
 pub(crate) fn latest<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
     let ids: Vec<_> = ids.into_iter().collect();
