@@ -299,7 +299,7 @@ fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) 
         .child(
             div()
                 .text_color(theme.text_muted)
-                .child("Choose an API-key or keyless route. Subscription sign-in stays separate."),
+                .child("Choose an API-key or keyless route."),
         )
         .child(div().w_full().flex().flex_col().children(rows))
         .into_any_element()
