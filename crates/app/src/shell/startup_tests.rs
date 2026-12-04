@@ -3,7 +3,10 @@ use crate::test_wait::RealCondition as _;
 
 mod tests;
 use gpui::{AppContext as _, Modifiers};
-use std::{os::unix::fs::PermissionsExt, path::Path};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 
 pub(super) fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
     let shell = root.join("login-shell");
@@ -43,6 +46,29 @@ pub(super) fn mount_shell_with_toasts(
     });
     let shell = slot.borrow().clone().expect("mounted shell");
     (shell, window)
+}
+
+fn seed_scratch_projects(root: &Path, count: usize) -> Vec<(hull_core::ProjectId, PathBuf)> {
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root))
+        .unwrap();
+    (0..count)
+        .map(|index| {
+            let project_root = root.join(format!("fixture-{index:02}"));
+            std::fs::create_dir_all(&project_root).unwrap();
+            let project = hull_core::ProjectId::new();
+            let result = executor
+                .block_on(runtime.create_project(
+                    project,
+                    format!("Fixture project {index:02}"),
+                    project_root.clone(),
+                ))
+                .unwrap();
+            assert_eq!(result, hull_core::ProjectCreationOutcome::Created(project));
+            (project, project_root)
+        })
+        .collect()
 }
 
 fn failed_login_launch(
@@ -903,16 +929,34 @@ fn compact_learned_notice_stack_remains_scrollable_and_keyboard_reachable(
             window.draw(cx).clear(cx);
         }
     });
-    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    let (obstructions, actionable) = window.update(|window, cx| {
-        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
-        let root = root.read(cx);
-        (
-            root.content_obstructions().to_vec(),
-            root.actionable_bounds().to_vec(),
-        )
-    });
+    let (content_region, obstructions, actionable, popups, page_nodes) =
+        window.update(|window, cx| {
+            let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+            let root = root.read(cx);
+            let page_nodes = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|item| item.visible())
+                .map(|item| (format!("{item:?}"), item.bounds()))
+                .collect::<Vec<_>>();
+            (
+                root.content_bounds(),
+                root.content_obstructions().to_vec(),
+                root.actionable_bounds().to_vec(),
+                window.popup_obstructions().collect::<Vec<_>>(),
+                page_nodes,
+            )
+        });
+    let shelf = window.debug_bounds("hull-toasts-flow-scroll");
+    let learning_toggle = window.debug_bounds("profile-learning");
     let settings_viewport = window.debug_bounds("settings-page-scroll").unwrap();
+    eprintln!(
+        "Learned notice geometry: root={content_region:?} shelf={shelf:?} content={obstructions:?} actionable={actionable:?} popups={popups:?} toggle={learning_toggle:?} page_nodes={page_nodes:?}"
+    );
+    assert!(
+        shelf.is_some(),
+        "no Learned shelf: root={content_region:?} content={obstructions:?} actionable={actionable:?} popups={popups:?} page_nodes={page_nodes:?}"
+    );
+    let shelf = shelf.expect("Learned notice shelf is visible");
     assert!(!obstructions.is_empty(), "Learned content remains measured");
     assert!(
         obstructions
@@ -920,17 +964,46 @@ fn compact_learned_notice_stack_remains_scrollable_and_keyboard_reachable(
             .all(|(bounds, _)| *bounds != settings_viewport),
         "scroll viewport is not treated as a painted obstruction: {obstructions:?}"
     );
-    for (bounds, _) in obstructions {
+    for (bounds, _) in &obstructions {
         assert!(
-            shelf.bottom() + px(12.) <= bounds.top() || bounds.bottom() + px(12.) <= shelf.top(),
-            "notice stack overlaps visible Learned content: {shelf:?}, {bounds:?}"
+            !shelf.intersects(bounds),
+            "notice stack overlaps visible Learned content: {shelf:?}, {bounds:?}; all={obstructions:?}"
         );
     }
-    for bounds in actionable {
-        if !shelf.contains(&bounds.center()) {
+    let toast_actions = page_nodes
+        .iter()
+        .filter(|(node, _)| node.contains("Name(\"hull-toasts-flow\")"))
+        .map(|(_, bounds)| *bounds)
+        .collect::<Vec<_>>();
+    for bounds in &actionable {
+        if toast_actions
+            .iter()
+            .any(|toast| toast.contains(&bounds.center()))
+        {
+            continue;
+        }
+        assert!(
+            !shelf.intersects(bounds),
+            "notice stack overlaps a persistent Learned control: {shelf:?}, {bounds:?}; all={actionable:?}"
+        );
+    }
+    for bounds in &popups {
+        assert!(
+            !shelf.intersects(bounds),
+            "Learned notice overlaps popup {bounds:?}: {shelf:?}"
+        );
+    }
+    if let Some(toggle) = learning_toggle {
+        assert!(
+            !shelf.intersects(&toggle),
+            "Learned notice overlaps custom switch: {shelf:?}, {toggle:?}"
+        );
+    }
+    for (node, bounds) in &page_nodes {
+        if !node.contains("Name(\"hull-toasts-flow\")") {
             assert!(
-                !shelf.intersects(&bounds),
-                "notice stack overlaps a persistent Learned control: {shelf:?}, {bounds:?}"
+                !shelf.intersects(bounds),
+                "Learned notice overlaps visible page node {node} at {bounds:?}: {shelf:?}"
             );
         }
     }
@@ -980,6 +1053,339 @@ fn compact_learned_notice_stack_remains_scrollable_and_keyboard_reachable(
             "{label} must be keyboard reachable inside the shelf"
         );
     }
+}
+
+#[gpui::test]
+async fn routines_viewport_keeps_notice_clear_of_page_actions(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastLayer, ToastWindowExt as _};
+    use gpui::{px, size};
+    use gpui_kit::base::Root;
+
+    test_cx.executor().allow_parking();
+    let scratch = tempfile::tempdir().unwrap();
+    let (project, project_root) = seed_scratch_projects(scratch.path(), 1)
+        .into_iter()
+        .next()
+        .unwrap();
+    let shell_path = controlled_shell(scratch.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, scratch.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(760.), px(480.)));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.create_project_from_root(project_root.clone(), cx)
+        });
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell.project_command_task.is_none()
+                && shell
+                    .runtime_data
+                    .as_ref()
+                    .is_some_and(|data| data.project() == project)
+                && shell.snapshot.project_name.is_some()
+        })
+        .await;
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_routines(window, cx)));
+    window
+        .condition(&shell, |shell, _| {
+            shell.routines_view.is_some() && shell.destination == super::AppDestination::Routines
+        })
+        .await;
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .message("Couldn’t load routines.")
+                .with_dismiss("routines-toast-dismiss")
+                .persistent(),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    window.run_until_parked();
+    let (shelf, content_region, content, actionable, popups, flow_host, snapshots) =
+        window.update(|window, cx| {
+            for _ in 0..4 {
+                window.draw(cx).clear(cx);
+            }
+            let root = window.root::<Root>().flatten().unwrap();
+            let root = root.read(cx);
+            (
+                window.toast_shelf_bounds(cx),
+                root.content_bounds(),
+                root.content_obstructions().to_vec(),
+                root.actionable_bounds().to_vec(),
+                window.popup_obstructions().collect::<Vec<_>>(),
+                ToastLayer::flow_host(window, cx),
+                gpui_kit::base::test_support::snapshots(window),
+            )
+        });
+    let routines_view = window.debug_bounds("routines-view");
+    eprintln!(
+        "Routines notice geometry: root={content_region:?} viewport={routines_view:?} shelf={shelf:?} content={content:?} actionable={actionable:?} popups={popups:?} snapshots={snapshots:?}"
+    );
+    let shelf = shelf.expect("Routines notice shelf is visible");
+    assert!(flow_host, "Routines uses AppShell flow host");
+    assert!(!content.is_empty(), "visible Routines content is measured");
+    let viewport = routines_view
+        .or(content_region)
+        .expect("Routines viewport is measured");
+    assert!(
+        content.iter().all(|(bounds, _)| *bounds != viewport),
+        "scroll viewport is not a painted obstruction: viewport={viewport:?}, content={content:?}"
+    );
+    let back = snapshots
+        .iter()
+        .find(|item| item.visible() && item.label() == Some("Fixture project 00"))
+        .expect("Routines project back action is visible");
+    assert_ne!(
+        back.disabled(),
+        Some(true),
+        "project back action is enabled"
+    );
+    assert!(
+        actionable
+            .iter()
+            .any(|bounds| bounds.contains(&back.bounds().center())),
+        "Routines back action is registered: {:?}, actionable={actionable:?}",
+        back.bounds()
+    );
+    let toast_actions = snapshots
+        .iter()
+        .filter(|item| {
+            item.role() == Some(gpui::Role::Button)
+                && item
+                    .path()
+                    .contains(&gpui::ElementId::from("hull-toasts-flow"))
+        })
+        .map(|item| item.bounds())
+        .collect::<Vec<_>>();
+    for bounds in &actionable {
+        if toast_actions
+            .iter()
+            .any(|toast| toast.contains(&bounds.center()))
+        {
+            continue;
+        }
+        assert!(
+            !shelf.intersects(bounds),
+            "Routines notice covers page action {bounds:?}: {shelf:?}"
+        );
+    }
+    for bounds in &popups {
+        assert!(
+            !shelf.intersects(bounds),
+            "Routines notice covers popup {bounds:?}: {shelf:?}"
+        );
+    }
+    for item in snapshots.iter().filter(|item| {
+        item.visible()
+            && item.role().is_some()
+            && !item
+                .path()
+                .contains(&gpui::ElementId::from("hull-toasts-flow"))
+    }) {
+        assert!(
+            !shelf.intersects(&item.bounds()),
+            "Routines notice covers page control {item:?}: {shelf:?}"
+        );
+    }
+    for (bounds, _) in &content {
+        assert!(
+            !shelf.intersects(bounds),
+            "Routines notice overlaps visible content {bounds:?}: {shelf:?}"
+        );
+    }
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The AppShell popup, transient timer, and recovery actions form one interaction"
+)]
+async fn flow_popup_pauses_transient_and_reveals_recovery_actions(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::toast_stack::{Notice, ToastLayer, ToastWindowExt as _};
+    use gpui::{px, size};
+    use gpui_kit::base::test_support::snapshots;
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let scratch = tempfile::tempdir().unwrap();
+    seed_scratch_projects(scratch.path(), 12);
+    let shell_path = controlled_shell(scratch.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, scratch.path(), &shell_path);
+    test_cx.update(|cx| {
+        cx.bind_keys(crate::sidebar::switcher_bindings());
+        cx.set_global(crate::keymap::KeymapState::default());
+    });
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(760.), px(480.)));
+    window
+        .condition(&shell, |shell, cx| {
+            shell.destination_restore_finished && shell.sidebar.read(cx).projects().len() >= 12
+        })
+        .await;
+
+    window.update(|window, cx| {
+        window.push_toast(Notice::default().message("Transient status"), cx);
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+        assert!(ToastLayer::flow_host(window, cx));
+    });
+    let (initial_shelf, initial_content) = window.update(|window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        (
+            window.toast_shelf_bounds(cx).expect("flow shelf bounds"),
+            root.read(cx)
+                .content_bounds()
+                .expect("AppShell content bounds"),
+        )
+    });
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+
+    let trigger = window.update(|window, _| {
+        snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.visible()
+                    && item
+                        .label()
+                        .is_some_and(|label| label.starts_with("Project switcher"))
+            })
+            .expect("project switcher is available")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        for _ in 0..3 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let (content, popup_count) = window.update(|window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        (
+            root.read(cx).content_bounds(),
+            window.popup_obstructions().count(),
+        )
+    });
+    let popup = window
+        .debug_bounds("project-switcher-menu")
+        .expect("the project switcher popup is open");
+    let content = content.expect("AppShell content is measured");
+    eprintln!(
+        "Popup-paused toast geometry: content={content:?} initial_content={initial_content:?} popup={popup:?} initial_shelf={initial_shelf:?} popup_count={popup_count}"
+    );
+    assert_eq!(
+        content, initial_content,
+        "popup and shelf use the same content bounds"
+    );
+    assert!(popup_count > 0, "real popup registers an obstruction");
+    assert!(
+        popup.left() < initial_shelf.right() && popup.right() > initial_shelf.left(),
+        "popup crosses the toast lane: popup={popup:?}, shelf={initial_shelf:?}"
+    );
+    let top_gap = (popup.top() - content.top()).max(px(0.));
+    let bottom_gap = (content.bottom() - popup.bottom()).max(px(0.));
+    assert!(
+        top_gap < px(48.) && bottom_gap < px(48.),
+        "popup leaves no 48px toast slot: top_gap={top_gap:?}, bottom_gap={bottom_gap:?}, popup={popup:?}, content={content:?}"
+    );
+
+    let retried = Rc::new(Cell::new(false));
+    let dismissed = Rc::new(Cell::new(false));
+    window.update(|window, cx| {
+        let retried = retried.clone();
+        let dismissed = dismissed.clone();
+        window.push_toast(
+            Notice::error()
+                .message("Catalog refresh failed")
+                .action(move |_, _| {
+                    let retried = retried.clone();
+                    crate::theme::toast_retry("popup-recovery-retry")
+                        .on_click(move |_, _, _| retried.set(true))
+                })
+                .with_dismiss("popup-recovery-dismiss")
+                .on_dismiss(move |_, _| dismissed.set(true))
+                .persistent(),
+            cx,
+        );
+    });
+    clock.advance_clock(Duration::from_secs(10));
+    window.run_until_parked();
+    let still_waiting = window.update(|window, cx| window.toasts(cx).len());
+    assert_eq!(
+        still_waiting, 2,
+        "transient timeout pauses while popup blocks every slot"
+    );
+    assert!(
+        window.debug_bounds("hull-toast-pill").is_none(),
+        "notices are not painted beneath the blocking popup"
+    );
+
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+        assert!(window.popup_obstructions().next().is_none());
+        assert!(shell.read(cx).sidebar_switcher_focus.is_focused(window));
+    });
+    let (retry, dismiss) = window.update(|window, _| {
+        let items = snapshots(window);
+        (
+            items
+                .iter()
+                .find(|item| item.visible() && item.label() == Some("Retry"))
+                .expect("Retry is revealed")
+                .bounds(),
+            items
+                .iter()
+                .find(|item| item.visible() && item.label() == Some("Dismiss"))
+                .expect("Dismiss is revealed")
+                .bounds(),
+        )
+    });
+    let shelf = window
+        .debug_bounds("hull-toasts-flow-scroll")
+        .expect("flow shelf is revealed");
+    assert!(shelf.contains(&retry.center()) && shelf.contains(&dismiss.center()));
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    assert!(retried.get(), "revealed Retry action is usable");
+    clock.advance_clock(Duration::from_secs(10));
+    window.run_until_parked();
+    let (remaining, dismiss) = window.update(|window, cx| {
+        let items = snapshots(window);
+        (
+            window.toasts(cx).len(),
+            items
+                .iter()
+                .find(|item| item.visible() && item.label() == Some("Dismiss"))
+                .expect("persistent recovery remains after transient expiry")
+                .bounds(),
+        )
+    });
+    assert_eq!(remaining, 1, "transient resumes its timeout after reveal");
+    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    let remaining = window.update(|window, cx| window.toasts(cx).len());
+    assert_eq!(remaining, 0);
+    assert!(dismissed.get(), "revealed Dismiss action is usable");
 }
 
 #[gpui::test]
