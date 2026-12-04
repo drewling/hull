@@ -740,6 +740,45 @@ mod tests {
     }
 
     #[gpui::test]
+    fn shared_dialog_places_header_above_title_and_aligns_close(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, size};
+        use gpui_component::WindowExt as _;
+        cx.update(crate::theme::init_test_app);
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let content = cx.new(|_| gpui::EmptyView);
+            gpui_component::Root::new(content, window, cx)
+        });
+        window.simulate_resize(size(px(760.), px(480.)));
+        window.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| {
+                dialog
+                    .header(div().h(px(24.)).debug_selector(|| "dialog-header".into()))
+                    .title(
+                        div()
+                            .debug_selector(|| "header-title".into())
+                            .child("Title"),
+                    )
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let dialog = window.debug_bounds("dialog-0").unwrap();
+        let header = window.debug_bounds("dialog-header").unwrap();
+        let title = window.debug_bounds("header-title").unwrap();
+        let close = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.visible() && item.label() == Some("Close"))
+                .expect("dialog close")
+                .bounds()
+        });
+        assert_eq!(header.top() - dialog.top(), px(21.));
+        assert_eq!(close.top(), header.top());
+        assert_eq!(title.top() - header.bottom(), px(22.));
+        assert!(title.right() + px(8.) <= close.left());
+    }
+
+    #[gpui::test]
     fn compact_dialog_keeps_close_clear_of_a_wrapped_title_with_custom_padding(
         cx: &mut gpui::TestAppContext,
     ) {
