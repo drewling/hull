@@ -96,7 +96,6 @@ For Skills discovery, set `HULL_CAPTURE_SKILLS_DISCOVERY=1` and use `skills-disc
 
 For an attachment read failure, set `HULL_CAPTURE_ATTACHMENT_READ_ERROR=1` and `HULL_CAPTURE_CONFIGURED_MODEL=ready` with `attachment-read-error.scn` at 760×480. The hidden picker supplies a nonexistent path inside the marked scratch data after preloading `notes.md`; the real read-failure path retains that attachment and an unsent draft. The scene waits for the error, retained chip and draft. No native picker opens and no model turn is sent.
 
-For an attachment picker failure, set `HULL_CAPTURE_ATTACHMENT_PICKER_ERROR=1` and `HULL_CAPTURE_CONFIGURED_MODEL=ready` with `attachment-picker-error.scn` at 760×480. The marked scratch fixture fails the picker prompt while retaining `notes.md` and an unsent draft. The scene does not activate Retry or Send, open a native picker, or contact a real provider. Do not combine it with the attachment read-failure fixture.
 
 For failed-image Edit, set `HULL_CAPTURE_FAILED_IMAGE=1` with `failed-image-edit.scn` at 760×480. The offscreen-only fixture opens a private scratch Runtime with one scripted unsupported-capability response and preloads a synthetic PNG into Builder’s draft. It does not open a file picker, use credentials or make network requests. The scene sends once, waits for and activates the visible Edit action, then waits for the restored attachment before capturing. Do not combine it with other capture fixtures or app arguments.
 
