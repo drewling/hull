@@ -15,7 +15,6 @@ use empty::render_empty_state_body;
 use evidence_text::format_evidence_text;
 
 const LEARNING_HELPER_TOP_SHIFT: f32 = 1.0;
-const BODY_TOP_SHIFT: f32 = 19.0;
 const EVIDENCE_ROW_HEIGHT: f32 = 60.0;
 const EVIDENCE_TEXT_INSET: f32 = 20.0;
 const FORGET_BUTTON_WIDTH: f32 = 70.0;
@@ -147,7 +146,6 @@ impl UserModelView {
         let learning = profile.learning_enabled;
         let mut body = div()
             .w_full()
-            .mt(px(-BODY_TOP_SHIFT))
             .flex_1()
             .flex()
             .flex_col()
