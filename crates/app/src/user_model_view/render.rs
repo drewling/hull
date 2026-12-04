@@ -287,8 +287,7 @@ impl UserModelView {
                     .justify_between()
                     .items_center()
                     .child(heading("Profile"))
-                    .child({
-                        let rewrite_weak = cx.weak_entity();
+                    .child(
                         crate::components::action_button(
                             "profile-rebuild",
                             crate::components::ActionVariant::Outline,
@@ -298,12 +297,10 @@ impl UserModelView {
                         .disabled(
                             self.busy || !profile.learning_enabled || profile.evidence.is_empty(),
                         )
-                        .on_click(move |_, _, cx| {
-                            rewrite_weak
-                                .update(cx, |view, cx| view.change(ProfileChange::Rewrite, cx))
-                                .ok();
-                        })
-                    }),
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.change(ProfileChange::Rewrite, cx)),
+                        ),
+                    ),
             )
             .child(
                 div()
