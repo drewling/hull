@@ -32,7 +32,7 @@ pub(super) enum AddState {
     Busy,
 }
 
-pub(super) const ROW_HEIGHT: f32 = 30.0;
+pub(super) const ROW_HEIGHT: f32 = crate::theme::CONTROL_HEIGHT;
 // Local, its divider and the Projects heading precede the rows.
 const LIST_PREFIX_CHILDREN: usize = 3;
 
