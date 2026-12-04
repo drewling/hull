@@ -5,7 +5,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 ## Rules
 
 1. Each item names an owner, the concrete change and a done condition. Check current main before starting; keep PRs cohesive and delete what they replace, including tests that pin removed code.
-2. Remove an item when its implementation lands on main with proportionate checks. Record anything not observed (native runs, captures, real accounts) in the PR as a limit; it is not a completion gate.
+2. Remove an item when its implementation lands on main with proportionate checks. Record anything not observed (native runs, captures) in the PR as a limit; it is not a completion gate. The team may use the user's real provider accounts at any time to verify.
 3. UI work follows the live FigCraft frames through shared components and the shared token vocabulary. Check a changed shared component against the component sheet once; check screens only for composition, layout and wiring. New tokens need a reusable distinction stated in the PR.
 4. Route docs changes through the lead's merge-train lock. Do not push to main directly.
 
@@ -21,7 +21,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 ## 3. Remaining work
 
-- **Providers · Runtime, QA:** Code verified with fake servers (live lists, refusal latch, fallback); real accounts: user checks his own connected build (OpenAI/ChatGPT, Anthropic, OpenRouter, images).
+- **Providers · Runtime, QA:** Code verified with fake servers (live lists, refusal latch, fallback); verify with the user's real accounts too (OpenAI/ChatGPT, Anthropic, OpenRouter, images); the team does it, no asking.
 - **Shared controls · App, Cleanup:** Ghost pressed matched in light and dark; left: shared Button, native glass and accessible fallback parity.
 - **Shared toast · QA:** Shared variants exist; left: unobstructed placement and wrapping without content jumps.
 - **Shared dialog and forms · App:** Shared composition exists; left: land and compare shared title/close alignment in representative forms.
