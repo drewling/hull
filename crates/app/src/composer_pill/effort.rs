@@ -177,8 +177,7 @@ impl Composer {
             .label(current)
             .accessibility_label(format!("Effort: {current}"))
             .tooltip("Change reasoning effort for this model route")
-            .disabled(disabled)
-            .when(glass, |button| button.glass());
+            .disabled(disabled);
         if disabled {
             return trigger.into_any_element();
         }

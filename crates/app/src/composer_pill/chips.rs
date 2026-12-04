@@ -96,8 +96,7 @@ impl Composer {
             })
             .tab_stop(false)
             .on_click(move |event, window, cx| click_handler(event, window, cx))
-            .w(px(96.))
-            .when(glass, |button| button.glass());
+            .w(px(96.));
             let control = Self::focusable_control(
                 inset_focus_control(
                     button,
@@ -232,7 +231,6 @@ impl Composer {
         .tooltip("Files up to 5 MiB.")
         .icon(icon)
         .when(!glass, |button| button.bg(fallback_background))
-        .when(glass, |button| button.glass())
         .disabled(disabled)
         .tab_stop(false)
         .on_click(move |event, window, cx| click_handler(event, window, cx))
@@ -261,10 +259,6 @@ impl Composer {
         let theme = cx.hull_theme();
         let (config, status) = (&self.config, &self.status);
         let id = format!("{}.send", config.id_prefix);
-        #[cfg(target_os = "macos")]
-        let glass = super::control_glass::enabled(window);
-        #[cfg(not(target_os = "macos"))]
-        let glass = false;
         let stop_action = !presentation.send_disabled && (status.stop_active || status.sending);
         let spinner_ink = if presentation.send_disabled {
             theme.disabled_text
@@ -313,7 +307,6 @@ impl Composer {
         .when(stop_action, |button| {
             button.bg(theme.text).text_color(theme.on_accent)
         })
-        .when(glass, |button| button.glass())
         .disabled(presentation.send_disabled)
         .tab_stop(false)
         .on_click(move |event, window, cx| click_handler(event, window, cx))

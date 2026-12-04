@@ -691,7 +691,6 @@ impl ModelPage {
             crate::components::ActionSize::Default,
         )
         .label("Save")
-        .glass()
         .disabled(self.saving || self.refresh_failure.is_some())
         .w(px(PROVIDER_MODEL_SAVE_WIDTH))
         .on_click(cx.listener(move |view, _, window, cx| {
