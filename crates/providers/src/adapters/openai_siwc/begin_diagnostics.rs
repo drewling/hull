@@ -4,8 +4,6 @@ use super::super::oauth_common::OAuthError;
 pub(super) enum BeginFailureStep {
     ProfileRead,
     ProfileMissing,
-    KeychainRead,
-    KeychainWrite,
     Entropy,
     LoopbackBind,
     LoopbackAddress,
@@ -17,8 +15,6 @@ impl BeginFailureStep {
         match self {
             Self::ProfileRead => "profile_read",
             Self::ProfileMissing => "profile_missing",
-            Self::KeychainRead => "keychain_read",
-            Self::KeychainWrite => "keychain_write",
             Self::Entropy => "entropy",
             Self::LoopbackBind => "loopback_bind",
             Self::LoopbackAddress => "loopback_address",

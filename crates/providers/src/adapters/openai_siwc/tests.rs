@@ -6,12 +6,14 @@ use base64::Engine as _;
 use jsonwebtoken::{EncodingKey, Header, encode, jwk::Jwk};
 use keyring_core::{api::CredentialStore, mock};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
+
+const CALLBACK_PATH: &str = "/auth/callback";
 
 #[derive(Clone)]
 struct TraceBuffer(Arc<std::sync::Mutex<Vec<u8>>>);
@@ -59,6 +61,81 @@ fn manager(store: KeychainOpenAiSiwcStore, token_endpoint: Url) -> TestSessionMa
         Url::parse("https://auth.openai.com/.well-known/openid-configuration")
             .expect("discovery URL"),
     )
+}
+
+#[test]
+fn codex_responses_request_uses_first_party_account_scoped_headers() {
+    let sessions = manager(
+        memory_store(),
+        Url::parse("http://127.0.0.1:1/token").expect("unused token endpoint"),
+    );
+    let adapter = crate::adapters::OpenAiAdapter::with_siwc_and_timeouts(
+        crate::ProviderId::from("openai"),
+        Arc::new(sessions.sessions.clone()),
+        std::time::Duration::from_secs(1),
+        None,
+    );
+    let body = json!({"model": "gpt-test", "input": "hello", "stream": true});
+    let result = adapter.responses_request(
+        &reqwest::Client::new(),
+        &Secret::new("fixture-access"),
+        Some("fixture-account".to_owned()),
+        &body,
+    );
+    let request = result
+        .expect("build Codex request")
+        .build()
+        .expect("valid request");
+
+    assert_eq!(request.method(), "POST");
+    assert_eq!(
+        request.url().as_str(),
+        "https://chatgpt.com/backend-api/codex/responses"
+    );
+    assert_eq!(
+        request
+            .headers()
+            .get("authorization")
+            .and_then(|value| value.to_str().ok()),
+        Some("Bearer fixture-access")
+    );
+    assert_eq!(
+        request
+            .headers()
+            .get("chatgpt-account-id")
+            .and_then(|value| value.to_str().ok()),
+        Some("fixture-account")
+    );
+    assert_eq!(
+        request
+            .headers()
+            .get("originator")
+            .and_then(|value| value.to_str().ok()),
+        Some("codex_cli_rs")
+    );
+    assert_eq!(
+        request
+            .headers()
+            .get("openai-beta")
+            .and_then(|value| value.to_str().ok()),
+        Some("responses=experimental")
+    );
+    assert_eq!(
+        request
+            .headers()
+            .get("accept")
+            .and_then(|value| value.to_str().ok()),
+        Some("text/event-stream")
+    );
+    assert!(matches!(
+        adapter.responses_request(
+            &reqwest::Client::new(),
+            &Secret::new("fixture-access"),
+            None,
+            &body,
+        ),
+        Err(crate::ProviderError::CodexAccountUnavailable)
+    ));
 }
 
 fn manager_with_discovery(
@@ -130,17 +207,17 @@ fn manager_with_jwks_at_lock_root(
             client,
             store,
             endpoints: Endpoints {
-                authorization: Url::parse("https://auth.openai.com/api/accounts/authorize")
-                    .expect("authorization URL"),
+                authorization: Url::parse(AUTHORIZATION_ENDPOINT).expect("authorization URL"),
                 token: token_endpoint,
                 jwks: jwks_endpoint,
                 discovery: discovery_endpoint,
             },
-            host_id_lock: AsyncMutex::new(()),
             lock_root,
         }),
     }
 }
+
+static SIGN_IN_PORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn test_signing_key() -> EncodingKey {
     let pem = include_str!("../fixtures/openai_siwc_test_key.pem");
@@ -171,7 +248,8 @@ fn signed_id_token(
         "aud": audience,
         "exp": expires_at,
         "nonce": nonce,
-        "email": "siwc-test@example.invalid"
+        "email": "siwc-test@example.invalid",
+        "https://api.openai.com/auth": {"chatgpt_account_id": "fixture-account"}
     });
     let key = if algorithm == jsonwebtoken::Algorithm::RS256 {
         test_signing_key()
@@ -212,7 +290,7 @@ async fn send_callback(address: std::net::SocketAddr, state: &str, client_id: Op
         query.push_str(client_id);
     }
     let request = format!(
-        "GET {CALLBACK_PATH}?{query} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "GET {CALLBACK_PATH}?{query} HTTP/1.1\r\nHost: localhost:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         address.port()
     );
     let mut stream = TcpStream::connect(address).await.expect("connect callback");
@@ -229,7 +307,7 @@ async fn send_callback(address: std::net::SocketAddr, state: &str, client_id: Op
 
 async fn send_cancel_callback(address: std::net::SocketAddr, state: &str) {
     let request = format!(
-        "GET {CALLBACK_PATH}?state={state}&error=access_denied HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "GET {CALLBACK_PATH}?state={state}&error=access_denied HTTP/1.1\r\nHost: localhost:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         address.port()
     );
     let mut stream = TcpStream::connect(address).await.expect("connect callback");
@@ -263,45 +341,39 @@ async fn send_wrong_host_callback(address: std::net::SocketAddr) {
         .expect("read rejected callback");
 }
 
-fn stored_profile(scopes: &[&str], expires_at: u64) -> StoredProfile {
-    stored_profile_for("oaiapp_hull-test", scopes, expires_at)
+fn stored_profile(expires_at: u64) -> StoredProfile {
+    stored_profile_for(CLIENT_ID, expires_at)
 }
 
-fn stored_profile_for(client_id: &str, scopes: &[&str], expires_at: u64) -> StoredProfile {
+fn stored_profile_for(client_id: &str, expires_at: u64) -> StoredProfile {
     StoredProfile {
         client_id: client_id.to_owned(),
         subject: "subject-test".to_owned(),
-        email: Some("hull-test@example.invalid".to_owned()),
         access_token: "old-access-test".to_owned(),
         refresh_token: "old-refresh-test".to_owned(),
         id_token: "old-id-test".to_owned(),
         expires_at,
-        scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
-        host_id: "hull-host-test".to_owned(),
     }
+}
+
+fn account_id_token(account: &str) -> String {
+    let claims = json!({"https://api.openai.com/auth": {"chatgpt_account_id": account}});
+    format!(
+        "fixture.{}.signature",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string())
+    )
 }
 
 #[test]
 fn saved_profile_uses_id_token_account_before_access_token() {
-    let jwt = |account: &str| {
-        let claims = json!({"https://api.openai.com/auth": {"chatgpt_account_id": account}});
-        format!(
-            "fixture.{}.signature",
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string())
-        )
-    };
-    let mut profile = stored_profile(&required_scopes(), unix_now() + 3600);
-    profile.id_token = jwt("id-account");
-    profile.access_token = jwt("access-account");
+    let mut profile = stored_profile(unix_now() + 3600);
+    profile.id_token = account_id_token("id-account");
+    profile.access_token = account_id_token("access-account");
     let (_, account) = profile.clone().into_access_token();
     assert_eq!(account.as_deref(), Some("id-account"));
     profile.id_token.clear();
     let (_, account) = profile.clone().into_access_token();
     assert_eq!(account.as_deref(), Some("access-account"));
-}
-
-fn required_scopes() -> [&'static str; 2] {
-    ["resource.invoke", "chatgpt.tokens.use.direct"]
 }
 
 async fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
@@ -331,84 +403,80 @@ async fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn sign_in_request_uses_pkce_required_scopes_and_a_stable_hull_host_id() {
+async fn sign_in_request_uses_fixed_codex_client_scopes_redirect_and_pkce() {
+    let _port_lock = SIGN_IN_PORT_LOCK.lock().await;
     let sessions = manager(
         memory_store(),
-        Url::parse("https://auth.openai.com/api/accounts/oauth/token").expect("token URL"),
+        Url::parse(TOKEN_ENDPOINT).expect("token URL"),
     );
 
-    let first = sessions
-        .begin_sign_in(None)
-        .await
-        .expect("begin first sign-in");
-    let first_query = first
+    let attempt = sessions.begin_sign_in(None).await.expect("begin sign-in");
+    assert_eq!(
+        attempt
+            .listener
+            .local_addr()
+            .expect("callback address")
+            .port(),
+        1455
+    );
+    assert_eq!(
+        attempt.authorization_url().host_str(),
+        Some("auth.openai.com")
+    );
+    assert_eq!(attempt.authorization_url().path(), "/oauth/authorize");
+    let query = attempt
         .authorization_url()
         .query_pairs()
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect::<HashMap<_, _>>();
+    assert_eq!(query.get("client_id").map(AsRef::as_ref), Some(CLIENT_ID));
+    assert_eq!(query.get("response_type").map(AsRef::as_ref), Some("code"));
     assert_eq!(
-        first_query.get("client_id").map(AsRef::as_ref),
-        Some("dynamic_agent_client")
+        query.get("redirect_uri").map(AsRef::as_ref),
+        Some(REDIRECT_URI)
     );
     assert_eq!(
-        first_query.get("agent_name_hint").map(AsRef::as_ref),
-        Some("Hull")
-    );
-    assert_eq!(
-        first_query.get("response_type").map(AsRef::as_ref),
-        Some("code")
-    );
-    assert_eq!(
-        first_query.get("code_challenge_method").map(AsRef::as_ref),
+        query.get("code_challenge_method").map(AsRef::as_ref),
         Some("S256")
     );
-    let scopes = first_query.get("scope").expect("requested scopes");
-    for scope in [
-        "openid",
-        "profile",
-        "email",
-        "offline_access",
-        "resource.invoke",
-        "chatgpt.tokens.use.direct",
-    ] {
-        assert!(
-            scopes
-                .split_ascii_whitespace()
-                .any(|candidate| candidate == scope)
-        );
-    }
     assert_eq!(
-        first_query.get("resource").map(AsRef::as_ref),
-        Some(RESOURCE)
+        query.get("code_challenge").map(AsRef::as_ref),
+        Some(pkce_challenge(&attempt.verifier).as_str())
     );
-    let first_host = first_query
-        .get("ext_agent_host_id")
-        .expect("stable host id")
-        .clone();
-    assert!(first_host.starts_with("urn:uuid:"));
-    assert_eq!(first_host.len(), "urn:uuid:".len() + 36);
-    assert_eq!(first_host.as_bytes()["urn:uuid:".len() + 14], b'4');
-    assert!(matches!(
-        first_host.as_bytes()["urn:uuid:".len() + 19],
-        b'8'..=b'b'
-    ));
-    drop(first);
-
-    let second = sessions
-        .begin_sign_in(None)
-        .await
-        .expect("begin second sign-in");
-    let second_query = second
-        .authorization_url()
-        .query_pairs()
-        .map(|(key, value)| (key.into_owned(), value.into_owned()))
-        .collect::<HashMap<_, _>>();
-    assert_eq!(second_query.get("ext_agent_host_id"), Some(&first_host));
-    drop(second);
+    assert!(!query.contains_key("id_token_hint"));
+    assert!(!query.contains_key("resource"));
+    assert!(!query.contains_key("agent_name_hint"));
+    let scopes = query.get("scope").expect("requested scopes");
+    assert_eq!(
+        scopes.split_ascii_whitespace().collect::<HashSet<_>>(),
+        HashSet::from([
+            "openid",
+            "profile",
+            "email",
+            "offline_access",
+            "api.connectors.read",
+            "api.connectors.invoke",
+        ])
+    );
+    assert_eq!(
+        query.get("id_token_add_organizations").map(AsRef::as_ref),
+        Some("true")
+    );
+    assert_eq!(
+        query.get("codex_cli_simplified_flow").map(AsRef::as_ref),
+        Some("true")
+    );
+    assert_eq!(
+        query.get("originator").map(AsRef::as_ref),
+        Some("codex_cli_rs")
+    );
+    assert!(!scopes.contains("resource.invoke"));
+    assert!(!scopes.contains("chatgpt.tokens.use.direct"));
 }
 
 #[tokio::test]
 async fn complete_sign_in_validates_callback_and_signed_identity_before_persisting() {
+    let _port_lock = SIGN_IN_PORT_LOCK.lock().await;
     let token_listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("bind token fixture");
@@ -435,7 +503,8 @@ async fn complete_sign_in_validates_callback_and_signed_identity_before_persisti
         jwks_endpoint,
     );
     let attempt = sessions.begin_sign_in(None).await.expect("begin sign-in");
-    let issued_client_id = "oaiapp_hull-issued";
+    let issued_client_id = CLIENT_ID;
+    let expected_verifier = attempt.verifier.clone();
     let id_token = signed_id_token(
         &attempt.nonce,
         issued_client_id,
@@ -450,8 +519,7 @@ async fn complete_sign_in_validates_callback_and_signed_identity_before_persisti
         "refresh_token": "verified-refresh-test",
         "id_token": id_token,
         "token_type": "Bearer",
-        "expires_in": 3600,
-        "scope": "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+        "expires_in": 3600
     })
     .to_string();
     let token_server = tokio::spawn(async move {
@@ -470,6 +538,18 @@ async fn complete_sign_in_validates_callback_and_signed_identity_before_persisti
         assert_eq!(
             fields.get("grant_type").map(AsRef::as_ref),
             Some("authorization_code")
+        );
+        assert_eq!(
+            fields.get("code").map(AsRef::as_ref),
+            Some("authorization-code")
+        );
+        assert_eq!(
+            fields.get("code_verifier").map(AsRef::as_ref),
+            Some(expected_verifier.as_str())
+        );
+        assert_eq!(
+            fields.get("redirect_uri").map(AsRef::as_ref),
+            Some(REDIRECT_URI)
         );
         let wire = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{response}",
@@ -503,21 +583,22 @@ async fn complete_sign_in_validates_callback_and_signed_identity_before_persisti
     assert_eq!(profile.subject, "hull-account-subject");
     assert_eq!(profile.access_token, "verified-access-test");
     assert_eq!(profile.refresh_token, "verified-refresh-test");
-    require_plan_scopes(&profile.scopes.iter().cloned().collect())
-        .expect("required plan scopes persisted");
+    let (_, account) = profile.clone().into_access_token();
+    assert_eq!(account.as_deref(), Some("fixture-account"));
     token_server.await.expect("token fixture task");
     jwks_server.await.expect("JWKS fixture task");
 }
 
 #[tokio::test]
 async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchange() {
+    let _port_lock = SIGN_IN_PORT_LOCK.lock().await;
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from("oaiapp_state-test");
+    let reference = CredentialRef::from(CLIENT_ID);
     store
         .save_profile(
             &reference,
-            &stored_profile_for("oaiapp_state-test", &required_scopes(), unix_now() + 3600),
+            &stored_profile_for(CLIENT_ID, unix_now() + 3600),
         )
         .expect("save existing registration");
     let sessions = manager(
@@ -525,15 +606,15 @@ async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchang
         Url::parse("http://127.0.0.1:1/token").expect("unused token endpoint"),
     );
 
-    for (callback_state, callback_client_id) in [
-        ("wrong-state", "oaiapp_state-test"),
-        ("placeholder", "oaiapp_other"),
-    ] {
+    for (callback_state, callback_client_id) in
+        [("wrong-state", CLIENT_ID), ("placeholder", "other-client")]
+    {
         let attempt = sessions
             .begin_sign_in(Some(reference.clone()))
             .await
             .expect("begin reauthorization");
         let callback_address = attempt.listener.local_addr().expect("callback address");
+        assert_eq!(callback_address.port(), 1455);
         let expected_state = attempt.state.clone();
         let callback_state = if callback_state == "placeholder" {
             expected_state.as_str()
@@ -553,7 +634,7 @@ async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchang
         .expect("load unchanged registration")
         .expect("registration remains stored");
     assert_eq!(unchanged.access_token, "old-access-test");
-    assert_eq!(unchanged.client_id, "oaiapp_state-test");
+    assert_eq!(unchanged.client_id, CLIENT_ID);
 }
 
 #[tokio::test]
@@ -713,14 +794,12 @@ async fn id_token_validation_checks_claims_key_id_algorithm_and_signature() {
 
 #[tokio::test]
 async fn cancelling_reauthentication_preserves_the_existing_session() {
+    let _port_lock = SIGN_IN_PORT_LOCK.lock().await;
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from("oaiapp_hull-test");
+    let reference = CredentialRef::from(CLIENT_ID);
     store
-        .save_profile(
-            &reference,
-            &stored_profile(&required_scopes(), unix_now() + 3600),
-        )
+        .save_profile(&reference, &stored_profile(unix_now() + 3600))
         .expect("save existing session");
     let sessions = manager(
         store.clone(),
@@ -731,6 +810,7 @@ async fn cancelling_reauthentication_preserves_the_existing_session() {
         .await
         .expect("begin sign-in");
     let callback_address = attempt.listener.local_addr().expect("callback address");
+    assert_eq!(callback_address.port(), 1455);
     let expected_state = attempt.state.clone();
     let complete = {
         let sessions = sessions.clone();
@@ -752,65 +832,13 @@ async fn cancelling_reauthentication_preserves_the_existing_session() {
 }
 
 #[tokio::test]
-async fn complete_sign_in_does_not_store_a_session_without_direct_use_scope() {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("bind token fixture");
-    let endpoint = Url::parse(&format!(
-        "http://{}/token",
-        listener.local_addr().expect("token address")
-    ))
-    .expect("token endpoint");
+async fn begin_sign_in_logs_profile_read_for_non_denied_keychain_failure() {
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let sessions = manager(store.clone(), endpoint);
-    let attempt = sessions.begin_sign_in(None).await.expect("begin sign-in");
-    let issued_client_id = "oaiapp_scope-test";
-    let response = json!({
-        "access_token": "scope-test-access",
-        "refresh_token": "scope-test-refresh",
-        "id_token": "not-validated-before-scope-check",
-        "token_type": "Bearer",
-        "expires_in": 3600,
-        "scope": "openid profile email offline_access resource.invoke"
-    })
-    .to_string();
-    let token_server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.expect("accept token exchange");
-        let _request = read_http_request(&mut stream).await;
-        let wire = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{response}",
-            response.len()
-        );
-        stream
-            .write_all(wire.as_bytes())
-            .await
-            .expect("write token response");
-    });
-    let callback_address = attempt.listener.local_addr().expect("callback address");
-    let callback_state = attempt.state.clone();
-    let complete = {
-        let sessions = sessions.clone();
-        tokio::spawn(async move { sessions.complete_sign_in(attempt, None).await })
-    };
-    send_callback(callback_address, &callback_state, Some(issued_client_id)).await;
-    assert!(complete.await.expect("complete-sign-in task").is_err());
-    token_server.await.expect("token fixture task");
-    assert!(
-        store
-            .load_profile(&CredentialRef::from(issued_client_id))
-            .expect("check unpersisted profile")
-            .is_none()
-    );
-}
-
-#[tokio::test]
-async fn begin_sign_in_logs_fixed_substep_for_non_denied_keychain_failure() {
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let reference = CredentialRef::from(CLIENT_ID);
     let entry = backend
-        .build(KEYCHAIN_SERVICE, HOST_ID_ACCOUNT, None)
-        .expect("build host-id entry");
+        .build(KEYCHAIN_SERVICE, &profile_account(&reference), None)
+        .expect("build profile entry");
     entry
         .as_any()
         .downcast_ref::<mock::Cred>()
@@ -828,7 +856,7 @@ async fn begin_sign_in_logs_fixed_substep_for_non_denied_keychain_failure() {
         .finish();
     let _subscriber_guard = tracing::subscriber::set_default(subscriber);
 
-    let Err(error) = sessions.begin_sign_in(None).await else {
+    let Err(error) = sessions.begin_sign_in(Some(reference)).await else {
         panic!("mock Keychain failure must stop sign-in");
     };
 
@@ -837,7 +865,7 @@ async fn begin_sign_in_logs_fixed_substep_for_non_denied_keychain_failure() {
         .expect("diagnostics are valid UTF-8");
     let quote = '"';
     assert!(diagnostics.contains(&format!("stage={quote}begin{quote}")));
-    assert!(diagnostics.contains(&format!("substep={quote}keychain_read{quote}")));
+    assert!(diagnostics.contains(&format!("substep={quote}profile_read{quote}")));
     assert!(diagnostics.contains(&format!("error_class={quote}other{quote}")));
     assert!(!diagnostics.contains("synthetic source sentinel"));
 }
@@ -846,9 +874,10 @@ async fn begin_sign_in_logs_fixed_substep_for_non_denied_keychain_failure() {
 async fn begin_sign_in_classifies_no_default_keychain_without_platform_details() {
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let reference = CredentialRef::from(CLIENT_ID);
     let entry = backend
-        .build(KEYCHAIN_SERVICE, HOST_ID_ACCOUNT, None)
-        .expect("build host-id entry");
+        .build(KEYCHAIN_SERVICE, &profile_account(&reference), None)
+        .expect("build profile entry");
     entry
         .as_any()
         .downcast_ref::<mock::Cred>()
@@ -868,7 +897,7 @@ async fn begin_sign_in_classifies_no_default_keychain_without_platform_details()
         .finish();
     let _subscriber_guard = tracing::subscriber::set_default(subscriber);
 
-    let Err(error) = sessions.begin_sign_in(None).await else {
+    let Err(error) = sessions.begin_sign_in(Some(reference)).await else {
         panic!("synthetic no-default-Keychain error must stop sign-in");
     };
 
@@ -879,7 +908,7 @@ async fn begin_sign_in_classifies_no_default_keychain_without_platform_details()
         .expect("diagnostics are valid UTF-8");
     let quote = '"';
     assert!(diagnostics.contains(&format!("stage={quote}begin{quote}")));
-    assert!(diagnostics.contains(&format!("substep={quote}keychain_read{quote}")));
+    assert!(diagnostics.contains(&format!("substep={quote}profile_read{quote}")));
     assert!(diagnostics.contains(&format!("error_class={quote}no_default_keychain{quote}")));
     assert!(!diagnostics.contains("-25307"));
 }
@@ -888,9 +917,10 @@ async fn begin_sign_in_classifies_no_default_keychain_without_platform_details()
 async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details() {
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let reference = CredentialRef::from(CLIENT_ID);
     let entry = backend
-        .build(KEYCHAIN_SERVICE, HOST_ID_ACCOUNT, None)
-        .expect("build host-id entry");
+        .build(KEYCHAIN_SERVICE, &profile_account(&reference), None)
+        .expect("build profile entry");
     entry
         .as_any()
         .downcast_ref::<mock::Cred>()
@@ -900,7 +930,7 @@ async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details
         )));
     let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
 
-    let Err(error) = sessions.begin_sign_in(None).await else {
+    let Err(error) = sessions.begin_sign_in(Some(reference)).await else {
         panic!("Keychain denial must block sign-in");
     };
     assert!(error.is_keychain_denied());

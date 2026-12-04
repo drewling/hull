@@ -63,6 +63,7 @@ impl OpenAiCredentials {
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 
 impl OpenAiAdapter {
     /// Creates an adapter for the configured provider id with injected credentials and base URL.
@@ -154,6 +155,39 @@ impl OpenAiAdapter {
     fn input_tokens_url(&self) -> String {
         format!("{}/input_tokens", self.responses_url())
     }
+
+    /// Keeps the account-bound stream and search routes on the same Codex endpoint.
+    pub(super) fn responses_request(
+        &self,
+        client: &Client,
+        secret: &Secret,
+        account: Option<String>,
+        body: &Value,
+    ) -> Result<reqwest::RequestBuilder, ProviderError> {
+        let codex = matches!(&self.credentials, OpenAiCredentials::Siwc(_));
+        let url = if codex {
+            CODEX_RESPONSES_URL.to_owned()
+        } else {
+            self.responses_url()
+        };
+        let mut request = client
+            .post(url)
+            .bearer_auth(secret.expose())
+            .header("content-type", "application/json");
+        if codex {
+            request = request
+                .header(
+                    "chatgpt-account-id",
+                    account.ok_or(ProviderError::CodexAccountUnavailable)?,
+                )
+                .header("originator", "codex_cli_rs")
+                .header("openai-beta", "responses=experimental");
+            if body.get("stream").and_then(Value::as_bool) == Some(true) {
+                request = request.header("accept", "text/event-stream");
+            }
+        }
+        Ok(request.json(body))
+    }
 }
 
 async fn list_openai_models(
@@ -234,7 +268,6 @@ impl Provider for OpenAiAdapter {
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
         let client = self.client.clone();
-        let url = self.responses_url();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
@@ -260,8 +293,9 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let (secret, _) = credentials.resolve_access_token(credential_ref).await?;
-            let body = json!({
+            let (secret, account) = credentials.resolve_access_token(credential_ref).await?;
+            let siwc = matches!(&credentials, OpenAiCredentials::Siwc(_));
+            let mut body = json!({
                 "model": route.model,
                 "input": format!("Search the web once for sources matching this query. For each source, return a very short AI-generated summary linked with a citation, and no general answer: {query}"),
                 "tools": [{"type": "web_search", "search_context_size": "low"}],
@@ -271,17 +305,25 @@ impl Provider for OpenAiAdapter {
                 "max_tool_calls": 1,
                 "store": false,
             });
-            let response = super::shared::send_cancellable(
-                client
-                    .post(url)
-                    .bearer_auth(secret.expose())
-                    .header("content-type", "application/json")
-                    .json(&body),
-                &cancellation,
-            )
-            .await?;
+            if siwc {
+                body["instructions"] = json!("You are a helpful assistant.");
+                body["stream"] = json!(true);
+                body["input"] = json!([{ "role": "user", "content": [{
+                    "type": "input_text", "text": body["input"]
+                }] }]);
+                if let Some(fields) = body.as_object_mut() {
+                    fields.remove("max_output_tokens");
+                    fields.remove("max_tool_calls");
+                }
+            }
+            let request = self.responses_request(&client, &secret, account, &body)?;
+            let response = super::shared::send_cancellable(request, &cancellation).await?;
             let response = super::shared::checked_response(response, &cancellation, false).await?;
-            let value = super::shared::response_json_bounded(response, &cancellation).await?;
+            let value = if siwc {
+                codex_search_response(response, cancellation).await?
+            } else {
+                super::shared::response_json_bounded(response, &cancellation).await?
+            };
             parse_openai_native_results(&value, max_results)
         })
     }
@@ -387,7 +429,6 @@ impl Provider for OpenAiAdapter {
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let client = self.client.clone();
-        let url = self.responses_url();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
@@ -409,17 +450,11 @@ impl Provider for OpenAiAdapter {
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
             let siwc = matches!(&credentials, OpenAiCredentials::Siwc(_));
-            let (secret, _) = credentials.resolve_access_token(credential_ref).await?;
+            let (secret, account) = credentials.resolve_access_token(credential_ref).await?;
             let mut body = request_body(&request, siwc)?;
             body["store"] = json!(false);
-            let response = {
-                let request = client
-                    .post(url)
-                    .bearer_auth(secret.expose())
-                    .header("content-type", "application/json")
-                    .json(&body);
-                super::shared::send_cancellable(request, &cancellation).await?
-            };
+            let request = self.responses_request(&client, &secret, account, &body)?;
+            let response = super::shared::send_cancellable(request, &cancellation).await?;
             let response = super::shared::checked_response(response, &cancellation, false).await?;
             let rate_limits = if siwc {
                 crate::rate_limit::openai_windows(response.headers(), SystemTime::now())
@@ -604,7 +639,7 @@ mod request;
 use request::request_body;
 
 mod stream;
-use stream::OpenAiStreamState;
+use stream::{OpenAiStreamState, codex_search_response};
 
 #[cfg(test)]
 mod tests;

@@ -6,6 +6,29 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use tokio_util::sync::CancellationToken;
 
+pub(super) async fn codex_search_response(
+    response: Response,
+    cancellation: CancellationToken,
+) -> Result<Value, ProviderError> {
+    let mut events = crate::adapters::shared::SseResponseStream::new(response, cancellation);
+    loop {
+        let data = events.next_data().await?.ok_or(ProviderError::Protocol)?;
+        let event: Value = serde_json::from_str(&data).map_err(|_| ProviderError::Protocol)?;
+        match event.get("type").and_then(Value::as_str) {
+            Some("response.completed") => {
+                return event
+                    .get("response")
+                    .cloned()
+                    .ok_or(ProviderError::Protocol);
+            }
+            Some("response.failed" | "response.incomplete" | "error") => {
+                return Err(ProviderError::Protocol);
+            }
+            _ => {}
+        }
+    }
+}
+
 struct ActiveTool {
     call_id: ProviderCallId,
     name: String,
