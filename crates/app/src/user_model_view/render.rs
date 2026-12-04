@@ -1,5 +1,4 @@
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
-use gpui_component::button::Button;
 use gpui_component::{Disableable, ElementExt as _, h_flex};
 use hull_core::UserProfileSnapshot;
 
@@ -252,23 +251,6 @@ impl UserModelView {
             )
     }
 
-    /// Update now: present on every profile state, disabled while nothing can be rebuilt.
-    fn update_now_button(&self, profile: &UserProfileSnapshot, cx: &mut Context<Self>) -> Button {
-        let rewrite_weak = cx.weak_entity();
-        crate::components::action_button(
-            "profile-rebuild",
-            crate::components::ActionVariant::Outline,
-            crate::components::ActionSize::Small,
-        )
-        .label("Update now")
-        .disabled(self.busy || !profile.learning_enabled || profile.evidence.is_empty())
-        .on_click(move |_, _, cx| {
-            rewrite_weak
-                .update(cx, |view, cx| view.change(ProfileChange::Rewrite, cx))
-                .ok();
-        })
-    }
-
     /// The approved empty state. There is nothing to rebuild yet, so it offers no Update now.
     fn render_empty_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -305,7 +287,23 @@ impl UserModelView {
                     .justify_between()
                     .items_center()
                     .child(heading("Profile"))
-                    .child(self.update_now_button(profile, cx)),
+                    .child({
+                        let rewrite_weak = cx.weak_entity();
+                        crate::components::action_button(
+                            "profile-rebuild",
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Small,
+                        )
+                        .label("Update now")
+                        .disabled(
+                            self.busy || !profile.learning_enabled || profile.evidence.is_empty(),
+                        )
+                        .on_click(move |_, _, cx| {
+                            rewrite_weak
+                                .update(cx, |view, cx| view.change(ProfileChange::Rewrite, cx))
+                                .ok();
+                        })
+                    }),
             )
             .child(
                 div()

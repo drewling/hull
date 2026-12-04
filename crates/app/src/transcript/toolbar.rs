@@ -4,10 +4,7 @@ use std::sync::Arc;
 
 use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE};
 use gpui::{Context, div, prelude::*, px};
-use gpui_component::{
-    FocusableExt as _, Icon, IconName, Sizable,
-    button::{Button, ButtonCustomVariant, ButtonVariants},
-};
+use gpui_component::{FocusableExt as _, Icon, IconName};
 use gpui_kit::TestSupportExt as _;
 
 use super::{TranscriptPageLoadState, TranscriptView};
@@ -144,11 +141,7 @@ impl TranscriptView {
         self.append_toolbar_controls(toolbar, cx)
     }
 
-    pub(super) fn follow_latest_overlay(
-        &self,
-        window: &gpui::Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
+    pub(super) fn follow_latest_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         if self.list.is_following_tail()
             || self.rows.is_empty()
             || -self.list.scroll_px_offset_for_scrollbar().y
@@ -160,67 +153,45 @@ impl TranscriptView {
         let target = self.target;
         let run = self.run;
         let selection = self.navigator.selection;
-        #[cfg(target_os = "macos")]
-        let glass = crate::composer_pill::control_glass::enabled(window);
-        #[cfg(not(target_os = "macos"))]
-        let glass = false;
-        let button = Button::new("transcript-follow-latest")
-            .custom(
-                ButtonCustomVariant::new(cx)
-                    .color(theme.raised.into())
-                    .foreground(theme.text.into())
-                    .hover(theme.hover.into())
-                    .active(theme.selected.into()),
-            )
-            .track_focus(&self.follow_latest_focus)
-            .focus_ring(false)
-            .accessibility_label("Follow latest")
-            .tooltip("Follow latest")
-            .w(px(FOLLOW_LATEST_WIDTH))
-            .h(px(crate::theme::LIST_ROW_HEIGHT))
-            .rounded_full()
-            .when(!glass, |button| {
-                button.border_1().border_color(theme.border)
-            })
-            .shadow(vec![crate::theme::follow_latest_shadow()])
-            .when(glass, |button| button.glass())
-            .on_click(cx.listener(move |this, event, window, cx| {
-                if this.target == target
-                    && this.run == run
-                    && this.navigator.selection == selection
-                    && !this.rows.is_empty()
-                    && !this.list.is_following_tail()
-                {
-                    let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
-                        && this.follow_latest_focus.is_focused(window);
-                    this.follow_latest(cx);
-                    if keyboard_owned {
-                        this.reading_focus.focus(window, cx);
-                    }
+        let button = crate::components::action_button(
+            "transcript-follow-latest",
+            crate::components::ActionVariant::Outline,
+            crate::components::ActionSize::Default,
+        )
+        .track_focus(&self.follow_latest_focus)
+        .focus_ring(false)
+        .accessibility_label("Follow latest")
+        .tooltip("Follow latest")
+        .w(px(FOLLOW_LATEST_WIDTH))
+        .text_size(px(META_SIZE))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .shadow(vec![crate::theme::follow_latest_shadow()])
+        .on_click(cx.listener(move |this, event, window, cx| {
+            if this.target == target
+                && this.run == run
+                && this.navigator.selection == selection
+                && !this.rows.is_empty()
+                && !this.list.is_following_tail()
+            {
+                let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
+                    && this.follow_latest_focus.is_focused(window);
+                this.follow_latest(cx);
+                if keyboard_owned {
+                    this.reading_focus.focus(window, cx);
                 }
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(crate::theme::spacing::XS))
-                    .child(
-                        Icon::new(IconName::ArrowDown)
-                            .with_size(px(INLINE_ICON_SIZE))
-                            .text_color(theme.accent),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(crate::theme::META_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("Follow latest"),
-                    ),
-            );
+            }
+        }))
+        .icon(
+            Icon::new(IconName::ArrowDown)
+                .with_size(px(INLINE_ICON_SIZE))
+                .text_color(theme.accent),
+        )
+        .label("Follow latest");
         let mut focus_shadows = vec![crate::theme::follow_latest_shadow()];
         focus_shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.raised));
         let button = div()
             .track_focus(&self.follow_latest_focus)
-            .rounded_full()
+            .rounded(px(crate::theme::CONTROL_HEIGHT / 2.))
             .focus_visible(move |style| style.shadow(focus_shadows))
             .child(button);
         Some(

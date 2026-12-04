@@ -154,8 +154,9 @@ fn native_glass_uses_disabled_and_selected_material_roles(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
-fn glass_backing_uses_the_button_instance_radius(cx: &mut gpui::TestAppContext) {
+fn shared_buttons_use_glass_and_24_28_point_sizes(cx: &mut gpui::TestAppContext) {
     use crate::components::{ActionSize, ActionVariant, action_button};
+    use gpui_kit::TestSupportExt as _;
 
     struct Harness;
     impl Render for Harness {
@@ -165,21 +166,27 @@ fn glass_backing_uses_the_button_instance_radius(cx: &mut gpui::TestAppContext) 
             _: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
             div()
-                .child(action_button("attach", ActionVariant::Icon, ActionSize::Small).glass())
-                .child(action_button("mic", ActionVariant::Icon, ActionSize::Default).glass())
+                .child(
+                    action_button("attach", ActionVariant::Icon, ActionSize::Small)
+                        .debug_selector(|| "shared-button-small".to_owned()),
+                )
+                .child(
+                    action_button("mic", ActionVariant::Icon, ActionSize::Default)
+                        .debug_selector(|| "shared-button-medium".to_owned()),
+                )
                 .child(
                     action_button("send", ActionVariant::Primary, ActionSize::Default)
                         .size(px(28.))
-                        .rounded_full()
-                        .glass(),
+                        .rounded_full(),
                 )
-                .child(
-                    action_button("square", ActionVariant::IconSquare, ActionSize::Default).glass(),
-                )
+                .child(action_button(
+                    "square",
+                    ActionVariant::IconSquare,
+                    ActionSize::Default,
+                ))
                 .child(
                     action_button("pill", ActionVariant::Primary, ActionSize::Default)
-                        .label("Connect")
-                        .glass(),
+                        .label("Connect"),
                 )
         }
     }
@@ -193,6 +200,22 @@ fn glass_backing_uses_the_button_instance_radius(cx: &mut gpui::TestAppContext) 
     GLASS_RADII.with_borrow_mut(Vec::clear);
     let (_, window) = cx.add_window_view(|_, _| Harness);
     window.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(
+        window
+            .debug_bounds("shared-button-small")
+            .unwrap()
+            .size
+            .height,
+        px(24.),
+    );
+    assert_eq!(
+        window
+            .debug_bounds("shared-button-medium")
+            .unwrap()
+            .size
+            .height,
+        px(28.),
+    );
     GLASS_RADII.with_borrow(|radii| {
         let radius = |name: &str| radii.iter().find(|(id, _)| id.contains(name)).unwrap().1;
         assert!(radius("attach") >= px(12.));
