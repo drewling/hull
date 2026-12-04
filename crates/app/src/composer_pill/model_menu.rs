@@ -4,7 +4,6 @@ pub(super) const MODEL_MENU_MAX_WIDTH: f32 = 280.0;
 // the shared menu padding around that content.
 pub(super) const MODEL_ROW_GAP: f32 = 2.0;
 pub(super) const MODEL_HEADING_INSET: f32 = 10.0;
-pub(super) const MODEL_HEADING_HEIGHT: f32 = 30.0;
 pub(super) const MODEL_TAG_PADDING: f32 = 6.0;
 pub(super) const MODEL_ICON_SIZE: f32 = 16.0;
 pub(super) const MODEL_ACTION_ICON_SIZE: f32 = 14.0;

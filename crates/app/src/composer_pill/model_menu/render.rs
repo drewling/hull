@@ -9,9 +9,9 @@ use gpui_kit::TestSupportExt;
 
 use super::rows::{self, choice_accessible_label, provider_mark};
 use super::{
-    MODEL_DIVIDER_HEIGHT, MODEL_HEADING_HEIGHT, MODEL_HEADING_INSET, MODEL_ICON_SIZE,
-    MODEL_MENU_MAX_WIDTH, MODEL_ROW_GAP, MODEL_TAG_PADDING, ModelMenu, ModelMenuNotice, is_model,
-    is_removed, model_warning,
+    MODEL_DIVIDER_HEIGHT, MODEL_HEADING_INSET, MODEL_ICON_SIZE, MODEL_MENU_MAX_WIDTH,
+    MODEL_ROW_GAP, MODEL_TAG_PADDING, ModelMenu, ModelMenuNotice, is_model, is_removed,
+    model_warning,
 };
 
 impl Render for ModelMenu {
