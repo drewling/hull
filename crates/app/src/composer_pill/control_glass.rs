@@ -16,7 +16,7 @@ unsafe extern "C" {
         green: f32,
         blue: f32,
     );
-    fn hull_control_glass_create(view: *mut c_void, radius: f32, below: bool) -> *mut c_void;
+    fn hull_control_glass_create(view: *mut c_void, radius: f32) -> *mut c_void;
     fn hull_control_glass_frame(
         glass: *mut c_void,
         view: *mut c_void,
@@ -99,25 +99,13 @@ pub(crate) fn backdrop(color: gpui::Rgba) -> impl IntoElement {
     .inset_0()
 }
 
-pub(crate) fn backplate(id: String, radius: f32) -> impl IntoElement {
-    backplate_with_opacity(id, radius, 1.)
-}
-
-pub(crate) fn backplate_with_opacity(id: String, radius: f32, opacity: f32) -> impl IntoElement {
-    surface(id, radius, opacity, None)
-}
-
 pub(crate) fn underlay(
     id: String,
     radius: f32,
     tint: gpui::Hsla,
     opacity: f32,
 ) -> impl IntoElement {
-    surface(id, radius, opacity, Some(tint.into()))
-}
-
-fn surface(id: String, radius: f32, opacity: f32, tint: Option<gpui::Rgba>) -> impl IntoElement {
-    let below = tint.is_some();
+    let tint: gpui::Rgba = tint.into();
     canvas(
         move |bounds, window, cx| {
             let diameter: f32 = bounds.size.width.min(bounds.size.height).into();
@@ -128,7 +116,7 @@ fn surface(id: String, radius: f32, opacity: f32, tint: Option<gpui::Rgba>) -> i
             let glass = window.use_keyed_state(id, cx, |_, _| {
                 // SAFETY: The NSView handle is live; the shim returns an owned reference.
                 Glass(NonNull::new(unsafe {
-                    hull_control_glass_create(view.as_ptr(), radius, below)
+                    hull_control_glass_create(view.as_ptr(), radius)
                 }))
             });
             if let Some(glass) = glass.read(cx).0 {
@@ -138,15 +126,7 @@ fn surface(id: String, radius: f32, opacity: f32, tint: Option<gpui::Rgba>) -> i
                     && clip.size.height > gpui::px(0.);
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
                 unsafe {
-                    if let Some(tint) = tint {
-                        hull_control_glass_tint(
-                            glass.as_ptr(),
-                            tint.r,
-                            tint.g,
-                            tint.b,
-                            tint.a * 0.65,
-                        );
-                    }
+                    hull_control_glass_tint(glass.as_ptr(), tint.r, tint.g, tint.b, tint.a * 0.65);
                     hull_control_glass_frame(
                         glass.as_ptr(),
                         view.as_ptr(),
@@ -169,7 +149,7 @@ fn surface(id: String, radius: f32, opacity: f32, tint: Option<gpui::Rgba>) -> i
             }
         },
         move |bounds, (visible, radius), window, _| {
-            if below && visible {
+            if visible {
                 window.paint_glass_cutout(bounds, gpui::px(radius));
             }
         },
