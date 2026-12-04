@@ -100,7 +100,7 @@ pub(crate) async fn dispatch(
             if !runtime
                 .inner
                 .tool_activity
-                .present_skill_install(context.run, notice.clone(), &cancellation)
+                .present_skill_install(context.run, path.to_owned(), &cancellation)
                 .await
             {
                 return if cancellation.is_cancelled() {
