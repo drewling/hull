@@ -269,6 +269,7 @@ fn stored_profile(scopes: &[&str], expires_at: u64) -> StoredProfile {
 
 fn stored_profile_for(client_id: &str, scopes: &[&str], expires_at: u64) -> StoredProfile {
     StoredProfile {
+        account_id: None,
         client_id: client_id.to_owned(),
         subject: "subject-test".to_owned(),
         email: Some("hull-test@example.invalid".to_owned()),
@@ -279,6 +280,31 @@ fn stored_profile_for(client_id: &str, scopes: &[&str], expires_at: u64) -> Stor
         scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
         host_id: "hull-host-test".to_owned(),
     }
+}
+
+#[test]
+fn saved_profile_uses_id_token_account_and_supports_old_records() {
+    let jwt = |account: &str| {
+        let claims = json!({"https://api.openai.com/auth": {"chatgpt_account_id": account}});
+        format!(
+            "fixture.{}.signature",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string())
+        )
+    };
+    let mut profile = stored_profile(&required_scopes(), unix_now() + 3600);
+    profile.id_token = jwt("id-account");
+    profile.access_token = jwt("access-account");
+    let (_, account) = profile.clone().into_access_token();
+    assert_eq!(account.as_deref(), Some("id-account"));
+    profile.id_token.clear();
+    let (_, account) = profile.clone().into_access_token();
+    assert_eq!(account.as_deref(), Some("access-account"));
+    let mut old = serde_json::to_value(profile).unwrap();
+    old.as_object_mut().unwrap().remove("account_id");
+    let (_, account) = serde_json::from_value::<StoredProfile>(old)
+        .unwrap()
+        .into_access_token();
+    assert_eq!(account.as_deref(), Some("access-account"));
 }
 
 fn required_scopes() -> [&'static str; 2] {

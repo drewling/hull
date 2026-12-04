@@ -313,7 +313,10 @@ impl OpenAiSiwcSessionManager {
             return Err(OAuthError::Other);
         }
         let reference = CredentialRef::from(client_id.as_str());
+        let account_id = super::model_list::codex_account_id(&response.id_token)
+            .or_else(|| super::model_list::codex_account_id(&response.access_token));
         let profile = StoredProfile {
+            account_id,
             client_id,
             subject: identity.subject,
             email: identity.email,
@@ -342,14 +345,14 @@ impl OpenAiSiwcSessionManager {
     pub async fn valid_access_token(
         &self,
         reference: &CredentialRef,
-    ) -> Result<Option<Secret>, OAuthError> {
+    ) -> Result<Option<(Secret, Option<String>)>, OAuthError> {
         let guard = profile_lock(reference).lock_owned().await;
         let Some(profile) = self.load_profile(reference).await? else {
             return Ok(None);
         };
         validate_stored_profile(&profile)?;
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
-            return Ok(Some(Secret::new(profile.access_token)));
+            return Ok(Some(profile.into_access_token()));
         }
         let file_lock = OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
             .await
@@ -359,7 +362,7 @@ impl OpenAiSiwcSessionManager {
         };
         validate_stored_profile(&profile)?;
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
-            return Ok(Some(Secret::new(profile.access_token)));
+            return Ok(Some(profile.into_access_token()));
         }
         let manager = self.clone();
         let reference = reference.clone();
@@ -403,7 +406,7 @@ impl OpenAiSiwcSessionManager {
         mut profile: StoredProfile,
         guard: tokio::sync::OwnedMutexGuard<u64>,
         _file_lock: OAuthFileLock,
-    ) -> Result<Secret, OAuthError> {
+    ) -> Result<(Secret, Option<String>), OAuthError> {
         let response: RefreshResponse = self
             .token_request(&[
                 ("grant_type", "refresh_token"),
@@ -428,10 +431,15 @@ impl OpenAiSiwcSessionManager {
             profile.refresh_token = refresh_token;
         }
         profile.expires_at = token_expiry(response.expires_in)?;
-        let access_token = profile.access_token.clone();
+        if profile.account_id.is_none() {
+            profile.account_id = super::model_list::codex_account_id(&profile.id_token)
+                .or_else(|| super::model_list::codex_account_id(&profile.access_token));
+        }
+        let token = Secret::new(profile.access_token.clone());
+        let account = profile.account_id.clone();
         self.save_profile_locked(reference, profile, guard, None, false)
             .await?;
-        Ok(Secret::new(access_token))
+        Ok((token, account))
     }
 
     /// Revoke the renewable session, then clear local tokens even if remote revocation fails.
@@ -679,6 +687,8 @@ impl fmt::Debug for OpenAiSiwcSignInAttempt {
 
 #[derive(Clone, Deserialize, Serialize)]
 struct StoredProfile {
+    #[serde(default)]
+    account_id: Option<String>,
     client_id: String,
     subject: String,
     email: Option<String>,
@@ -688,6 +698,16 @@ struct StoredProfile {
     expires_at: u64,
     scopes: Vec<String>,
     host_id: String,
+}
+
+impl StoredProfile {
+    fn into_access_token(self) -> (Secret, Option<String>) {
+        let account = self
+            .account_id
+            .or_else(|| super::model_list::codex_account_id(&self.id_token))
+            .or_else(|| super::model_list::codex_account_id(&self.access_token));
+        (Secret::new(self.access_token), account)
+    }
 }
 
 #[derive(Deserialize)]
