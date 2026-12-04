@@ -579,6 +579,24 @@ impl ModelPage {
             })
             .collect::<Vec<_>>();
         let count = rows.len();
+        let status = match (self.load_error.as_ref(), self.source) {
+            (Some(reason), _) => format!("Couldn’t fetch the live list ({reason})."),
+            (None, Some(ModelCatalogSource::Live)) => {
+                format!("Live list: {} models", self.discovered_count)
+            }
+            (None, Some(ModelCatalogSource::BuiltIn)) => format!(
+                "Couldn’t fetch the live list ({}); showing built-in models.",
+                if self.discovery_refused {
+                    "sign-in not accepted"
+                } else {
+                    "request failed"
+                }
+            ),
+            (None, Some(ModelCatalogSource::LastRecorded)) => {
+                format!("Last recorded list: {} models", self.discovered_count)
+            }
+            (None, None) => "Choose the models you want to use.".to_owned(),
+        };
         let header = div()
             .w_full()
             .flex()
@@ -603,26 +621,11 @@ impl ModelPage {
                             .text_size(px(META_SIZE))
                             .line_height(px(16.))
                             .text_color(theme.text_muted)
-                            .child(match (self.load_error.as_ref(), self.source) {
-                                (Some(reason), _) => {
-                                    format!("Couldn’t fetch the live list ({reason}).")
-                                }
-                                (None, Some(ModelCatalogSource::Live)) => {
-                                    format!("Live list: {} models", self.discovered_count)
-                                }
-                                (None, Some(ModelCatalogSource::BuiltIn)) => format!(
-                                    "Couldn’t fetch the live list ({}); showing built-in models.",
-                                    if self.discovery_refused {
-                                        "sign-in not accepted"
-                                    } else {
-                                        "request failed"
-                                    }
-                                ),
-                                (None, Some(ModelCatalogSource::LastRecorded)) => {
-                                    format!("Last recorded list: {} models", self.discovered_count)
-                                }
-                                (None, None) => "Choose the models you want to use.".to_owned(),
-                            }),
+                            .id("provider-model-status")
+                            .role(gpui::Role::Status)
+                            .aria_label(status.clone())
+                            .test_support()
+                            .child(status),
                     ),
             )
             .child(
