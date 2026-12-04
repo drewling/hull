@@ -2914,6 +2914,44 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     std::fs::write(&route_path, original_routes).unwrap();
     let items = rendered_labels(&mut window);
     assert_eq!(items.iter().filter(|label| *label == "Retry").count(), 1);
+    let stale_retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label() == Some("Retry")
+                    && item.path().last()
+                        == Some(&gpui::ElementId::from("settings-provider-add-retry"))
+            })
+            .expect("toast Retry before expiry")
+            .bounds()
+            .center()
+    });
+    window.update(|_, cx| {
+        settings.update(cx, |view, _| {
+            let (_, _, _, identity) = view
+                .provider_profiles
+                .route_management
+                .retry_add
+                .as_mut()
+                .expect("failed add identity remains current");
+            *identity = std::rc::Rc::new(());
+        });
+    });
+    window.simulate_click(stale_retry, gpui::Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let management = &settings.read(cx).provider_profiles.route_management;
+        assert!(
+            matches!(management.operation, super::RouteOperation::Idle),
+            "a stale toast Retry cannot start a save for a replaced failure"
+        );
+        assert!(
+            !management
+                .routes()
+                .is_some_and(|routes| routes.iter().any(|route| route.model_id == "model-a"))
+        );
+    });
     let clock = test_cx.executor();
     clock.advance_clock(std::time::Duration::from_secs(8));
     window.run_until_parked();
