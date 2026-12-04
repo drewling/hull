@@ -70,12 +70,13 @@ impl ModelPicker {
             .ok()
             .filter(|_| discover_models)
             .map(|settings| {
-                settings
+                let mut routes: Vec<_> = settings
                     .route_summaries
                     .iter()
                     .filter(|route| route.oauth_provider.is_none() || route.has_credential_metadata)
-                    .map(|route| route.id.clone())
-                    .collect()
+                    .collect();
+                routes.sort_by_key(|route| route.oauth_provider.is_none());
+                routes.into_iter().map(|route| route.id.clone()).collect()
             })
             .unwrap_or_default();
         let discovery_routes: Vec<RouteId> = discovery_routes
@@ -345,7 +346,7 @@ fn install_selection(
         this.menu_notice = Some(ModelMenuNotice::PendingModelFailed(Some(
             pending_failure_message(selection),
         )));
-        false
+        route_settings.is_some()
     } else if route_settings.is_none() {
         this.menu_notice = Some(ModelMenuNotice::ModelDetailsUnavailable);
         false
