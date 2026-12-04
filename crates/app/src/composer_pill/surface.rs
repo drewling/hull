@@ -202,9 +202,11 @@ impl Composer {
             self.status.glow == super::ComposerGlow::Hull && super::control_glass::enabled(window),
             |chip| {
                 chip.bg(theme.raised.opacity(0.))
-                    .child(super::control_glass::backplate(
+                    .child(super::control_glass::underlay(
                         format!("{}.attachment-glass", self.config.id_prefix),
                         CONTROL_RADIUS,
+                        theme.raised.opacity(0.),
+                        1.,
                     ))
             },
         );
