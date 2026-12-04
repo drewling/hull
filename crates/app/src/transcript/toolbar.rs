@@ -151,10 +151,10 @@ impl TranscriptView {
         let button = Button::new("transcript-follow-latest")
             .custom(
                 ButtonCustomVariant::new(cx)
-                    .color(theme.raised)
-                    .foreground(theme.text)
-                    .hover(theme.hover)
-                    .active(theme.selected),
+                    .color(theme.raised.into())
+                    .foreground(theme.text.into())
+                    .hover(theme.hover.into())
+                    .active(theme.selected.into()),
             )
             .track_focus(&self.follow_latest_focus)
             .focus_ring(false)
