@@ -387,6 +387,12 @@ impl Runtime {
                 ..
             }) | Err(ProviderError::Refused)
         );
+        let refused = refused
+            || matches!(
+                &result,
+                Err(ProviderError::HttpResponse { status: 400..=499, source, .. })
+                    if matches!(source.as_ref(), ProviderError::Authentication)
+            );
         let credential_denied = matches!(&result, Err(ProviderError::KeychainAccessDenied));
         if refused || credential_denied {
             *gate

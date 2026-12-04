@@ -511,13 +511,8 @@ impl OpenAiSiwcSessionManager {
             .send()
             .await
             .map_err(OAuthError::with_source)?;
-        if matches!(
-            response.status(),
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-        ) {
-            return Err(OAuthError::Refused {
-                status: response.status().as_u16(),
-            });
+        if !response.status().is_success() {
+            return Err(super::oauth_common::oauth_http_error(response).await);
         }
         response
             .error_for_status()
