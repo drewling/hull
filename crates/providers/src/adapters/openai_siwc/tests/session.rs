@@ -142,7 +142,7 @@ async fn refresh_persists_new_access_token_and_retains_omitted_refresh_token() {
         fields.get("refresh_token").map(AsRef::as_ref),
         Some("old-refresh-test")
     );
-    assert_eq!(fields.get("resource").map(AsRef::as_ref), Some(RESOURCE));
+    assert!(!fields.contains_key("resource"));
     assert!(!fields.contains_key("scope"));
 
     let refreshed = store
