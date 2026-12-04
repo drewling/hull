@@ -1287,7 +1287,7 @@ fn reordered_model_refresh_reveals_preserved_keyboard_target(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn adjacent_model_rows_remain_contiguous_and_keyboard_navigable(cx: &mut TestAppContext) {
+fn adjacent_model_rows_have_menu_gap_and_keyboard_navigable(cx: &mut TestAppContext) {
     let (view, window) = long_model_menu(cx);
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -1301,7 +1301,7 @@ fn adjacent_model_rows_remain_contiguous_and_keyboard_navigable(cx: &mut TestApp
             .find(|item| item.label() == Some("Fixture model 01"))
             .unwrap();
         assert_eq!(first.bounds().size.height, gpui::px(28.));
-        assert_eq!(second.bounds().top(), first.bounds().bottom());
+        assert_eq!(second.bounds().top() - first.bounds().bottom(), gpui::px(4.));
     });
     window.simulate_keystrokes("down");
     window.update(|_, cx| {
