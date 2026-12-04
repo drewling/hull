@@ -18,10 +18,25 @@ case "$TARGET" in
   /*) ;;
   *) TARGET="$ROOT/$TARGET" ;;
 esac
+MODE=${1:-}
+if [[ ($MODE == shot || $MODE == recording) && ${HULL_SIGNED_PUBLISH_LOCK_HELD:-} != 1 ]]; then
+  exec python3 - "$TARGET/signed.publish.lock" "$HERE/dev.sh" "$@" <<'PYTHON'
+import fcntl
+import os
+import sys
+
+lock = open(sys.argv[1], "a")
+fcntl.flock(lock.fileno(), fcntl.LOCK_SH)
+os.set_inheritable(lock.fileno(), True)
+environment = os.environ.copy()
+environment["HULL_SIGNED_PUBLISH_LOCK_HELD"] = "1"
+os.execvpe("bash", ["bash", sys.argv[2], *sys.argv[3:]], environment)
+PYTHON
+fi
+
 printf 'CARGO_TARGET_DIR=%s\n' "$TARGET"
-# Captures read one signed generation, never Cargo's mutable release output, which other release
-# builds in the same target (Main download) overwrite. `signed` is a symlink swapped atomically to
-# a complete generation; resolve it once so the app, CLI and stamp all come from the same build.
+# A shared lease keeps the resolved generation alive until every capture process exits. Cargo
+# builds and publication use the same target, but captures never read the mutable release output.
 SIGNED="$TARGET/signed"
 [ ! -L "$SIGNED" ] || SIGNED="$TARGET/$(readlink "$SIGNED")"
 BIN="$SIGNED/hull-app"
@@ -79,24 +94,52 @@ build)
     cargo build -j4 --release -p hull-cli -p hull-app \
       --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
-  generation=$(mktemp -d "$TARGET/signed-$(git rev-parse --short HEAD).XXXXXX")
+  generation=$(mktemp -d "$TARGET/.signed-candidate-$(git rev-parse --short HEAD).XXXXXX")
+  candidate=$generation
+  trap 'rm -rf -- "$candidate"' EXIT
   cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$TARGET/debug/examples/capture_seed" "$generation/"
   "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull" "$generation/capture_seed"
   codesign --verify --strict "$generation/capture_seed"
   git rev-parse --short HEAD >"$generation/hull-app.sha"
-  python3 - "$generation" "$TARGET/signed" <<'PYTHON'
-import os, shutil, sys
+  promotion=$(python3 - "$generation" "$TARGET/signed" "$ROOT" <<'PYTHON'
+import fcntl, os, shutil, subprocess, sys
 from pathlib import Path
-generation, link = Path(sys.argv[1]), Path(sys.argv[2])
-previous = link.resolve() if link.is_symlink() else None
-staging = link.with_name("signed.link")
-staging.unlink(missing_ok=True)
-staging.symlink_to(generation.name)
-os.replace(staging, link)
-for old in link.parent.glob("signed-*"):
-    if old not in (generation, previous) and old.is_dir():
-        shutil.rmtree(old)
+generation, link, root = map(Path, sys.argv[1:])
+with link.with_name("signed.publish.lock").open("a") as lock:
+    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    previous = link.parent / os.readlink(link) if link.is_symlink() else None
+    if previous is not None:
+        current_sha = (previous / "hull-app.sha").read_text().strip()
+        candidate_sha = (generation / "hull-app.sha").read_text().strip()
+        result = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", current_sha, candidate_sha],
+            cwd=root,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if result.returncode != 0:
+            shutil.rmtree(generation)
+            print(f"kept:{current_sha}")
+            raise SystemExit(0)
+    published = link.parent / f"signed-{generation.name.removeprefix('.signed-candidate-')}"
+    generation.rename(published)
+    generation = published
+    staging = link.with_name(f"{link.name}.link-{os.getpid()}")
+    staging.unlink(missing_ok=True)
+    staging.symlink_to(generation.name)
+    os.replace(staging, link)
+    for old in link.parent.glob("signed-*"):
+        if old not in (generation, previous) and old.is_dir():
+            shutil.rmtree(old)
+    print(f"promoted:{generation.name}")
 PYTHON
+  )
+  if [[ $promotion != promoted:* ]]; then
+    echo "kept shared signed generation ${promotion#kept:}"
+    exit 0
+  fi
+  generation="$TARGET/${promotion#promoted:}"
   BIN="$generation/hull-app"
   CLI_BIN="$generation/hull"
   STAMP="$generation/hull-app.sha"
