@@ -47,9 +47,9 @@ impl OpenAiCredentials {
                 .valid_access_token(credential_ref)
                 .await
                 .map_err(|source| match source {
-                    super::OAuthError::Refused { status } => ProviderError::HttpResponse {
+                    super::OAuthError::Refused { status, code } => ProviderError::HttpResponse {
                         status,
-                        message: None,
+                        message: code.map(str::to_owned),
                         source: Box::new(ProviderError::Authentication),
                     },
                     source if source.is_keychain_denied() => ProviderError::KeychainAccessDenied,

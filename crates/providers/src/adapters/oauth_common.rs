@@ -26,7 +26,10 @@ pub enum OAuthError {
     NoDefaultKeychainCause(#[source] Arc<dyn StdError + Send + Sync>),
     /// The OAuth endpoint explicitly rejected this request.
     #[error("sign-in failed")]
-    Refused { status: u16 },
+    Refused {
+        status: u16,
+        code: Option<&'static str>,
+    },
     /// An OAuth, validation, or unclassified Keychain operation failed.
     #[error("sign-in failed")]
     Other,
@@ -67,6 +70,9 @@ impl OAuthError {
     }
 
     pub(super) fn from_keyring_error(error: keyring_core::error::Error) -> Self {
+        if let Some(status) = super::keychain::security_status(&error) {
+            tracing::warn!(status, "provider Keychain access failed");
+        }
         let no_default_keychain = super::keychain::is_keyring_no_default_keychain(&error);
         let denied = super::keychain::is_keyring_keychain_access_denied(&error);
         let source: Arc<dyn StdError + Send + Sync> = Arc::new(error);
@@ -85,6 +91,38 @@ impl OAuthError {
     {
         Self::OtherCause(Arc::new(error))
     }
+}
+
+pub(super) async fn oauth_http_error(mut response: reqwest::Response) -> OAuthError {
+    let status = response.status().as_u16();
+    let mut body = Vec::new();
+    while body.len() < 16 * 1024 {
+        let Ok(Some(chunk)) = response.chunk().await else {
+            break;
+        };
+        if chunk.len() > 16 * 1024 - body.len() {
+            break;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let value = serde_json::from_slice::<serde_json::Value>(&body).ok();
+    let code = value
+        .as_ref()
+        .and_then(|value| value.get("error"))
+        .and_then(|error| {
+            error
+                .as_str()
+                .or_else(|| error.get("type").and_then(serde_json::Value::as_str))
+        });
+    let code = match code {
+        Some("invalid_grant") => Some("invalid_grant"),
+        Some("invalid_client") => Some("invalid_client"),
+        Some("invalid_request") => Some("invalid_request"),
+        Some("unauthorized_client") => Some("unauthorized_client"),
+        Some("access_denied") => Some("access_denied"),
+        _ => None,
+    };
+    OAuthError::Refused { status, code }
 }
 
 pub(super) fn token_expiry(expires_in: u64) -> Result<u64, OAuthError> {

@@ -490,7 +490,7 @@ async fn subscription_catalog_preserves_http_failure_statuses() {
 
 #[tokio::test]
 async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
-    for status in [403, 503] {
+    for status in [400, 403, 503] {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let token_url = Url::parse(&format!(
             "http://{}/oauth/token",
@@ -545,20 +545,10 @@ async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
         )
         .await;
         server.await.unwrap();
-        if status == 403 {
-            assert!(matches!(
-                result,
-                Err(crate::ProviderError::HttpResponse { status: 403, .. })
-            ));
-        } else {
-            assert!(matches!(
-                result,
-                Err(crate::ProviderError::Caused {
-                    kind: crate::FailureKind::Authentication,
-                    ..
-                })
-            ));
-        }
+        assert!(matches!(
+            result,
+            Err(crate::ProviderError::HttpResponse { status: actual, .. }) if actual == status
+        ));
     }
 }
 

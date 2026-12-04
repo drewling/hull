@@ -46,10 +46,10 @@ pub(super) async fn list_models(
                 .valid_access_token(credential_ref)
                 .await
                 .map_err(|source| match source {
-                    crate::adapters::OAuthError::Refused { status } => {
+                    crate::adapters::OAuthError::Refused { status, code } => {
                         ProviderError::HttpResponse {
                             status,
-                            message: None,
+                            message: code.map(str::to_owned),
                             source: Box::new(ProviderError::Authentication),
                         }
                     }

@@ -31,7 +31,7 @@ pub(super) async fn log_fetch(
         RouteAuth::OpenaiSiwc => "chatgpt-sign-in",
         RouteAuth::AnthropicSubscriptionOauth => "claude-sign-in",
     };
-    let (host, status, count) = match result {
+    let (host, status, count, code) = match result {
         Ok(list) => {
             let host = match list.source_host.as_deref() {
                 Some(
@@ -46,16 +46,44 @@ pub(super) async fn log_fetch(
                 list.http_status
                     .map_or_else(|| "unknown".to_owned(), |status| status.to_string()),
                 list.models.len(),
+                "none",
             )
         }
-        Err(hull_providers::ProviderError::HttpResponse { status, .. }) => {
-            ("unknown", status.to_string(), 0)
+        Err(hull_providers::ProviderError::HttpResponse {
+            status, message, ..
+        }) => {
+            let code = message
+                .as_deref()
+                .filter(|code| {
+                    matches!(
+                        *code,
+                        "invalid_grant"
+                            | "invalid_client"
+                            | "invalid_request"
+                            | "unauthorized_client"
+                            | "access_denied"
+                    )
+                })
+                .unwrap_or("none");
+            ("unknown", status.to_string(), 0, code)
         }
-        Err(_) => ("unknown", "unknown".to_owned(), 0),
+        Err(hull_providers::ProviderError::MissingOAuthProfile) => {
+            ("unknown", "unknown".to_owned(), 0, "no_saved_sign_in")
+        }
+        Err(hull_providers::ProviderError::KeychainAccessDenied) => {
+            ("unknown", "unknown".to_owned(), 0, "keychain_access_denied")
+        }
+        Err(_) => (
+            "unknown",
+            "unknown".to_owned(),
+            0,
+            "local_or_transport_error",
+        ),
     };
     let path = parent.join("model-lists.log");
-    let line =
-        format!("provider={provider} auth={auth} host={host} status={status} count={count}\n");
+    let line = format!(
+        "provider={provider} auth={auth} host={host} status={status} count={count} error={code}\n"
+    );
     match tokio::task::spawn_blocking(move || {
         use std::io::Write as _;
         std::fs::OpenOptions::new()
