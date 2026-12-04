@@ -26,6 +26,7 @@ struct ModelMenuHarness {
     sign_in_route: Option<hull_runtime::RouteId>,
     retry_requested: bool,
     effort_changes: usize,
+    last_effort: Option<String>,
     sends: usize,
 }
 
@@ -82,7 +83,10 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 this.props.model_menu_open = false;
             }
             ComposerEvent::Retry => this.retry_requested = true,
-            ComposerEvent::EffortChanged(_, _) => this.effort_changes += 1,
+            ComposerEvent::EffortChanged(_, effort) => {
+                this.effort_changes += 1;
+                this.last_effort = effort.clone();
+            }
             ComposerEvent::Send => this.sends += 1,
             _ => {}
         }
@@ -94,6 +98,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
         sign_in_route: None,
         retry_requested: false,
         effort_changes: 0,
+        last_effort: None,
         sends: 0,
         composer,
         _subscription: subscription,
@@ -1555,6 +1560,7 @@ fn effort_dismiss_preserves_newer_focus_after_choice(cx: &mut TestAppContext) {
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert_eq!(view.read(cx).effort_changes, 1, "choice was activated");
+        assert_eq!(view.read(cx).last_effort.as_deref(), Some("xhigh"));
         assert!(
             editor_focus.is_focused(window),
             "dismiss must not steal newer editor focus"
