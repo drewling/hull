@@ -260,7 +260,7 @@ async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
 }
 
 #[gpui::test]
-async fn failed_refresh_keeps_rows_and_offers_read_retry(cx: &mut gpui::TestAppContext) {
+async fn compact_failed_refresh_keeps_draft_and_offers_read_retry(cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::test_support;
     use hull_runtime::{DecisionInboxFilter, ShutdownMode};
 
@@ -278,6 +278,7 @@ async fn failed_refresh_keeps_rows_and_offers_read_retry(cx: &mut gpui::TestAppC
         gpui_kit::base::Root::new(view, window, cx)
     });
     let view = slot.borrow().clone().expect("mounted Inbox view");
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(700.)));
     window
         .condition(&view, |view, _| has_row(view, decision))
         .await;
@@ -311,11 +312,10 @@ async fn failed_refresh_keeps_rows_and_offers_read_retry(cx: &mut gpui::TestAppC
             "stale rows cannot submit an answer"
         );
     });
-    assert!(
-        window
-            .debug_bounds("inbox-retained-refresh-error")
-            .is_some()
-    );
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        assert!(window.has_toast1::<DecisionsView>("Couldn’t refresh the Inbox.", cx));
+    });
     assert!(window.debug_bounds("retry-inbox-load").is_none());
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
@@ -335,10 +335,26 @@ async fn failed_refresh_keeps_rows_and_offers_read_retry(cx: &mut gpui::TestAppC
         assert!(!view.state.can_answer());
     });
     let previous = window.update(|_, cx| view.read(cx).failed_load.expect("failed read").0);
-    let retry = window
-        .debug_bounds("retry-inbox-refresh")
-        .expect("read Retry");
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    window.run_until_parked();
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| {
+                item.visible()
+                    && item.label() == Some("Retry")
+                    && item
+                        .path()
+                        .contains(&gpui::ElementId::from("retry-inbox-refresh"))
+            })
+            .expect("compact read Retry after notice expires")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(retry, gpui::Modifiers::default());
     window
         .condition(&view, |view, _| {
             view.failed_load
