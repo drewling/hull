@@ -90,6 +90,7 @@ pub(crate) struct Notice {
     key: Option<Key>,
     error: bool,
     message: Option<SharedString>,
+    on_full_message: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
     secondary_action: Option<SecondaryActionBuilder>,
@@ -130,6 +131,14 @@ impl Notice {
 
     pub(crate) fn message(mut self, message: impl Into<SharedString>) -> Self {
         self.message = Some(message.into());
+        self
+    }
+
+    pub(crate) fn on_full_message(
+        mut self,
+        callback: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_full_message = Some(Rc::new(callback));
         self
     }
 
@@ -295,6 +304,36 @@ impl Render for Notice {
                 .into_any_element()
         });
         let persistent = self.persistent;
+        let measured_message = self.message.clone().map(|message| {
+            let text = gpui::StyledText::new(message.clone());
+            let layout = text.layout().clone();
+            let callback = self.on_full_message.clone();
+            let witness = callback.map(|callback| {
+                gpui::canvas(
+                    move |_, window, cx| {
+                        let bounds = layout.bounds();
+                        let visible = bounds.intersect(&window.content_mask().bounds);
+                        let lines: usize = layout
+                            .line_layouts()
+                            .iter()
+                            .map(|line| 1 + line.wrap_boundaries.len())
+                            .sum();
+                        if visible == bounds
+                            && bounds.size.width > px(0.)
+                            && bounds.size.height > px(0.)
+                            && lines <= 2
+                            && layout.text() == message.as_ref()
+                        {
+                            callback(window, cx);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+            });
+            (text, witness)
+        });
         #[cfg(target_os = "macos")]
         let glass_id = ((self.front || in_flow)
             && crate::composer_pill::control_glass::enabled(window))
@@ -371,7 +410,9 @@ impl Render for Notice {
                             .whitespace_normal()
                             .line_clamp(2)
                             .text_ellipsis()
-                            .children(self.message.clone())
+                            .children(measured_message.map(|(text, witness)| {
+                                div().relative().child(text).children(witness)
+                            }))
                             .children(content),
                     )
                     .children(actions)
