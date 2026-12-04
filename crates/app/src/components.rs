@@ -779,6 +779,72 @@ mod tests {
     }
 
     #[gpui::test]
+    fn dialog_without_close_keeps_title_natural_and_body_spaced(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, size};
+        use gpui_component::WindowExt as _;
+        cx.update(crate::theme::init_test_app);
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let content = cx.new(|_| gpui::EmptyView);
+            gpui_component::Root::new(content, window, cx)
+        });
+        window.simulate_resize(size(px(760.), px(480.)));
+        window.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| {
+                dialog
+                    .close_button(false)
+                    .title(
+                        div()
+                            .debug_selector(|| "natural-title".into())
+                            .child("Title"),
+                    )
+                    .child(div().debug_selector(|| "natural-body".into()).child("Body"))
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let title = window.debug_bounds("natural-title").unwrap();
+        let body = window.debug_bounds("natural-body").unwrap();
+        assert_eq!(title.size.height, px(20.));
+        assert_eq!(body.top() - title.bottom(), px(8.));
+        window.update(|window, _| {
+            assert!(
+                !gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.visible() && item.label() == Some("Close"))
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn dialog_without_close_allows_long_title_to_wrap(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, size};
+        use gpui_component::WindowExt as _;
+        cx.update(crate::theme::init_test_app);
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let content = cx.new(|_| gpui::EmptyView);
+            gpui_component::Root::new(content, window, cx)
+        });
+        window.simulate_resize(size(px(360.), px(480.)));
+        window.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| {
+                dialog
+                    .width(px(320.))
+                    .close_button(false)
+                    .title(div().debug_selector(|| "natural-long-title".into()).child(
+                        "A long dialog title that must wrap naturally when the close button is absent",
+                    ))
+                    .child(div().debug_selector(|| "natural-long-body".into()).child("Body"))
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let title = window.debug_bounds("natural-long-title").unwrap();
+        let body = window.debug_bounds("natural-long-body").unwrap();
+        assert!(title.size.height > px(20.));
+        assert_eq!(body.top() - title.bottom(), px(8.));
+    }
+
+    #[gpui::test]
     fn compact_dialog_keeps_close_clear_of_a_wrapped_title_with_custom_padding(
         cx: &mut gpui::TestAppContext,
     ) {
