@@ -430,3 +430,89 @@ elif sys.argv[1] in ("kill", "remove"):
                  {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
     assert result.returncode == 2 and "TMPDIR is fixed" in result.stderr
 print("PASS capture scripts: scratch boundaries, explicit arguments, isolated scenarios")
+
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    source = root / "source"
+    (source / "scripts/ui-capture").mkdir(parents=True)
+    (source / "scripts/sign-dev").write_text("#!/bin/sh\nset -eu\n")
+    (source / "scripts/sign-dev").chmod(0o700)
+    build_script = source / "scripts/ui-capture/dev.sh"
+    build_script.write_bytes((scripts / "dev.sh").read_bytes())
+    build_script.chmod(0o700)
+    (source / "revision").write_text("older\n")
+    subprocess.run(["git", "init", "--quiet", str(source)], check=True)
+    for key, value in [("user.name", "Hull capture fixture"),
+                       ("user.email", "hull-capture@example.invalid")]:
+        subprocess.run(["git", "-C", str(source), "config", key, value], check=True)
+    subprocess.run(["git", "-C", str(source), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(source), "commit", "--quiet", "-m", "older"], check=True)
+    older = subprocess.run(
+        ["git", "-C", str(source), "rev-parse", "--short", "HEAD"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    (source / "revision").write_text("newer\n")
+    subprocess.run(["git", "-C", str(source), "add", "revision"], check=True)
+    subprocess.run(["git", "-C", str(source), "commit", "--quiet", "-m", "newer"], check=True)
+    newer = subprocess.run(
+        ["git", "-C", str(source), "rev-parse", "--short", "HEAD"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    older_checkout = root / "older-checkout"
+    subprocess.run(
+        ["git", "-C", str(source), "worktree", "add", "--quiet", "--detach",
+         str(older_checkout), older],
+        check=True,
+    )
+    fake_tools = root / "tools"
+    fake_tools.mkdir()
+    cargo = fake_tools / "cargo"
+    cargo.write_text("""#!/bin/sh
+set -eu
+mkdir -p "$CARGO_TARGET_DIR/release" "$CARGO_TARGET_DIR/debug/examples"
+printf fixture > "$CARGO_TARGET_DIR/release/hull-app"
+printf fixture > "$CARGO_TARGET_DIR/release/hull"
+printf fixture > "$CARGO_TARGET_DIR/debug/examples/capture_seed"
+""")
+    cargo.chmod(0o700)
+    codesign = fake_tools / "codesign"
+    codesign.write_text("#!/bin/sh\nexit 0\n")
+    codesign.chmod(0o700)
+
+    def build(checkout, target):
+        result = subprocess.run(
+            ["bash", str(checkout / "scripts/ui-capture/dev.sh"), "build"],
+            cwd=checkout,
+            env={**os.environ, "PATH": f"{fake_tools}:{os.environ['PATH']}",
+                 "HULL_DEV_TARGET": str(target)},
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    target = root / "newer-then-older"
+    build(source, target)
+    current = (target / "signed").resolve()
+    assert (current / "hull-app.sha").read_text().strip() == newer
+    build(older_checkout, target)
+    assert (target / "signed").resolve() == current
+    assert not list(target.glob(f"signed-{older}.*"))
+
+    target = root / "older-then-newer"
+    build(older_checkout, target)
+    previous = (target / "signed").resolve()
+    build(source, target)
+    current = (target / "signed").resolve()
+    assert current != previous
+    assert (current / "hull-app.sha").read_text().strip() == newer
+    assert previous.is_dir(), f"previous={previous}; target={sorted(path.name for path in target.iterdir())}; current={current}"
+
+    target = root / "unknown-current-sha"
+    build(source, target)
+    current = (target / "signed").resolve()
+    (current / "hull-app.sha").write_text("deadbeef\n")
+    build(older_checkout, target)
+    assert (target / "signed").resolve() == current
+    assert (current / "hull-app.sha").read_text().strip() == "deadbeef"
+
+print("PASS dev build ordering: stale or unknown commits preserve the shared signed generation")

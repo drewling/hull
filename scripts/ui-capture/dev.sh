@@ -84,19 +84,39 @@ build)
   "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull" "$generation/capture_seed"
   codesign --verify --strict "$generation/capture_seed"
   git rev-parse --short HEAD >"$generation/hull-app.sha"
-  python3 - "$generation" "$TARGET/signed" <<'PYTHON'
-import os, shutil, sys
+  promotion=$(python3 - "$generation" "$TARGET/signed" "$ROOT" <<'PYTHON'
+import os, shutil, subprocess, sys
 from pathlib import Path
-generation, link = Path(sys.argv[1]), Path(sys.argv[2])
-previous = link.resolve() if link.is_symlink() else None
-staging = link.with_name("signed.link")
+generation, link, root = map(Path, sys.argv[1:])
+previous = link.parent / os.readlink(link) if link.is_symlink() else None
+if previous is not None:
+    current_sha = (previous / "hull-app.sha").read_text().strip()
+    candidate_sha = (generation / "hull-app.sha").read_text().strip()
+    result = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", current_sha, candidate_sha],
+        cwd=root,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if result.returncode != 0:
+        shutil.rmtree(generation)
+        print(f"kept:{current_sha}")
+        raise SystemExit(0)
+staging = link.with_name(f"{link.name}.link-{os.getpid()}")
 staging.unlink(missing_ok=True)
 staging.symlink_to(generation.name)
 os.replace(staging, link)
 for old in link.parent.glob("signed-*"):
     if old not in (generation, previous) and old.is_dir():
         shutil.rmtree(old)
+print("promoted")
 PYTHON
+  )
+  if [[ $promotion != promoted ]]; then
+    echo "kept shared signed generation ${promotion#kept:}"
+    exit 0
+  fi
   BIN="$generation/hull-app"
   CLI_BIN="$generation/hull"
   STAMP="$generation/hull-app.sha"
