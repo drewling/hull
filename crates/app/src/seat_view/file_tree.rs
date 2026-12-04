@@ -66,8 +66,13 @@ impl FileTree {
         cx: &mut Context<SeatView>,
     ) {
         entries.sort_by(|a, b| {
-            b.1.cmp(&a.1)
-                .then_with(|| a.0.file_name().cmp(&b.0.file_name()))
+            b.1.cmp(&a.1).then_with(|| {
+                let a = a.0.file_name().unwrap_or_default().to_string_lossy();
+                let b = b.0.file_name().unwrap_or_default().to_string_lossy();
+                a.to_lowercase()
+                    .cmp(&b.to_lowercase())
+                    .then_with(|| a.cmp(&b))
+            })
         });
         for (path, _) in &entries {
             if path
@@ -83,6 +88,9 @@ impl FileTree {
     }
 
     fn contains_visible_row(&self, path: &std::path::Path, is_directory: bool) -> bool {
+        if path == self.root {
+            return is_directory && self.row_focus.contains_key(path);
+        }
         let mut child = path;
         let mut directory = is_directory;
         while let Some(parent) = child.parent() {
@@ -111,9 +119,13 @@ fn append_rows(
     depth: usize,
     rows: &mut Vec<(PathBuf, bool, usize)>,
 ) {
+    if directory == &tree.root && tree.row_focus.contains_key(directory) {
+        rows.push((directory.clone(), true, depth));
+    }
     if !tree.expanded.contains(directory) {
         return;
     }
+    let depth = depth + usize::from(directory == &tree.root);
     if let Some(entries) = tree.entries.get(directory) {
         for (path, is_directory) in entries {
             rows.push((path.clone(), *is_directory, depth));
@@ -195,6 +207,7 @@ impl SeatView {
                     match result {
                         Ok((root, entries)) => {
                             tree.expanded.insert(root.clone());
+                            tree.row_focus.insert(root.clone(), cx.focus_handle());
                             tree.insert_entries(root.clone(), entries, cx);
                             tree.root = root.clone();
                             if let Some(viewer) = &mut this.file_viewer
@@ -371,9 +384,23 @@ impl SeatView {
             .cloned();
         let target = self.target;
         for (path, is_directory, depth) in rows {
-            let label = crate::transcript::without_control_and_bidi(
-                &path.file_name().unwrap_or_default().to_string_lossy(),
-            );
+            let label = if path == tree.root {
+                self.project_seat.as_ref().map_or_else(
+                    || {
+                        path.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned()
+                    },
+                    |(project, _)| project.project_name().to_owned(),
+                )
+            } else {
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            let label = crate::transcript::without_control_and_bidi(&label);
             let selected = self.file_viewer.as_ref().is_some_and(|viewer| {
                 viewer.path == path && !matches!(viewer.content, FileContent::Browse)
             });
