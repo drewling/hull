@@ -630,7 +630,7 @@ impl SeatView {
                     .rounded(px(crate::theme::SURFACE_RADIUS))
                     .style()
                     .clone();
-                let markdown = TextView::markdown("file-viewer-markdown", text.clone())
+                TextView::markdown("file-viewer-markdown", text.clone())
                     .style(
                         TextViewStyle::from_theme(&PreviewTheme::global(cx))
                             .with_section_gap(px(44.))
@@ -659,12 +659,10 @@ impl SeatView {
                     })
                     .selectable(true)
                     .text_size(px(crate::theme::LARGE_BODY_SIZE))
-                    .line_height(px(FILE_VIEWER_MARKDOWN_LINE_HEIGHT));
-                div()
+                    .line_height(px(FILE_VIEWER_MARKDOWN_LINE_HEIGHT))
                     .w_full()
                     .max_w(px(FILE_VIEWER_MARKDOWN_MAX_WIDTH))
                     .mx_auto()
-                    .child(markdown)
                     .into_any_element()
             }
         }
