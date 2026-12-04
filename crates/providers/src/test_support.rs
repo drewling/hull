@@ -146,6 +146,8 @@ impl ScriptedProvider {
                     pricing: None,
                 }],
                 completeness: ModelListCompleteness::Complete,
+                source_host: None,
+                http_status: None,
             }),
             native_requests: Mutex::new(Vec::new()),
         }
@@ -234,6 +236,8 @@ impl ScriptedProvider {
                 })
                 .collect(),
             completeness,
+            source_host: None,
+            http_status: None,
         });
         self
     }

@@ -59,6 +59,8 @@ async fn codex_catalog_uses_account_and_excludes_hidden_models() {
     .unwrap();
     server.join().unwrap();
     assert_eq!(result.models.len(), 2);
+    assert_eq!(result.source_host.as_deref(), Some("127.0.0.1"));
+    assert_eq!(result.http_status, Some(200));
     assert_eq!(result.models[0].id, "gpt-new");
     assert_eq!(result.models[0].display_name.as_deref(), Some("New"));
     assert_eq!(result.models[0].context_window_tokens, Some(128000));

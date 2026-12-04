@@ -13,6 +13,8 @@ use url::Url;
 pub(super) struct ModelListPage {
     pub(super) models: Vec<ProviderModel>,
     pub(super) next_cursor: Option<String>,
+    pub(super) source_host: Option<String>,
+    pub(super) http_status: Option<u16>,
 }
 
 pub(super) async fn list_models(
@@ -82,6 +84,8 @@ pub(super) async fn list_models(
             return Ok(ProviderModelList {
                 models,
                 completeness: ModelListCompleteness::Complete,
+                source_host: page.source_host,
+                http_status: page.http_status,
             });
         };
         if !cursors.insert(next_cursor.clone()) {
@@ -124,6 +128,8 @@ pub(super) async fn request_models_page(
         request.header("x-api-key", secret.expose())
     };
     let response = super::super::shared::send_cancellable(request, cancellation).await?;
+    let source_host = response.url().host_str().map(str::to_owned);
+    let http_status = Some(response.status().as_u16());
     let value = super::super::shared::response_json_with_budget(
         super::super::shared::checked_response(response, cancellation, false).await?,
         cancellation,
@@ -168,5 +174,7 @@ pub(super) async fn request_models_page(
     Ok(ModelListPage {
         models,
         next_cursor,
+        source_host,
+        http_status,
     })
 }
