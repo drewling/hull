@@ -104,9 +104,8 @@ impl Render for ModelMenu {
                 .unwrap_or_default()
         })
         .w_full()
-        .flex_1()
-        .min_h_0()
-        .max_h(px(320.))
+        .h(px((model_count as f32 * 32.).min(320.)))
+        .flex_shrink()
         .track_scroll(&self.model_scroll);
         crate::components::composer_menu_shell("model-menu", cx)
             .map(|menu| crate::components::popup_fallback_scroll(menu, &self.fallback_scroll))
@@ -195,7 +194,9 @@ impl Render for ModelMenu {
                     .flex_col()
                     .min_h_0()
                     .when(fallback, |list| list.flex_none())
-                    .when(!fallback, |list| list.flex_1().min_h_0())
+                    .when(!fallback, |list| {
+                        list.overflow_y_scroll().track_scroll(&self.scroll)
+                    })
                     .when(no_provider, |menu| {
                         menu.child(rows::not_connected_status(cx))
                     })
