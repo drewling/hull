@@ -4,7 +4,6 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::base::ElementExt as _;
 
 use crate::components::settings_section;
 use crate::theme::ActiveHullTheme as _;
