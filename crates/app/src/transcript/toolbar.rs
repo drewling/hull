@@ -4,9 +4,11 @@ use std::sync::Arc;
 
 use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE};
 use gpui::{Context, div, prelude::*, px};
-use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::{Icon, IconName, Sizable, tooltip::Tooltip};
-use gpui_kit::{TestSupportExt as _, base::Button as BaseButton};
+use gpui_component::{
+    FocusableExt as _, Icon, IconName, Sizable,
+    button::{Button, ButtonCustomVariant, ButtonVariants},
+};
+use gpui_kit::TestSupportExt as _;
 
 use super::{TranscriptPageLoadState, TranscriptView};
 const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
@@ -144,7 +146,7 @@ impl TranscriptView {
 
     pub(super) fn follow_latest_overlay(
         &self,
-        _window: &gpui::Window,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         if self.list.is_following_tail()
@@ -159,36 +161,28 @@ impl TranscriptView {
         let run = self.run;
         let selection = self.navigator.selection;
         #[cfg(target_os = "macos")]
-        let glass = crate::composer_pill::control_glass::enabled(_window).then(|| {
-            crate::composer_pill::control_glass::backplate(
-                "transcript-follow-latest-glass".into(),
-                crate::theme::LIST_ROW_HEIGHT / 2.,
-            )
-            .into_any_element()
-        });
+        let glass = crate::composer_pill::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]
-        let glass: Option<gpui::AnyElement> = None;
-        let button = BaseButton::new("transcript-follow-latest")
+        let glass = false;
+        let button = Button::new("transcript-follow-latest")
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .color(theme.raised.into())
+                    .foreground(theme.text.into())
+                    .hover(theme.hover.into())
+                    .active(theme.selected.into()),
+            )
             .track_focus(&self.follow_latest_focus)
+            .focus_ring(false)
             .accessibility_label("Follow latest")
-            .managed_tooltip(|window, cx| Tooltip::new("Follow latest").build(window, cx))
+            .tooltip("Follow latest")
             .w(px(FOLLOW_LATEST_WIDTH))
             .h(px(crate::theme::LIST_ROW_HEIGHT))
             .rounded_full()
-            .relative()
-            .children(glass)
             .border_1()
             .border_color(theme.border)
-            .bg(theme.raised)
             .shadow(vec![crate::theme::follow_latest_shadow()])
-            .text_color(theme.text)
-            .hover(|style| style.bg(theme.hover))
-            .active(|style| style.bg(theme.selected))
-            .focus_visible(|style| {
-                let mut shadows = vec![crate::theme::follow_latest_shadow()];
-                shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.raised));
-                style.shadow(shadows)
-            })
+            .when(glass, |button| button.glass())
             .on_click(cx.listener(move |this, event, window, cx| {
                 if this.target == target
                     && this.run == run
@@ -221,6 +215,13 @@ impl TranscriptView {
                             .child("Follow latest"),
                     ),
             );
+        let mut focus_shadows = vec![crate::theme::follow_latest_shadow()];
+        focus_shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.raised));
+        let button = div()
+            .track_focus(&self.follow_latest_focus)
+            .rounded_full()
+            .focus_visible(move |style| style.shadow(focus_shadows))
+            .child(button);
         Some(
             div()
                 .absolute()
