@@ -38,17 +38,20 @@ impl ToastLayer {
         let right = left + width;
         let minimum = minimum.min(content.size.height);
         top = top.min((content.size.height - minimum).max(px(0.)));
-        let mut obstructions = window
-            .popup_obstructions()
-            .chain(root.actionable_bounds().iter().copied())
-            .chain(
-                root.content_obstructions()
-                    .iter()
-                    .map(|(bounds, _)| *bounds),
-            )
-            .peekable();
-        if obstructions.peek().is_some() {
+        let preferred = content.top() + top;
+        let mut choice = None;
+        // A full-page content obstruction must not hide an error and its recovery actions.
+        for avoid_content in [true, false] {
             let mut gaps = vec![(content.top(), content.bottom())];
+            let obstructions = window
+                .popup_obstructions()
+                .chain(root.actionable_bounds().iter().copied())
+                .chain(
+                    root.content_obstructions()
+                        .iter()
+                        .filter(|_| avoid_content)
+                        .map(|(bounds, _)| *bounds),
+                );
             for obstruction in obstructions {
                 if obstruction.left() >= right || obstruction.right() <= left {
                     continue;
@@ -64,8 +67,6 @@ impl ToastLayer {
                     })
                     .collect();
             }
-            let preferred = content.top() + top;
-            let mut choice = None;
             for (start, end) in gaps {
                 let available = end - start;
                 if available < minimum {
@@ -78,13 +79,13 @@ impl ToastLayer {
                     choice = Some((distance, shelf_top, available));
                 }
             }
-            if let Some((_, shelf_top, available)) = choice {
-                top = shelf_top - content.top();
-                cap = cap.min(available);
-            } else {
-                return None;
+            if choice.is_some() {
+                break;
             }
         }
+        let (_, shelf_top, available) = choice?;
+        top = shelf_top - content.top();
+        cap = cap.min(available);
         let max_height = cap.min((content.size.height - top).max(px(0.)));
         let scroll = &layer.top.flow_scroll;
         let action_focused = layer.top.notices.iter().any(|(_, notice, _)| {
