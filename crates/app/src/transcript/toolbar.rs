@@ -5,8 +5,8 @@ use std::sync::Arc;
 use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE};
 use gpui::{Context, div, prelude::*, px};
 use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::{Icon, IconName, Sizable, tooltip::Tooltip};
-use gpui_kit::{TestSupportExt as _, base::Button as BaseButton};
+use gpui_component::{Icon, IconName, Sizable, button::Button, tooltip::Tooltip};
+use gpui_kit::TestSupportExt as _;
 
 use super::{TranscriptPageLoadState, TranscriptView};
 const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
@@ -146,7 +146,7 @@ impl TranscriptView {
         let glass = crate::composer_pill::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]
         let glass = false;
-        let button = BaseButton::new("transcript-follow-latest")
+        let button = Button::new("transcript-follow-latest")
             .track_focus(&self.follow_latest_focus)
             .accessibility_label("Follow latest")
             .managed_tooltip(|window, cx| Tooltip::new("Follow latest").build(window, cx))
