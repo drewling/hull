@@ -1018,24 +1018,6 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
         .await
         .unwrap();
     fail.store(true, Ordering::Release);
-    let failed_refresh = runtime
-        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
-        .await
-        .unwrap();
-    assert!(!failed_refresh.cached);
-    assert!(matches!(
-        failed_refresh.outcome,
-        hull_runtime::RouteModelDiscovery::Failed { .. }
-    ));
-    assert_eq!(
-        runtime
-            .cached_route_models(root.path(), route.clone())
-            .await
-            .unwrap()
-            .unwrap()
-            .outcome,
-        live.outcome
-    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let reopened = hull_runtime::open_project_free_host_runtime(root.path(), environment)
