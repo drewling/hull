@@ -18,6 +18,8 @@ Use `HULL_CAPTURE_EMPTY_HULL=1 HULL_CAPTURE_STARTUP_FAILURE=1` with `startup-det
 
 Use `HULL_CAPTURE_TOOLS_CATALOG_ERROR=1` with `tools-catalog-error.scn` at 760×480 to show the initial built-in Tools catalog error without activating Retry or running a tool. Use `HULL_CAPTURE_TOOLS_CATALOG_ERROR=hold` with `tools-catalog-checking.scn` to hold the scratch retry in Checking; the fixture never runs a tool.
 
+Use `HULL_CAPTURE_INBOX_HISTORY_ERROR=1` with `inbox-compact-history-error.scn` at 760×480 for a synthetic selected-detail history read failure. The scenario selects the seeded question and scrolls without Answer, Retry or Ask Hull again.
+
 Use `1280x1000` for the checked page scenarios below. Each waits for a button specific to the target view before saving its image.
 
 | Target | Scenario | Scratch fixture |
