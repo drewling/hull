@@ -519,6 +519,7 @@ impl Lane {
 
 pub(crate) struct ToastLayer {
     top: Lane,
+    reserving_flow: Cell<bool>,
     advancing: bool,
 }
 
@@ -528,6 +529,7 @@ impl ToastLayer {
     pub(crate) fn register(cx: &mut App) {
         Root::register_plugin(cx, |_, cx| Self {
             top: Lane::new(cx),
+            reserving_flow: Cell::new(false),
             advancing: false,
         });
     }
