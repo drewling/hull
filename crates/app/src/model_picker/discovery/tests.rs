@@ -582,7 +582,7 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
         assert_eq!(
             picker.menu_status(),
             Some(crate::composer_pill::ModelMenuNotice::Text(
-                "Provider access was denied. Check its connection in Settings.".to_owned()
+                "Access denied · Built-in models".to_owned()
             ))
         );
         assert!(picker.discovery_retry_routes.is_empty());
