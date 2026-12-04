@@ -178,6 +178,25 @@ impl Provider for OpenAiAdapter {
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
             let secret = credentials.resolve_access_token(credential_ref).await?;
+            if matches!(credentials, OpenAiCredentials::Siwc(_)) {
+                match super::model_list::list_codex_models(
+                    &client.clone()?,
+                    "https://chatgpt.com/backend-api/codex/models?client_version=0.166.0",
+                    &secret,
+                    &cancellation,
+                )
+                .await
+                {
+                    Ok(models) => return Ok(models),
+                    Err(
+                        error @ (ProviderError::HttpResponse {
+                            status: 401 | 403, ..
+                        }
+                        | ProviderError::Cancelled),
+                    ) => return Err(error),
+                    Err(_) => {}
+                }
+            }
             if base_url == crate::DEFAULT_OPENROUTER_API_ENDPOINT {
                 return super::model_list::list_compatible_models(
                     &client?,
