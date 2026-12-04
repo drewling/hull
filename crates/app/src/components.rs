@@ -23,12 +23,8 @@ pub(crate) fn dialog_close_action(
     gpui_component::dialog::DialogClose::new().trigger(move |button| {
         style_action_button(
             button.label(label),
-            ActionButtonStyle::new(
-                ButtonTone::Default,
-                ButtonSize::Regular,
-                ButtonContent::Label,
-            ),
-            ButtonSize::Regular,
+            ActionVariant::Outline,
+            ActionSize::Default,
         )
         .w(px(DIALOG_SECONDARY_ACTION_WIDTH))
         .disabled(disabled)
@@ -302,17 +298,12 @@ pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> 
     let theme = cx.hull_theme();
     style_action_button(
         button.dropdown_caret(true),
-        ActionButtonStyle::new(
-            ButtonTone::Default,
-            ButtonSize::Regular,
-            ButtonContent::IconLabel,
-        ),
-        ButtonSize::Regular,
+        ActionVariant::Quiet,
+        ActionSize::Default,
     )
     .focus_ring(false)
     .when(!disabled, |button| {
         button
-            .bg(theme.bg)
             .pointer_border(
                 theme.border_strong,
                 theme.text_muted,
@@ -326,141 +317,69 @@ pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> 
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum ButtonTone {
-    Default,
+pub(crate) enum ActionVariant {
     Primary,
+    Secondary,
+    Outline,
     Destructive,
+    Quiet,
+    Ghost,
+    Icon,
+    IconSquare,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum ButtonSize {
-    Compact,
-    Regular,
+pub(crate) enum ActionSize {
+    Small,
+    Default,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum ButtonContent {
-    Label,
-    IconLabel,
-    IconOnly,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct ActionButtonStyle {
-    tone: ButtonTone,
-    size: ButtonSize,
-    content: ButtonContent,
-}
-
-impl ActionButtonStyle {
-    pub(crate) const fn new(tone: ButtonTone, size: ButtonSize, content: ButtonContent) -> Self {
-        Self {
-            tone,
-            size,
-            content,
-        }
+pub(crate) fn apply_action_variant(button: Button, variant: ActionVariant) -> Button {
+    match variant {
+        ActionVariant::Primary => button.primary().glass(),
+        ActionVariant::Secondary => button.secondary().glass(),
+        ActionVariant::Outline => button.outline().glass(),
+        ActionVariant::Destructive => button.danger().glass(),
+        ActionVariant::Quiet
+        | ActionVariant::Ghost
+        | ActionVariant::Icon
+        | ActionVariant::IconSquare => button.ghost(),
     }
-
-    pub(crate) const fn icon(tone: ButtonTone, size: ButtonSize) -> Self {
-        Self::new(tone, size, ButtonContent::IconOnly)
-    }
-}
-
-// Compatibility aliases for App-owned callers until their migration lands.
-#[expect(
-    non_upper_case_globals,
-    reason = "temporary ActionVariant compatibility"
-)]
-impl ActionButtonStyle {
-    pub(crate) const Primary: Self = Self::new(
-        ButtonTone::Primary,
-        ButtonSize::Regular,
-        ButtonContent::Label,
-    );
-    pub(crate) const Secondary: Self = Self::new(
-        ButtonTone::Default,
-        ButtonSize::Regular,
-        ButtonContent::Label,
-    );
-    pub(crate) const Outline: Self = Self::new(
-        ButtonTone::Default,
-        ButtonSize::Regular,
-        ButtonContent::Label,
-    );
-    pub(crate) const Destructive: Self = Self::new(
-        ButtonTone::Destructive,
-        ButtonSize::Regular,
-        ButtonContent::Label,
-    );
-    pub(crate) const Ghost: Self = Self::new(
-        ButtonTone::Default,
-        ButtonSize::Regular,
-        ButtonContent::Label,
-    );
-    pub(crate) const Icon: Self = Self::new(
-        ButtonTone::Default,
-        ButtonSize::Regular,
-        ButtonContent::IconOnly,
-    );
-    pub(crate) const IconSquare: Self = Self::Icon;
-}
-
-pub(crate) type ActionVariant = ActionButtonStyle;
-
-#[expect(non_upper_case_globals, reason = "temporary ActionSize compatibility")]
-impl ButtonSize {
-    pub(crate) const Small: Self = Self::Compact;
-    pub(crate) const Default: Self = Self::Regular;
-}
-
-pub(crate) type ActionSize = ButtonSize;
-
-pub(crate) fn apply_button_tone(button: Button, tone: ButtonTone) -> Button {
-    match tone {
-        ButtonTone::Default => button.outline(),
-        ButtonTone::Primary => button.primary(),
-        ButtonTone::Destructive => button.danger(),
-    }
-}
-
-pub(crate) fn apply_action_variant(button: Button, style: ActionVariant) -> Button {
-    apply_button_tone(button, style.tone).glass()
-}
-
-pub(crate) fn action_button_with_style(
-    id: impl Into<gpui::ElementId>,
-    style: ActionButtonStyle,
-) -> Button {
-    style_action_button(Button::new(id), style, style.size)
 }
 
 pub(crate) fn action_button(
     id: impl Into<gpui::ElementId>,
-    style: ActionButtonStyle,
-    size: ButtonSize,
+    variant: ActionVariant,
+    size: ActionSize,
 ) -> Button {
-    style_action_button(Button::new(id), style, size)
+    style_action_button(Button::new(id), variant, size)
 }
 
 pub(crate) fn style_action_button(
     button: Button,
-    style: ActionButtonStyle,
-    size: ButtonSize,
+    variant: ActionVariant,
+    size: ActionSize,
 ) -> Button {
     let height = match size {
-        ButtonSize::Compact => crate::theme::CONTROL_HEIGHT_SM,
-        ButtonSize::Regular => crate::theme::CONTROL_HEIGHT,
+        ActionSize::Small => crate::theme::CONTROL_HEIGHT_SM,
+        ActionSize::Default => crate::theme::CONTROL_HEIGHT,
     };
     let button = match size {
-        ButtonSize::Compact => button.small(),
-        ButtonSize::Regular => button.with_size(gpui_component::Size::Medium),
+        ActionSize::Small => button.small(),
+        ActionSize::Default => button.with_size(gpui_component::Size::Medium),
     };
-    let button = apply_action_variant(button, style);
-    if matches!(style.content, ButtonContent::IconOnly) {
+    let button = apply_action_variant(button, variant);
+    if matches!(variant, ActionVariant::Icon) {
         button.size(px(height)).rounded_full()
+    } else if matches!(variant, ActionVariant::IconSquare) {
+        button
+            .xsmall()
+            .w(px(height))
+            .h(px(height))
+            .rounded(px(crate::theme::CONTROL_RADIUS))
     } else {
         let button = button.h(px(height)).rounded(px(height / 2.));
-        if matches!(style.tone, ButtonTone::Default) && matches!(size, ButtonSize::Compact) {
+        if matches!((variant, size), (ActionVariant::Outline, ActionSize::Small)) {
             button.min_w(px(72.)).px(px(crate::theme::spacing::XS))
         } else {
             button.px(px(crate::theme::spacing::SM))
@@ -633,13 +552,10 @@ mod tests {
             ) -> impl IntoElement {
                 let clicks = self.clicks.clone();
                 div().tab_group().child(
-                    action_button_with_style(
+                    action_button(
                         "supplied-focus",
-                        ActionButtonStyle::new(
-                            ButtonTone::Primary,
-                            ButtonSize::Regular,
-                            ButtonContent::Label,
-                        ),
+                        ActionVariant::Primary,
+                        ActionSize::Default,
                     )
                     .track_focus(&self.focus)
                     .label("Connect")
@@ -689,37 +605,23 @@ mod tests {
                     .flex()
                     .flex_col()
                     .child(
-                        action_button_with_style(
-                            "leading",
-                            ActionButtonStyle::new(
-                                ButtonTone::Default,
-                                ButtonSize::Regular,
-                                ButtonContent::Label,
+                        action_button("leading", ActionVariant::Ghost, ActionSize::Default)
+                            .w(px(180.))
+                            .justify_start()
+                            .child(
+                                div()
+                                    .debug_selector(|| "leading-label".into())
+                                    .child("Choice"),
                             ),
-                        )
-                        .w(px(180.))
-                        .justify_start()
-                        .child(
-                            div()
-                                .debug_selector(|| "leading-label".into())
-                                .child("Choice"),
-                        ),
                     )
                     .child(
-                        action_button_with_style(
-                            "centered",
-                            ActionButtonStyle::new(
-                                ButtonTone::Default,
-                                ButtonSize::Regular,
-                                ButtonContent::Label,
+                        action_button("centered", ActionVariant::Ghost, ActionSize::Default)
+                            .w(px(180.))
+                            .child(
+                                div()
+                                    .debug_selector(|| "centered-label".into())
+                                    .child("Choice"),
                             ),
-                        )
-                        .w(px(180.))
-                        .child(
-                            div()
-                                .debug_selector(|| "centered-label".into())
-                                .child("Choice"),
-                        ),
                     )
             }
         }
@@ -745,13 +647,10 @@ mod tests {
             ) -> impl IntoElement {
                 let clicked = self.0.clone();
                 div().font_family("Inter").flex().items_start().child(
-                    action_button_with_style(
+                    action_button(
                         "small-outline-edit",
-                        ActionButtonStyle::new(
-                            ButtonTone::Default,
-                            ButtonSize::Compact,
-                            ButtonContent::Label,
-                        ),
+                        ActionVariant::Outline,
+                        ActionSize::Small,
                     )
                     .label("Edit")
                     .on_click(move |_, _, _| clicked.set(true)),
