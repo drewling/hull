@@ -17,7 +17,7 @@ pub(super) async fn log_fetch(
     key: &CatalogKey,
     result: &Result<hull_providers::ProviderModelList, hull_providers::ProviderError>,
 ) {
-    let CatalogKey::Host(identity) = key else {
+    let (CatalogKey::Host(identity), Some(parent)) = (key, artifact_root.parent()) else {
         return;
     };
     let provider = match identity.provider {
@@ -34,10 +34,10 @@ pub(super) async fn log_fetch(
     let (host, status, count) = match result {
         Ok(list) => {
             let host = match list.source_host.as_deref() {
-                Some("chatgpt.com") => "chatgpt.com",
-                Some("api.openai.com") => "api.openai.com",
-                Some("api.anthropic.com") => "api.anthropic.com",
-                Some("openrouter.ai") => "openrouter.ai",
+                Some(
+                    host @ ("chatgpt.com" | "api.openai.com" | "api.anthropic.com"
+                    | "openrouter.ai"),
+                ) => host,
                 Some(_) => "custom",
                 None => "unknown",
             };
@@ -52,9 +52,6 @@ pub(super) async fn log_fetch(
             ("unknown", status.to_string(), 0)
         }
         Err(_) => ("unknown", "unknown".to_owned(), 0),
-    };
-    let Some(parent) = artifact_root.parent() else {
-        return;
     };
     let path = parent.join("model-lists.log");
     let line =
