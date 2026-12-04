@@ -366,14 +366,20 @@ impl DecisionsView {
                     cx.notify();
                     Some((load_succeeded, this.retained_load_failure().is_some()))
                 });
-                if matches!(applied, Ok(Some((false, false))))
-                    || matches!(applied, Ok(Some((true, false)))) && handling_failed
+                if matches!(&applied, Ok(Some((true, _)))) && !handling_failed {
+                    use crate::toast_stack::ToastWindowExt as _;
+                    window.remove_toast1::<Self>("Couldn’t refresh the Inbox.", app);
+                }
+                if let Ok(Some((success, retained))) = &applied
+                    && (!success || handling_failed)
                 {
                     super::retry_toast(
                         window,
                         app,
                         this.clone(),
-                        if page_busy {
+                        if *retained {
+                            "Couldn’t refresh the Inbox."
+                        } else if page_busy {
                             "Couldn’t load more questions."
                         } else {
                             "Couldn’t load the Inbox."
@@ -425,12 +431,16 @@ impl DecisionsView {
                 }
                 (accepted, this.retained_load_failure().is_some())
             });
-            if matches!(accepted, Ok((true, false))) {
+            if let Ok((true, retained)) = &accepted {
                 super::retry_toast(
                     window,
                     app,
                     this.clone(),
-                    "Couldn’t load the Inbox.",
+                    if *retained {
+                        "Couldn’t refresh the Inbox."
+                    } else {
+                        "Couldn’t load the Inbox."
+                    },
                     move |view, _, cx| view.retry_list_load(request, cx),
                 );
             }
