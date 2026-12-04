@@ -408,7 +408,13 @@ impl AppShell {
             .track_focus(&self.main_content_focus)
             .tab_group()
             .tab_stop(false);
-        let mut content_panel = div().flex_1().min_h_0().min_w_0().flex().flex_col();
+        let mut content_panel = div()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .pt(crate::toast_stack::ToastLayer::reserved_height(window, cx))
+            .flex()
+            .flex_col();
         for (id, failure) in [
             ("last-screen-read-error", &self.destination_read_error),
             ("last-screen-restore-error", &self.destination_restore_error),
