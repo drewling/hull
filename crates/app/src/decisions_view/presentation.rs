@@ -161,10 +161,6 @@ impl DecisionsView {
                     button = button.bg(theme.raised);
                 }
             }
-            let button = button.when(
-                selected && !self.state.answer_in_flight && glass,
-                |button| button.glass(),
-            );
             segments = segments.child(button.tooltip("Switch tabs · ←/→"));
         }
         tabs.child(segments)

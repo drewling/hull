@@ -296,23 +296,25 @@ pub(crate) fn settings_search_input(input: Input, cx: &gpui::App) -> Input {
 
 pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> Button {
     let theme = cx.hull_theme();
-    apply_action_variant(button.dropdown_caret(true).small(), ActionVariant::Outline)
-        .h(px(crate::theme::CONTROL_HEIGHT))
-        .px(px(9.))
-        .focus_ring(false)
-        .when(!disabled, |button| {
-            button
-                .bg(theme.bg)
-                .pointer_border(
-                    theme.border_strong,
-                    theme.text_muted,
-                    (theme.bg, theme.bg),
-                    gpui_component::button::PointerBorderPlacement::Inside,
-                )
-                .focus_visible(move |style| {
-                    style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
-                })
-        })
+    style_action_button(
+        button.dropdown_caret(true),
+        ActionVariant::Outline,
+        ActionSize::Default,
+    )
+    .focus_ring(false)
+    .when(!disabled, |button| {
+        button
+            .bg(theme.bg)
+            .pointer_border(
+                theme.border_strong,
+                theme.text_muted,
+                (theme.bg, theme.bg),
+                gpui_component::button::PointerBorderPlacement::Inside,
+            )
+            .focus_visible(move |style| {
+                style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
+            })
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -359,7 +361,11 @@ pub(crate) fn style_action_button(
         ActionSize::Small => crate::theme::CONTROL_HEIGHT_SM,
         ActionSize::Default => crate::theme::CONTROL_HEIGHT,
     };
-    let button = apply_action_variant(button.small(), variant);
+    let button = match size {
+        ActionSize::Small => button.small(),
+        ActionSize::Default => button.with_size(gpui_component::Size::Medium),
+    };
+    let button = apply_action_variant(button, variant).glass();
     if matches!(variant, ActionVariant::Icon) {
         button.size(px(height)).rounded_full()
     } else if matches!(variant, ActionVariant::IconSquare) {
