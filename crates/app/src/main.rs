@@ -202,9 +202,9 @@ fn main() {
             ));
             #[cfg(target_os = "macos")]
             cx.set_global(gpui_component::menu::MenuSurfaceGlass(
-                |window, id, radius| {
+                |window, id, radius, tint| {
                     composer_pill::control_glass::enabled(window).then(|| {
-                        composer_pill::control_glass::backplate(id, radius.into())
+                        composer_pill::control_glass::underlay(id, radius.into(), tint)
                             .into_any_element()
                     })
                 },
