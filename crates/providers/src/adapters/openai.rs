@@ -51,7 +51,10 @@ impl OpenAiCredentials {
                     super::OAuthError::Refused { status, code } => ProviderError::HttpResponse {
                         status,
                         message: code.map(str::to_owned),
-                        source: Box::new(ProviderError::Authentication),
+                        source: Box::new(ProviderError::with_source(
+                            FailureKind::Authentication,
+                            ProviderError::Authentication,
+                        )),
                     },
                     source if source.is_keychain_denied() => ProviderError::KeychainAccessDenied,
                     source => ProviderError::with_source(FailureKind::Authentication, source),

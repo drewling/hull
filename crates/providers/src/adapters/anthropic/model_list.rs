@@ -50,7 +50,10 @@ pub(super) async fn list_models(
                         ProviderError::HttpResponse {
                             status,
                             message: code.map(str::to_owned),
-                            source: Box::new(ProviderError::Authentication),
+                            source: Box::new(ProviderError::with_source(
+                                FailureKind::Authentication,
+                                ProviderError::Authentication,
+                            )),
                         }
                     }
                     source if source.is_keychain_denied() => ProviderError::KeychainAccessDenied,

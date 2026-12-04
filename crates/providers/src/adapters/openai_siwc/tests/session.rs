@@ -218,9 +218,12 @@ async fn subscription_catalog_preserves_refresh_denial_status_without_secrets() 
             .list_models(&route, CancellationToken::new())
             .await
             .unwrap_err();
-        assert!(
-            matches!(error, ProviderError::HttpResponse { status: code, message: None, .. } if code == status)
-        );
+        assert!(matches!(
+            error,
+            ProviderError::HttpResponse { status: code, message: None, source }
+                if code == status
+                    && matches!(source.as_ref(), ProviderError::Caused { kind: crate::FailureKind::Authentication, .. })
+        ));
         assert!(!format!("{error:?}").contains("old-refresh-test"));
         server.await.unwrap();
     }

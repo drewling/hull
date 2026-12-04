@@ -218,7 +218,7 @@ async fn explicit_model_list_retry_can_recover_after_refusal() {
             ProviderError::HttpResponse {
                 status,
                 message: (status == 400).then(|| "invalid_grant".to_owned()),
-                source: Box::new(if status == 400 {
+                source: Box::new(if matches!(status, Some(400 | 403)) {
                     ProviderError::Authentication
                 } else {
                     ProviderError::with_source(FailureKind::Other, std::io::Error::other("fixture"))
@@ -242,12 +242,39 @@ async fn explicit_model_list_retry_can_recover_after_refusal() {
         assert_eq!(result.refused, matches!(status, Some(400 | 401 | 403)));
         assert_eq!(
             result.authentication_required,
-            matches!(status, Some(400 | 401))
+            matches!(status, Some(400 | 401)),
+            "model-list 403 remains an access error"
         );
         assert!(matches!(
             result.outcome,
             crate::RouteModelDiscovery::Failed { .. }
         ));
+        if status == Some(403) {
+            let refresh_error = ProviderError::HttpResponse {
+                status: 403,
+                message: None,
+                source: Box::new(ProviderError::with_source(
+                    FailureKind::Authentication,
+                    ProviderError::Authentication,
+                )),
+            };
+            {
+                let mut registry = runtime.inner.route_registry.write().unwrap();
+                let provider_id = registry.routes.get(&route).unwrap().provider.clone();
+                registry.providers.get_mut(&provider_id).unwrap().adapter = Arc::new(
+                    crate::testing::ScriptedProvider::new(vec![])
+                        .with_model_list_error(refresh_error),
+                );
+            }
+            let refresh = runtime
+                .discover_route_models_identified(
+                    route.clone(),
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert!(refresh.authentication_required);
+        }
         if result.refused {
             {
                 let mut registry = runtime.inner.route_registry.write().unwrap();

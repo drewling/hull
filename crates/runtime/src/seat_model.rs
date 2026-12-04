@@ -298,6 +298,10 @@ impl Runtime {
         ) || matches!(
             &result,
             Err(ProviderError::HttpResponse { status: 400, message: Some(code), .. }) if code == "invalid_grant"
+        ) || matches!(
+            &result,
+            Err(ProviderError::HttpResponse { status: 403, source, .. })
+                if matches!(source.as_ref(), ProviderError::Caused { kind: FailureKind::Authentication, .. })
         ));
         let credential_denied = matches!(&result, Err(ProviderError::KeychainAccessDenied));
         if cancellation.is_cancelled() {
