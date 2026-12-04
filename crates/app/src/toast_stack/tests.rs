@@ -272,7 +272,7 @@ fn notice_reports_only_fully_visible_message(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn top_notice_clears_heading_without_moving_it(cx: &mut gpui::TestAppContext) {
+fn top_notice_overlays_heading_without_moving_it(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (_, window) = cx.add_window_view(|window, cx| {
         let content = cx.new(|_| HeadingHost);
@@ -294,10 +294,7 @@ fn top_notice_clears_heading_without_moving_it(cx: &mut gpui::TestAppContext) {
     let heading = window.debug_bounds("notice-test-heading").unwrap();
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     assert_eq!(heading, before);
-    assert!(
-        shelf.top() >= heading.bottom() + px(12.),
-        "{heading:?} {shelf:?}"
-    );
+    assert!(shelf.intersects(&heading), "notice overlays page content");
 }
 
 struct NoticeObstructionHost;
@@ -706,7 +703,7 @@ fn notices_keep_one_line_and_fixed_action_insets(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
-fn long_notice_wraps_actions_and_clears_root_content(cx: &mut gpui::TestAppContext) {
+fn long_notice_stays_one_line_with_accessible_actions(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (_, window) = cx.add_window_view(|window, cx| {
         gpui_kit::base::Root::new(cx.new(|_| HeadingHost), window, cx)
@@ -728,7 +725,6 @@ fn long_notice_wraps_actions_and_clears_root_content(cx: &mut gpui::TestAppConte
     let pill = window.debug_bounds("hull-toast-pill").unwrap();
     let message_bounds = window.debug_bounds("hull-toast-message").unwrap();
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    let heading = window.debug_bounds("notice-test-heading").unwrap();
     let (retry, dismiss, full_message_visible) = window.update(|window, _| {
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         (
@@ -747,12 +743,8 @@ fn long_notice_wraps_actions_and_clears_root_content(cx: &mut gpui::TestAppConte
                 .any(|item| item.visible() && item.label() == Some(message)),
         )
     });
-    assert_eq!(message_bounds.size.height, px(36.));
-    assert_eq!(pill.size.height, px(56.));
-    assert!(
-        shelf.size.height >= pill.size.height && shelf.top() >= heading.bottom() + px(12.),
-        "{heading:?} {shelf:?}"
-    );
+    assert_eq!(message_bounds.size.height, px(18.));
+    assert!(shelf.size.height >= pill.size.height);
     assert!(
         full_message_visible,
         "the accessible recovery message stays complete"
