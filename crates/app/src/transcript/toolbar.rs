@@ -179,8 +179,9 @@ impl TranscriptView {
             .w(px(FOLLOW_LATEST_WIDTH))
             .h(px(crate::theme::LIST_ROW_HEIGHT))
             .rounded_full()
-            .border_1()
-            .border_color(theme.border)
+            .when(!glass, |button| {
+                button.border_1().border_color(theme.border)
+            })
             .shadow(vec![crate::theme::follow_latest_shadow()])
             .when(glass, |button| button.glass())
             .on_click(cx.listener(move |this, event, window, cx| {
