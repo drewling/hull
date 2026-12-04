@@ -61,6 +61,43 @@ pub(super) fn codex_account_id(token: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+pub(super) fn log_codex_claim_keys(token: &str, source: &'static str) {
+    let claims = token
+        .split('.')
+        .nth(1)
+        .and_then(|payload| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(payload.trim_end_matches('='))
+                .ok()
+        })
+        .and_then(|decoded| serde_json::from_slice::<Value>(&decoded).ok());
+    let keys = |value: Option<&Value>| -> Vec<String> {
+        value
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|object| object.keys())
+            .filter(|key| key.len() <= 128 && key.bytes().all(|byte| byte.is_ascii_graphic()))
+            .take(32)
+            .cloned()
+            .collect()
+    };
+    let top_level = keys(claims.as_ref());
+    let auth = keys(
+        claims
+            .as_ref()
+            .and_then(|value| value.get("https://api.openai.com/auth")),
+    );
+    tracing::info!(
+        token_source = source,
+        token_present = !token.is_empty(),
+        jwt_decoded = claims.is_some(),
+        top_level_keys = ?top_level,
+        auth_keys = ?auth,
+        looked_for = "chatgpt_account_id",
+        "ChatGPT account claim unavailable"
+    );
+}
+
 pub(super) async fn list_codex_models(
     client: &Client,
     url: &str,

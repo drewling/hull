@@ -300,6 +300,33 @@ fn saved_profile_uses_id_token_account_before_access_token() {
     assert_eq!(account.as_deref(), Some("access-account"));
 }
 
+#[test]
+fn missing_account_diagnostics_show_claim_names_not_values() {
+    let trace_bytes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .without_time()
+        .with_writer(TraceBuffer(Arc::clone(&trace_bytes)))
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let claims = json!({"sub": "private-subject", "https://api.openai.com/auth": {"chatgpt_plan_type": "private-plan"}});
+    let mut profile = stored_profile(&required_scopes(), unix_now() + 3600);
+    profile.id_token = format!(
+        "fixture.{}.signature",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string())
+    );
+    profile.access_token = "private-opaque-token".to_owned();
+    let (_, account) = profile.into_access_token();
+    assert!(account.is_none());
+    let output = String::from_utf8(trace_bytes.lock().unwrap().clone()).unwrap();
+    assert!(output.contains("chatgpt_plan_type"));
+    assert!(output.contains("chatgpt_account_id"));
+    assert!(!output.contains("private-subject"));
+    assert!(!output.contains("private-plan"));
+    assert!(!output.contains("private-opaque-token"));
+}
+
 fn required_scopes() -> [&'static str; 2] {
     ["resource.invoke", "chatgpt.tokens.use.direct"]
 }
