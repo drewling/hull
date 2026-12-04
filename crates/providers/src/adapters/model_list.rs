@@ -220,6 +220,7 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
         max_output_tokens: positive("/max_tokens")
             .or_else(|| positive("/top_provider/max_completion_tokens")),
         pricing,
+        supported_efforts: Vec::new(),
     })
 }
 
