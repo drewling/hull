@@ -25,6 +25,7 @@ pub struct OpenAiAdapter {
     client: Result<Client, ProviderError>,
     provider_id: ProviderId,
     base_url: String,
+    codex_responses_url: Option<String>,
     credentials: OpenAiCredentials,
 }
 
@@ -63,6 +64,7 @@ impl OpenAiCredentials {
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 
 impl OpenAiAdapter {
     /// Creates an adapter for the configured provider id with injected credentials and base URL.
@@ -78,6 +80,7 @@ impl OpenAiAdapter {
             provider_id,
             base_url,
             OpenAiCredentials::ApiKey(credentials),
+            None,
             DEFAULT_CONNECT_TIMEOUT,
             Some(DEFAULT_IDLE_TIMEOUT),
         )
@@ -96,6 +99,7 @@ impl OpenAiAdapter {
             provider_id,
             base_url,
             OpenAiCredentials::ApiKey(credentials),
+            None,
             connect_timeout,
             idle_timeout,
         )
@@ -113,15 +117,17 @@ impl OpenAiAdapter {
             provider_id,
             "https://api.openai.com/v1",
             OpenAiCredentials::Siwc(sessions),
+            Some(CODEX_RESPONSES_URL.to_owned()),
             connect_timeout,
             idle_timeout,
         )
     }
 
-    fn with_optional_timeouts(
+    pub(super) fn with_optional_timeouts(
         provider_id: ProviderId,
         base_url: impl Into<String>,
         credentials: OpenAiCredentials,
+        codex_responses_url: Option<String>,
         connect_timeout: Duration,
         idle_timeout: Option<Duration>,
     ) -> Self {
@@ -139,6 +145,7 @@ impl OpenAiAdapter {
                 .map_err(|error| ProviderError::with_source(FailureKind::Transient, error)),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
+            codex_responses_url,
             credentials,
         }
     }
@@ -235,6 +242,7 @@ impl Provider for OpenAiAdapter {
     ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
         let client = self.client.clone();
         let url = self.responses_url();
+        let codex_responses_url = self.codex_responses_url.clone();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
@@ -260,7 +268,8 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let (secret, _) = credentials.resolve_access_token(credential_ref).await?;
+            let codex = matches!(&credentials, OpenAiCredentials::Siwc(_));
+            let (secret, account) = credentials.resolve_access_token(credential_ref).await?;
             let body = json!({
                 "model": route.model,
                 "input": format!("Search the web once for sources matching this query. For each source, return a very short AI-generated summary linked with a citation, and no general answer: {query}"),
@@ -271,15 +280,26 @@ impl Provider for OpenAiAdapter {
                 "max_tool_calls": 1,
                 "store": false,
             });
-            let response = super::shared::send_cancellable(
-                client
-                    .post(url)
-                    .bearer_auth(secret.expose())
-                    .header("content-type", "application/json")
-                    .json(&body),
-                &cancellation,
-            )
-            .await?;
+            let url = if codex {
+                codex_responses_url.ok_or(ProviderError::UnsupportedCapability)?
+            } else {
+                url
+            };
+            let mut request = client
+                .post(url)
+                .bearer_auth(secret.expose())
+                .header("content-type", "application/json");
+            if codex {
+                request = request
+                    .header(
+                        "chatgpt-account-id",
+                        account.ok_or(ProviderError::CodexAccountUnavailable)?,
+                    )
+                    .header("originator", "codex_cli_rs")
+                    .header("openai-beta", "responses=experimental");
+            }
+            let response =
+                super::shared::send_cancellable(request.json(&body), &cancellation).await?;
             let response = super::shared::checked_response(response, &cancellation, false).await?;
             let value = super::shared::response_json_bounded(response, &cancellation).await?;
             parse_openai_native_results(&value, max_results)
@@ -388,6 +408,7 @@ impl Provider for OpenAiAdapter {
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let client = self.client.clone();
         let url = self.responses_url();
+        let codex_responses_url = self.codex_responses_url.clone();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
@@ -409,16 +430,30 @@ impl Provider for OpenAiAdapter {
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
             let siwc = matches!(&credentials, OpenAiCredentials::Siwc(_));
-            let (secret, _) = credentials.resolve_access_token(credential_ref).await?;
+            let (secret, account) = credentials.resolve_access_token(credential_ref).await?;
             let mut body = request_body(&request, siwc)?;
             body["store"] = json!(false);
             let response = {
-                let request = client
+                let url = if siwc {
+                    codex_responses_url.ok_or(ProviderError::UnsupportedCapability)?
+                } else {
+                    url
+                };
+                let mut request = client
                     .post(url)
                     .bearer_auth(secret.expose())
-                    .header("content-type", "application/json")
-                    .json(&body);
-                super::shared::send_cancellable(request, &cancellation).await?
+                    .header("content-type", "application/json");
+                if siwc {
+                    request = request
+                        .header(
+                            "chatgpt-account-id",
+                            account.ok_or(ProviderError::CodexAccountUnavailable)?,
+                        )
+                        .header("originator", "codex_cli_rs")
+                        .header("openai-beta", "responses=experimental")
+                        .header("accept", "text/event-stream");
+                }
+                super::shared::send_cancellable(request.json(&body), &cancellation).await?
             };
             let response = super::shared::checked_response(response, &cancellation, false).await?;
             let rate_limits = if siwc {
