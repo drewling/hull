@@ -25,7 +25,6 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
    at 2am shouldn't stall the whole team.
    - With the first route rate-limited, the turn completes on the next route and the transcript says so.
    - Cost per seat and per mission is shown.
-   - Claude by API key or Console credits; subscription use only through the user's own `claude` CLI, off by default.
 4. **UI and UX at the bar above.**
    - Every screen has a spec in `docs/design/screens/`. Compare changed screens with approved FigCraft designs using proportionate captures and independent behavior review; report what was not observed.
 5. **Full visibility of seats.** A view of all the seats of a project: see what each is doing live, open its
@@ -53,7 +52,7 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
    - With the autonomy switch on, any seat, the lead by default, answers ordinary questions and logs its reasoning and
      uncertainty. Confidence is reported honestly, not used as a second permission switch.
 10. **Away mode and a return briefing.** One "I'm away" switch enables autonomous decisions. Ordinary work inside
-    Ordinary work inside the project and on the machine, including shell and MCP, needs no approval; there is no ask-first list or per-action gate. Everything is recorded in the transcript.
+    the project and on the machine, including shell and MCP, needs no approval; there is no ask-first list or per-action gate. Everything is recorded in the transcript.
     File tools use paths available to Hull's OS user. The optional project-folder limit is outside alpha scope.
     - On return, a briefing lists what happened, which decisions were made on the user's behalf and why, and what still waits.
     - The briefing opens once after return, only when something was recorded or still waits; the user can reopen it, and an empty read looks different from a failed one.
@@ -133,15 +132,14 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
 
 24. **In-app file and Markdown viewer.** Open supported file links in a read-only side panel without
     leaving the conversation. A simple project file tree opens selected files in the same panel. Adapt
-    the chat layout while keeping the draft and preserving existing path confirmation and access rules.
+    the chat layout while keeping the draft and preserving path access rules.
 
 Before an alpha prerelease, one short real-model smoke run uses the owner's own authorized provider with a scratch
 data directory.
 
 ## Secrets and safety
 
-Never print or commit keys or tokens. Keys live in Keychain. Hull never sends another product's identity,
-billing marker or beta header. Agent-supplied links open only on an explicit user action. Sanitize destinations,
+Never print or commit keys or tokens. Keys live in Keychain. Agent-supplied links open only on an explicit user action. Sanitize destinations,
 allow only HTTP(S) browser links, and refuse executable files when opening in a default app.
 
 ## Not in alpha
