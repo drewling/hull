@@ -104,7 +104,7 @@ pub struct IdentifiedRouteModelDiscovery {
     pub authentication_required: bool,
     /// True when the operating system explicitly denied credential access.
     pub credential_denied: bool,
-    /// True only when the provider explicitly refused this catalog request or its token refresh.
+    /// True only when the provider explicitly refused the catalog request, not its token refresh.
     pub refused: bool,
 }
 
@@ -275,19 +275,20 @@ impl Runtime {
             .list_models(route, cancellation.clone())
             .await;
         catalog_cache::log_fetch(&self.inner.artifact_root, &key, &result).await;
-        let refused = matches!(
-            &result,
-            Err(ProviderError::HttpResponse {
-                status: 401 | 403,
-                ..
-            }) | Err(ProviderError::Refused)
-        );
-        let refused = refused
-            || matches!(
+        let oauth_refresh_rejected =
+            matches!(&result, Err(error) if error.is_oauth_refresh_rejected());
+        let refused = !oauth_refresh_rejected
+            && (matches!(
+                &result,
+                Err(ProviderError::HttpResponse {
+                    status: 401 | 403,
+                    ..
+                }) | Err(ProviderError::Refused)
+            ) || matches!(
                 &result,
                 Err(ProviderError::HttpResponse { status: 400..=499, source, .. })
                     if matches!(source.as_ref(), ProviderError::Authentication)
-            );
+            ));
         let authentication_required = matches!(
             &key,
             CatalogKey::Host(identity)
@@ -300,8 +301,8 @@ impl Runtime {
             Err(ProviderError::HttpResponse { status: 400, message: Some(code), .. }) if code == "invalid_grant"
         ) || matches!(
             &result,
-            Err(ProviderError::HttpResponse { status: 403, source, .. })
-                if matches!(source.as_ref(), ProviderError::Caused { kind: FailureKind::Authentication, .. })
+            Err(ProviderError::HttpResponse { status: 403, .. })
+                if oauth_refresh_rejected
         ));
         let credential_denied = matches!(&result, Err(ProviderError::KeychainAccessDenied));
         if cancellation.is_cancelled() {

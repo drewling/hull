@@ -517,13 +517,13 @@ async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
         )
         .await;
         server.await.unwrap();
+        let error = result.unwrap_err();
         assert!(matches!(
-            result,
-            Err(crate::ProviderError::HttpResponse { status: actual, ref message, ref source })
-                if actual == status
-                    && message.as_deref() == (status == 400).then_some("invalid_grant")
-                    && (status == 503 || matches!(source.as_ref(), crate::ProviderError::Caused { kind: crate::FailureKind::Authentication, .. }))
+            &error,
+            crate::ProviderError::HttpResponse { status: actual, message, .. }
+                if *actual == status && message.as_deref() == (status == 400).then_some("invalid_grant")
         ));
+        assert_eq!(error.is_oauth_refresh_rejected(), status != 503);
     }
 }
 

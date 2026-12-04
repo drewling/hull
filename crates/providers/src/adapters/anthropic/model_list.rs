@@ -47,14 +47,7 @@ pub(super) async fn list_models(
                 .await
                 .map_err(|source| match source {
                     crate::adapters::OAuthError::Refused { status, code } => {
-                        ProviderError::HttpResponse {
-                            status,
-                            message: code.map(str::to_owned),
-                            source: Box::new(ProviderError::with_source(
-                                FailureKind::Authentication,
-                                ProviderError::Authentication,
-                            )),
-                        }
+                        ProviderError::oauth_refresh_rejected(status, code.map(str::to_owned))
                     }
                     source if source.is_keychain_denied() => ProviderError::KeychainAccessDenied,
                     source => ProviderError::with_source(FailureKind::Authentication, source),

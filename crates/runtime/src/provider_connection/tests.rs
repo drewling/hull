@@ -250,14 +250,7 @@ async fn explicit_model_list_retry_can_recover_after_refusal() {
             crate::RouteModelDiscovery::Failed { .. }
         ));
         if status == Some(403) {
-            let refresh_error = ProviderError::HttpResponse {
-                status: 403,
-                message: None,
-                source: Box::new(ProviderError::with_source(
-                    FailureKind::Authentication,
-                    ProviderError::Authentication,
-                )),
-            };
+            let refresh_error = ProviderError::oauth_refresh_rejected(403, None);
             {
                 let mut registry = runtime.inner.route_registry.write().unwrap();
                 let provider_id = registry.routes.get(&route).unwrap().provider.clone();
@@ -274,6 +267,10 @@ async fn explicit_model_list_retry_can_recover_after_refusal() {
                 .await
                 .unwrap();
             assert!(refresh.authentication_required);
+            assert!(
+                !refresh.refused,
+                "refresh rejection is not a catalog refusal"
+            );
         }
         if result.refused {
             {
