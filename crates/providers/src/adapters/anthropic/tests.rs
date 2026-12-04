@@ -9,6 +9,21 @@ use std::{
 };
 
 #[test]
+fn provider_reported_effort_is_sent_unchanged() {
+    let route = Route::new(
+        RouteId::from("test"),
+        ProviderId::from("anthropic"),
+        "https://example.com",
+        "model",
+        None,
+    );
+    let request = ProviderRequest::new(route, vec![], vec![], None)
+        .with_effort(Some("provider-new-level".into()));
+    let body = super::request_body(&request).unwrap();
+    assert_eq!(body["output_config"]["effort"], "provider-new-level");
+}
+
+#[test]
 fn user_image_is_sent_with_native_base64_source() {
     let bytes = b"image bytes".to_vec();
     let artifact = hull_core::ArtifactRef {

@@ -6,7 +6,6 @@ use super::{
     set_default_route,
 };
 use hull_core::ProjectId;
-use hull_providers::ProviderEffort;
 use std::{fs, time::Duration};
 use tokio::io::AsyncWriteExt;
 
@@ -358,10 +357,7 @@ fn loads_default_route_without_persisting_credentials() {
     assert_eq!(routes.route_summaries[0].model, "gpt-6");
     assert_eq!(routes.route_summaries[0].provider_name, "OpenAI");
     assert!(routes.route_summaries[0].has_credential_metadata);
-    assert_eq!(
-        routes.request_defaults[0].1.effort,
-        Some(ProviderEffort::Low)
-    );
+    assert_eq!(routes.request_defaults[0].1.effort, Some("low".into()));
     assert_eq!(routes.request_defaults[0].1.max_output_tokens, Some(128));
 }
 

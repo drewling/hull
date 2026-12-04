@@ -317,10 +317,7 @@ fn seat_request(seat: String, command: SeatCommand) -> Result<CliCommand, ParseE
             seat,
             text,
             route,
-            effort: effort
-                .map(|effort| effort.parse())
-                .transpose()
-                .map_err(|()| CliError("effort must be one of low, medium, or high".into()))?,
+            effort,
             max_output_tokens: max_output_tokens
                 .map(|tokens| tokens.parse::<u32>().ok().filter(|tokens| *tokens > 0))
                 .map(|tokens| {

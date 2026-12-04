@@ -348,7 +348,7 @@ impl Runtime {
                 messages: request_messages.clone(),
                 tools: Vec::new(),
                 max_output_tokens: Some(limits.summary_output.min(limits.max_output)),
-                effort,
+                effort: effort.clone(),
                 images,
             },
             cancellation.clone(),
