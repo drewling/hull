@@ -32,11 +32,11 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 Each unfinished page needs its main states compared in light and dark, plus its main compact state. Fix only visible differences of at least 2 pt or clearly noticeable colour or ink; smaller differences are accepted. Reuse existing captures and shared components.
 
 - **00 Design system · Cleanup:** Shared controls partly compared; left: signed Button, glass and toast parity.
-- **01 Shell · Design:** Sidebar and switcher partly compared; left: main states in both themes and shared notices.
+- **01 Shell · Design:** Expanded sidebar geometry compared; left: shared material, notices and other main states.
 - **01a Project home · FigCraft:** Completed results and recovery partly compared; left: main states in both themes.
 - **01b Lifecycle · Store:** Rename Retry updates the titlebar; left: check main states in both themes.
 - **01c Away · FigCraft, Runtime:** Scroll continuation and recovery checked in scratch; left: main states in both themes.
-- **02 Transcript · Store:** Tool rows and failed-image Edit partly compared; left: main states in both themes.
+- **02 Transcript · Store:** Tool width and after-Edit composer geometry compared; left: other main states.
 - **02a Viewer · Review:** Markdown, source, image and focused splitter compared; left: remaining states.
 - **03 Work plan · Review:** Scroll compared in both themes; left: recovery states.
 - **04 Composer · App:** Picker and warning removal landed; left: compare main states in both themes.
@@ -56,11 +56,11 @@ All 21 pages remain listed. Evidence and unobserved actions are recorded in the 
 | Page | FigCraft id | Owner | Status |
 | --- | --- | --- | --- |
 | 00 Design system | `64424514014` | Cleanup | partly compared: shared controls and material remain |
-| 01 Shell & navigation | `1` | Design | partly compared: sidebar, switcher and notices |
+| 01 Shell & navigation | `1` | Design | partly compared: expanded sidebar geometry in both themes; material remains |
 | 01a Project home | `90194326061` | FigCraft | partly compared: compact dark Active work surface, results and recovery |
 | 01b Project lifecycle | `90194326062` | Store | partly compared: Rename save failure, both themes |
 | 01c Away & briefing | `90194326063` | FigCraft | partly compared: light Waiting layout and scroll recovery |
-| 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice, tools and attachments |
+| 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice, tool width and after-Edit composer geometry |
 | 02a File viewer | `128849023456` | Review | partly compared: Markdown, source, image and focused splitter, both themes |
 | 03 Seat header & work plan | `77309427660` | Review | partly compared: scrolling in both themes; recovery remains |
 | 04 Composer | `68719480652` | App | partly compared: seat image attachment and Hull composer; native glass remains |
