@@ -160,6 +160,8 @@ pub(super) struct ModelPage {
     pub(super) name: String,
     pub(super) models: Vec<hull_runtime::ProviderModel>,
     source: Option<ModelCatalogSource>,
+    discovered_count: usize,
+    discovery_refused: bool,
     pub(super) selected: HashSet<String>,
     pub(super) failed_models: Option<Rc<[String]>>,
     save_retry_cancellation: CancellationToken,
@@ -314,6 +316,8 @@ impl ProviderProfiles {
                     })
                     .collect(),
                 source: None,
+                discovered_count: 0,
+                discovery_refused: false,
                 selected: routes
                     .iter()
                     .filter(|item| item.enabled)
@@ -420,39 +424,45 @@ impl ProviderProfiles {
                         Ok(identified) if identified.credential_denied => {
                             page.load_error = Some("Credential access was denied.".into());
                         }
-                        Ok(identified) => match identified.outcome {
-                            RouteModelDiscovery::Complete { models }
-                            | RouteModelDiscovery::Incomplete { models } => {
-                                if !page.discovery_incomplete {
-                                    let selected = &page.selected;
-                                    let default_model = &page.default_model;
-                                    page.models.retain(|model| {
-                                        selected.contains(&model.id)
-                                            || default_model.as_ref() == Some(&model.id)
-                                    });
-                                }
-                                page.source = Some(if identified.built_in {
-                                    ModelCatalogSource::BuiltIn
-                                } else if identified.cached {
-                                    ModelCatalogSource::LastRecorded
-                                } else {
-                                    ModelCatalogSource::Live
-                                });
-                                for model in models {
-                                    if let Some(existing) =
-                                        page.models.iter_mut().find(|saved| saved.id == model.id)
-                                    {
-                                        *existing = model;
+                        Ok(identified) => {
+                            page.discovery_refused = identified.refused;
+                            match identified.outcome {
+                                RouteModelDiscovery::Complete { models }
+                                | RouteModelDiscovery::Incomplete { models } => {
+                                    page.discovered_count = models.len();
+                                    if !page.discovery_incomplete {
+                                        let selected = &page.selected;
+                                        let default_model = &page.default_model;
+                                        page.models.retain(|model| {
+                                            selected.contains(&model.id)
+                                                || default_model.as_ref() == Some(&model.id)
+                                        });
+                                    }
+                                    page.source = Some(if identified.built_in {
+                                        ModelCatalogSource::BuiltIn
+                                    } else if identified.cached {
+                                        ModelCatalogSource::LastRecorded
                                     } else {
-                                        page.models.push(model);
+                                        ModelCatalogSource::Live
+                                    });
+                                    for model in models {
+                                        if let Some(existing) = page
+                                            .models
+                                            .iter_mut()
+                                            .find(|saved| saved.id == model.id)
+                                        {
+                                            *existing = model;
+                                        } else {
+                                            page.models.push(model);
+                                        }
                                     }
                                 }
+                                RouteModelDiscovery::Failed { reason, retryable } => {
+                                    page.load_error = Some(reason.into());
+                                    page.discovery_retryable = retryable;
+                                }
                             }
-                            RouteModelDiscovery::Failed { reason, retryable } => {
-                                page.load_error = Some(reason.into());
-                                page.discovery_retryable = retryable;
-                            }
-                        },
+                        }
                         Err(_) => {
                             page.load_error = Some("Couldn’t load models.".into());
                         }
@@ -593,15 +603,26 @@ impl ModelPage {
                             .text_size(px(META_SIZE))
                             .line_height(px(16.))
                             .text_color(theme.text_muted)
-                            .child(self.source.map_or_else(
-                                || "Choose the models you want to use.".to_owned(),
-                                |source| {
-                                    format!(
-                                        "{}. Choose the models you want to use.",
-                                        source.label()
-                                    )
-                                },
-                            )),
+                            .child(match (self.load_error.as_ref(), self.source) {
+                                (Some(reason), _) => {
+                                    format!("Couldn’t fetch the live list ({reason}).")
+                                }
+                                (None, Some(ModelCatalogSource::Live)) => {
+                                    format!("Live list: {} models", self.discovered_count)
+                                }
+                                (None, Some(ModelCatalogSource::BuiltIn)) => format!(
+                                    "Couldn’t fetch the live list ({}); showing built-in models.",
+                                    if self.discovery_refused {
+                                        "sign-in not accepted"
+                                    } else {
+                                        "request failed"
+                                    }
+                                ),
+                                (None, Some(ModelCatalogSource::LastRecorded)) => {
+                                    format!("Last recorded list: {} models", self.discovered_count)
+                                }
+                                (None, None) => "Choose the models you want to use.".to_owned(),
+                            }),
                     ),
             )
             .child(
@@ -682,20 +703,7 @@ impl ModelPage {
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
-            .child(header)
-            .when(self.discovery_incomplete, |page| {
-                page.child(
-                    div()
-                        .id("provider-models-incomplete")
-                        .role(gpui::Role::Status)
-                        .aria_label("Model list may be incomplete. Availability is unverified.")
-                        .text_size(px(META_SIZE))
-                        .line_height(px(BODY_LINE_HEIGHT))
-                        .text_color(theme.text_muted)
-                        .child("Model list may be incomplete. Availability is unverified.")
-                        .test_support(),
-                )
-            });
+            .child(header);
         if self.loading && count == 0 && !has_save_error {
             return page
                 .child(

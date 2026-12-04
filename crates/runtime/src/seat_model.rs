@@ -379,6 +379,7 @@ impl Runtime {
             .adapter
             .list_models(route, cancellation.clone())
             .await;
+        catalog_cache::log_fetch(&self.inner.artifact_root, &key, &result).await;
         let refused = matches!(
             &result,
             Err(ProviderError::HttpResponse {
