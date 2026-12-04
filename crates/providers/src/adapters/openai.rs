@@ -294,7 +294,8 @@ impl Provider for OpenAiAdapter {
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
             let (secret, account) = credentials.resolve_access_token(credential_ref).await?;
-            let body = json!({
+            let siwc = matches!(&credentials, OpenAiCredentials::Siwc(_));
+            let mut body = json!({
                 "model": route.model,
                 "input": format!("Search the web once for sources matching this query. For each source, return a very short AI-generated summary linked with a citation, and no general answer: {query}"),
                 "tools": [{"type": "web_search", "search_context_size": "low"}],
@@ -304,10 +305,25 @@ impl Provider for OpenAiAdapter {
                 "max_tool_calls": 1,
                 "store": false,
             });
+            if siwc {
+                body["instructions"] = json!("You are a helpful assistant.");
+                body["stream"] = json!(true);
+                body["input"] = json!([{ "role": "user", "content": [{
+                    "type": "input_text", "text": body["input"]
+                }] }]);
+                if let Some(fields) = body.as_object_mut() {
+                    fields.remove("max_output_tokens");
+                    fields.remove("max_tool_calls");
+                }
+            }
             let request = self.responses_request(&client, &secret, account, &body)?;
             let response = super::shared::send_cancellable(request, &cancellation).await?;
             let response = super::shared::checked_response(response, &cancellation, false).await?;
-            let value = super::shared::response_json_bounded(response, &cancellation).await?;
+            let value = if siwc {
+                codex_search_response(response, cancellation).await?
+            } else {
+                super::shared::response_json_bounded(response, &cancellation).await?
+            };
             parse_openai_native_results(&value, max_results)
         })
     }
@@ -453,6 +469,29 @@ impl Provider for OpenAiAdapter {
                 );
             Ok(Box::pin(stream) as ProviderStream)
         })
+    }
+}
+
+async fn codex_search_response(
+    response: reqwest::Response,
+    cancellation: CancellationToken,
+) -> Result<Value, ProviderError> {
+    let mut events = super::shared::SseResponseStream::new(response, cancellation);
+    loop {
+        let data = events.next_data().await?.ok_or(ProviderError::Protocol)?;
+        let event: Value = serde_json::from_str(&data).map_err(|_| ProviderError::Protocol)?;
+        match event.get("type").and_then(Value::as_str) {
+            Some("response.completed") => {
+                return event
+                    .get("response")
+                    .cloned()
+                    .ok_or(ProviderError::Protocol);
+            }
+            Some("response.failed" | "response.incomplete" | "error") => {
+                return Err(ProviderError::Protocol);
+            }
+            _ => {}
+        }
     }
 }
 
