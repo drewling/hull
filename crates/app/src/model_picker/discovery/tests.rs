@@ -476,17 +476,14 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
     let identified = hull_runtime::IdentifiedRouteModelDiscovery {
         identity: refusal.identity,
         outcome: RouteModelDiscovery::Incomplete {
-            models: hull_runtime::catalog_models("openai")
-                .into_iter()
-                .map(|model| hull_runtime::ProviderModel {
-                    supported_efforts: Vec::new(),
-                    id: model.id.to_owned(),
-                    display_name: None,
-                    context_window_tokens: Some(model.context_window_tokens),
-                    max_output_tokens: Some(model.max_output_tokens),
-                    pricing: None,
-                })
-                .collect(),
+            models: vec![hull_runtime::ProviderModel {
+                id: "fixture-model".to_owned(),
+                display_name: None,
+                context_window_tokens: None,
+                max_output_tokens: None,
+                pricing: None,
+                supported_efforts: Vec::new(),
+            }],
         },
         built_in: true,
         cached: false,
@@ -583,11 +580,6 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
             cx,
         );
         let choices = picker.choices();
-        assert!(choices.iter().any(|choice| {
-            choice
-                .tags
-                .contains(&crate::composer_pill::ModelTag::BuiltIn)
-        }));
         let saved = choices
             .iter()
             .find(|choice| choice.label == "Saved Older Model")
@@ -596,7 +588,7 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
         assert_eq!(
             picker.menu_status(),
             Some(crate::composer_pill::ModelMenuNotice::Text(
-                "Access denied · Built-in models".to_owned()
+                "Provider access was denied. Check its connection in Settings.".to_owned()
             ))
         );
         assert!(picker.discovery_retry_routes.is_empty());
@@ -643,11 +635,6 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
                 .iter()
                 .any(|choice| { choice.label == "Saved Older Model" && choice.selected })
         );
-        assert!(!choices.iter().any(|choice| {
-            choice
-                .tags
-                .contains(&crate::composer_pill::ModelTag::BuiltIn)
-        }));
         assert_eq!(
             picker.menu_status(),
             Some(crate::composer_pill::ModelMenuNotice::Text(

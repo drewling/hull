@@ -181,7 +181,6 @@ impl ModelPicker {
                     for choice in &mut choices {
                         if saved_only {
                             choice.selected = false;
-                            choice.tags.clear();
                             choice.disabled = true;
                         }
                         if label_saved_groups
@@ -247,21 +246,6 @@ impl ModelPicker {
     }
 
     pub fn menu_status(&self) -> Option<ModelMenuNotice> {
-        if let (Some(ModelMenuNotice::PendingModelFailed(message)), Some(status)) =
-            (&self.menu_notice, &self.status)
-            && self.choices().iter().any(|choice| {
-                choice
-                    .tags
-                    .contains(&crate::composer_pill::ModelTag::BuiltIn)
-            })
-        {
-            let message = message
-                .as_deref()
-                .unwrap_or("Couldn’t apply the pending model. Current selection shown.");
-            return Some(ModelMenuNotice::PendingModelFailed(Some(format!(
-                "{message}\n{status}"
-            ))));
-        }
         self.menu_notice
             .clone()
             .or_else(|| {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model_picker::ModelCatalogSource;
 use hull_core::{ProjectId, SeatId};
 use hull_runtime::RouteId;
 
@@ -389,29 +390,22 @@ fn configured_oauth_selection_survives_duplicate_metadata_refresh() {
         route_id: "first".into(),
     });
     let pending = choices(&settings, Some(&selection), true, &[]);
-    assert!(
-        pending
-            .iter()
-            .any(|choice| choice.selected && choice.tags.contains(&ModelTag::Pending))
-    );
-    assert!(
-        pending
-            .iter()
-            .any(|choice| choice.tags.contains(&ModelTag::Active)
-                && choice.target
-                    == Some(ModelChoiceTarget::Configured(SeatModelRoute {
-                        route_id: "saved".into()
-                    })))
-    );
+    assert!(pending.iter().any(|choice| choice.selected
+        && choice.target
+            == Some(ModelChoiceTarget::Configured(SeatModelRoute {
+                route_id: "first".into()
+            }))));
     selection.selection.pending = None;
     for route in &mut settings.route_summaries {
         route.has_credential_metadata = false;
     }
     selection.route_settings = Some(settings.clone());
     let disconnected = choices(&settings, Some(&selection), true, &[]);
-    assert!(disconnected.iter().any(|choice| choice.selected
-        && choice.disabled
-        && choice.tags.contains(&ModelTag::Offline)));
+    assert!(
+        disconnected
+            .iter()
+            .any(|choice| choice.selected && choice.disabled)
+    );
 }
 
 #[test]
@@ -470,7 +464,6 @@ fn known_disconnected_selection_keeps_its_saved_model_instead_of_generic_copy() 
         .find(|choice| choice.label == crate::model_display::name(&model) && choice.selected)
         .expect("saved disconnected model");
     assert!(saved.disabled);
-    assert!(saved.tags.contains(&ModelTag::Offline));
     assert!(
         shown
             .iter()
@@ -695,13 +688,11 @@ fn failed_pending_selection_keeps_saved_group_headings_and_marks_only_current() 
         .find(|choice| choice.label == "GPT-Current")
         .expect("current model is shown");
     assert!(current.selected);
-    assert_eq!(current.tags, [ModelTag::Active]);
     let failed = shown
         .iter()
         .find(|choice| choice.label == "GPT-Test")
         .expect("failed pending model remains available");
     assert!(!failed.selected);
-    assert!(failed.tags.is_empty());
     assert!(
         shown
             .iter()
@@ -755,7 +746,6 @@ fn mounted_menu_distinguishes_pending_from_failed_selection(cx: &mut gpui::TestA
     let (settings, mut selection) = pending_fixture();
     let pending = choices(&settings, Some(&selection), false, &[]);
     assert!(pending[1].selected);
-    assert_eq!(pending[1].tags, [ModelTag::Pending]);
     assert!(
         !pending[1].label.contains("applies next turn"),
         "the state is a tag now, not label text"

@@ -8,13 +8,10 @@ use gpui_kit::TestSupportExt;
 
 use super::{
     MODEL_ACTION_ICON_SIZE, MODEL_HEADING_INSET, MODEL_ICON_SIZE, MODEL_NOT_CONNECTED_HEIGHT,
-    MODEL_NOT_CONNECTED_LABEL_SIZE, MODEL_TAG_HEIGHT, MODEL_TAG_PADDING, ModelMenu, enabled,
-    is_model,
+    MODEL_NOT_CONNECTED_LABEL_SIZE, MODEL_TAG_PADDING, ModelMenu, enabled, is_model,
 };
-use crate::composer_pill::{
-    ModelChoiceTarget, ModelPickerChoice, ModelPickerChoiceStyle, ModelTag,
-};
-use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, LABEL_SIZE, META_SIZE, spacing};
+use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice, ModelPickerChoiceStyle};
+use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, META_SIZE, spacing};
 
 const MODEL_LOOKUP_RETRY_WIDTH: f32 = 72.0;
 const MODEL_LABEL_INDENT: f32 = 24.0;
@@ -140,7 +137,6 @@ impl ModelMenu {
             .when_some(suffix, |row, suffix| {
                 row.child(div().flex_none().text_color(theme.text_muted).child(suffix))
             })
-            .children(choice.tags.iter().map(|tag| model_tag(tag, cx)))
             .when(choice.selected && !self.show_settings, |row| {
                 row.child(
                     Icon::new(IconName::Check)
@@ -289,26 +285,6 @@ fn model_choice_label(
         .managed_tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
 }
 
-fn model_tag(tag: &ModelTag, cx: &Context<ModelMenu>) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    div()
-        .h(px(MODEL_TAG_HEIGHT))
-        .flex_none()
-        .px(px(MODEL_TAG_PADDING))
-        .flex()
-        .items_center()
-        .when(matches!(tag, ModelTag::Pending), |badge| {
-            badge.bg(theme.surface)
-        })
-        .when(!matches!(tag, ModelTag::Pending), |badge| {
-            badge.border_1().border_color(theme.border)
-        })
-        .rounded(px(spacing::XXS))
-        .text_size(px(LABEL_SIZE))
-        .text_color(theme.text_muted)
-        .child(tag.label())
-}
-
 /// The neutral empty-connection heading from the named model-menu frame.
 pub(super) fn not_connected_status(cx: &App) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
@@ -386,10 +362,6 @@ pub(super) fn choice_accessible_label(
     } else {
         choice.label.clone()
     };
-    for tag in &choice.tags {
-        label.push_str(", ");
-        label.push_str(tag.spoken());
-    }
     if let Some(route_suffix) = route_suffix {
         label.push_str(", ");
         label.push_str(route_suffix.strip_prefix(" · ").unwrap_or(route_suffix));

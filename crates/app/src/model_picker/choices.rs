@@ -3,9 +3,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use hull_core::SeatModelRoute;
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelSelectionView};
 
-use super::{DiscoveredModel, ModelCatalogSource};
+use super::DiscoveredModel;
 
-use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice, ModelTag};
+use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice};
 
 type ModelIdentity = (String, String);
 type ProviderGroups = BTreeMap<(bool, &'static str), Vec<ModelPickerChoice>>;
@@ -68,7 +68,7 @@ pub(super) fn choices(
         }
         choices.extend(group);
     }
-    annotate_choices(&mut choices, settings, selection, selected, failed);
+    annotate_choices(&mut choices, settings, selected, failed);
     choices
 }
 
@@ -89,42 +89,9 @@ pub(super) fn route_display_names(settings: &HostProviderRouteSettings) -> HashM
 fn annotate_choices(
     choices: &mut Vec<ModelPickerChoice>,
     settings: &HostProviderRouteSettings,
-    selection: Option<&SeatModelSelectionView>,
     selected: Option<&SeatModelRoute>,
     failed: Option<&SeatModelRoute>,
 ) {
-    let running = selection.is_some_and(|view| {
-        matches!(
-            view.current_route,
-            hull_runtime::SeatModelRouteStatus::Configured { .. }
-        )
-    });
-    if failed.is_none() && selection.is_some_and(|view| view.selection.pending.is_some()) {
-        // The chosen model applies next turn; the model running now stays marked Active.
-        let current = selection.and_then(|view| {
-            view.selection
-                .current
-                .clone()
-                .map(ModelChoiceTarget::Configured)
-        });
-        for choice in choices.iter_mut() {
-            if choice.selected {
-                choice.tags.push(ModelTag::Pending);
-            } else if running && choice.target == current {
-                choice.tags.push(ModelTag::Active);
-            }
-        }
-    } else {
-        for choice in choices.iter_mut().filter(|choice| choice.selected) {
-            // A saved choice whose provider cannot be used is Offline; otherwise it is the one running.
-            if choice.disabled {
-                choice.tags.push(ModelTag::Offline);
-            } else if running {
-                choice.tags.push(ModelTag::Active);
-            }
-        }
-    }
-
     if let Some(failed) = failed {
         for choice in choices.iter_mut() {
             if choice.target.as_ref() == Some(&ModelChoiceTarget::Configured(failed.clone())) {
@@ -317,13 +284,6 @@ fn discovered_choices(
             ModelPickerChoice {
                 label: crate::model_display::label(model, discovered.model.display_name.as_deref()),
                 route_label: route_display_names.get(route.id.as_str()).cloned(),
-                tags: match discovered.source {
-                    ModelCatalogSource::Live => Vec::new(),
-                    ModelCatalogSource::BuiltIn => vec![crate::composer_pill::ModelTag::BuiltIn],
-                    ModelCatalogSource::LastRecorded => {
-                        vec![crate::composer_pill::ModelTag::LastRecorded]
-                    }
-                },
                 target: Some(ModelChoiceTarget::Catalog {
                     source_route,
                     model: model.clone(),

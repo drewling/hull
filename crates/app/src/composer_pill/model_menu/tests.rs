@@ -826,7 +826,6 @@ fn open_matching_routes(view: &Entity<ModelMenuHarness>, window: &mut VisualTest
             this.props.model_choices[0].selected = true;
             this.props.model_choices[0].disabled = true;
             this.props.model_choices[0].disabled_reason = None;
-            this.props.model_choices[0].tags = vec![ModelTag::Offline];
             this.props.model_choices[1].selected = false;
             this.props.model_choices[1].target = Some(ModelChoiceTarget::Catalog {
                 source_route: hull_runtime::RouteId::from(FIRST_ROUTE_ID),

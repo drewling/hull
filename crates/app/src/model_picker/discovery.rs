@@ -730,19 +730,9 @@ fn update_discovered_models(
     this.discovery_error = (!this.discovery_retry_routes.is_empty()
         || !this.discovery_reopen_routes.is_empty())
     .then(|| request.discovery_cancellation.clone());
-    let choices = this.choices();
-    let builtin_visible = choices.iter().any(|choice| {
-        choice
-            .tags
-            .contains(&crate::composer_pill::ModelTag::BuiltIn)
-    });
     if !this.saved_notice_pending {
         this.status = if credential_denied {
             Some("macOS denied access to a saved provider credential.".to_owned())
-        } else if builtin_visible && provider_denied {
-            Some("Access denied · Built-in models".to_owned())
-        } else if builtin_visible {
-            Some("Fetch failed · Built-in models".to_owned())
         } else if provider_denied {
             Some("Provider access was denied. Check its connection in Settings.".to_owned())
         } else if live_incomplete {
