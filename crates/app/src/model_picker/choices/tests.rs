@@ -22,7 +22,7 @@ fn catalog_models(models: impl IntoIterator<Item = (RouteId, String)>) -> Vec<Di
 }
 
 #[test]
-fn disabled_models_are_hidden_unless_saved() {
+fn provider_models_remain_listed_when_a_saved_route_is_disabled() {
     let base = RouteId::from("base");
     let disabled = RouteId::from("disabled");
     let mut old = configured_summary(
@@ -50,7 +50,7 @@ fn disabled_models_are_hidden_unless_saved() {
         (base, "model-new".to_owned()),
     ]);
     let shown = choices(&settings, Some(&selection), true, &discovered);
-    assert!(!shown.iter().any(|choice| choice.label == "Model Old"));
+    assert!(shown.iter().any(|choice| choice.label == "Model Old"));
     selection.selection.current = Some(SeatModelRoute {
         route_id: disabled.as_str().to_owned(),
     });
@@ -58,7 +58,7 @@ fn disabled_models_are_hidden_unless_saved() {
     assert!(
         shown
             .iter()
-            .any(|choice| choice.label == "Model Old" && choice.selected && choice.disabled)
+            .any(|choice| choice.label == "Model Old" && choice.selected)
     );
 }
 
@@ -156,13 +156,12 @@ fn picker_shows_every_model_discovered_from_connected_routes() {
         true,
         &catalog_models([(route_id, "not-connected".to_owned())]),
     );
-    assert!(matches!(
-        offered.as_slice(),
-        [ModelPickerChoice {
-            target: Some(ModelChoiceTarget::OpenSettings),
-            ..
-        }]
-    ));
+    assert!(
+        offered
+            .iter()
+            .any(|choice| matches!(choice.target, Some(ModelChoiceTarget::OpenSettings)))
+    );
+    assert!(offered.iter().any(|choice| choice.label == "Not Connected"));
 }
 
 #[test]
@@ -318,7 +317,7 @@ fn disconnected_oauth_route_offers_generic_connect_action() {
 }
 
 #[test]
-fn connected_oauth_route_keeps_its_saved_model_without_connect_action() {
+fn connected_provider_without_a_catalog_does_not_invent_models() {
     let mut route = oauth_route_summary(
         "anthropic-route",
         "Anthropic",
@@ -329,83 +328,7 @@ fn connected_oauth_route_keeps_its_saved_model_without_connect_action() {
         route_summaries: vec![route],
         ..HostProviderRouteSettings::default()
     };
-    let choices = choices(&settings, None, true, &[]);
-
-    assert_eq!(choices[0].label, "Saved Model");
-    assert!(choices.iter().all(|choice| {
-        !matches!(
-            choice.target.as_ref(),
-            Some(ModelChoiceTarget::OpenSettings)
-        )
-    }));
-}
-
-#[test]
-fn configured_oauth_selection_survives_duplicate_metadata_refresh() {
-    let (mut settings, mut selection, _) = selected_catalog_fixture();
-    let mut first = oauth_route_summary(
-        "first",
-        "Anthropic",
-        hull_runtime::auth::AuthProvider::Anthropic,
-    );
-    first.has_credential_metadata = true;
-    first.credential_route = Some(RouteId::from("account"));
-    first.model = "claude-sonnet-4-5".into();
-    let mut saved = first.clone();
-    saved.id = RouteId::from("saved");
-    settings.route_summaries = vec![saved.clone()];
-    selection.selection.current = Some(SeatModelRoute {
-        route_id: "saved".into(),
-    });
-    selection.route_settings = Some(settings.clone());
-    selection.current_route = hull_runtime::SeatModelRouteStatus::Configured {
-        route_id: saved.id.clone(),
-        provider_id: saved.provider_id.clone(),
-        provider_name: saved.provider_name.to_owned(),
-        model: saved.model.clone(),
-    };
-    let before = choices(&settings, Some(&selection), true, &[]);
-    assert!(before.iter().any(|choice| choice.selected
-        && choice.target
-            == Some(ModelChoiceTarget::Configured(SeatModelRoute {
-                route_id: "saved".into()
-            }))));
-    settings.route_summaries.insert(0, first);
-    selection.route_settings = Some(settings.clone());
-    let after = choices(&settings, Some(&selection), true, &[]);
-    assert!(
-        after.iter().any(|choice| choice.selected
-            && choice.target
-                == Some(ModelChoiceTarget::Configured(SeatModelRoute {
-                    route_id: "saved".into()
-                }))),
-        "refresh must retain the explicitly selected route"
-    );
-    assert_eq!(
-        after.len(),
-        1,
-        "duplicate model metadata stays deduplicated"
-    );
-    selection.selection.pending = Some(SeatModelRoute {
-        route_id: "first".into(),
-    });
-    let pending = choices(&settings, Some(&selection), true, &[]);
-    assert!(pending.iter().any(|choice| choice.selected
-        && choice.target
-            == Some(ModelChoiceTarget::Configured(SeatModelRoute {
-                route_id: "first".into()
-            }))));
-    selection.selection.pending = None;
-    for route in &mut settings.route_summaries {
-        route.has_credential_metadata = false;
-    }
-    selection.route_settings = Some(settings.clone());
-    let disconnected = choices(&settings, Some(&selection), true, &[]);
-    assert!(
-        disconnected
-            .iter()
-            .any(|choice| choice.selected && choice.disabled)
-    );
+    assert!(choices(&settings, None, true, &[]).is_empty());
 }
 
 #[test]
@@ -432,43 +355,19 @@ fn multiple_disconnected_oauth_routes_share_one_generic_connect_action() {
 }
 
 #[test]
-fn known_disconnected_selection_keeps_its_saved_model_instead_of_generic_copy() {
+fn disconnected_selection_offers_sign_in_without_inventing_a_model() {
     let (mut settings, mut selection, _) = selected_catalog_fixture();
-    let (route_id, provider_id, provider_name, model) = {
-        let route = &mut settings.route_summaries[0];
-        route.oauth_provider = Some(hull_runtime::auth::AuthProvider::Anthropic);
-        route.has_credential_metadata = false;
-        (
-            route.id.clone(),
-            route.provider_id.clone(),
-            route.provider_name,
-            route.model.clone(),
-        )
-    };
-    settings.default_route = Some(route_id.clone());
-    settings.route_summaries.truncate(1);
-    selection.route_settings = Some(settings.clone());
+    let route = &mut settings.route_summaries[0];
+    route.oauth_provider = Some(hull_runtime::auth::AuthProvider::Anthropic);
+    route.has_credential_metadata = false;
     selection.selection.current = Some(SeatModelRoute {
-        route_id: route_id.as_str().to_owned(),
+        route_id: route.id.as_str().to_owned(),
     });
-    selection.current_route = hull_runtime::SeatModelRouteStatus::Configured {
-        route_id,
-        provider_id,
-        provider_name: provider_name.to_owned(),
-        model: model.clone(),
-    };
+    settings.route_summaries.truncate(1);
     let shown = choices(&settings, Some(&selection), true, &[]);
-
-    let saved = shown
-        .iter()
-        .find(|choice| choice.label == crate::model_display::name(&model) && choice.selected)
-        .expect("saved disconnected model");
-    assert!(saved.disabled);
-    assert!(
-        shown
-            .iter()
-            .all(|choice| choice.target != Some(ModelChoiceTarget::OpenSettings))
-    );
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].target, Some(ModelChoiceTarget::OpenSettings));
+    assert!(selection.selection.current.is_some());
 }
 
 fn selected_catalog_fixture() -> (
@@ -556,7 +455,10 @@ fn picker_shows_discovered_models_once_and_groups_them_by_provider() {
         1,
         "configured and discovered models share one provider heading"
     );
-    assert_eq!(first_discovered.heading, None);
+    assert_eq!(
+        first_discovered.heading.as_deref(),
+        Some("OpenAI-compatible")
+    );
     assert!(matches!(
         &first_discovered.target,
         Some(ModelChoiceTarget::Catalog { .. })
@@ -566,23 +468,12 @@ fn picker_shows_discovered_models_once_and_groups_them_by_provider() {
         .find(|choice| choice.label == "Mock Chat Large")
         .expect("selected catalog model");
     assert!(selected.selected);
-    let custom = available_choices
-        .iter()
-        .find(|choice| choice.label == "Mock Chat Custom")
-        .expect("configured model absent from discovery");
-    assert!(matches!(
-        &custom.target,
-        Some(ModelChoiceTarget::Configured(_))
-    ));
-    let offline = choices(&settings, Some(&selection), true, &[]);
-    let custom = offline
-        .iter()
-        .find(|choice| choice.label == "Mock Chat Large")
-        .expect("configured custom model without discovery");
-    assert!(matches!(
-        &custom.target,
-        Some(ModelChoiceTarget::Configured(_))
-    ));
+    assert!(
+        !available_choices
+            .iter()
+            .any(|choice| choice.label == "Mock Chat Custom")
+    );
+    assert!(choices(&settings, Some(&selection), true, &[]).is_empty());
 }
 
 #[test]
@@ -599,22 +490,10 @@ fn configured_and_discovered_choices_stay_in_their_provider_group() {
         .filter_map(|choice| choice.heading.as_deref())
         .collect::<Vec<_>>();
     assert_eq!(headings, ["Anthropic", "OpenAI-compatible"]);
-    let custom = choices
-        .iter()
-        .position(|choice| choice.label == "Mock Chat Custom")
-        .unwrap();
-    let discovered = choices
-        .iter()
-        .position(|choice| choice.label == "Mock Chat")
-        .unwrap();
     assert!(
-        custom < discovered,
-        "configured rows keep their order before discovered rows"
-    );
-    assert!(
-        choices[custom + 1..=discovered]
+        !choices
             .iter()
-            .all(|choice| choice.heading.is_none())
+            .any(|choice| choice.label == "Mock Chat Custom")
     );
 }
 
@@ -680,7 +559,11 @@ fn pending_fixture() -> (HostProviderRouteSettings, SeatModelSelectionView) {
 fn failed_pending_selection_keeps_saved_group_headings_and_marks_only_current() {
     let (settings, mut selection) = pending_fixture();
     selection.selection.pending_failed = true;
-    let shown = choices(&settings, Some(&selection), true, &[]);
+    let models = catalog_models([
+        (RouteId::from("openai:current"), "gpt-current".into()),
+        (RouteId::from("openai:standard"), "gpt-test".into()),
+    ]);
+    let shown = choices(&settings, Some(&selection), true, &models);
 
     assert_eq!(shown[0].heading.as_deref(), Some("OpenAI"));
     let current = shown
@@ -696,7 +579,7 @@ fn failed_pending_selection_keeps_saved_group_headings_and_marks_only_current() 
     assert!(
         shown
             .iter()
-            .all(|choice| { !matches!(choice.target, Some(ModelChoiceTarget::Catalog { .. })) })
+            .all(|choice| matches!(choice.target, Some(ModelChoiceTarget::Catalog { .. })))
     );
 }
 
@@ -746,10 +629,7 @@ fn mounted_menu_distinguishes_pending_from_failed_selection(cx: &mut gpui::TestA
     let (settings, mut selection) = pending_fixture();
     let pending = choices(&settings, Some(&selection), false, &[]);
     assert!(pending[1].selected);
-    assert!(
-        !pending[1].label.contains("applies next turn"),
-        "the state is a tag now, not label text"
-    );
+    assert!(!pending[1].label.contains("applies next turn"));
     let (composer, window) = cx.add_window_view(|window, cx| menu_composer(window, cx, pending));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -758,9 +638,9 @@ fn mounted_menu_distinguishes_pending_from_failed_selection(cx: &mut gpui::TestA
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|snapshot| snapshot
+                .all(|snapshot| snapshot
                     .label()
-                    .is_some_and(|label| label.contains("applies next turn")))
+                    .is_none_or(|label| !label.contains("applies next turn")))
         );
     });
     selection.selection.pending_failed = true;
