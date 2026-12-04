@@ -24,7 +24,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 - **Providers · Runtime, QA:** Code verified with fake servers (live lists, refusal latch, fallback); verify with the user's real accounts too (OpenAI/ChatGPT, Anthropic, OpenRouter, images); the team does it, no asking.
 - **Shared controls · App, Cleanup:** Ghost pressed matched in light and dark; left: shared Button, native glass and accessible fallback parity.
 - **Shared toast · QA:** Shared variants exist; left: unobstructed placement and wrapping without content jumps.
-- **Shared dialog and forms · App:** Shared composition exists; left: land and compare shared title/close alignment in representative forms.
+- **Shared dialog and forms · App:** Shared title/close alignment landed; left: compare it in representative forms.
 - **Shared lists · Store:** Scroll continuation and guarded Retry are implemented; left: confirm shared list parity in representative states.
 - **Skill installation · Runtime, QA:** Preview and destination checks exist; left: prove the complete pinned path was presented before any write, or fail without writing.
 
@@ -34,7 +34,7 @@ Each unfinished page needs its main states compared in light and dark, plus its 
 
 - **00 Design system · Cleanup:** Shared controls partly compared; left: signed Button, glass and toast parity.
 - **01 Shell · Design:** Sidebar and switcher partly compared; left: main states in both themes and shared notices.
-- **01a Project home · FigCraft:** Completed results and recovery partly compared; left: main states in both themes and safe links.
+- **01a Project home · FigCraft:** Completed results and recovery partly compared; left: main states in both themes.
 - **01b Lifecycle · Store:** Rename Retry updates the titlebar; left: check main states in both themes.
 - **01c Away · FigCraft, Runtime:** Scroll continuation and recovery checked in scratch; left: main states in both themes.
 - **02 Transcript · Store:** Tool rows and failed-image Edit partly compared; left: main states in both themes.
