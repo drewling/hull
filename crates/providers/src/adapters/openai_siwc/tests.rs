@@ -13,6 +13,8 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+const CALLBACK_PATH: &str = "/auth/callback";
+
 #[derive(Clone)]
 struct TraceBuffer(Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -288,7 +290,7 @@ async fn send_callback(address: std::net::SocketAddr, state: &str, client_id: Op
         query.push_str(client_id);
     }
     let request = format!(
-        "GET {CALLBACK_PATH}?{query} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "GET {CALLBACK_PATH}?{query} HTTP/1.1\r\nHost: localhost:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         address.port()
     );
     let mut stream = TcpStream::connect(address).await.expect("connect callback");
@@ -305,7 +307,7 @@ async fn send_callback(address: std::net::SocketAddr, state: &str, client_id: Op
 
 async fn send_cancel_callback(address: std::net::SocketAddr, state: &str) {
     let request = format!(
-        "GET {CALLBACK_PATH}?state={state}&error=access_denied HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "GET {CALLBACK_PATH}?state={state}&error=access_denied HTTP/1.1\r\nHost: localhost:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         address.port()
     );
     let mut stream = TcpStream::connect(address).await.expect("connect callback");
