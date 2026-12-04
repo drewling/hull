@@ -472,29 +472,6 @@ impl Provider for OpenAiAdapter {
     }
 }
 
-async fn codex_search_response(
-    response: reqwest::Response,
-    cancellation: CancellationToken,
-) -> Result<Value, ProviderError> {
-    let mut events = super::shared::SseResponseStream::new(response, cancellation);
-    loop {
-        let data = events.next_data().await?.ok_or(ProviderError::Protocol)?;
-        let event: Value = serde_json::from_str(&data).map_err(|_| ProviderError::Protocol)?;
-        match event.get("type").and_then(Value::as_str) {
-            Some("response.completed") => {
-                return event
-                    .get("response")
-                    .cloned()
-                    .ok_or(ProviderError::Protocol);
-            }
-            Some("response.failed" | "response.incomplete" | "error") => {
-                return Err(ProviderError::Protocol);
-            }
-            _ => {}
-        }
-    }
-}
-
 fn parse_openai_native_results(
     value: &Value,
     max_results: usize,
@@ -662,7 +639,7 @@ mod request;
 use request::request_body;
 
 mod stream;
-use stream::OpenAiStreamState;
+use stream::{OpenAiStreamState, codex_search_response};
 
 #[cfg(test)]
 mod tests;
