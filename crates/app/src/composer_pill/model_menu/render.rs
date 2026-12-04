@@ -105,7 +105,6 @@ impl Render for ModelMenu {
         })
         .w_full()
         .h(px((model_count as f32 * 32.).min(320.)))
-        .flex_shrink()
         .track_scroll(&self.model_scroll);
         crate::components::composer_menu_shell("model-menu", cx)
             .map(|menu| crate::components::popup_fallback_scroll(menu, &self.fallback_scroll))
