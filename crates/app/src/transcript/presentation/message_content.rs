@@ -261,7 +261,8 @@ fn render_code_block(
     let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
 
     div()
-        .w_full()
+        .mx(px(crate::theme::spacing::XS))
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
