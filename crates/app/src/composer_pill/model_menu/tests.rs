@@ -744,6 +744,60 @@ fn open_model_menu(view: &Entity<ModelMenuHarness>, window: &mut VisualTestConte
 }
 
 #[gpui::test]
+fn model_picker_builds_only_visible_rows_for_large_catalog(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.props.model_choices = (0..500)
+                .map(|index| ModelPickerChoice {
+                    label: format!("Model {index}"),
+                    target: Some(ModelChoiceTarget::Catalog {
+                        source_route: hull_runtime::RouteId::from("fixture"),
+                        model: format!("model-{index}"),
+                    }),
+                    ..Default::default()
+                })
+                .collect();
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let chip = window.debug_bounds("model-menu-trigger-button").unwrap();
+    let opened = std::time::Instant::now();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let models = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|item| item.role() == Some(gpui::Role::MenuItemRadio))
+            .count();
+        assert!(
+            models > 0 && models <= 20,
+            "rendered {models} of 500 models"
+        );
+    });
+    let open_time = opened.elapsed();
+    let first = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.role() == Some(gpui::Role::MenuItemRadio))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    let hovered = std::time::Instant::now();
+    window.simulate_mouse_move(first, None, gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    eprintln!(
+        "500-model menu open: {open_time:?}; hover: {:?}",
+        hovered.elapsed()
+    );
+}
+
+#[gpui::test]
 fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);

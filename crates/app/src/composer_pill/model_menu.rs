@@ -42,6 +42,7 @@ pub(crate) struct ModelMenu {
     settings_highlighted: bool,
     show_settings: bool,
     scroll: ScrollHandle,
+    model_scroll: gpui::UniformListScrollHandle,
     pub(crate) fallback_scroll: FallbackScroll,
     fallback_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
     was_fallback: bool,
@@ -90,6 +91,7 @@ impl ModelMenu {
             settings_highlighted: false,
             show_settings,
             scroll: ScrollHandle::new(),
+            model_scroll: gpui::UniformListScrollHandle::default(),
             fallback_scroll,
             fallback_reveal_pending: std::rc::Rc::new(std::cell::Cell::new(false)),
             was_fallback: false,
@@ -277,6 +279,24 @@ impl ModelMenu {
             .position(|(index, _)| *index == self.selected)
             .unwrap_or(visible.len());
         self.scroll.scroll_to_item(prefix + row);
+        let mut slot = 0;
+        let mut pending_heading = false;
+        for (index, choice) in self.choices.iter().enumerate() {
+            pending_heading |= choice.heading.is_some();
+            if !Self::visible(choice, &query) || !is_model(choice) {
+                continue;
+            }
+            if pending_heading {
+                slot += 1;
+                pending_heading = false;
+            }
+            if index == self.selected {
+                self.model_scroll
+                    .scroll_to_item(slot, gpui::ScrollStrategy::Nearest);
+                break;
+            }
+            slot += 1;
+        }
     }
 
     fn dismiss_to_return_focus(&self, window: &mut Window, cx: &mut Context<Self>) {

@@ -53,6 +53,59 @@ impl Render for ModelMenu {
                 .any(|(index, _)| self.choices.get(*index).is_some_and(is_model)),
             &query,
         );
+        let mut model_rows = Vec::new();
+        for (index, heading) in &rows {
+            if self.choices.get(*index).is_some_and(is_model) {
+                if let Some(heading) = heading {
+                    model_rows.push((None, Some(heading.clone())));
+                }
+                model_rows.push((Some(*index), None));
+            }
+        }
+        let model_count = model_rows.len();
+        let owner = cx.weak_entity();
+        let model_list = gpui::uniform_list("model-choices", model_count, move |range, _, cx| {
+            owner
+                .update(cx, |this, cx| {
+                    range
+                        .filter_map(|slot| {
+                            let (index, heading) = model_rows.get(slot)?;
+                            let child = if let Some(heading) = heading {
+                                div()
+                                    .flex()
+                                    .items_end()
+                                    .pl(px(MODEL_HEADING_INSET))
+                                    .gap(px(MODEL_TAG_PADDING))
+                                    .pb(px(spacing::XXS))
+                                    .children(provider_mark(heading, cx.hull_theme()).map(
+                                        |(path, color)| {
+                                            gpui::svg()
+                                                .path(path)
+                                                .size(px(MODEL_ICON_SIZE))
+                                                .text_color(color)
+                                        },
+                                    ))
+                                    .text_size(px(LABEL_SIZE))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(cx.hull_theme().text_faint)
+                                    .child(heading.clone())
+                                    .into_any_element()
+                            } else {
+                                let index = (*index)?;
+                                let choice = this.choices.get(index)?;
+                                this.item(index, choice, cx)
+                                    .child(this.row(index, choice, keyboard, cx))
+                                    .into_any_element()
+                            };
+                            Some(div().h(px(32.)).w_full().child(child).into_any_element())
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+        .w_full()
+        .h(px((model_count as f32 * 32.).min(320.)))
+        .track_scroll(&self.model_scroll);
         crate::components::composer_menu_shell("model-menu", cx)
             .map(|menu| crate::components::popup_fallback_scroll(menu, &self.fallback_scroll))
             .when(no_search, |menu| {
@@ -255,64 +308,20 @@ impl Render for ModelMenu {
                                 .test_support(),
                         )
                     })
-                    .children(rows.into_iter().filter_map(|(index, heading)| {
-                        self.choices.get(index).map(|choice| {
-                            let (scroll, active) = self.fallback_scroll.clone();
-                            let pending = self.fallback_reveal_pending.clone();
-                            let highlighted = self.selected == index;
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_shrink_0()
-                                .when_some(heading, |row, heading| {
-                                    row.child(
-                                        div()
-                                            .h(px(MODEL_HEADING_HEIGHT))
-                                            .flex()
-                                            .items_end()
-                                            .gap(px(MODEL_TAG_PADDING))
-                                            .pb(px(spacing::XXS))
-                                            .pl(px(MODEL_HEADING_INSET))
-                                            .child(
-                                                div()
-                                                    .size(px(MODEL_ICON_SIZE))
-                                                    .flex_shrink_0()
-                                                    .children(
-                                                        provider_mark(&heading, cx.hull_theme())
-                                                            .map(|(path, color)| {
-                                                                gpui::svg()
-                                                                    .path(path)
-                                                                    .size(px(MODEL_ICON_SIZE))
-                                                                    .text_color(color)
-                                                            }),
-                                                    ),
-                                            )
-                                            .text_size(px(LABEL_SIZE))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(cx.hull_theme().text_faint)
-                                            .child(heading),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .id(("model-reveal", index))
-                                        .on_prepaint(crate::components::reveal_keyboard_highlight(
-                                            scroll,
-                                            active,
-                                            highlighted,
-                                            pending,
-                                        ))
-                                        .child(if is_removed(choice) {
-                                            model_warning::removed_notice(choice, cx)
-                                                .into_any_element()
-                                        } else {
-                                            self.item(index, choice, cx)
-                                                .child(self.row(index, choice, keyboard, cx))
-                                                .into_any_element()
-                                        }),
-                                )
+                    .children(rows.into_iter().filter_map(|(index, _)| {
+                        let choice = self.choices.get(index)?;
+                        if is_model(choice) {
+                            return None;
+                        }
+                        Some(if is_removed(choice) {
+                            model_warning::removed_notice(choice, cx).into_any_element()
+                        } else {
+                            self.item(index, choice, cx)
+                                .child(self.row(index, choice, keyboard, cx))
+                                .into_any_element()
                         })
-                    })),
+                    }))
+                    .child(model_list),
             )
             .when(self.has_settings_footer(), |menu| {
                 let (scroll, active) = self.fallback_scroll.clone();
