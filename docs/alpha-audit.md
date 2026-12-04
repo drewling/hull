@@ -37,8 +37,8 @@ Each unfinished page needs its main states compared in light and dark, plus its 
 - **01b Lifecycle · Store:** Rename Retry updates the titlebar; left: check main states in both themes.
 - **01c Away · FigCraft, Runtime:** Scroll continuation and recovery checked in scratch; left: main states in both themes.
 - **02 Transcript · Store:** Tool width and after-Edit composer geometry compared; left: other main states.
-- **02a Viewer · Review:** Markdown, source, image, unsupported body and focused splitter compared; left: remaining states.
-- **03 Work plan · Review:** Scroll compared in both themes; left: recovery states.
+- **02a Viewer · Review:** Markdown, source, image, unsupported body, Loading and focused splitter compared; left: remaining states.
+- **03 Work plan · Review:** Scroll and dark initial-failure notice compared; left: other recovery states.
 - **04 Composer · App:** Picker and warning removal landed; light attachment-error notice compared; left: main states in both themes.
 - **05 Models and commands · App:** Ghost pressed matched in both themes; left: picker and command main states in both themes.
 - **06 Providers · FigCraft:** Catalog and save recovery partly compared; left: main states in both themes.
@@ -61,8 +61,8 @@ All 21 pages remain listed. Evidence and unobserved actions are recorded in the 
 | 01b Project lifecycle | `90194326062` | Store | partly compared: Rename save failure, both themes |
 | 01c Away & briefing | `90194326063` | FigCraft | partly compared: light Waiting layout and scroll recovery |
 | 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice, tool width and after-Edit composer geometry |
-| 02a File viewer | `128849023456` | Review | partly compared: Markdown, source, image, unsupported body and focused splitter, both themes |
-| 03 Seat header & work plan | `77309427660` | Review | partly compared: scrolling in both themes; recovery remains |
+| 02a File viewer | `128849023456` | Review | partly compared: Markdown, source, image, unsupported body, Loading and focused splitter, both themes |
+| 03 Seat header & work plan | `77309427660` | Review | partly compared: scrolling in both themes and dark initial-failure notice; recovery remains |
 | 04 Composer | `68719480652` | App | partly compared: seat image attachment, Hull composer and light attachment-error notice; native glass remains |
 | 05 Models & skill commands | `64424514012` | App | partly compared: skill token insertion and no-match anchor |
 | 06 Settings / Providers | `64424514013` | FigCraft | partly compared: catalog and selection |
