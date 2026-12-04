@@ -173,13 +173,13 @@ async fn run_reload(
         })
         .ok()
         .is_some_and(|loaded| loaded);
-    if request.discover_models && selection_loaded {
+    if selection_loaded {
         let cached = load_cached_models(&request, &cache_routes).await;
         if !cached.is_empty() && !request.discovery_cancellation.is_cancelled() {
             this.update(cx, |this, cx| update_cached_models(this, cached, cx))
                 .ok();
         }
-        if request.discovery_routes.is_empty() {
+        if !request.discover_models || request.discovery_routes.is_empty() {
             return;
         }
         let ((models, result, retry_routes, completed_routes, denied_routes), refusals) =
