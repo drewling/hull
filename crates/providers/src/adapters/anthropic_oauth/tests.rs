@@ -528,10 +528,16 @@ async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
             let (mut stream, _) = listener.accept().await.unwrap();
             let _ = read_request(&mut stream).await;
             use tokio::io::AsyncWriteExt as _;
+            let body = match status {
+                400 => r#"{"error":"invalid_grant"}"#,
+                403 => r#"{"error":"synthetic-secret-must-not-leak"}"#,
+                _ => "",
+            };
             stream
                 .write_all(
                     format!(
-                        "HTTP/1.1 {status} Test\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        "HTTP/1.1 {status} Test\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
                     )
                     .as_bytes(),
                 )
@@ -547,7 +553,8 @@ async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
         server.await.unwrap();
         assert!(matches!(
             result,
-            Err(crate::ProviderError::HttpResponse { status: actual, .. }) if actual == status
+            Err(crate::ProviderError::HttpResponse { status: actual, ref message, .. })
+                if actual == status && message.as_deref() == (status == 400).then_some("invalid_grant")
         ));
     }
 }
