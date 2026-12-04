@@ -298,22 +298,13 @@ impl ProviderProfiles {
         let options: Vec<_> = groups
             .into_iter()
             .flat_map(|(provider, routes)| {
-                let latest =
-                    crate::model_display::latest(routes.iter().map(|route| route.model.as_str()));
-                let selected = selected.clone();
-                routes
-                    .into_iter()
-                    .filter(move |route| {
-                        latest.contains(&route.model.as_str())
-                            || Some(&route.id) == selected.as_ref()
-                    })
-                    .map(move |route| {
-                        (
-                            provider.to_owned(),
-                            route.id.clone(),
-                            crate::model_display::name(&route.model),
-                        )
-                    })
+                routes.into_iter().map(move |route| {
+                    (
+                        provider.to_owned(),
+                        route.id.clone(),
+                        crate::model_display::name(&route.model),
+                    )
+                })
             })
             .collect();
         let disabled = options.is_empty() || self.default_saving;
