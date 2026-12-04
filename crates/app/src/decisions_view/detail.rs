@@ -633,7 +633,7 @@ impl DecisionsView {
                 if self.state.selected_has_pending_answer() && self.state.answer_in_flight {
                     theme.surface
                 } else {
-                    theme.raised
+                    theme.bg
                 },
             )
             .px(px(spacing::SM))
