@@ -132,8 +132,6 @@ pub(in crate::settings_view) fn schedule_toasts(cx: &mut Context<SettingsView>) 
                     view.update(cx, |view, cx| {
                         let active = view.visible && view.page == SettingsPage::Providers;
                         view.provider_profiles.sync_toasts(active, window, cx);
-                        view.provider_profiles
-                            .sync_discovery_toast(active, window, cx);
                     });
                 })
                 .ok();

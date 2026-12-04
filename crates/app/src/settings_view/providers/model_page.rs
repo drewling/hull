@@ -176,7 +176,6 @@ pub(super) struct ModelPage {
     pub(super) load_error: Option<Rc<str>>,
     pub(super) discovery_retryable: bool,
     model_visit: Rc<()>,
-    pub(super) discovery_dismissed: bool,
     cancellation: CancellationToken,
     task: Option<Task<()>>,
 }
@@ -322,7 +321,6 @@ impl ProviderProfiles {
                 load_error: None,
                 discovery_retryable: true,
                 model_visit: Rc::new(()),
-                discovery_dismissed: false,
                 cancellation: CancellationToken::new(),
                 task: None,
             },
@@ -345,89 +343,87 @@ impl ProviderProfiles {
         page.loading = true;
         page.load_error = None;
         page.discovery_retryable = true;
-        page.discovery_dismissed = false;
         let route = page.route.clone();
         let cancellation = page.cancellation.clone();
         let visit = page.model_visit.clone();
-        let window_handle = window.window_handle();
         page.task = Some(cx.spawn(async move |this, cx| {
             let cached = data.cached_route_models(route.clone()).await.ok().flatten();
             let result = data
                 .discover_route_models(route.clone(), cancellation.clone())
                 .await;
-            cx.update_window(window_handle, |_, window, cx| {
-                this.update(cx, |view, cx| {
-                    let Some(page) = view.provider_profiles.model_drafts.get_mut(&route) else {
-                        return;
-                    };
-                    if cancellation.is_cancelled() || !Rc::ptr_eq(&page.model_visit, &visit) {
-                        return;
-                    }
-                    page.loading = false;
-                    if let Some(cached) = cached
-                        && cached.identity.is_some()
-                        && cached.identity == data.catalog_request_identity(&route).ok().flatten()
-                        && let RouteModelDiscovery::Complete { models } = cached.outcome
-                    {
-                        for model in models {
-                            if !page.models.iter().any(|existing| existing.id == model.id) {
-                                page.models.push(model);
-                            }
+            this.update(cx, |view, cx| {
+                let Some(page) = view.provider_profiles.model_drafts.get_mut(&route) else {
+                    return;
+                };
+                if cancellation.is_cancelled() || !Rc::ptr_eq(&page.model_visit, &visit) {
+                    return;
+                }
+                page.loading = false;
+                if let Some(cached) = cached
+                    && cached.identity.is_some()
+                    && cached.identity == data.catalog_request_identity(&route).ok().flatten()
+                    && let RouteModelDiscovery::Complete { models } = cached.outcome
+                {
+                    for model in models {
+                        if let Some(existing) = page
+                            .models
+                            .iter_mut()
+                            .find(|existing| existing.id == model.id)
+                        {
+                            *existing = model;
+                        } else {
+                            page.models.push(model);
                         }
                     }
-                    let result = result.and_then(|identified| {
-                        let current = data.catalog_request_identity(&route)?;
-                        if identified.identity.is_none() || identified.identity != current {
-                            page.discovery_retryable = current.is_some();
-                            return Err("Provider settings changed.".to_owned());
-                        }
-                        if identified.credential_denied {
-                            page.discovery_retryable = false;
-                        }
-                        Ok(identified)
-                    });
-                    match result {
-                        Ok(identified) if identified.credential_denied => {
-                            page.load_error = Some("Credential access was denied.".into());
-                        }
-                        Ok(identified) => match identified.outcome {
-                            RouteModelDiscovery::Complete { models } => {
-                                let selected = &page.selected;
-                                let default_model = &page.default_model;
-                                page.models.retain(|model| {
-                                    selected.contains(&model.id)
-                                        || default_model.as_ref() == Some(&model.id)
-                                });
-                                for model in models {
-                                    if let Some(existing) =
-                                        page.models.iter_mut().find(|saved| saved.id == model.id)
-                                    {
-                                        *existing = model;
-                                    } else {
-                                        page.models.push(model);
-                                    }
+                }
+                let result = result.and_then(|identified| {
+                    let current = data.catalog_request_identity(&route)?;
+                    if identified.identity.is_none() || identified.identity != current {
+                        page.discovery_retryable = current.is_some();
+                        return Err("Provider settings changed.".to_owned());
+                    }
+                    if identified.credential_denied {
+                        page.discovery_retryable = false;
+                    }
+                    Ok(identified)
+                });
+                match result {
+                    Ok(identified) if identified.credential_denied => {
+                        page.load_error = Some("Credential access was denied.".into());
+                    }
+                    Ok(identified) => match identified.outcome {
+                        RouteModelDiscovery::Complete { models } => {
+                            let selected = &page.selected;
+                            let default_model = &page.default_model;
+                            page.models.retain(|model| {
+                                selected.contains(&model.id)
+                                    || default_model.as_ref() == Some(&model.id)
+                            });
+                            for model in models {
+                                if let Some(existing) =
+                                    page.models.iter_mut().find(|saved| saved.id == model.id)
+                                {
+                                    *existing = model;
+                                } else {
+                                    page.models.push(model);
+                                }
                                 }
                             }
-                            RouteModelDiscovery::Incomplete { .. } => {
-                                page.load_error = Some("Incomplete provider response.".into());
-                                page.discovery_retryable = true;
-                            }
-                            RouteModelDiscovery::Failed { reason, retryable } => {
-                                page.load_error = Some(reason.into());
-                                page.discovery_retryable = retryable;
-                            }
-                        },
-                        Err(_) => {
-                            page.load_error = Some("Request failed.".into());
                         }
+                        RouteModelDiscovery::Incomplete { .. } => {
+                            page.load_error = Some("Incomplete provider response.".into());
+                            page.discovery_retryable = true;
+                        }
+                        RouteModelDiscovery::Failed { reason, retryable } => {
+                            page.load_error = Some(reason.into());
+                            page.discovery_retryable = retryable;
+                        }
+                    },
+                    Err(_) => {
+                        page.load_error = Some("Request failed.".into());
                     }
-                    let active =
-                        view.visible && view.page == crate::settings_view::SettingsPage::Providers;
-                    view.provider_profiles
-                        .sync_discovery_toast(active, window, cx);
-                    cx.notify();
-                })
-                .ok();
+                }
+                cx.notify();
             })
             .ok();
         }));
@@ -600,44 +596,44 @@ impl ModelPage {
                                 )),
                         )
                     })
-                    .when(
-                        !self.loading
-                            && (self.load_error.is_none()
-                                || (has_save_error && self.discovery_retryable)),
-                        |row| {
-                            let route = self.route.clone();
-                            row.child(
-                                crate::components::action_button(
-                                    "find-provider-models",
-                                    crate::components::ActionVariant::Outline,
-                                    crate::components::ActionSize::Default,
-                                )
-                                .label("Find models")
-                                .w(px(PROVIDER_MODEL_FIND_WIDTH))
-                                .on_click(cx.listener(
-                                    move |view, _, window, cx| {
-                                        let profiles = &mut view.provider_profiles;
-                                        let has_save_error = profiles
-                                            .model_drafts
-                                            .values()
-                                            .any(ModelPage::has_save_failure);
-                                        if profiles.model_page.as_ref() == Some(&route)
-                                            && profiles.model_drafts.get(&route).is_some_and(
-                                                |page| {
-                                                    !page.loading
-                                                        && (page.load_error.is_none()
-                                                            || (has_save_error
-                                                                && page.discovery_retryable))
-                                                },
-                                            )
-                                        {
+                    .when(!self.loading, |row| {
+                        let route = self.route.clone();
+                        let action = if self.load_error.is_none() {
+                            "Find models"
+                        } else if self.discovery_retryable {
+                            "Retry"
+                        } else {
+                            "Sign in"
+                        };
+                        row.child(
+                            crate::components::action_button(
+                                "find-provider-models",
+                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionSize::Default,
+                            )
+                            .label(action)
+                            .w(px(PROVIDER_MODEL_FIND_WIDTH))
+                            .on_click(cx.listener(
+                                move |view, _, window, cx| {
+                                    let profiles = &mut view.provider_profiles;
+                                    if profiles.model_page.as_ref() != Some(&route) {
+                                        return;
+                                    }
+                                    if let Some(page) = profiles
+                                        .model_drafts
+                                        .get(&route)
+                                        .filter(|page| !page.loading)
+                                    {
+                                        if page.load_error.is_some() && !page.discovery_retryable {
+                                            profiles.open_models(route.clone(), window, cx);
+                                        } else {
                                             profiles.find_models(window, cx);
                                         }
-                                    },
-                                )),
-                            )
-                        },
-                    ),
+                                    }
+                                },
+                            )),
+                        )
+                    }),
             );
         let mut page = div()
             .w_full()

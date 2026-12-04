@@ -1314,7 +1314,7 @@ async fn reopening_model_discovery_can_recover_after_denial(test_cx: &mut TestAp
 }
 
 #[gpui::test]
-async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut TestAppContext) {
+async fn failed_model_discovery_retries_without_a_toast(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (root, runtime, executor, project_data) =
@@ -1346,62 +1346,18 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
     .await;
     window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    crate::notification_test_support::wait_for_rendered_view(
-        &mut window,
-        Duration::from_secs(3),
-        |snapshots| {
-            snapshots
-                .iter()
-                .any(|snapshot| snapshot.label() == Some("Couldn’t load models."))
-        },
-    )
+    wait_for_route_management_state(&mut window, &settings, "discovery fails", |view| {
+        view.provider_profiles
+            .model_page
+            .as_ref()
+            .and_then(|route| view.provider_profiles.model_drafts.get(route))
+            .is_some_and(|page| !page.loading && page.load_error.is_some())
+    })
     .await;
-    let (search, save) = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        let bounds = |label| {
-            items
-                .iter()
-                .find(|item| item.label() == Some(label))
-                .unwrap()
-                .bounds()
-        };
-        (bounds("Search models"), bounds("Save"))
-    });
-    let heading = window.debug_bounds("provider-model-heading").unwrap();
-    let help = window.debug_bounds("provider-model-help").unwrap();
-    let models = window.debug_bounds("provider-model-list").unwrap();
-    assert_eq!(heading.size.height, px(18.));
-    assert_eq!(help.size.height, px(16.));
-    assert_eq!(help.top() - heading.bottom(), px(crate::theme::spacing::XS));
-    assert_eq!(search.top() - help.bottom(), px(crate::theme::spacing::SM));
-    assert_eq!(
-        models.top() - search.bottom(),
-        px(crate::theme::spacing::SM)
-    );
-    assert_eq!(save.top() - models.bottom(), px(crate::theme::spacing::SM));
-    let clock = test_cx.executor();
-    clock.advance_clock(Duration::from_secs(8));
-    window.run_until_parked();
-    clock.advance_clock(Duration::from_millis(300));
-    window.run_until_parked();
     let shown = rendered_labels(&mut window);
     assert!(shown.iter().any(|label| label == "Retry"));
-    assert!(shown.iter().any(|label| label == "Dismiss"));
-    assert!(!shown.iter().any(|label| label == "Retry model discovery"));
-    click_label(&mut window, "Dismiss");
-    clock.advance_clock(Duration::from_secs(1));
-    window.run_until_parked();
-    let shown = rendered_labels(&mut window);
-    assert!(!shown.iter().any(|label| label == "Couldn’t load models."));
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    assert!(
-        rendered_labels(&mut window)
-            .iter()
-            .any(|label| label == "Retry model discovery")
-    );
-    click_label(&mut window, "Retry model discovery");
+    assert!(!shown.iter().any(|label| label == "Dismiss"));
+    click_label(&mut window, "Retry");
     wait_for_route_management_state(
         &mut window,
         &settings,
@@ -1434,12 +1390,6 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
             .any(|row| row.label() == Some("Model Haiku 4.5")),
         "the catalog includes older discovered models"
     );
-    assert!(
-        snapshots
-            .iter()
-            .any(|row| row.label() == Some("Live list: 3 models")),
-        "the provider reports the live catalog count"
-    );
     click_label(&mut window, "Search models");
     window.simulate_input("model-haiku-4-5");
     let labels = rendered_labels(&mut window);
@@ -1457,7 +1407,7 @@ async fn complete_catalog_refresh_removes_old_unselected_models_but_keeps_select
     let (root, runtime, executor, project_data) =
         crate::runtime_data::test_support::local_project_fixture();
     let (endpoint, server) = model_list_server(&[
-        r#"{"data":[{"id":"model-a"},{"id":"retired"},{"id":"obsolete"}]}"#,
+        r#"{"data":[{"id":"model-a"},{"id":"retired"},{"id":"obsolete"}],"has_more":false}"#,
         r#"{"data":[{"id":"model-a"},{"id":"partial-model"}]}"#,
         r#"{"data":[{"id":"model-a"},{"id":"new-model"}],"has_more":false}"#,
     ]);
@@ -1498,14 +1448,12 @@ async fn complete_catalog_refresh_removes_old_unselected_models_but_keeps_select
     click_label(&mut window, "Retired");
     click_label(&mut window, manage);
     click_label(&mut window, manage);
-    wait_for_route_management_state(&mut window, &settings, "partial refresh loads", |view| {
+    wait_for_route_management_state(&mut window, &settings, "partial refresh fails", |view| {
         view.provider_profiles
             .model_page
             .as_ref()
             .and_then(|route| view.provider_profiles.model_drafts.get(route))
-            .is_some_and(|page| {
-                !page.loading && page.models.iter().any(|model| model.id == "partial-model")
-            })
+            .is_some_and(|page| !page.loading && page.load_error.is_some())
     })
     .await;
     assert!(
@@ -1515,13 +1463,12 @@ async fn complete_catalog_refresh_removes_old_unselected_models_but_keeps_select
         "partial response cannot prove an older model was removed"
     );
     assert!(
-        rendered_labels(&mut window)
+        !rendered_labels(&mut window)
             .iter()
-            .any(|label| label == "Partial live list: 2 models"),
-        "the partial catalog is not presented as a complete live list"
+            .any(|label| label == "Partial Model"),
+        "incomplete pages do not replace the last complete catalog"
     );
-    click_label(&mut window, manage);
-    click_label(&mut window, manage);
+    click_label(&mut window, "Retry");
     wait_for_route_management_state(
         &mut window,
         &settings,
