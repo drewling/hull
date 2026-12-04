@@ -250,7 +250,7 @@ PYTHON
       python3 - "$DATA/hull.sqlite" <<'PYTHON'
 import sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
-    db.execute("UPDATE user_profile SET text=?, revision=1 WHERE singleton=1", ("Prefer a short plan before starting work.",))
+    db.execute("UPDATE user_profile SET text=?, revision=1 WHERE singleton=1", ("Prefers concise updates with clear next steps. Surface blockers early and include enough context to make a decision.",))
 PYTHON
     fi
     if [[ ${HULL_CAPTURE_MCP_ROWS:-} == 1 ]]; then
