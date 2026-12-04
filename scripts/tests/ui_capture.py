@@ -87,6 +87,13 @@ assert Path(os.environ["HOME"]).parent == Path(sys.argv[-1]).parent
 assert os.environ["HOME"] != sys.argv[-1]
 assert not any(Path(sys.argv[-1]).iterdir()), "fixture data must start empty"
 Path(sys.argv[-1], "seeded").touch()
+if os.environ.get("CAPTURE_SEED_BINARY_OBSERVATION"):
+    Path(os.environ["CAPTURE_SEED_BINARY_OBSERVATION"]).write_text(sys.argv[0])
+if os.environ.get("CAPTURE_HOLD_SEED_AFTER_SEED"):
+    ready = Path(os.environ["CAPTURE_HOLD_SEED_AFTER_SEED"])
+    ready.touch()
+    while not ready.with_suffix(".release").exists():
+        time.sleep(0.01)
 if os.environ.get("CAPTURE_VERIFY_BACKUP_NOTICE") == "1" or "--project-home-fixture" in sys.argv:
     import sqlite3
     with sqlite3.connect(Path(sys.argv[-1], "hull.sqlite")) as db:
@@ -442,6 +449,11 @@ with tempfile.TemporaryDirectory() as temporary:
     build_script = source / "scripts/ui-capture/dev.sh"
     build_script.write_bytes((scripts / "dev.sh").read_bytes())
     build_script.chmod(0o700)
+    capture_script = source / "scripts/ui-capture/capture.sh"
+    capture_script.write_bytes((scripts / "capture.sh").read_bytes())
+    capture_script.chmod(0o700)
+    scenario = source / "scripts/ui-capture/reader.scn"
+    scenario.write_text("shot test\n")
     (source / "revision").write_text("older\n")
     subprocess.run(["git", "init", "--quiet", str(source)], check=True)
     for key, value in [("user.name", "Hull capture fixture"),
@@ -478,8 +490,18 @@ printf fixture > "$CARGO_TARGET_DIR/debug/examples/capture_seed"
 """)
     cargo.chmod(0o700)
     codesign = fake_tools / "codesign"
-    codesign.write_text("#!/bin/sh\nexit 0\n")
+    codesign.write_text("#!/bin/sh\nif [ \"$1\" = -dv ]; then echo 'Identifier=com.hull.desktop.app'; fi\n")
     codesign.chmod(0o700)
+    launchctl = fake_tools / "launchctl"
+    launchctl.write_text('''#!/usr/bin/env python3
+import subprocess, sys
+if sys.argv[1] == "submit":
+    subprocess.run(sys.argv[sys.argv.index("--") + 1:], check=True)
+''')
+    launchctl.chmod(0o700)
+    sleep = fake_tools / "sleep"
+    sleep.write_text("#!/bin/sh\\nexit 0\\n")
+    sleep.chmod(0o700)
     real_git = shutil.which("git")
     assert real_git is not None
     fake_git = fake_tools / "git"
@@ -624,4 +646,97 @@ os.execv({real_git!r}, [{real_git!r}, *arguments])
     assert (current / "hull-app.sha").read_text().strip() == newer
     assert not list(target.glob(".signed-candidate-*"))
 
-print("PASS dev build ordering: stale, unknown, and concurrent publications preserve the newest signed generation")
+    reader_target = root / "reader-across-two-promotions"
+    build(source, reader_target)
+    reader_generation = (reader_target / "signed").resolve()
+    app = reader_generation / "hull-app"
+    app.write_text('''#!/usr/bin/env python3
+import os, sys, time
+from pathlib import Path
+data = Path(sys.argv[sys.argv.index("--data-dir") + 1])
+assert (data / "seeded").is_file()
+Path(os.environ["HULL_OFFSCREEN_OUT"], "state.png").touch()
+ready = Path(os.environ["CAPTURE_HOLD_APP"])
+ready.touch()
+while not ready.with_suffix(".release").exists():
+    time.sleep(0.01)
+''')
+    app.chmod(0o700)
+    capture_seed = reader_generation / "capture_seed"
+    capture_seed.write_text('''#!/usr/bin/env python3
+import os, sys, time
+from pathlib import Path
+data = Path(sys.argv[-1])
+assert not any(data.iterdir())
+(data / "seeded").touch()
+Path(os.environ["CAPTURE_SEED_BINARY_OBSERVATION"]).write_text(sys.argv[0])
+ready = Path(os.environ["CAPTURE_HOLD_SEED_AFTER_SEED"])
+ready.touch()
+while not ready.with_suffix(".release").exists():
+    time.sleep(0.01)
+''')
+    capture_seed.chmod(0o700)
+    Path(str(capture_seed) + ".signed").touch()
+    seed_ready = root / "reader-seed"
+    app_ready = root / "reader-app"
+    seed_binary = root / "reader-seed-binary"
+    capture_env = {
+        **os.environ,
+        "PATH": f"{fake_tools}:{os.environ['PATH']}",
+        "HULL_DEV_TARGET": str(reader_target),
+        "CAPTURE_HOLD_SEED_AFTER_SEED": str(seed_ready),
+        "CAPTURE_SEED_BINARY_OBSERVATION": str(seed_binary),
+        "CAPTURE_HOLD_APP": str(app_ready),
+    }
+    reader = subprocess.Popen(
+        ["bash", str(build_script), "shot", str(root / "reader-output"), str(scenario)],
+        cwd=source, env=capture_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    first_reader_build = second_reader_build = None
+    try:
+        deadline = time.monotonic() + 30
+        while not seed_ready.exists() and reader.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert seed_ready.exists(), "capture did not reach its pinned seed"
+        assert Path(seed_binary.read_text()).resolve() == reader_generation / "capture_seed"
+        first_reader_build = build(source, reader_target, wait=False)
+        second_reader_build = build(source, reader_target, wait=False)
+        deadline = time.monotonic() + 30
+        while (len(list(reader_target.glob(".signed-candidate-*"))) < 2
+               and first_reader_build.poll() is None and second_reader_build.poll() is None
+               and time.monotonic() < deadline):
+            time.sleep(0.01)
+        assert len(list(reader_target.glob(".signed-candidate-*"))) == 2
+        assert first_reader_build.poll() is None and second_reader_build.poll() is None
+        assert (reader_target / "signed").resolve() == reader_generation
+        assert reader_generation.is_dir(), "G0 was deleted while its capture seed was running"
+
+        seed_ready.with_suffix(".release").touch()
+        deadline = time.monotonic() + 30
+        while not app_ready.exists() and reader.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert app_ready.exists(), "capture did not reach the pinned app"
+        assert first_reader_build.poll() is None and second_reader_build.poll() is None
+        assert (reader_target / "signed").resolve() == reader_generation
+        assert reader_generation.is_dir(), "G0 was deleted while its capture app was running"
+
+        app_ready.with_suffix(".release").touch()
+        stdout, stderr = reader.communicate(timeout=30)
+        assert reader.returncode == 0, stdout + stderr
+        for process in (first_reader_build, second_reader_build):
+            stdout, stderr = process.communicate(timeout=30)
+            assert process.returncode == 0, stdout + stderr
+    finally:
+        seed_ready.with_suffix(".release").touch()
+        app_ready.with_suffix(".release").touch()
+        if reader.poll() is None:
+            reader.communicate(timeout=30)
+        for process in (first_reader_build, second_reader_build):
+            if process is not None and process.poll() is None:
+                process.communicate(timeout=30)
+
+    assert (reader_target / "signed").resolve() != reader_generation
+    assert not reader_generation.exists(), "G0 should be reclaimed after the reader exits and two promotions finish"
+    assert not list(reader_target.glob(".signed-candidate-*"))
+
+print("PASS dev build ordering and reader lease: concurrent promotions preserve G0 through capture exit")

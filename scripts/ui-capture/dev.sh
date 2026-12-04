@@ -18,10 +18,25 @@ case "$TARGET" in
   /*) ;;
   *) TARGET="$ROOT/$TARGET" ;;
 esac
+MODE=${1:-}
+if [[ ($MODE == shot || $MODE == recording) && ${HULL_SIGNED_PUBLISH_LOCK_HELD:-} != 1 ]]; then
+  exec python3 - "$TARGET/signed.publish.lock" "$HERE/dev.sh" "$@" <<'PYTHON'
+import fcntl
+import os
+import sys
+
+lock = open(sys.argv[1], "a")
+fcntl.flock(lock.fileno(), fcntl.LOCK_SH)
+os.set_inheritable(lock.fileno(), True)
+environment = os.environ.copy()
+environment["HULL_SIGNED_PUBLISH_LOCK_HELD"] = "1"
+os.execvpe("bash", ["bash", sys.argv[2], *sys.argv[3:]], environment)
+PYTHON
+fi
+
 printf 'CARGO_TARGET_DIR=%s\n' "$TARGET"
-# Captures read one signed generation, never Cargo's mutable release output, which other release
-# builds in the same target (Main download) overwrite. `signed` is a symlink swapped atomically to
-# a complete generation; resolve it once so the app, CLI and stamp all come from the same build.
+# A shared lease keeps the resolved generation alive until every capture process exits. Cargo
+# builds and publication use the same target, but captures never read the mutable release output.
 SIGNED="$TARGET/signed"
 [ ! -L "$SIGNED" ] || SIGNED="$TARGET/$(readlink "$SIGNED")"
 BIN="$SIGNED/hull-app"
