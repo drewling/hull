@@ -42,6 +42,9 @@ impl Render for DiscoverSkillsView {
                     cx,
                 ))
             })
+            .when_some(self.read_error.clone(), |page, identity| {
+                page.child(super::scan_feedback::render_read_retry(self, identity, cx))
+            })
             .when(self.loading && self.repositories.is_none(), |page| {
                 page.child(crate::components::loading_status(
                     "discover-repositories-loading",
@@ -49,13 +52,10 @@ impl Render for DiscoverSkillsView {
                     cx,
                 ))
             })
-            .when(!self.loading && self.repositories.is_none(), |page| {
-                page.child(if self.read_error.is_some() {
-                    "Skill discovery unavailable."
-                } else {
-                    "Connect Hull to discover skills."
-                })
-            })
+            .when(
+                !self.loading && self.repositories.is_none() && self.read_error.is_none(),
+                |page| page.child("Connect Hull to discover skills."),
+            )
             .when(no_sources, |page| {
                 page.child(render_empty_repositories(self, cx))
             })
