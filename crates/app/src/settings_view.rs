@@ -9,11 +9,10 @@ use crate::components::settings_section;
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionId},
-    theme::{BODY_SIZE, META_SIZE, NARROW_WINDOW_BREAKPOINT, spacing},
+    theme::{BODY_SIZE, META_SIZE, spacing},
 };
 use std::collections::HashMap;
 
-const COLUMN_SHIFT: f32 = 13.0;
 const FOOTER_BOTTOM_INSET: f32 = 43.0;
 
 actions!(
@@ -328,7 +327,7 @@ impl SettingsView {
 }
 
 impl SettingsView {
-    fn render_learned(&self, cx: &mut Context<Self>, wide_sidebar: bool) -> gpui::AnyElement {
+    fn render_learned(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         settings_section(
             "What Hull has learned",
             "A global profile learned from your answers and overrides.",
@@ -360,7 +359,6 @@ impl SettingsView {
             cx,
         )
         .id("settings-learned-section")
-        .when(wide_sidebar, |section| section.ml(px(-COLUMN_SHIFT)))
         .flex_1()
         .flex()
         .flex_col()
@@ -381,10 +379,7 @@ impl SettingsView {
                 )
                 .into_any_element(),
             SettingsPage::Appearance => self.render_appearance(cx).into_any_element(),
-            SettingsPage::Learned => self.render_learned(
-                cx,
-                window.bounds().size.width >= px(NARROW_WINDOW_BREAKPOINT),
-            ),
+            SettingsPage::Learned => self.render_learned(cx),
             SettingsPage::Skills => self.skills.as_ref().map_or_else(
                 || {
                     div()
