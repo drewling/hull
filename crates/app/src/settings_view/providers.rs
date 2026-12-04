@@ -64,7 +64,6 @@ struct ProviderProfileRow {
     feedback: Option<ProfileFeedback>,
     feedback_id: Rc<()>,
     feedback_dismissed: bool,
-    retry_sign_in_action: ProfileAction,
     observation_task: Option<Task<()>>,
 }
 
@@ -102,7 +101,6 @@ enum ProfileStatus {
 #[derive(Clone, Copy)]
 enum ProfileAction {
     SignIn,
-    ImportClaudeCode,
     SignOut,
     RetryRoutes,
 }
@@ -204,8 +202,6 @@ impl ProviderProfiles {
                 feedback: previous.and_then(|row| row.feedback.clone()),
                 feedback_id: previous.map_or_else(|| Rc::new(()), |row| row.feedback_id.clone()),
                 feedback_dismissed: previous.is_some_and(|row| row.feedback_dismissed),
-                retry_sign_in_action: previous
-                    .map_or(ProfileAction::SignIn, |row| row.retry_sign_in_action),
                 observation_task: None,
             });
         }
@@ -748,10 +744,7 @@ impl ProviderProfiles {
                     return false;
                 }
                 if success.is_some()
-                    && matches!(
-                        action,
-                        ProfileAction::SignIn | ProfileAction::ImportClaudeCode
-                    )
+                    && matches!(action, ProfileAction::SignIn)
                     && let Some(page) = profiles.model_drafts.get_mut(&route_id)
                     && !page.discovery_retryable
                 {
@@ -772,12 +765,6 @@ impl ProviderProfiles {
                 } else {
                     outcome.feedback
                 };
-                if matches!(
-                    action,
-                    ProfileAction::SignIn | ProfileAction::ImportClaudeCode
-                ) {
-                    row.retry_sign_in_action = action;
-                }
                 row.feedback_id = Rc::new(());
                 row.feedback_dismissed = false;
                 completion::schedule_toasts(cx);
@@ -855,13 +842,7 @@ async fn complete_profile_action(
         .as_ref()
         .and_then(|feedback| feedback.retry_saved_reconnect.clone());
     match (action, retry_metadata, retry_saved_reconnect) {
-        (action @ (ProfileAction::SignIn | ProfileAction::ImportClaudeCode), _, _) => match data
-            .reconnect_provider(
-                route_id.clone(),
-                matches!(action, ProfileAction::ImportClaudeCode),
-            )
-            .await
-        {
+        (ProfileAction::SignIn, _, _) => match data.reconnect_provider(route_id.clone()).await {
             Ok(outcome) => reconnect_completion(&outcome),
             Err(error) => sign_in_error_completion(&error),
         },

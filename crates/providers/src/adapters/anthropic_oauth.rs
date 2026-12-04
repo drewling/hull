@@ -335,24 +335,6 @@ impl AnthropicOAuthSessionManager {
         self.remove_locked(reference, epoch, commit).await
     }
 
-    /// Copies an existing Claude Code login into Hull's own Keychain entry. Calling this is the
-    /// user's consent; token values are never logged.
-    ///
-    /// # Errors
-    /// Returns `NoClaudeCodeLogin` when nothing importable exists, else a redacted error.
-    pub async fn import_claude_code_login(
-        &self,
-        reference: &CredentialRef,
-        commit: Option<super::CredentialCommit>,
-    ) -> Result<(), OAuthError> {
-        let tokens = tokio::task::spawn_blocking(read_claude_code_login)
-            .await
-            .map_err(OAuthError::with_source)?
-            .ok_or(OAuthError::NoClaudeCodeLogin)?;
-        let guard = Arc::clone(&profile_lock(reference)).lock_owned().await;
-        self.save_locked(reference, tokens, guard, commit).await
-    }
-
     async fn exchange_code(
         &self,
         code: &str,
@@ -515,65 +497,6 @@ async fn checked_response(response: Response) -> Result<Vec<u8>, OAuthError> {
         return Err(OAuthError::Other);
     }
     Ok(body)
-}
-
-/// Reads Claude Code's login from the macOS Keychain, else `~/.claude/.credentials.json`. A
-/// Keychain value that does not parse falls through to the file.
-fn read_claude_code_login() -> Option<StoredTokens> {
-    #[cfg(target_os = "macos")]
-    if let Some(tokens) = std::process::Command::new("security")
-        .args([
-            "find-generic-password",
-            "-s",
-            "Claude Code-credentials",
-            "-w",
-        ])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| parse_claude_code_credentials(&output.stdout))
-    {
-        return Some(tokens);
-    }
-    let home = std::env::var_os("HOME")?;
-    let file = std::fs::read(PathBuf::from(home).join(".claude/.credentials.json")).ok()?;
-    parse_claude_code_credentials(&file)
-}
-
-/// Accepts the wrapped `{"claudeAiOauth": {...}}` form and the bare form the Keychain stores.
-/// `expiresAt` is milliseconds or an RFC 3339 string; missing scopes are accepted as inference.
-fn parse_claude_code_credentials(json: &[u8]) -> Option<StoredTokens> {
-    let value: serde_json::Value = serde_json::from_slice(json).ok()?;
-    let oauth = value.get("claudeAiOauth").unwrap_or(&value);
-    let text = |key: &str| oauth.get(key)?.as_str().map(str::to_owned);
-    let expires_at = match oauth.get("expiresAt")? {
-        serde_json::Value::Number(milliseconds) => milliseconds.as_u64()? / 1000,
-        serde_json::Value::String(timestamp) => {
-            let timestamp = timestamp.parse::<jiff::Timestamp>().ok()?;
-            if timestamp < jiff::Timestamp::UNIX_EPOCH {
-                return None;
-            }
-            u64::try_from(timestamp.as_second()).ok()?
-        }
-        _ => return None,
-    };
-    let scopes = match oauth.get("scopes") {
-        None | Some(serde_json::Value::Null) => vec!["user:inference".to_owned()],
-        Some(serde_json::Value::String(scopes)) => parse_scope_tokens(scopes),
-        Some(serde_json::Value::Array(scopes)) => scopes
-            .iter()
-            .filter_map(|scope| scope.as_str().map(str::to_owned))
-            .collect(),
-        Some(_) => return None,
-    };
-    let tokens = StoredTokens {
-        access_token: text("accessToken")?,
-        refresh_token: text("refreshToken")?,
-        expires_at,
-        scopes,
-    };
-    validate_tokens(&tokens).ok()?;
-    Some(tokens)
 }
 
 fn validate_tokens(tokens: &StoredTokens) -> Result<(), OAuthError> {

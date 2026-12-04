@@ -182,9 +182,6 @@ enum AuthSubcommand {
         provider: String,
         #[arg(long)]
         route: Option<String>,
-        /// Reuse the sign-in Claude Code saved (anthropic only).
-        #[arg(long)]
-        import_claude_code: bool,
     },
     /// Sign out of a provider route.
     Logout {
@@ -367,21 +364,10 @@ fn auth_request(command: AuthSubcommand) -> Result<AuthCommand, ParseError> {
         AuthSubcommand::Login {
             provider: name,
             route,
-            import_claude_code,
-        } => {
-            let provider = provider(&name)?;
-            if import_claude_code && provider != AuthProvider::Anthropic {
-                return Err(ParseError::Usage(
-                    "error: --import-claude-code only applies to `hull auth login anthropic`"
-                        .to_owned(),
-                ));
-            }
-            AuthCommand::Login {
-                provider,
-                route,
-                import_claude_code,
-            }
-        }
+        } => AuthCommand::Login {
+            provider: provider(&name)?,
+            route,
+        },
         AuthSubcommand::Logout {
             provider: name,
             route,

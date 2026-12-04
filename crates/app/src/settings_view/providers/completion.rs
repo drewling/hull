@@ -31,9 +31,6 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             ProviderConnectionError::Authentication(
                 AuthError::Browser | AuthError::BrowserWorker(_),
             ) => "Couldn’t open the browser.",
-            ProviderConnectionError::Authentication(AuthError::NoClaudeCodeLogin) => {
-                "Sign in with the claude command first."
-            }
             ProviderConnectionError::Authentication(AuthError::NoDefaultKeychain) => {
                 "Set a default Keychain in Keychain Access."
             }
@@ -276,7 +273,7 @@ fn connection_toast(
         let action = if feedback.retry_route_refresh {
             ProfileAction::RetryRoutes
         } else {
-            row.retry_sign_in_action
+            ProfileAction::SignIn
         };
         let verb = match (
             feedback.retry_metadata.is_some(),

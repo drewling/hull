@@ -289,40 +289,6 @@ async fn complete_sign_in_rejects_a_response_without_inference_scope() {
 }
 
 #[tokio::test]
-async fn claude_code_login_imports_wrapped_and_bare_shapes() {
-    let directory = tempfile::tempdir().unwrap();
-    let file = directory.path().join(".credentials.json");
-    std::fs::write(
-        &file,
-        r#"{"claudeAiOauth":{"accessToken":"claude-code-access-test","refreshToken":"claude-code-refresh-test","expiresAt":4102444800000,"scopes":["user:inference","user:profile"]}}"#,
-    )
-    .unwrap();
-    let wrapped = parse_claude_code_credentials(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(wrapped.access_token, "claude-code-access-test");
-    assert_eq!(wrapped.refresh_token, "claude-code-refresh-test");
-    assert_eq!(wrapped.expires_at, 4_102_444_800);
-
-    let bare = br#"{"accessToken":"a","refreshToken":"r","expiresAt":"2100-01-01T00:00:00Z","scopes":"user:profile user:inference"}"#;
-    let bare = parse_claude_code_credentials(bare).unwrap();
-    assert_eq!(bare.expires_at, 4_102_444_800);
-    assert!(bare.scopes.iter().any(|scope| scope == "user:inference"));
-    let offset =
-        br#"{"accessToken":"a","refreshToken":"r","expiresAt":"2100-01-01T05:30:00+05:30"}"#;
-    assert_eq!(
-        parse_claude_code_credentials(offset).unwrap().expires_at,
-        bare.expires_at
-    );
-    let before_epoch =
-        br#"{"accessToken":"a","refreshToken":"r","expiresAt":"1969-12-31T23:59:59.5Z"}"#;
-    assert!(parse_claude_code_credentials(before_epoch).is_none());
-    let no_scopes = br#"{"accessToken":"a","refreshToken":"r","expiresAt":1000}"#;
-    assert!(parse_claude_code_credentials(no_scopes).is_some());
-    let no_inference =
-        br#"{"accessToken":"a","refreshToken":"r","expiresAt":1000,"scopes":["user:profile"]}"#;
-    assert!(parse_claude_code_credentials(no_inference).is_none());
-}
-
-#[tokio::test]
 async fn refresh_uses_oauth_beta_and_retains_unrotated_refresh_token() {
     let token_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let token_address = token_listener.local_addr().unwrap();
