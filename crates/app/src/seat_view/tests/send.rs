@@ -1531,7 +1531,7 @@ async fn newer_model_choice_suppresses_in_flight_effort_failure(
     .unwrap();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            let (route, _) = view.route_effort(cx).unwrap();
+            let (route, _, _) = view.route_effort(cx).unwrap();
             let choice = crate::composer_pill::ModelChoiceTarget::Configured(
                 hull_core::SeatModelRoute::new(route.as_str()).unwrap(),
             );
@@ -1588,7 +1588,7 @@ async fn effort_save_failure_stays_until_dismissed_and_retries_only_current_valu
             view.editor.update(cx, |editor, cx| {
                 editor.set_value("retain draft".to_owned(), window, cx)
             });
-            let (route, _) = view.route_effort(cx).unwrap();
+            let (route, _, _) = view.route_effort(cx).unwrap();
             view.save_effort(route, Some("high".to_owned()), window, cx);
         });
     });

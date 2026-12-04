@@ -15,19 +15,25 @@ pub(super) struct EffortSaveFailure {
 }
 
 impl SeatView {
-    pub(super) fn route_effort(&self, cx: &App) -> Option<(RouteId, Option<ProviderEffort>)> {
+    pub(super) fn route_effort(
+        &self,
+        cx: &App,
+    ) -> Option<(RouteId, Option<ProviderEffort>, Vec<String>)> {
         self.data.data_dir()?;
         let picker = self.model_picker.as_ref()?.read(cx);
         if picker.submission_blocker().is_some() {
             return None;
         }
         let route = picker.selected_route_id()?;
+        let levels = picker.selected_efforts();
+        if levels.is_empty() {
+            return None;
+        }
         let settings = self.data.current_route_settings().ok()?;
         if settings.provider_config_unavailable
             || !settings.route_summaries.iter().any(|summary| {
                 &summary.id == route
                     && summary.enabled
-                    && summary.supports_effort
                     && (summary.has_credential_metadata || summary.allows_keyless)
             })
         {
@@ -38,7 +44,7 @@ impl SeatView {
             .iter()
             .find_map(|(id, defaults)| (id == route).then(|| defaults.effort.clone()))
             .flatten();
-        Some((route.clone(), effort))
+        Some((route.clone(), effort, levels.to_vec()))
     }
 
     pub(super) fn dismissed_effort_recovery(&self, cx: &Context<Self>) -> Option<Rc<()>> {
@@ -47,7 +53,7 @@ impl SeatView {
             && failure.dismissed
             && self.effort_task.is_none()
             && !self.composer_sending
-            && self.route_effort(cx).is_some_and(|(current, saved)| {
+            && self.route_effort(cx).is_some_and(|(current, saved, _)| {
                 current == failure.route && saved != failure.effort
             }))
         .then(|| failure.identity.clone())
@@ -144,7 +150,7 @@ impl SeatView {
     ) {
         if !self
             .route_effort(cx)
-            .is_some_and(|(current, saved)| current == failure.route && saved != failure.effort)
+            .is_some_and(|(current, saved, _)| current == failure.route && saved != failure.effort)
         {
             return;
         }
@@ -214,7 +220,7 @@ impl SeatView {
         if !self.active || self.effort_task.is_some() || self.composer_sending {
             return;
         }
-        let Some((current, saved)) = self.route_effort(cx) else {
+        let Some((current, saved, _)) = self.route_effort(cx) else {
             return;
         };
         if current != route {

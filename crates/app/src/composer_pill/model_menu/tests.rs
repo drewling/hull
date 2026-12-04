@@ -1503,7 +1503,11 @@ fn effort_dismiss_preserves_newer_focus_after_choice(cx: &mut TestAppContext) {
     let (view, window) = cx.add_window_view(fixture);
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.props.effort = Some((hull_runtime::RouteId::from("fixture"), None));
+            view.props.effort = Some((
+                hull_runtime::RouteId::from("fixture"),
+                None,
+                vec!["low".into(), "medium".into(), "high".into()],
+            ));
             cx.notify();
         });
         window.draw(cx).clear(cx);
@@ -1609,7 +1613,11 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.props.effort = Some((hull_runtime::RouteId::from("fixture"), None));
+            view.props.effort = Some((
+                hull_runtime::RouteId::from("fixture"),
+                None,
+                vec!["low".into(), "medium".into(), "high".into()],
+            ));
             cx.notify();
         });
         window.draw(cx).clear(cx);
@@ -1642,7 +1650,7 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
         };
         assert_eq!(gap, gpui::px(4.));
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let rows: Vec<_> = ["Default", "Low", "Medium", "High"]
+        let rows: Vec<_> = ["Low", "Medium", "High"]
             .into_iter()
             .map(|label| {
                 snapshots
@@ -1694,7 +1702,7 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
             "High starts clipped by effort viewport"
         );
     });
-    window.simulate_keystrokes("down down down down");
+    window.simulate_keystrokes("down down down");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);

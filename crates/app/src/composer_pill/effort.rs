@@ -12,18 +12,20 @@ use super::{Composer, ComposerEvent};
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE, spacing};
 
 const EFFORT_MENU_WIDTH: f32 = 160.0;
-const EFFORT_CHOICES: [(Option<&str>, &str); 4] = [
-    (None, "Default"),
-    (Some("low"), "Low"),
-    (Some("medium"), "Medium"),
-    (Some("high"), "High"),
-];
+
+fn effort_label(effort: Option<&str>) -> String {
+    let mut chars = effort.unwrap_or("default").chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
 
 struct EffortMenu {
     focus: FocusHandle,
     scroll: gpui::ScrollHandle,
     highlighted: Option<usize>,
     effort: Option<ProviderEffort>,
+    levels: Vec<String>,
     route: RouteId,
     composer: WeakEntity<Composer>,
 }
@@ -40,7 +42,10 @@ impl EffortMenu {
                     .status
                     .effort
                     .as_ref()
-                    .is_some_and(|(current, _)| *current == route)
+                    .is_some_and(|(current, _, levels)| {
+                        *current == route
+                            && choice.as_ref().is_none_or(|choice| levels.contains(choice))
+                    })
             {
                 cx.emit(ComposerEvent::EffortChanged(route, choice));
             }
@@ -57,7 +62,7 @@ impl EffortMenu {
         if event.keystroke.modifiers != gpui::Modifiers::default() {
             return;
         }
-        let last = EFFORT_CHOICES.len() - 1;
+        let last = self.levels.len().saturating_sub(1);
         match event.keystroke.key.as_str() {
             "up" => {
                 self.highlighted = Some(
@@ -67,17 +72,15 @@ impl EffortMenu {
                 cx.notify();
             }
             "down" => {
-                self.highlighted = Some(
-                    self.highlighted
-                        .map_or(0, |index| (index + 1) % EFFORT_CHOICES.len()),
-                );
+                self.highlighted =
+                    Some(self.highlighted.map_or(0, |index| (index + 1) % (last + 1)));
                 cx.notify();
             }
             "enter" | "space" => {
-                if let Some(&(choice, _)) =
-                    self.highlighted.and_then(|index| EFFORT_CHOICES.get(index))
-                {
-                    self.choose(choice.map(str::to_owned), cx);
+                if let Some(index) = self.highlighted {
+                    if let Some(choice) = self.levels.get(index) {
+                        self.choose(Some(choice.clone()), cx);
+                    }
                 }
             }
             "escape" => cx.emit(DismissEvent),
@@ -107,49 +110,44 @@ impl Render for EffortMenu {
             .track_focus(&self.focus)
             .focusable()
             .capture_key_down(cx.listener(Self::key_down))
-            .children(
-                EFFORT_CHOICES
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (choice, label))| {
-                        let checked = self.effort.as_deref() == choice;
-                        gpui_kit::base::Button::new(("effort-choice", index))
-                            .role(gpui::Role::MenuItemRadio)
-                            .aria_toggled(checked.into())
-                            .accessibility_label(label)
-                            .focusable(false)
-                            .tab_stop(false)
-                            .w_full()
-                            .menu_row_style(cx)
-                            .px_0()
-                            .hover(|row| row.bg(theme.hover))
-                            .active(|row| row.bg(theme.selected))
-                            .child(
-                                crate::components::composer_menu_row(
-                                    self.highlighted == Some(index)
-                                        && window.last_input_was_keyboard(),
-                                    cx,
-                                )
-                                .justify_between()
-                                .when(
-                                    self.highlighted == Some(index)
-                                        && window.last_input_was_keyboard(),
-                                    |row| row.bg(theme.hover),
-                                )
-                                .child(label)
-                                .when(checked, |row| {
-                                    row.child(
-                                        Icon::new(IconName::Check)
-                                            .with_size(px(INLINE_ICON_SIZE))
-                                            .text_color(theme.text),
-                                    )
-                                }),
+            .children(self.levels.iter().enumerate().map(|(index, choice)| {
+                let label = effort_label(Some(choice));
+                let checked = self.effort.as_deref() == Some(choice.as_str());
+                let choice = choice.clone();
+                gpui_kit::base::Button::new(("effort-choice", index))
+                    .role(gpui::Role::MenuItemRadio)
+                    .aria_toggled(checked.into())
+                    .accessibility_label(label.clone())
+                    .focusable(false)
+                    .tab_stop(false)
+                    .w_full()
+                    .menu_row_style(cx)
+                    .px_0()
+                    .hover(|row| row.bg(theme.hover))
+                    .active(|row| row.bg(theme.selected))
+                    .child(
+                        crate::components::composer_menu_row(
+                            self.highlighted == Some(index) && window.last_input_was_keyboard(),
+                            cx,
+                        )
+                        .justify_between()
+                        .when(
+                            self.highlighted == Some(index) && window.last_input_was_keyboard(),
+                            |row| row.bg(theme.hover),
+                        )
+                        .child(label)
+                        .when(checked, |row| {
+                            row.child(
+                                Icon::new(IconName::Check)
+                                    .with_size(px(INLINE_ICON_SIZE))
+                                    .text_color(theme.text),
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.choose(choice.map(str::to_owned), cx);
-                            }))
-                    }),
-            )
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose(Some(choice.clone()), cx);
+                    }))
+            }))
     }
 }
 
@@ -158,13 +156,11 @@ impl Composer {
         &self,
         route: &RouteId,
         effort: Option<ProviderEffort>,
+        levels: Vec<String>,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let current = EFFORT_CHOICES
-            .iter()
-            .find_map(|(choice, label)| (*choice == effort.as_deref()).then_some(*label))
-            .unwrap_or("Default");
+        let current = effort_label(effort.as_deref());
         let route = route.clone();
         let composer = cx.weak_entity();
         let disabled = self.status.effort_saving || self.status.sending;
@@ -174,7 +170,7 @@ impl Composer {
         #[cfg(not(target_os = "macos"))]
         let glass = false;
         let trigger = super::model_chip::picker_trigger(id.clone(), glass)
-            .label(current)
+            .label(current.clone())
             .accessibility_label(format!("Effort: {current}"))
             .tooltip("Change reasoning effort for this model route")
             .disabled(disabled);
@@ -206,6 +202,7 @@ impl Composer {
                             scroll: gpui::ScrollHandle::new(),
                             highlighted: None,
                             effort,
+                            levels,
                             route,
                             composer,
                         });

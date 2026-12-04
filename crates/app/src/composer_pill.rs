@@ -213,7 +213,11 @@ pub(crate) struct ComposerStatus {
     pub progress: Option<String>,
     pub sending: bool,
     pub context_usage: Option<hull_runtime::ContextUsageState>,
-    pub effort: Option<(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>)>,
+    pub effort: Option<(
+        hull_runtime::RouteId,
+        Option<hull_runtime::ProviderEffort>,
+        Vec<String>,
+    )>,
     pub effort_saving: bool,
 }
 

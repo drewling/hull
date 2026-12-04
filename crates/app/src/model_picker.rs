@@ -477,6 +477,28 @@ impl ModelPicker {
         }
     }
 
+    pub(crate) fn selected_efforts(&self) -> &[String] {
+        let Some(settings) = &self.settings else {
+            return &[];
+        };
+        let Some(route) = self.selected_route_id().and_then(|id| {
+            settings
+                .route_summaries
+                .iter()
+                .find(|route| &route.id == id)
+        }) else {
+            return &[];
+        };
+        let source = route.credential_route.as_ref().unwrap_or(&route.id);
+        self.discovered_models
+            .iter()
+            .find(|model| {
+                (&model.route_id == source || model.route_id == route.id)
+                    && model.model.id == route.model
+            })
+            .map_or(&[], |model| model.model.supported_efforts.as_slice())
+    }
+
     pub fn selected_route_ready(&self) -> bool {
         let Some(route_id) = self.selected_route_id() else {
             return false;
