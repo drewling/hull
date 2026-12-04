@@ -170,8 +170,7 @@ impl Composer {
         let disabled = self.status.effort_saving || self.status.sending;
         let id = format!("{}.effort", self.config.id_prefix);
         #[cfg(target_os = "macos")]
-        let glass =
-            self.status.glow == super::ComposerGlow::Hull && super::control_glass::enabled(window);
+        let glass = super::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]
         let glass = false;
         let trigger = super::model_chip::picker_trigger(id.clone(), glass)
