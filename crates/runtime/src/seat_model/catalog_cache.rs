@@ -67,7 +67,20 @@ pub(super) async fn log_fetch(
             match error {
                 ProviderError::MissingOAuthProfile => "no_saved_sign_in",
                 ProviderError::KeychainAccessDenied => "keychain_access_denied",
-                _ => "local_or_transport_error",
+                ProviderError::CredentialStateUnavailable => "credential_state_unavailable",
+                ProviderError::CodexAccountUnavailable => "codex_account_id_unavailable",
+                ProviderError::Protocol => "response_protocol",
+                ProviderError::Cancelled => "cancelled",
+                ProviderError::Caused {
+                    kind: hull_providers::FailureKind::Authentication,
+                    ..
+                } => "credential_or_refresh",
+                ProviderError::Caused {
+                    kind: hull_providers::FailureKind::Transient,
+                    ..
+                }
+                | ProviderError::Transient => "transport",
+                _ => "local_error",
             },
         ),
     };

@@ -70,6 +70,22 @@ async fn codex_catalog_uses_account_and_preserves_provider_models() {
 }
 
 #[tokio::test]
+async fn codex_catalog_reports_missing_account_before_network() {
+    let secret = Secret::new("not-a-jwt".to_owned());
+    let result = list_codex_models(
+        &Client::new(),
+        "http://127.0.0.1:1/models",
+        &secret,
+        &CancellationToken::new(),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(ProviderError::CodexAccountUnavailable)
+    ));
+}
+
+#[tokio::test]
 async fn codex_catalog_preserves_quota_status() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/codex/models", listener.local_addr().unwrap());
