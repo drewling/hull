@@ -48,6 +48,77 @@ pub(super) fn safe_cursor(value: &str, secret: Option<&Secret>) -> bool {
         && !encoded.iter().any(|encoded| value.contains(encoded))
 }
 
+pub(super) async fn list_codex_models(
+    client: &Client,
+    url: &str,
+    secret: &Secret,
+    cancellation: &CancellationToken,
+) -> Result<ProviderModelList, ProviderError> {
+    let payload = secret
+        .expose()
+        .split('.')
+        .nth(1)
+        .ok_or(ProviderError::Protocol)?;
+    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .map_err(|_| ProviderError::Protocol)?;
+    let claims: Value = serde_json::from_slice(&decoded).map_err(|_| ProviderError::Protocol)?;
+    let account = claims
+        .pointer("/https:~1~1api.openai.com~1auth/chatgpt_account_id")
+        .and_then(Value::as_str)
+        .filter(|account| !account.is_empty())
+        .ok_or(ProviderError::Protocol)?;
+    let response = shared::send_cancellable(
+        client
+            .get(url)
+            .timeout(std::time::Duration::from_secs(15))
+            .bearer_auth(secret.expose())
+            .header("chatgpt-account-id", account)
+            .header("originator", "hull"),
+        cancellation,
+    )
+    .await?;
+    let source_host = response.url().host_str().map(str::to_owned);
+    let http_status = Some(response.status().as_u16());
+    let mut budget = MAX_CATALOG_BYTES;
+    let value = shared::response_json_with_budget(
+        shared::checked_response(response, cancellation, false).await?,
+        cancellation,
+        &mut budget,
+        || ProviderError::ModelCatalogLimit,
+    )
+    .await?;
+    let entries = value
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or(ProviderError::Protocol)?;
+    let models = entries
+        .iter()
+        .filter(|model| is_visible(model))
+        .filter_map(|model| {
+            let mut model = model.clone();
+            let id = model
+                .get("slug")
+                .and_then(Value::as_str)
+                .or_else(|| model.get("id").and_then(Value::as_str))?
+                .to_owned();
+            if !is_chat_model(&id) {
+                return None;
+            }
+            model
+                .as_object_mut()?
+                .insert("id".into(), Value::String(id));
+            parse_model(&model).ok()
+        })
+        .collect();
+    Ok(ProviderModelList {
+        models,
+        completeness: ModelListCompleteness::Complete,
+        source_host,
+        http_status,
+    })
+}
+
 pub(super) fn is_visible(model: &Value) -> bool {
     !model
         .get("visibility")
@@ -186,6 +257,8 @@ pub(super) async fn list_compatible_models(
             request = request.bearer_auth(secret.expose());
         }
         let response = shared::send_cancellable(request, cancellation).await?;
+        let source_host = response.url().host_str().map(str::to_owned);
+        let http_status = Some(response.status().as_u16());
         let value = shared::response_json_with_budget(
             shared::checked_response(response, cancellation, secret.is_none()).await?,
             cancellation,
@@ -295,6 +368,8 @@ pub(super) async fn list_compatible_models(
         return Ok(ProviderModelList {
             models,
             completeness,
+            source_host,
+            http_status,
         });
     }
 }

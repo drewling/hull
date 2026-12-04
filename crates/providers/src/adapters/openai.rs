@@ -155,6 +155,78 @@ impl OpenAiAdapter {
     }
 }
 
+async fn list_openai_models(
+    client: &Client,
+    base_url: &str,
+    codex_url: Option<&str>,
+    secret: &Secret,
+    cancellation: &CancellationToken,
+) -> Result<crate::ProviderModelList, ProviderError> {
+    if let Some(url) = codex_url {
+        match super::model_list::list_codex_models(client, url, secret, cancellation).await {
+            Ok(models) => return Ok(models),
+            Err(
+                error @ (ProviderError::HttpResponse {
+                    status: 401 | 402 | 403 | 429,
+                    ..
+                }
+                | ProviderError::Cancelled),
+            ) => return Err(error),
+            Err(_) => {}
+        }
+    }
+    let url = if base_url.ends_with("/v1") {
+        format!("{base_url}/models")
+    } else {
+        format!("{base_url}/v1/models")
+    };
+    let response = super::shared::send_cancellable(
+        client
+            .get(url)
+            .timeout(Duration::from_secs(15))
+            .bearer_auth(secret.expose()),
+        cancellation,
+    )
+    .await?;
+    let source_host = response.url().host_str().map(str::to_owned);
+    let http_status = Some(response.status().as_u16());
+    let mut body_budget = super::model_list::MAX_CATALOG_BYTES;
+    let value = super::shared::response_json_with_budget(
+        super::shared::checked_response(response, cancellation, false).await?,
+        cancellation,
+        &mut body_budget,
+        || ProviderError::ModelCatalogLimit,
+    )
+    .await?;
+    let models = value
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or(ProviderError::Protocol)?;
+    let has_more = match value.get("has_more") {
+        None => false,
+        Some(Value::Bool(has_more)) => *has_more,
+        Some(_) => return Err(ProviderError::Protocol),
+    };
+    let models = models
+        .iter()
+        .filter(|model| super::model_list::is_visible(model))
+        .map(super::model_list::parse_model)
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|model| super::model_list::is_chat_model(&model.id))
+        .collect();
+    Ok(crate::ProviderModelList {
+        models,
+        source_host,
+        http_status,
+        completeness: if base_url == "https://api.openai.com/v1" && !has_more {
+            crate::ModelListCompleteness::Complete
+        } else {
+            crate::ModelListCompleteness::Incomplete
+        },
+    })
+}
+
 impl Provider for OpenAiAdapter {
     fn list_models(
         &self,
@@ -188,52 +260,9 @@ impl Provider for OpenAiAdapter {
                 )
                 .await;
             }
-            let url = if base_url.ends_with("/v1") {
-                format!("{base_url}/models")
-            } else {
-                format!("{base_url}/v1/models")
-            };
-            let response = super::shared::send_cancellable(
-                client?
-                    .get(url)
-                    .timeout(Duration::from_secs(15))
-                    .bearer_auth(secret.expose()),
-                &cancellation,
-            )
-            .await?;
-            let mut body_budget = super::model_list::MAX_CATALOG_BYTES;
-            let value = super::shared::response_json_with_budget(
-                super::shared::checked_response(response, &cancellation, false).await?,
-                &cancellation,
-                &mut body_budget,
-                || ProviderError::ModelCatalogLimit,
-            )
-            .await?;
-            let models = value
-                .get("data")
-                .and_then(serde_json::Value::as_array)
-                .ok_or(ProviderError::Protocol)?;
-            let has_more = match value.get("has_more") {
-                None => false,
-                Some(Value::Bool(has_more)) => *has_more,
-                Some(_) => return Err(ProviderError::Protocol),
-            };
-            let models = models
-                .iter()
-                .filter(|model| super::model_list::is_visible(model))
-                .map(super::model_list::parse_model)
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .filter(|model| super::model_list::is_chat_model(&model.id))
-                .collect();
-            Ok(crate::ProviderModelList {
-                models,
-                completeness: if base_url == "https://api.openai.com/v1" && !has_more {
-                    crate::ModelListCompleteness::Complete
-                } else {
-                    crate::ModelListCompleteness::Incomplete
-                },
-            })
+            let codex_url = matches!(credentials, OpenAiCredentials::Siwc(_))
+                .then_some("https://chatgpt.com/backend-api/codex/models?client_version=0.166.0");
+            list_openai_models(&client?, &base_url, codex_url, &secret, &cancellation).await
         })
     }
 
