@@ -38,10 +38,11 @@ impl OpenAiCredentials {
     async fn resolve_access_token(
         &self,
         credential_ref: &crate::CredentialRef,
-    ) -> Result<Secret, ProviderError> {
+    ) -> Result<(Secret, Option<String>), ProviderError> {
         match self {
             Self::ApiKey(source) => source
                 .resolve(credential_ref)
+                .map(|secret| (secret, None))
                 .map_err(AuthError::into_provider_error),
             Self::Siwc(sessions) => sessions
                 .valid_access_token(credential_ref)
@@ -158,12 +159,13 @@ impl OpenAiAdapter {
 async fn list_openai_models(
     client: &Client,
     base_url: &str,
-    codex_url: Option<&str>,
+    codex: Option<(&str, Option<&str>)>,
     secret: &Secret,
     cancellation: &CancellationToken,
 ) -> Result<crate::ProviderModelList, ProviderError> {
-    if let Some(url) = codex_url {
-        return super::model_list::list_codex_models(client, url, secret, cancellation).await;
+    if let Some((url, account)) = codex {
+        return super::model_list::list_codex_models(client, url, secret, account, cancellation)
+            .await;
     }
     let base_url = if base_url.ends_with("/v1") {
         base_url.to_owned()
@@ -196,7 +198,7 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let secret = credentials.resolve_access_token(credential_ref).await?;
+            let (secret, account) = credentials.resolve_access_token(credential_ref).await?;
             if base_url == crate::DEFAULT_OPENROUTER_API_ENDPOINT {
                 return super::model_list::list_compatible_models(
                     &client?,
@@ -207,9 +209,11 @@ impl Provider for OpenAiAdapter {
                 )
                 .await;
             }
-            let codex_url = matches!(credentials, OpenAiCredentials::Siwc(_))
-                .then_some("https://chatgpt.com/backend-api/codex/models?client_version=0.166.0");
-            list_openai_models(&client?, &base_url, codex_url, &secret, &cancellation).await
+            let codex = matches!(credentials, OpenAiCredentials::Siwc(_)).then_some((
+                "https://chatgpt.com/backend-api/codex/models?client_version=0.166.0",
+                account.as_deref(),
+            ));
+            list_openai_models(&client?, &base_url, codex, &secret, &cancellation).await
         })
     }
 
@@ -256,7 +260,7 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let secret = credentials.resolve_access_token(credential_ref).await?;
+            let (secret, _) = credentials.resolve_access_token(credential_ref).await?;
             let body = json!({
                 "model": route.model,
                 "input": format!("Search the web once for sources matching this query. For each source, return a very short AI-generated summary linked with a citation, and no general answer: {query}"),
@@ -345,7 +349,7 @@ impl Provider for OpenAiAdapter {
             body.as_object_mut()
                 .ok_or(ProviderError::InvalidRequest)?
                 .remove("reasoning");
-            let secret = credentials.resolve_access_token(credential_ref).await?;
+            let (secret, _) = credentials.resolve_access_token(credential_ref).await?;
             let request = client
                 .post(url)
                 .bearer_auth(secret.expose())
@@ -405,7 +409,7 @@ impl Provider for OpenAiAdapter {
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
             let siwc = matches!(&credentials, OpenAiCredentials::Siwc(_));
-            let secret = credentials.resolve_access_token(credential_ref).await?;
+            let (secret, _) = credentials.resolve_access_token(credential_ref).await?;
             let mut body = request_body(&request, siwc)?;
             body["store"] = json!(false);
             let response = {
