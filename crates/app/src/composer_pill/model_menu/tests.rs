@@ -1301,7 +1301,10 @@ fn adjacent_model_rows_have_menu_gap_and_keyboard_navigable(cx: &mut TestAppCont
             .find(|item| item.label() == Some("Fixture model 01"))
             .unwrap();
         assert_eq!(first.bounds().size.height, gpui::px(28.));
-        assert_eq!(second.bounds().top() - first.bounds().bottom(), gpui::px(4.));
+        assert_eq!(
+            second.bounds().top() - first.bounds().bottom(),
+            gpui::px(4.)
+        );
     });
     window.simulate_keystrokes("down");
     window.update(|_, cx| {
