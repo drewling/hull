@@ -89,7 +89,7 @@ impl FileTree {
 
     fn contains_visible_row(&self, path: &std::path::Path, is_directory: bool) -> bool {
         if path == self.root {
-            return is_directory && self.row_focus.contains_key(path);
+            return is_directory && !self.is_empty() && self.row_focus.contains_key(path);
         }
         let mut child = path;
         let mut directory = is_directory;
@@ -119,7 +119,7 @@ fn append_rows(
     depth: usize,
     rows: &mut Vec<(PathBuf, bool, usize)>,
 ) {
-    if directory == &tree.root && tree.row_focus.contains_key(directory) {
+    if directory == &tree.root && !tree.is_empty() && tree.row_focus.contains_key(directory) {
         rows.push((directory.clone(), true, depth));
     }
     if !tree.expanded.contains(directory) {
@@ -664,6 +664,68 @@ mod tests {
                 !tree.expanded.contains(&child),
                 "hidden child activated from the previous frame"
             );
+        });
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn empty_project_root_stays_out_of_tree_navigation(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::theme::init_test_app);
+        let scratch = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Runtime::new().unwrap();
+        let (runtime, data, target, seat, _) = super::super::tests::catalog::scripted_model_fixture(
+            scratch.path(),
+            &executor,
+            std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![])),
+        );
+        let (harness, window) =
+            cx.add_window_view(|window, cx| super::super::tests::SeatViewFocusHarness {
+                view: SeatView::new(
+                    data.host_data(),
+                    target,
+                    Some((data.clone(), seat)),
+                    window,
+                    cx,
+                )
+                .unwrap(),
+            });
+        let view = window.update(|_, cx| harness.read(cx).view.clone());
+        let root = scratch.path().canonicalize().unwrap();
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let mut tree = FileTree {
+                    identity: Rc::new(()),
+                    root: root.clone(),
+                    expanded: BTreeSet::from([root.clone()]),
+                    entries: BTreeMap::from([(root.clone(), Vec::new())]),
+                    row_focus: BTreeMap::from([(root.clone(), cx.focus_handle())]),
+                    scroll: ScrollHandle::new(),
+                    loading: None,
+                    error: None,
+                    visible: true,
+                };
+                let mut rows = Vec::new();
+                append_rows(&tree, &root, 0, &mut rows);
+                assert!(rows.is_empty());
+                assert!(!tree.contains_visible_row(&root, true));
+                tree.loading = Some(root.clone());
+                append_rows(&tree, &root, 0, &mut rows);
+                assert!(!rows.is_empty(), "loading keeps the root row");
+                tree.loading = None;
+                tree.error = Some(Rc::new(root.clone()));
+                rows.clear();
+                append_rows(&tree, &root, 0, &mut rows);
+                assert!(!rows.is_empty(), "errors keep the root row");
+                tree.error = None;
+                tree.entries
+                    .insert(root.clone(), vec![(root.join("note.md"), false)]);
+                rows.clear();
+                append_rows(&tree, &root, 0, &mut rows);
+                assert!(rows.iter().any(|(path, _, _)| path == &root));
+                view.file_tree = Some(tree);
+            });
         });
         executor
             .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
