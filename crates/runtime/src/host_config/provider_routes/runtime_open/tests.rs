@@ -463,6 +463,7 @@ async fn runtime_construction_error_keeps_reset_notice() {
     let result = Runtime::new_with_mcp_servers_and_hooks(
         store,
         directory.path().join("artifacts"),
+        None,
         vec![route.clone(), route],
         Vec::new(),
         Vec::new(),

@@ -74,6 +74,7 @@ async fn route_retry_selects_saved_profile_when_clean_install_default_is_unusabl
     let runtime = crate::Runtime::new_with_tools(
         crate::Store::open(directory.path().join("store.sqlite")).unwrap(),
         directory.path().join("artifacts"),
+        None,
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -112,6 +113,7 @@ async fn route_retry_replaces_a_default_route_that_was_removed() {
     let runtime = crate::Runtime::new_with_tools(
         crate::Store::open(directory.path().join("store.sqlite")).unwrap(),
         directory.path().join("artifacts"),
+        None,
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -156,6 +158,7 @@ async fn route_retry_preserves_a_configured_existing_default() {
     let runtime = crate::Runtime::new_with_tools(
         crate::Store::open(directory.path().join("store.sqlite")).unwrap(),
         directory.path().join("artifacts"),
+        None,
         Vec::new(),
         Vec::new(),
         Vec::new(),
