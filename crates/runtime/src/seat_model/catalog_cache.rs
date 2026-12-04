@@ -31,24 +31,27 @@ pub(super) async fn log_fetch(
         RouteAuth::OpenaiSiwc => "chatgpt-sign-in",
         RouteAuth::AnthropicSubscriptionOauth => "claude-sign-in",
     };
-    let host = if identity.auth == RouteAuth::OpenaiSiwc {
-        "chatgpt.com-or-fallback"
-    } else {
-        match url::Url::parse(&identity.endpoint)
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_owned))
-            .as_deref()
-        {
-            Some("api.openai.com") => "api.openai.com",
-            Some("api.anthropic.com") => "api.anthropic.com",
-            Some("openrouter.ai") => "openrouter.ai",
-            _ => "custom",
+    let (host, status, count) = match result {
+        Ok(list) => {
+            let host = match list.source_host.as_deref() {
+                Some("chatgpt.com") => "chatgpt.com",
+                Some("api.openai.com") => "api.openai.com",
+                Some("api.anthropic.com") => "api.anthropic.com",
+                Some("openrouter.ai") => "openrouter.ai",
+                Some(_) => "custom",
+                None => "unknown",
+            };
+            (
+                host,
+                list.http_status
+                    .map_or_else(|| "unknown".to_owned(), |status| status.to_string()),
+                list.models.len(),
+            )
         }
-    };
-    let (status, count) = match result {
-        Ok(list) => ("success".to_owned(), list.models.len()),
-        Err(hull_providers::ProviderError::HttpResponse { status, .. }) => (status.to_string(), 0),
-        Err(_) => ("error".to_owned(), 0),
+        Err(hull_providers::ProviderError::HttpResponse { status, .. }) => {
+            ("unknown", status.to_string(), 0)
+        }
+        Err(_) => ("unknown", "unknown".to_owned(), 0),
     };
     let Some(parent) = artifact_root.parent() else {
         return;
