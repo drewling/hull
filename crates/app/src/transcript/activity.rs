@@ -86,7 +86,7 @@ impl TranscriptView {
                     .ok();
                     break;
                 }
-                let snapshot = activity.snapshot().clone();
+                let snapshot = activity.snapshot();
                 let terminal = snapshot.phase == ToolActivityPhase::Finished;
                 let mismatched_run = snapshot.run != run;
                 // The view or window may already be closed.
