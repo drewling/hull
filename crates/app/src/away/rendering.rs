@@ -191,7 +191,7 @@ impl AwayView {
             .flex()
             .flex_col()
             .gap(px(spacing::LG + spacing::SM))
-            .pt(px(spacing::LG + spacing::XXXS));
+            .pt(px(spacing::MD + spacing::XXXS));
         for (title, waiting) in [("Waiting", true), ("Updates", false)] {
             let items = self
                 .items
