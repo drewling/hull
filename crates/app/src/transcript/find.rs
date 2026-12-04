@@ -341,10 +341,12 @@ impl TranscriptView {
                     .child(format!("{position} of {count} · loaded messages")),
             )
             .child(
-                crate::components::action_button(
+                crate::components::action_button_with_style(
                     format!("transcript-find-previous-{target:?}-{input_id:?}"),
-                    crate::components::ActionVariant::IconSquare,
-                    crate::components::ActionSize::Small,
+                    crate::components::ActionButtonStyle::icon(
+                        crate::components::ButtonTone::Default,
+                        crate::components::ButtonSize::Compact,
+                    ),
                 )
                 .icon(IconName::ChevronUp)
                 .tooltip("Previous match (Shift-Enter)")
@@ -357,10 +359,12 @@ impl TranscriptView {
                 })),
             )
             .child(
-                crate::components::action_button(
+                crate::components::action_button_with_style(
                     format!("transcript-find-next-{target:?}-{input_id:?}"),
-                    crate::components::ActionVariant::IconSquare,
-                    crate::components::ActionSize::Small,
+                    crate::components::ActionButtonStyle::icon(
+                        crate::components::ButtonTone::Default,
+                        crate::components::ButtonSize::Compact,
+                    ),
                 )
                 .icon(IconName::ChevronDown)
                 .tooltip("Next match (Enter)")
@@ -373,10 +377,12 @@ impl TranscriptView {
                 })),
             )
             .child(
-                crate::components::action_button(
+                crate::components::action_button_with_style(
                     format!("transcript-find-close-{target:?}-{input_id:?}"),
-                    crate::components::ActionVariant::IconSquare,
-                    crate::components::ActionSize::Small,
+                    crate::components::ActionButtonStyle::icon(
+                        crate::components::ButtonTone::Default,
+                        crate::components::ButtonSize::Compact,
+                    ),
                 )
                 .icon(IconName::Close)
                 .tooltip("Close Find (Esc)")

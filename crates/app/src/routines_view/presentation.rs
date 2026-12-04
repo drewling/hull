@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, action_button_with_style};
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_kit::base::ElementExt as _;
@@ -246,13 +246,14 @@ impl RoutinesView {
                 })),
             )
             .child(
-                action_button(
+                action_button_with_style(
                     format!("routine-actions-{}", routine.id),
-                    ActionVariant::Icon,
-                    ActionSize::Small,
+                    crate::components::ActionButtonStyle::icon(
+                        crate::components::ButtonTone::Default,
+                        crate::components::ButtonSize::Compact,
+                    ),
                 )
                 .icon(IconName::Ellipsis)
-                .h(px(crate::theme::CONTROL_HEIGHT_SM))
                 .disabled(command_busy)
                 .tooltip("Routine actions")
                 .accessibility_label("Routine actions")

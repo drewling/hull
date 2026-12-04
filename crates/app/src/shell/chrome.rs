@@ -36,10 +36,12 @@ fn sidebar_toggle(
         "Expand sidebar"
     };
     let tooltip = sidebar_toggle_tooltip(label, cx.try_global::<KeymapState>());
-    let toggle = crate::components::action_button(
+    let toggle = crate::components::action_button_with_style(
         "sidebar-toggle",
-        crate::components::ActionVariant::IconSquare,
-        crate::components::ActionSize::Default,
+        crate::components::ActionButtonStyle::icon(
+            crate::components::ButtonTone::Default,
+            crate::components::ButtonSize::Regular,
+        ),
     )
     .debug_selector(|| "sidebar-toggle".to_owned())
     .icon(Icon::new(gpui_kit::assets::IconName::PanelLeft))
@@ -136,10 +138,12 @@ fn project_files_button(
     window: &Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
-    let button = crate::components::action_button(
+    let button = crate::components::action_button_with_style(
         ("browse-project-files", seat),
-        crate::components::ActionVariant::IconSquare,
-        crate::components::ActionSize::Small,
+        crate::components::ActionButtonStyle::icon(
+            crate::components::ButtonTone::Default,
+            crate::components::ButtonSize::Compact,
+        ),
     )
     .icon(gpui_kit::assets::IconName::Folder)
     .tab_stop(false)

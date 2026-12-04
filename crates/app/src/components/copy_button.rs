@@ -14,14 +14,13 @@ pub(crate) fn copy_button(
 ) -> Button {
     let theme = cx.hull_theme();
     let selector = id.clone();
-    crate::components::action_button(
+    crate::components::action_button_with_style(
         id,
-        crate::components::ActionVariant::IconSquare,
-        crate::components::ActionSize::Small,
+        crate::components::ActionButtonStyle::icon(
+            crate::components::ButtonTone::Default,
+            crate::components::ButtonSize::Compact,
+        ),
     )
-    .small()
-    .size(gpui::px(20.0))
-    .px(gpui::px(0.0))
     .debug_selector(move || selector.clone())
     .child(
         Icon::new(if copied {

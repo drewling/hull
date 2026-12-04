@@ -96,10 +96,13 @@ pub(crate) fn error_state(
     cx: &gpui::App,
 ) -> impl IntoElement {
     let retry_id = id.into();
-    let retry_button = crate::components::action_button(
+    let retry_button = crate::components::action_button_with_style(
         retry_id.clone(),
-        crate::components::ActionVariant::Outline,
-        crate::components::ActionSize::Small,
+        crate::components::ActionButtonStyle::new(
+            crate::components::ButtonTone::Default,
+            crate::components::ButtonSize::Compact,
+            crate::components::ButtonContent::Label,
+        ),
     )
     .label("Retry")
     .disabled(retry_disabled)
