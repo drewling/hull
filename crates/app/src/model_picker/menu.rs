@@ -148,10 +148,7 @@ impl ModelPicker {
                     let include_catalog = self.include_catalog
                         && !matches!(
                             self.menu_notice.as_ref(),
-                            Some(
-                                ModelMenuNotice::SelectionUnavailableWithRoutes
-                                    | ModelMenuNotice::PendingModelFailed(_)
-                            )
+                            Some(ModelMenuNotice::SelectionUnavailableWithRoutes)
                         );
                     let mut choices = choices::choices(
                         settings,
@@ -168,10 +165,11 @@ impl ModelPicker {
                         Some(ModelMenuNotice::SelectionUnavailableWithRoutes)
                     );
                     let label_saved_groups = saved_only
-                        || matches!(
-                            self.menu_notice.as_ref(),
-                            Some(ModelMenuNotice::PendingModelFailed(_))
-                        );
+                        || (!include_catalog
+                            && matches!(
+                                self.menu_notice.as_ref(),
+                                Some(ModelMenuNotice::PendingModelFailed(_))
+                            ));
                     let current_provider = self.selection.as_ref().and_then(|selection| {
                         match &selection.current_route {
                             SeatModelRouteStatus::Configured { provider_name, .. } => {
@@ -249,6 +247,21 @@ impl ModelPicker {
     }
 
     pub fn menu_status(&self) -> Option<ModelMenuNotice> {
+        if let (Some(ModelMenuNotice::PendingModelFailed(message)), Some(status)) =
+            (&self.menu_notice, &self.status)
+            && self.choices().iter().any(|choice| {
+                choice
+                    .tags
+                    .contains(&crate::composer_pill::ModelTag::BuiltIn)
+            })
+        {
+            let message = message
+                .as_deref()
+                .unwrap_or("Couldn’t apply the pending model. Current selection shown.");
+            return Some(ModelMenuNotice::PendingModelFailed(Some(format!(
+                "{message}\n{status}"
+            ))));
+        }
         self.menu_notice
             .clone()
             .or_else(|| {

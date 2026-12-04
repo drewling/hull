@@ -12,6 +12,66 @@ use hull_providers::{ProviderKind, RouteAuth, RouteId};
 
 const MAX_CACHE_BYTES: u64 = 4 * 1024 * 1024;
 
+pub(super) async fn log_fetch(
+    artifact_root: &Path,
+    key: &CatalogKey,
+    result: &Result<hull_providers::ProviderModelList, hull_providers::ProviderError>,
+) {
+    let (CatalogKey::Host(identity), Some(parent)) = (key, artifact_root.parent()) else {
+        return;
+    };
+    let provider = match identity.provider {
+        ProviderKind::Openai => "openai",
+        ProviderKind::Anthropic => "anthropic",
+        ProviderKind::Openrouter => "openrouter",
+        ProviderKind::ChatCompletions => "openai-compatible",
+    };
+    let auth = match identity.auth {
+        RouteAuth::ApiKey => "api-key",
+        RouteAuth::OpenaiSiwc => "chatgpt-sign-in",
+        RouteAuth::AnthropicSubscriptionOauth => "claude-sign-in",
+    };
+    let (host, status, count) = match result {
+        Ok(list) => {
+            let host = match list.source_host.as_deref() {
+                Some(
+                    host @ ("chatgpt.com" | "api.openai.com" | "api.anthropic.com"
+                    | "openrouter.ai"),
+                ) => host,
+                Some(_) => "custom",
+                None => "unknown",
+            };
+            (
+                host,
+                list.http_status
+                    .map_or_else(|| "unknown".to_owned(), |status| status.to_string()),
+                list.models.len(),
+            )
+        }
+        Err(hull_providers::ProviderError::HttpResponse { status, .. }) => {
+            ("unknown", status.to_string(), 0)
+        }
+        Err(_) => ("unknown", "unknown".to_owned(), 0),
+    };
+    let path = parent.join("model-lists.log");
+    let line =
+        format!("provider={provider} auth={auth} host={host} status={status} count={count}\n");
+    match tokio::task::spawn_blocking(move || {
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?
+            .write_all(line.as_bytes())
+    })
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "model list diagnostic write failed"),
+        Err(error) => tracing::warn!(%error, "model list diagnostic worker failed"),
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 struct CachedModels {
     models: Vec<hull_providers::ProviderModel>,
