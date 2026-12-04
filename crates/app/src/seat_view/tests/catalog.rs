@@ -1484,8 +1484,8 @@ async fn removed_model_menu_stays_truthful_when_routes_disappear_and_restores_ch
         .enable_all()
         .build()
         .unwrap();
-    let base = hull_runtime::catalog_models("openai").first().unwrap().id;
-    let (runtime, data, target, seat_view) = catalog_fixture(root.path(), &executor, base);
+    let (runtime, data, target, seat_view) =
+        catalog_fixture(root.path(), &executor, "fixture-model");
     let selection = executor
         .block_on(runtime.seat_model_selection(target.project, target.seat))
         .unwrap();
@@ -1587,8 +1587,8 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
         .enable_all()
         .build()
         .unwrap();
-    let base = hull_runtime::catalog_models("openai").first().unwrap().id;
-    let (runtime, data, target, seat_view) = catalog_fixture(root.path(), &executor, base);
+    let (runtime, data, target, seat_view) =
+        catalog_fixture(root.path(), &executor, "fixture-model");
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(
             data.host_data(),

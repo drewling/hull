@@ -156,6 +156,16 @@ async fn run_reload(
     request: ReloadRequest,
     settings: Result<HostProviderRouteSettings, String>,
 ) {
+    let cache_routes: Vec<_> = settings
+        .as_ref()
+        .map(|settings| {
+            settings
+                .route_summaries
+                .iter()
+                .map(|route| route.id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
     let selection = request.data.seat_model_selection(request.seat).await;
     let selection_loaded = this
         .update(cx, |this, cx| {
@@ -163,11 +173,14 @@ async fn run_reload(
         })
         .ok()
         .is_some_and(|loaded| loaded);
-    if request.discover_models && selection_loaded && !request.discovery_routes.is_empty() {
-        let cached = load_cached_models(&request).await;
+    if request.discover_models && selection_loaded {
+        let cached = load_cached_models(&request, &cache_routes).await;
         if !cached.is_empty() && !request.discovery_cancellation.is_cancelled() {
             this.update(cx, |this, cx| update_cached_models(this, cached, cx))
                 .ok();
+        }
+        if request.discovery_routes.is_empty() {
+            return;
         }
         let ((models, result, retry_routes, completed_routes, denied_routes), refusals) =
             discover_models(&request, cx).await;
@@ -216,9 +229,12 @@ async fn run_reload(
     }
 }
 
-async fn load_cached_models(request: &ReloadRequest) -> Vec<super::DiscoveredModel> {
+async fn load_cached_models(
+    request: &ReloadRequest,
+    routes: &[RouteId],
+) -> Vec<super::DiscoveredModel> {
     let mut discovered = Vec::new();
-    for route in &request.discovery_routes {
+    for route in routes {
         if request.discovery_cancellation.is_cancelled() {
             break;
         }
