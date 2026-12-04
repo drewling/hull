@@ -31,23 +31,23 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 Each unfinished page needs its main states compared in light and dark, plus its main compact state. Fix only visible differences of at least 2 pt or clearly noticeable colour or ink; smaller differences are accepted. Reuse existing captures and shared components.
 
-- **00 Design system · Cleanup:** Outline/Small Button compared; left: other controls, glass and toast parity.
-- **01 Shell · Design:** Expanded sidebar geometry compared; left: shared material, notices and other main states.
-- **01a Project home · FigCraft:** Completed results and recovery partly compared; left: main states in both themes.
-- **01b Lifecycle · Store:** Rename Retry updates the titlebar; left: check main states in both themes.
-- **01c Away · FigCraft, Runtime:** Scroll continuation and recovery checked in scratch; left: main states in both themes.
-- **02 Transcript · Store:** Tool width, large code card and after-Edit composer compared; left: other main states.
-- **02a Viewer · Review:** Selected tree, Markdown, source, image, unsupported body, Loading and focused splitter compared; left: remaining states.
-- **03 Work plan · Review:** Scroll and dark failure/dismissed states compared; left: other recovery states.
-- **04 Composer · App:** Picker and warning removal landed; light attachment-error notice compared; left: main states in both themes.
-- **05 Models and commands · App:** Ghost pressed matched in both themes; left: picker and command main states in both themes.
-- **06 Providers · FigCraft:** Catalog, disconnected rows and save recovery partly compared; left: other main states.
-- **07 Provider forms · Runtime:** OpenRouter form compared in both themes; left: other main states.
-- **10 Skills · QA, FigCraft:** Library rows compared in both themes; left: other main states and the installation presentation invariant.
-- **10a Tools and Appearance · QA:** Wide main geometry compared in both themes; left: remaining states.
-- **13 Inbox · FigCraft:** Selection and guarded recovery partly compared; left: main states in both themes and shared notice placement.
-- **13a Routines · Store:** Editor, calendar and continuation partly compared; left: main states in both themes and shared notice placement.
-- **14 Onboarding · FigCraft:** Cards and Details partly compared; left: main states in both themes and shared dialog/notice placement.
+- **00 Design system · Cleanup:** Other controls, glass and toast parity.
+- **01 Shell · Design:** Shared material, notices and other main states.
+- **01a Project home · FigCraft:** Main states in both themes.
+- **01b Lifecycle · Store:** Main states in both themes.
+- **01c Away · FigCraft, Runtime:** Main states in both themes.
+- **02 Transcript · Store:** Other main states.
+- **02a Viewer · Review:** Remaining states.
+- **03 Work plan · Review:** Other recovery states.
+- **04 Composer · App:** Main states in both themes.
+- **05 Models and commands · App:** Picker and command main states in both themes.
+- **06 Providers · FigCraft:** Other main states.
+- **07 Provider forms · Runtime:** Other main states.
+- **10 Skills · QA, FigCraft:** Other main states and installation presentation invariant.
+- **10a Tools and Appearance · QA:** Remaining states.
+- **13 Inbox · FigCraft:** Other main states and shared notices.
+- **13a Routines · Store:** Main states in both themes and shared notice placement.
+- **14 Onboarding · FigCraft:** Main states in both themes and shared dialog/notice placement.
 
 ### P6 page coverage
 
@@ -72,7 +72,7 @@ All 21 pages remain listed. Evidence and unobserved actions are recorded in the 
 | 10a Settings / Tools and Appearance | `85899356348` | QA | partly compared: wide main geometry in both themes, selection and dark failure |
 | 11 Settings / MCP targets | `68719480618` | Runtime | visually compared: empty and managed list, both themes |
 | 12 Settings / Voice & shortcuts | `68719480619` | App | visually compared: Voice and shortcuts, both themes |
-| 13 Inbox | `55834574999` | FigCraft | partly compared: answer input inset; shared notice obstruction remains |
+| 13 Inbox | `55834574999` | FigCraft | partly compared: answer input and single-answer light; shared notice obstruction remains |
 | 13a Routines | `85899390739` | Store | partly compared: editor, calendar and continuation |
 | 14 Onboarding | `55834574910` | FigCraft | difference recorded: shared dialog and notice placement |
 | 15 References | `64424514015` | — | reference-only: learn-only material |
