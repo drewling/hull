@@ -782,7 +782,7 @@ fn mid_transcript_details_toggles_keep_the_visible_anchor(cx: &mut gpui::TestApp
         let closed_following = window.update(|_, cx| view.read(cx).list.is_following_tail());
         if title == "Run Checks" {
             let viewport = window.update(|_, cx| view.read(cx).list.viewport_bounds());
-            let gutter = gpui::px(crate::theme::spacing::MD);
+            let gutter = gpui::px(crate::theme::spacing::LG);
             assert_eq!(collapsed.left(), viewport.left() + gutter);
             assert_eq!(collapsed.right(), viewport.right() - gutter);
             assert_eq!(collapsed.size, expanded.size);
