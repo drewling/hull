@@ -269,7 +269,7 @@ async fn explicit_model_list_retry_can_recover_after_refusal() {
 }
 
 #[tokio::test]
-async fn incomplete_keyless_catalogs_refresh_and_complete_catalogs_are_cached() {
+async fn explicit_keyless_refresh_fetches_after_success() {
     for first_models in [vec![], vec!["partial".into()]] {
         let directory = tempfile::tempdir().unwrap();
         let config = serde_json::json!({"default_route":"local","routes":[
@@ -335,14 +335,15 @@ async fn incomplete_keyless_catalogs_refresh_and_complete_catalogs_are_cached() 
                     .with_model_list_error(hull_providers::ProviderError::Protocol),
             );
         }
-        let cached = runtime
+        let failed = runtime
             .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
             .await
             .unwrap();
-        assert!(cached.cached);
-        assert!(
-            matches!(cached.outcome, crate::RouteModelDiscovery::Complete { models } if models.iter().any(|model| model.id == "fresh"))
-        );
+        assert!(!failed.cached);
+        assert!(matches!(
+            failed.outcome,
+            crate::RouteModelDiscovery::Failed { .. }
+        ));
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 }
