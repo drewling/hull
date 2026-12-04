@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE};
 use gpui::{Context, div, prelude::*, px};
-use gpui_component::{Icon, IconName, Sizable, button::Button};
+use gpui_component::{
+    FocusableExt as _, Icon, IconName, Sizable,
+    button::{Button, ButtonCustomVariant, ButtonVariants},
+};
 use gpui_kit::TestSupportExt as _;
 
 use super::{TranscriptPageLoadState, TranscriptView};
@@ -146,7 +149,15 @@ impl TranscriptView {
         #[cfg(not(target_os = "macos"))]
         let glass = false;
         let button = Button::new("transcript-follow-latest")
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .color(theme.raised)
+                    .foreground(theme.text)
+                    .hover(theme.hover)
+                    .active(theme.selected),
+            )
             .track_focus(&self.follow_latest_focus)
+            .focus_ring(false)
             .accessibility_label("Follow latest")
             .tooltip("Follow latest")
             .w(px(FOLLOW_LATEST_WIDTH))
@@ -154,16 +165,7 @@ impl TranscriptView {
             .rounded_full()
             .border_1()
             .border_color(theme.border)
-            .bg(theme.raised)
             .shadow(vec![crate::theme::follow_latest_shadow()])
-            .text_color(theme.text)
-            .hover(|style| style.bg(theme.hover))
-            .active(|style| style.bg(theme.selected))
-            .focus_visible(|style| {
-                let mut shadows = vec![crate::theme::follow_latest_shadow()];
-                shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.raised));
-                style.shadow(shadows)
-            })
             .when(glass, |button| button.glass())
             .on_click(cx.listener(move |this, event, window, cx| {
                 if this.target == target
@@ -197,6 +199,12 @@ impl TranscriptView {
                             .child("Follow latest"),
                     ),
             );
+        let mut focus_shadows = vec![crate::theme::follow_latest_shadow()];
+        focus_shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.raised));
+        let button = div()
+            .track_focus(&self.follow_latest_focus)
+            .focus_visible(move |style| style.shadow(focus_shadows))
+            .child(button);
         Some(
             div()
                 .absolute()
