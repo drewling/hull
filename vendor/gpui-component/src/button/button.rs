@@ -797,11 +797,12 @@ impl RenderOnce for Button {
                 this.rounded_br(rounding)
             })
             .when(
-                self.variant.is_default()
-                    || self.outline
-                    || (disabled
-                        && matches!(style, ButtonVariant::Primary)
-                        && cx.theme().disabled_primary_surface.is_some()),
+                !has_glass
+                    && (self.variant.is_default()
+                        || self.outline
+                        || (disabled
+                            && matches!(style, ButtonVariant::Primary)
+                            && cx.theme().disabled_primary_surface.is_some())),
                 |this| {
                     this.when(self.border_edges.left, |this| this.border_l_1())
                         .when(self.border_edges.right, |this| this.border_r_1())
