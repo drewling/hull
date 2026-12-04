@@ -3257,11 +3257,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "GPUI animation uses wall-clock time"
-)]
-async fn failed_login_retry_survives_dismissal_and_collapses_details(
+async fn failed_login_recovery_survives_toast_expiry_and_collapses_details(
     test_cx: &mut gpui::TestAppContext,
 ) {
     let clock = test_cx.executor();
@@ -3299,40 +3295,27 @@ async fn failed_login_retry_survives_dismissal_and_collapses_details(
     window.run_until_parked();
     clock.advance_clock(std::time::Duration::from_millis(300));
     window.run_until_parked();
-    let details = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Details"))
-            .expect("startup Details")
-            .bounds()
-    });
-    window.simulate_click(details.center(), Modifiers::default());
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    clock.advance_clock(std::time::Duration::from_millis(300));
-    window.run_until_parked();
-    let dismiss_bounds = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Dismiss notice"))
-            .expect("startup Dismiss notice")
-            .bounds()
-    });
-    window.simulate_click(dismiss_bounds.center(), Modifiers::default());
-    clock.advance_clock(std::time::Duration::from_secs(1));
-    window.run_until_parked();
     let details_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t start agents."))
+        );
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Retry starting Hull"))
+        );
+        snapshots
             .iter()
             .find(|item| {
                 item.label() == Some("Details")
                     && item.path().last()
                         == Some(&gpui::ElementId::from("runtime-bootstrap-content-details"))
             })
-            .expect("contextual details action")
+            .expect("contextual Details after toast expiry")
             .bounds()
     });
     window.simulate_click(details_bounds.center(), Modifiers::default());

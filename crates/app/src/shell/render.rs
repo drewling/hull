@@ -1105,6 +1105,11 @@ impl AppShell {
             .runtime_startup_toast_dismissed
             .as_ref()
             .is_some_and(|failure| Rc::ptr_eq(failure, &error));
+        let expired = self
+            .runtime_startup_toast_failure
+            .as_ref()
+            .is_some_and(|failure| Rc::ptr_eq(failure, &error))
+            && !window.has_toast::<RuntimeStartupToast>(cx);
         div()
             .px(px(spacing::LG))
             .flex()
@@ -1112,7 +1117,7 @@ impl AppShell {
             .gap(px(spacing::XS))
             .flex_shrink_0()
             .when(
-                dismissed && !window.has_toast::<RuntimeStartupToast>(cx),
+                (dismissed || expired) && !window.has_toast::<RuntimeStartupToast>(cx),
                 |content| {
                     content
                         .child(
@@ -1150,10 +1155,13 @@ impl AppShell {
                                                 shell.runtime_startup_error.as_ref(),
                                                 Some(&failure),
                                             )
-                                            && same_startup_failure(
+                                            && (same_startup_failure(
                                                 shell.runtime_startup_toast_dismissed.as_ref(),
                                                 Some(&failure),
-                                            )
+                                            ) || same_startup_failure(
+                                                shell.runtime_startup_toast_failure.as_ref(),
+                                                Some(&failure),
+                                            ))
                                             && !window.has_toast::<RuntimeStartupToast>(cx)
                                     })
                                 }
