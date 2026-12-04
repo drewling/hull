@@ -21,11 +21,17 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 ## 3. Remaining work
 
-- **Providers · Runtime, QA:** Provider-only live lists and last-good recovery; verify real accounts and images.
-- **Shared controls · App, Cleanup:** One Button and popover system; retain Quiet controls, glass and accessible fallback.
-- **Shared toast · Runtime, App, QA:** Restore visible text, overlay without layout shift, and auto-dismiss after ~8 seconds.
+- **Claude sign-in · Runtime, QA:** Diagnose Keychain -25244, surface a legible error and verify sign-in and Disconnect cleanup.
+- **Model refresh · Runtime, QA:** Finish #6355; refetch after sign-in, retain only provider lists and last-good cache, and verify real accounts and images.
+- **Model picker · App:** Finish #6348 parts A and B; remove built-in models and show route-specific recovery.
+- **Model code · Cleanup:** Simplify model code to under 700 lines without losing behavior.
+- **Toast · App:** Finish #6353, including the 72 px inset test; show text without layout shift and dismiss after ~8 seconds.
+- **Buttons · Cleanup:** Finish Quiet tone #6362, then make shared-control cleanup net-negative.
+- **Menus and popovers · Cleanup:** Finish shared menu spacing #6356 and safe bounds #6343; preserve glass and accessible fallback.
+- **Recovery · QA:** Finish #6359; keep retry available in context after toast expiry.
+- **Quality ratchet · QA:** Finish #6314 and enforce non-increasing lint and oversized-file counts.
+- **Backup notice · App:** Fix the stale “Previous data saved as backup” notice.
 - **Shared lists · Store:** Scroll continuation and guarded Retry are implemented; left: confirm shared list parity in representative states.
 - **Skill installation · Runtime, QA:** Preview and destination checks exist; left: prove the complete pinned path was presented before any write, or fail without writing.
-
 - **Design system · FigCraft:** Finish the shared control masters and the Foundations, Atoms, Molecules and Organisms page split. Fix legacy components when touched; new masters meet the design-system lint rules.
 - **Final sweep · QA, Visual Audit:** After the shared systems land, compare main states using one capture per product page per theme on the final signed build against live FigCraft. Fix only visible differences of at least 2 pt or clearly noticeable colour or ink; record evidence and unobserved actions. Do not work individual page rows before this sweep.
