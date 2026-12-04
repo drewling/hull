@@ -73,12 +73,11 @@ impl SkillsView {
             .is_some_and(|snapshot| snapshot.discovery_complete);
         let list = self.render_skill_list(&rows, cx);
         let context = self.library_context.clone();
-        div()
+        let content = div()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(spacing::MD))
-            .child(render_page_heading(cx))
             .child(
                 h_flex()
                     .w_full()
@@ -161,8 +160,15 @@ impl SkillsView {
                     &self.install_was_focused,
                 )
                 .child(render_agent_install_setting(self, cx)),
-            )
-            .into_any_element()
+            );
+        crate::components::settings_section(
+            "Skills",
+            "Give your agents reusable instructions and workflows.",
+            None,
+            content,
+            cx,
+        )
+        .into_any_element()
     }
 
     fn matching_skills(&self, query: &str) -> Vec<SkillDefinitionView> {
@@ -218,26 +224,6 @@ fn empty_skills_message(query: &str, complete: bool, count: usize) -> &'static s
     } else {
         "No skills match your search."
     }
-}
-
-fn render_page_heading(cx: &gpui::App) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XS))
-        .child(
-            div()
-                .text_size(px(crate::theme::PAGE_TITLE_SIZE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("Skills"),
-        )
-        .child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text_muted)
-                .child("Give your agents reusable instructions and workflows."),
-        )
 }
 
 fn render_agent_install_setting(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {

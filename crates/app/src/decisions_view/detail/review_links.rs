@@ -1,6 +1,6 @@
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
-use crate::transcript::links::{confirm_browser_open, review_web_destination};
+use crate::transcript::links::{open_browser, review_web_destination};
 use hull_core::workflows::decision::ReviewLink;
 
 pub(super) fn render(
@@ -33,12 +33,12 @@ pub(super) fn render(
                     ActionSize::Small,
                 )
                 .label(label)
-                .on_click(cx.listener(move |view, _, window, cx| {
+                .on_click(cx.listener(move |view, _, _, cx| {
                     if view.state.selected().is_some_and(|snapshot| {
                         snapshot.request.id == decision
                             && snapshot.request.review_links.get(index) == Some(&displayed)
                     }) {
-                        confirm_browser_open(destination.clone(), window, cx);
+                        open_browser(destination.clone(), cx);
                     }
                 }))
                 .into_any_element();

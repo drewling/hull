@@ -276,7 +276,9 @@ pub(crate) fn text_input_state(
             input.bg(theme.disabled_surface.opacity(0.6))
         })
         .when(invalid && !disabled, |input| {
-            input.border_color(theme.status_error)
+            input
+                .border_color(theme.status_error)
+                .focus_border_color(theme.status_error.into())
         })
 }
 
@@ -729,7 +731,7 @@ mod tests {
         let title = window.debug_bounds("inset-title").unwrap();
         let body = window.debug_bounds("inset-body").unwrap();
         assert_eq!(title.left() - dialog.left(), px(25.));
-        assert_eq!(title.top() - dialog.top(), px(25.));
+        assert_eq!(title.top() - dialog.top(), px(29.));
         assert_eq!(body.top() - title.bottom(), px(12.));
         assert_eq!(body.left(), title.left());
         let close = window.update(|window, _| {
@@ -741,8 +743,113 @@ mod tests {
         });
         assert_eq!(close.size, size(px(28.), px(28.)));
         assert_eq!(dialog.right() - close.right(), px(25.));
-        assert_eq!(close.top() - dialog.top(), px(21.));
+        assert_eq!(close.top() - dialog.top(), px(25.));
         assert!(title.right() + px(8.) <= close.left());
+    }
+
+    #[gpui::test]
+    fn shared_dialog_places_header_above_title_and_aligns_close(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, size};
+        use gpui_component::WindowExt as _;
+        cx.update(crate::theme::init_test_app);
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let content = cx.new(|_| gpui::EmptyView);
+            gpui_component::Root::new(content, window, cx)
+        });
+        window.simulate_resize(size(px(760.), px(480.)));
+        window.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| {
+                dialog
+                    .header(div().h(px(24.)).debug_selector(|| "dialog-header".into()))
+                    .title(
+                        div()
+                            .debug_selector(|| "header-title".into())
+                            .child("Title"),
+                    )
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let dialog = window.debug_bounds("dialog-0").unwrap();
+        let header = window.debug_bounds("dialog-header").unwrap();
+        let title = window.debug_bounds("header-title").unwrap();
+        let close = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.visible() && item.label() == Some("Close"))
+                .expect("dialog close")
+                .bounds()
+        });
+        assert_eq!(header.top() - dialog.top(), px(21.));
+        assert_eq!(close.top(), header.top());
+        assert_eq!(title.top() - header.bottom(), px(22.));
+        assert!(title.right() + px(8.) <= close.left());
+    }
+
+    #[gpui::test]
+    fn dialog_without_close_keeps_title_natural_and_body_spaced(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, size};
+        use gpui_component::WindowExt as _;
+        cx.update(crate::theme::init_test_app);
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let content = cx.new(|_| gpui::EmptyView);
+            gpui_component::Root::new(content, window, cx)
+        });
+        window.simulate_resize(size(px(760.), px(480.)));
+        window.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| {
+                dialog
+                    .close_button(false)
+                    .title(
+                        div()
+                            .debug_selector(|| "natural-title".into())
+                            .child("Title"),
+                    )
+                    .child(div().debug_selector(|| "natural-body".into()).child("Body"))
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let title = window.debug_bounds("natural-title").unwrap();
+        let body = window.debug_bounds("natural-body").unwrap();
+        assert_eq!(title.size.height, px(20.));
+        assert_eq!(body.top() - title.bottom(), px(8.));
+        window.update(|window, _| {
+            assert!(
+                !gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.visible() && item.label() == Some("Close"))
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn dialog_without_close_allows_long_title_to_wrap(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, size};
+        use gpui_component::WindowExt as _;
+        cx.update(crate::theme::init_test_app);
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let content = cx.new(|_| gpui::EmptyView);
+            gpui_component::Root::new(content, window, cx)
+        });
+        window.simulate_resize(size(px(360.), px(480.)));
+        window.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| {
+                dialog
+                    .width(px(320.))
+                    .close_button(false)
+                    .title(div().debug_selector(|| "natural-long-title".into()).child(
+                        "A long dialog title that must wrap naturally when the close button is absent",
+                    ))
+                    .child(div().debug_selector(|| "natural-long-body".into()).child("Body"))
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let title = window.debug_bounds("natural-long-title").unwrap();
+        let body = window.debug_bounds("natural-long-body").unwrap();
+        assert!(title.size.height > px(20.));
+        assert_eq!(body.top() - title.bottom(), px(8.));
     }
 
     #[gpui::test]
@@ -779,7 +886,7 @@ mod tests {
         });
         assert_eq!(close.size, size(px(28.), px(28.)));
         assert_eq!(dialog.right() - close.right(), px(33.));
-        assert_eq!(close.top() - dialog.top(), px(29.));
+        assert_eq!(close.top() - dialog.top(), px(33.));
         assert!(title.right() + px(8.) <= close.left());
     }
 

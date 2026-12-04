@@ -141,7 +141,8 @@ data directory.
 ## Secrets and safety
 
 Never print or commit keys or tokens. Keys live in Keychain. Hull never sends another product's identity,
-billing marker or beta header. Agent-supplied URLs and paths are a trust boundary: confirm before opening.
+billing marker or beta header. Agent-supplied links open only on an explicit user action. Sanitize destinations,
+allow only HTTP(S) browser links, and refuse executable files when opening in a default app.
 
 ## Not in alpha
 
