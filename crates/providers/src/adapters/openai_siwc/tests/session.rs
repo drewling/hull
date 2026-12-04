@@ -219,11 +219,10 @@ async fn subscription_catalog_preserves_refresh_denial_status_without_secrets() 
             .await
             .unwrap_err();
         assert!(matches!(
-            error,
-            ProviderError::HttpResponse { status: code, message: None, ref source }
-                if code == status
-                    && matches!(source.as_ref(), ProviderError::Caused { kind: crate::FailureKind::Authentication, .. })
+            &error,
+            ProviderError::HttpResponse { status: code, message: None, .. } if *code == status
         ));
+        assert!(error.is_oauth_refresh_rejected());
         assert!(!format!("{error:?}").contains("old-refresh-test"));
         server.await.unwrap();
     }
