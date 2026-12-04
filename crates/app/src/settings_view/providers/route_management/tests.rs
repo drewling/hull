@@ -1596,6 +1596,12 @@ async fn complete_catalog_refresh_removes_old_unselected_models_but_keeps_select
             .any(|label| label == "Obsolete"),
         "partial response cannot prove an older model was removed"
     );
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Partial live list: 2 models"),
+        "the partial catalog is not presented as a complete live list"
+    );
     click_label(&mut window, manage);
     click_label(&mut window, manage);
     wait_for_route_management_state(
