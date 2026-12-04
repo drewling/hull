@@ -25,7 +25,6 @@ pub struct OpenAiAdapter {
     client: Result<Client, ProviderError>,
     provider_id: ProviderId,
     base_url: String,
-    codex_responses_url: Option<String>,
     credentials: OpenAiCredentials,
 }
 
@@ -80,7 +79,6 @@ impl OpenAiAdapter {
             provider_id,
             base_url,
             OpenAiCredentials::ApiKey(credentials),
-            None,
             DEFAULT_CONNECT_TIMEOUT,
             Some(DEFAULT_IDLE_TIMEOUT),
         )
@@ -99,7 +97,6 @@ impl OpenAiAdapter {
             provider_id,
             base_url,
             OpenAiCredentials::ApiKey(credentials),
-            None,
             connect_timeout,
             idle_timeout,
         )
@@ -117,17 +114,15 @@ impl OpenAiAdapter {
             provider_id,
             "https://api.openai.com/v1",
             OpenAiCredentials::Siwc(sessions),
-            Some(CODEX_RESPONSES_URL.to_owned()),
             connect_timeout,
             idle_timeout,
         )
     }
 
-    pub(super) fn with_optional_timeouts(
+    fn with_optional_timeouts(
         provider_id: ProviderId,
         base_url: impl Into<String>,
         credentials: OpenAiCredentials,
-        codex_responses_url: Option<String>,
         connect_timeout: Duration,
         idle_timeout: Option<Duration>,
     ) -> Self {
@@ -145,7 +140,6 @@ impl OpenAiAdapter {
                 .map_err(|error| ProviderError::with_source(FailureKind::Transient, error)),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
-            codex_responses_url,
             credentials,
         }
     }
@@ -242,7 +236,6 @@ impl Provider for OpenAiAdapter {
     ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
         let client = self.client.clone();
         let url = self.responses_url();
-        let codex_responses_url = self.codex_responses_url.clone();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
@@ -280,11 +273,7 @@ impl Provider for OpenAiAdapter {
                 "max_tool_calls": 1,
                 "store": false,
             });
-            let url = if codex {
-                codex_responses_url.ok_or(ProviderError::UnsupportedCapability)?
-            } else {
-                url
-            };
+            let url = if codex { CODEX_RESPONSES_URL } else { &url };
             let mut request = client
                 .post(url)
                 .bearer_auth(secret.expose())
@@ -408,7 +397,6 @@ impl Provider for OpenAiAdapter {
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let client = self.client.clone();
         let url = self.responses_url();
-        let codex_responses_url = self.codex_responses_url.clone();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
@@ -434,11 +422,7 @@ impl Provider for OpenAiAdapter {
             let mut body = request_body(&request, siwc)?;
             body["store"] = json!(false);
             let response = {
-                let url = if siwc {
-                    codex_responses_url.ok_or(ProviderError::UnsupportedCapability)?
-                } else {
-                    url
-                };
+                let url = if siwc { CODEX_RESPONSES_URL } else { &url };
                 let mut request = client
                     .post(url)
                     .bearer_auth(secret.expose())
