@@ -115,7 +115,14 @@ impl ToastLayer {
                 choice = Some((distance, shelf_top, available));
             }
         }
-        let (_, shelf_top, available) = choice?;
+        let (shelf_top, available) = choice.map_or_else(
+            || {
+                // Dense controls can leave no action-free band; keep feedback visible over content.
+                let shelf_top = preferred.min(content.bottom() - height).max(content.top());
+                (shelf_top, content.size.height)
+            },
+            |(_, shelf_top, available)| (shelf_top, available),
+        );
         top = shelf_top - content.top();
         cap = cap.min(available);
         let max_height = cap.min((content.size.height - top).max(px(0.)));

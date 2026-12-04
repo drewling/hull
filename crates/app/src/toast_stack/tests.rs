@@ -297,6 +297,107 @@ fn top_notice_overlays_heading_without_moving_it(cx: &mut gpui::TestAppContext) 
     assert!(shelf.intersects(&heading), "notice overlays page content");
 }
 
+struct CrowdedActionableHost;
+
+impl Render for CrowdedActionableHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::base::{ElementExt as _, Root};
+        div()
+            .relative()
+            .size_full()
+            .on_prepaint(|bounds, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| {
+                        root.set_content_bounds(bounds, cx);
+                        root.begin_content_obstruction();
+                    });
+                }
+            })
+            .children([0., 80., 160., 240., 320., 400.].map(|top| {
+                div()
+                    .absolute()
+                    .top(px(top))
+                    .left_0()
+                    .w_full()
+                    .h(px(80.))
+                    .on_prepaint(Root::observe_actionable_bounds)
+                    .child(
+                        crate::components::action_button(
+                            format!("crowded-action-{top}"),
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Default,
+                        )
+                        .label("Action"),
+                    )
+            }))
+            .on_prepaint(|_, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| root.finish_content_obstruction(cx));
+                }
+            })
+            .children(super::ToastLayer::overlay(window, cx))
+    }
+}
+
+#[gpui::test]
+fn crowded_actionables_keep_toast_visible_without_moving_content(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let content = cx.new(|_| CrowdedActionableHost);
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let (content_before, actionables_before) = window.update(|window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let root = root.read(cx);
+        (
+            root.content_bounds().unwrap(),
+            root.actionable_bounds().to_vec(),
+        )
+    });
+    assert!(actionables_before.len() >= 6);
+    assert!(
+        actionables_before
+            .iter()
+            .any(|bounds| bounds.top() == content_before.top())
+    );
+    assert!(
+        actionables_before
+            .iter()
+            .any(|bounds| bounds.bottom() == content_before.bottom())
+    );
+    window.update(|window, cx| {
+        window.push_toast(Notice::error().message("Couldn’t load models."), cx);
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let shelf = window
+        .debug_bounds("hull-toasts-flow-scroll")
+        .expect("crowded content still presents feedback");
+    let (content_after, actionables_after) = window.update(|window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let root = root.read(cx);
+        (
+            root.content_bounds().unwrap(),
+            root.actionable_bounds().to_vec(),
+        )
+    });
+    assert_eq!(content_after, content_before);
+    assert_eq!(actionables_after, actionables_before);
+    assert!(
+        shelf.top() >= content_after.top() && shelf.bottom() <= content_after.bottom(),
+        "fallback remains within the window: {shelf:?}"
+    );
+    assert!(
+        actionables_after
+            .iter()
+            .any(|bounds| shelf.intersects(bounds)),
+        "fallback overlaps controls only because no action-free band exists"
+    );
+}
+
 struct NoticeObstructionHost;
 
 impl Render for NoticeObstructionHost {
