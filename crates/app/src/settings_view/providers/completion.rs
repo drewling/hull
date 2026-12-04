@@ -111,13 +111,7 @@ pub(super) fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> Action
         }),
         return_to_context: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
         observe_status: true,
-        credentials_changed: matches!(
-            outcome,
-            ProviderReconnectOutcome::SignInCompleted {
-                reset_picker: true,
-                ..
-            }
-        ),
+        credentials_changed: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
     }
 }
 
@@ -345,6 +339,11 @@ mod tests {
             reset_picker: true,
         };
         assert!(reconnect_completion(&success).credentials_changed);
+        let changed_route = ProviderReconnectOutcome::SignInCompleted {
+            route_id: hull_runtime::RouteId::from("synthetic"),
+            reset_picker: false,
+        };
+        assert!(reconnect_completion(&changed_route).credentials_changed);
         assert!(
             !sign_in_error_completion(&ProviderConnectionError::Authentication(
                 AuthError::Provider
