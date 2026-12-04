@@ -342,14 +342,20 @@ impl OpenAiSiwcSessionManager {
     pub async fn valid_access_token(
         &self,
         reference: &CredentialRef,
-    ) -> Result<Option<Secret>, OAuthError> {
+    ) -> Result<Option<(Secret, Option<String>)>, OAuthError> {
         let guard = profile_lock(reference).lock_owned().await;
         let Some(profile) = self.load_profile(reference).await? else {
             return Ok(None);
         };
         validate_stored_profile(&profile)?;
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
-            return Ok(Some(Secret::new(profile.access_token)));
+            tracing::info!(
+                provider = "openai",
+                remaining_seconds = profile.expires_at.saturating_sub(unix_now()),
+                refresh_attempted = false,
+                "provider token lifetime"
+            );
+            return Ok(Some(profile.into_access_token()));
         }
         let file_lock = OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
             .await
@@ -359,8 +365,20 @@ impl OpenAiSiwcSessionManager {
         };
         validate_stored_profile(&profile)?;
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
-            return Ok(Some(Secret::new(profile.access_token)));
+            tracing::info!(
+                provider = "openai",
+                remaining_seconds = profile.expires_at.saturating_sub(unix_now()),
+                refresh_attempted = false,
+                "provider token lifetime"
+            );
+            return Ok(Some(profile.into_access_token()));
         }
+        tracing::info!(
+            provider = "openai",
+            remaining_seconds = profile.expires_at.saturating_sub(unix_now()),
+            refresh_attempted = true,
+            "provider token lifetime"
+        );
         let manager = self.clone();
         let reference = reference.clone();
         tokio::spawn(async move {
@@ -403,7 +421,7 @@ impl OpenAiSiwcSessionManager {
         mut profile: StoredProfile,
         guard: tokio::sync::OwnedMutexGuard<u64>,
         _file_lock: OAuthFileLock,
-    ) -> Result<Secret, OAuthError> {
+    ) -> Result<(Secret, Option<String>), OAuthError> {
         let response: RefreshResponse = self
             .token_request(&[
                 ("grant_type", "refresh_token"),
@@ -428,10 +446,12 @@ impl OpenAiSiwcSessionManager {
             profile.refresh_token = refresh_token;
         }
         profile.expires_at = token_expiry(response.expires_in)?;
-        let access_token = profile.access_token.clone();
+        let token = Secret::new(profile.access_token.clone());
+        let account = super::model_list::codex_account_id(&profile.id_token)
+            .or_else(|| super::model_list::codex_account_id(&profile.access_token));
         self.save_profile_locked(reference, profile, guard, None, false)
             .await?;
-        Ok(Secret::new(access_token))
+        Ok((token, account))
     }
 
     /// Revoke the renewable session, then clear local tokens even if remote revocation fails.
@@ -688,6 +708,14 @@ struct StoredProfile {
     expires_at: u64,
     scopes: Vec<String>,
     host_id: String,
+}
+
+impl StoredProfile {
+    fn into_access_token(self) -> (Secret, Option<String>) {
+        let account = super::model_list::codex_account_id(&self.id_token)
+            .or_else(|| super::model_list::codex_account_id(&self.access_token));
+        (Secret::new(self.access_token), account)
+    }
 }
 
 #[derive(Deserialize)]

@@ -46,13 +46,12 @@ async fn codex_catalog_uses_account_and_preserves_provider_models() {
         let body = r#"{"models":[{"slug":"gpt-new","display_name":"New","context_window":128000,"supported_reasoning_levels":[{"effort":"minimal"},{"effort":"xhigh"}]},{"id":"gpt-other"},{"slug":"gpt-hidden","visibility":"hidden"}]}"#;
         write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
     });
-    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .encode(r#"{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture-account"}}"#);
-    let secret = Secret::new(format!("fixture.{payload}.signature"));
+    let secret = Secret::new("opaque-access-token".to_owned());
     let result = list_codex_models(
         &Client::new(),
         &endpoint,
         &secret,
+        Some("fixture-account"),
         &CancellationToken::new(),
     )
     .await
@@ -76,6 +75,7 @@ async fn codex_catalog_reports_missing_account_before_network() {
         &Client::new(),
         "http://127.0.0.1:1/models",
         &secret,
+        None,
         &CancellationToken::new(),
     )
     .await;
@@ -98,13 +98,12 @@ async fn codex_catalog_preserves_quota_status() {
         )
         .unwrap();
     });
-    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .encode(r#"{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture-account"}}"#);
-    let secret = Secret::new(format!("fixture.{payload}.signature"));
+    let secret = Secret::new("opaque-access-token".to_owned());
     let result = list_codex_models(
         &Client::new(),
         &endpoint,
         &secret,
+        Some("fixture-account"),
         &CancellationToken::new(),
     )
     .await;

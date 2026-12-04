@@ -281,6 +281,25 @@ fn stored_profile_for(client_id: &str, scopes: &[&str], expires_at: u64) -> Stor
     }
 }
 
+#[test]
+fn saved_profile_uses_id_token_account_before_access_token() {
+    let jwt = |account: &str| {
+        let claims = json!({"https://api.openai.com/auth": {"chatgpt_account_id": account}});
+        format!(
+            "fixture.{}.signature",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string())
+        )
+    };
+    let mut profile = stored_profile(&required_scopes(), unix_now() + 3600);
+    profile.id_token = jwt("id-account");
+    profile.access_token = jwt("access-account");
+    let (_, account) = profile.clone().into_access_token();
+    assert_eq!(account.as_deref(), Some("id-account"));
+    profile.id_token.clear();
+    let (_, account) = profile.clone().into_access_token();
+    assert_eq!(account.as_deref(), Some("access-account"));
+}
+
 fn required_scopes() -> [&'static str; 2] {
     ["resource.invoke", "chatgpt.tokens.use.direct"]
 }
