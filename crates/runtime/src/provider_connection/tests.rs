@@ -206,7 +206,7 @@ async fn keyless_catalog_http_statuses_distinguish_denials_from_missing_endpoint
 #[tokio::test]
 async fn explicit_model_list_retry_can_recover_after_refusal() {
     use hull_providers::{FailureKind, ProviderError};
-    for status in [Some(401), Some(403), Some(404), None] {
+    for status in [Some(400), Some(401), Some(403), Some(404), None] {
         let directory = tempfile::tempdir().unwrap();
         initialize_host_provider_routes(directory.path()).unwrap();
         let runtime = Runtime::open_local(directory.path()).await.unwrap();
@@ -217,11 +217,12 @@ async fn explicit_model_list_retry_can_recover_after_refusal() {
         let error = status.map_or(ProviderError::Protocol, |status| {
             ProviderError::HttpResponse {
                 status,
-                message: None,
-                source: Box::new(ProviderError::with_source(
-                    FailureKind::Other,
-                    std::io::Error::other("fixture"),
-                )),
+                message: (status == 400).then(|| "invalid_grant".to_owned()),
+                source: Box::new(if status == 400 {
+                    ProviderError::Authentication
+                } else {
+                    ProviderError::with_source(FailureKind::Other, std::io::Error::other("fixture"))
+                }),
             }
         });
         let provider =
@@ -238,7 +239,11 @@ async fn explicit_model_list_retry_can_recover_after_refusal() {
             )
             .await
             .unwrap();
-        assert_eq!(result.refused, matches!(status, Some(401 | 403)));
+        assert_eq!(result.refused, matches!(status, Some(400 | 401 | 403)));
+        assert_eq!(
+            result.authentication_required,
+            matches!(status, Some(400 | 401))
+        );
         assert!(matches!(
             result.outcome,
             crate::RouteModelDiscovery::Failed { .. }

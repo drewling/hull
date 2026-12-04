@@ -403,6 +403,9 @@ impl ProviderProfiles {
                         }
                         Ok(identified)
                     });
+                    let authentication_required = result
+                        .as_ref()
+                        .is_ok_and(|identified| identified.authentication_required);
                     page.discovery_incomplete = matches!(
                         result.as_ref().map(|identified| &identified.outcome),
                         Ok(RouteModelDiscovery::Incomplete { .. })
@@ -453,6 +456,17 @@ impl ProviderProfiles {
                         Err(_) => {
                             page.load_error = Some("Couldn’t load models.".into());
                         }
+                    }
+                    if authentication_required
+                        && let Some(row) = view
+                            .provider_profiles
+                            .rows
+                            .iter_mut()
+                            .find(|row| row.option.route_id == route)
+                    {
+                        drop(row.observation_task.take());
+                        row.status = super::ProfileStatus::SignInRequired;
+                        row.feedback = None;
                     }
                     let active =
                         view.visible && view.page == crate::settings_view::SettingsPage::Providers;

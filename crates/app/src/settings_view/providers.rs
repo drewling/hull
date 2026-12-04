@@ -94,6 +94,7 @@ struct ProviderActionContext {
 #[derive(Clone, Copy)]
 enum ProfileStatus {
     Checking,
+    SignInRequired,
     Observed(OAuthCredentialObservationState),
     Unavailable,
 }
