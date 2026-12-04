@@ -411,34 +411,6 @@ impl DecisionsView {
             content = content.child(review_links::render(request.id, &request.review_links, cx));
         }
         if !self.inline && answered {
-            if let Some(text) = self
-                .recorded_answer
-                .as_ref()
-                .filter(|(decision, answer)| {
-                    *decision == request.id && matches!(answer.origin, AnswerOrigin::Manual)
-                })
-                .and_then(|(_, answer)| correction::answer_text(request, answer))
-            {
-                content = content.child(
-                    div()
-                        .mt(px(spacing::MD))
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XS))
-                        .child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child("Your answer"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(BODY_SIZE))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(text),
-                        ),
-                );
-            }
             if requester_available {
                 content = content.child(
                     crate::components::focus_reveal_region(
