@@ -272,7 +272,7 @@ fn notice_reports_only_fully_visible_message(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn top_notice_overlays_heading_without_moving_it(cx: &mut gpui::TestAppContext) {
+fn top_notice_uses_free_band_without_moving_heading(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (_, window) = cx.add_window_view(|window, cx| {
         let content = cx.new(|_| HeadingHost);
@@ -294,7 +294,10 @@ fn top_notice_overlays_heading_without_moving_it(cx: &mut gpui::TestAppContext) 
     let heading = window.debug_bounds("notice-test-heading").unwrap();
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     assert_eq!(heading, before);
-    assert!(shelf.intersects(&heading), "notice overlays page content");
+    assert!(
+        !shelf.intersects(&heading),
+        "the shelf uses an available band before covering the heading"
+    );
 }
 
 struct CrowdedActionableHost;

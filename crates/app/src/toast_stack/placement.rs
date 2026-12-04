@@ -72,7 +72,9 @@ impl ToastLayer {
     pub(crate) fn overlay(window: &Window, cx: &App) -> Option<impl gpui::IntoElement + use<>> {
         let layer = Self::get(window, cx)?;
         let layer = layer.read(cx);
-        if layer.top.notices.is_empty() {
+        if layer.top.notices.is_empty()
+            || (Self::flow_host(window, cx) && layer.popup_blocks(window, cx))
+        {
             return None;
         }
         let root = window.root::<Root>().flatten()?;
