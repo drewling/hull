@@ -12,11 +12,11 @@ use super::{Composer, ComposerEvent};
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE, spacing};
 
 const EFFORT_MENU_WIDTH: f32 = 160.0;
-const EFFORT_CHOICES: [(Option<ProviderEffort>, &str); 4] = [
+const EFFORT_CHOICES: [(Option<&str>, &str); 4] = [
     (None, "Default"),
-    (Some(ProviderEffort::Low), "Low"),
-    (Some(ProviderEffort::Medium), "Medium"),
-    (Some(ProviderEffort::High), "High"),
+    (Some("low"), "Low"),
+    (Some("medium"), "Medium"),
+    (Some("high"), "High"),
 ];
 
 struct EffortMenu {
@@ -77,7 +77,7 @@ impl EffortMenu {
                 if let Some(&(choice, _)) =
                     self.highlighted.and_then(|index| EFFORT_CHOICES.get(index))
                 {
-                    self.choose(choice, cx);
+                    self.choose(choice.map(str::to_owned), cx);
                 }
             }
             "escape" => cx.emit(DismissEvent),
@@ -112,7 +112,7 @@ impl Render for EffortMenu {
                     .into_iter()
                     .enumerate()
                     .map(|(index, (choice, label))| {
-                        let checked = self.effort == choice;
+                        let checked = self.effort.as_deref() == choice;
                         gpui_kit::base::Button::new(("effort-choice", index))
                             .role(gpui::Role::MenuItemRadio)
                             .aria_toggled(checked.into())
@@ -145,7 +145,9 @@ impl Render for EffortMenu {
                                     )
                                 }),
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| this.choose(choice, cx)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.choose(choice.map(str::to_owned), cx);
+                            }))
                     }),
             )
     }
@@ -161,7 +163,7 @@ impl Composer {
     ) -> impl IntoElement {
         let current = EFFORT_CHOICES
             .iter()
-            .find_map(|(choice, label)| (*choice == effort).then_some(*label))
+            .find_map(|(choice, label)| (*choice == effort.as_deref()).then_some(*label))
             .unwrap_or("Default");
         let route = route.clone();
         let composer = cx.weak_entity();

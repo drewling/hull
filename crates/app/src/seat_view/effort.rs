@@ -36,7 +36,7 @@ impl SeatView {
         let effort = settings
             .request_defaults
             .iter()
-            .find_map(|(id, defaults)| (id == route).then_some(defaults.effort))
+            .find_map(|(id, defaults)| (id == route).then(|| defaults.effort.clone()))
             .flatten();
         Some((route.clone(), effort))
     }
@@ -66,7 +66,7 @@ impl SeatView {
             return;
         }
         if let Some(failure) = self.effort_retry.clone() {
-            self.save_effort(failure.route.clone(), failure.effort, window, cx);
+            self.save_effort(failure.route.clone(), failure.effort.clone(), window, cx);
         }
     }
 
@@ -82,7 +82,7 @@ impl SeatView {
         };
         let replacement = Rc::new(EffortSaveFailure {
             route: failure.route.clone(),
-            effort: failure.effort,
+            effort: failure.effort.clone(),
             dismissed: failure.dismissed,
             identity: Rc::new(()),
         });
@@ -170,7 +170,7 @@ impl SeatView {
                         {
                             view.effort_retry = Some(Rc::new(EffortSaveFailure {
                                 route: dismiss_failure.route.clone(),
-                                effort: dismiss_failure.effort,
+                                effort: dismiss_failure.effort.clone(),
                                 dismissed: true,
                                 identity: Rc::new(()),
                             }));
@@ -190,7 +190,12 @@ impl SeatView {
                                     Rc::ptr_eq(current, &failure) && !current.dismissed
                                 })
                             {
-                                view.save_effort(failure.route.clone(), failure.effort, window, cx);
+                                view.save_effort(
+                                    failure.route.clone(),
+                                    failure.effort.clone(),
+                                    window,
+                                    cx,
+                                );
                             }
                         }));
                     })
