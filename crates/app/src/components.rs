@@ -465,6 +465,9 @@ pub(crate) fn settings_section(
                 .flex()
                 .flex_col()
                 .gap(px(crate::theme::spacing::XS))
+                .on_prepaint(|bounds, window, cx| {
+                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
+                })
                 .child(
                     h_flex()
                         .on_prepaint(gpui_kit::base::Root::observe_actionable_bounds)

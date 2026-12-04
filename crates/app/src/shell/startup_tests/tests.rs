@@ -378,7 +378,26 @@ async fn focused_provider_row_can_clear_a_persistent_toast(test_cx: &mut gpui::T
         }
     }
     assert!(found, "last route receives keyboard focus");
+    let (obstructions, actionable) = window.update(|window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let root = root.read(cx);
+        (
+            root.content_obstructions().to_vec(),
+            root.actionable_bounds().to_vec(),
+        )
+    });
+    assert!(
+        !obstructions.is_empty(),
+        "provider content remains measured"
+    );
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    for (bounds, _) in obstructions {
+        assert!(
+            shelf.bottom() + gpui_kit::px(12.) <= bounds.top()
+                || bounds.bottom() + gpui_kit::px(12.) <= shelf.top(),
+            "notice shelf overlaps visible provider content: {shelf:?}, {bounds:?}"
+        );
+    }
     let row = window.update(|window, _| {
         snapshots(window)
             .into_iter()

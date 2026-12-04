@@ -456,11 +456,6 @@ impl Render for SettingsView {
                     .max_w(px(SETTINGS_COLUMN_FRAME_WIDTH + 2.0 * spacing::LG))
                     .mx_auto()
                     .w_full()
-                    .on_prepaint(|bounds, window, cx| {
-                        gpui_kit::base::Root::observe_content_obstruction(
-                            bounds, false, window, cx,
-                        );
-                    })
                     .px(px(spacing::LG))
                     .pt(px(SETTINGS_PAGE_TOP))
                     .pb(bottom_padding)
