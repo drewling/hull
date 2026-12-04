@@ -771,7 +771,7 @@ async fn login_metadata_read_failure_logs_only_fixed_stage_and_class() {
         .with_writer(TraceBuffer(trace_bytes.clone()))
         .finish();
     let default_subscriber = tracing::subscriber::set_default(subscriber);
-    let error = super::login(directory.path(), AuthProvider::OpenAi, "route-a", false)
+    let error = super::login(directory.path(), AuthProvider::OpenAi, "route-a")
         .await
         .unwrap_err();
     drop(default_subscriber);

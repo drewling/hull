@@ -74,7 +74,6 @@ impl Runtime {
         &self,
         data_dir: &Path,
         route_id: RouteId,
-        import_claude_code: bool,
     ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
         let profile = find_profile(data_dir, &route_id)?;
         let pending = self.begin_reconnect(data_dir, route_id, &profile).await?;
@@ -82,7 +81,6 @@ impl Runtime {
             data_dir,
             profile.provider,
             &profile.route_id,
-            import_claude_code,
             &pending.auth,
         )
         .await

@@ -59,7 +59,6 @@ pub enum AuthCommand {
     Login {
         provider: AuthProvider,
         route: Option<String>,
-        import_claude_code: bool,
     },
     Status {
         check: bool,

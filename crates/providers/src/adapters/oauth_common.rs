@@ -36,9 +36,6 @@ pub enum OAuthError {
     /// The user explicitly declined the provider's OAuth consent screen.
     #[error("sign-in was cancelled")]
     UserCancelled,
-    /// Claude Code has no saved login with inference access on this Mac.
-    #[error("No Claude Code login found. Sign in with the claude command first.")]
-    NoClaudeCodeLogin,
     /// An operation failure with its original diagnostic retained as a source.
     #[error("sign-in failed")]
     OtherCause(#[source] Arc<dyn StdError + Send + Sync>),

@@ -16,7 +16,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 
 ## Providers and auth
 
-- **2026-11-10 Claude auth.** Claude supports API key, Console credits, and the user's Claude subscription through Hull's own OAuth or an imported Claude Code login with consent. For subscription calls, use the Claude Code billing marker as the first system block and the oauth and feature betas; include no identity sentence. OpenAI keeps Sign in with ChatGPT.
+- **2026-11-10 Claude auth.** Claude supports API key, Console credits, and the user's Claude subscription through Hull's own OAuth; Hull does not import another application's login. For subscription calls, use the Claude Code billing marker as the first system block and the oauth and feature betas; include no identity sentence. OpenAI keeps Sign in with ChatGPT.
 - **2026-10-22 One working provider is enough** to keep moving.
 
 ## Runtime and store

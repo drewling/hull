@@ -218,19 +218,7 @@ pub(super) fn render_profile_row(
         .w_full()
         .flex()
         .flex_col()
-        .child(content)
-        .when_some(
-            render_import_claude_code_action(index, &row_id, row, cx),
-            |content, action| {
-                content.child(
-                    h_flex()
-                        .justify_end()
-                        .pr(px(spacing::SM))
-                        .pb(px(spacing::SM))
-                        .child(action),
-                )
-            },
-        );
+        .child(content);
     content.rounded_none().into_any_element()
 }
 
@@ -331,47 +319,6 @@ pub(super) fn render_saved_route_row(
         .into_any_element()
 }
 
-fn render_import_claude_code_action(
-    index: usize,
-    row_id: &str,
-    row: &ProviderProfileRow,
-    cx: &mut Context<SettingsView>,
-) -> Option<Button> {
-    let signed_out = matches!(
-        profile_action_kind(
-            row.status,
-            row.busy,
-            row.feedback.as_ref(),
-            row.feedback_dismissed
-        ),
-        ProfileActionKind::SignIn | ProfileActionKind::TryAgain
-    );
-    if row.option.provider != AuthProvider::Anthropic || !signed_out {
-        return None;
-    }
-    let restore_focus = row.action_focus.clone();
-    Some(
-        crate::components::action_button(
-            format!("{row_id}-import-claude-code"),
-            crate::components::ActionVariant::Outline,
-            crate::components::ActionSize::Small,
-        )
-        .label("Use my Claude Code login")
-        .glass()
-        .tooltip("Copies the Claude Code login on this Mac into Hull's Keychain")
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let parent_focus = this.focus.clone();
-            let context = provider_action_context(this, restore_focus.clone(), parent_focus);
-            this.provider_profiles.start_action(
-                index,
-                ProfileAction::ImportClaudeCode,
-                context,
-                cx,
-            );
-        })),
-    )
-}
-
 fn render_profile_action(
     index: usize,
     row_id: &str,
@@ -451,21 +398,17 @@ fn render_profile_action(
         kind @ (ProfileActionKind::TryAgain | ProfileActionKind::SignIn) => {
             let restore_focus = action_focus.clone();
             let retry_id = row.feedback_id.clone();
-            let retry_action = row.retry_sign_in_action;
-            let retry_import = matches!(retry_action, ProfileAction::ImportClaudeCode);
             button
                 .glass()
                 .label(if kind == ProfileActionKind::TryAgain {
                     "Try again"
                 } else {
-                    "Connect"
+                    "Sign in"
                 })
-                .accessibility_label(if kind == ProfileActionKind::TryAgain && retry_import {
-                    "Try importing Claude Code login again".to_owned()
-                } else if kind == ProfileActionKind::TryAgain {
-                    format!("Try connecting {provider} again")
+                .accessibility_label(if kind == ProfileActionKind::TryAgain {
+                    format!("Try signing in to {provider} again")
                 } else {
-                    format!("Connect {provider}")
+                    format!("Sign in to {provider}")
                 })
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -474,7 +417,7 @@ fn render_profile_action(
                             this,
                             &route_id,
                             &retry_id,
-                            (retry_action, true),
+                            (ProfileAction::SignIn, true),
                             cx,
                         );
                     } else {
@@ -492,8 +435,8 @@ fn render_profile_action(
         }
         ProfileActionKind::Disabled => button
             .glass()
-            .label("Connect")
-            .accessibility_label(format!("Connect {provider}"))
+            .label("Sign in")
+            .accessibility_label(format!("Sign in to {provider}"))
             .disabled(true)
             .track_focus(action_focus),
     }
