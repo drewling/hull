@@ -5,70 +5,104 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt as _;
 
 use super::{CatalogKey, IdentifiedRouteModelDiscovery, RouteModelDiscovery, catalog_key};
 use crate::{Runtime, RuntimeError};
-use hull_providers::{ProviderKind, RouteAuth, RouteId};
+use hull_providers::{
+    ProviderError, ProviderKind, ProviderModelList as ModelList, RouteAuth, RouteId,
+};
 
 const MAX_CACHE_BYTES: u64 = 4 * 1024 * 1024;
+const LOG_HOSTS: &[&str] = &[
+    "chatgpt.com",
+    "api.openai.com",
+    "api.anthropic.com",
+    "openrouter.ai",
+];
+const OAUTH_CODES: &[&str] = &[
+    "invalid_grant",
+    "invalid_client",
+    "invalid_request",
+    "unauthorized_client",
+    "access_denied",
+];
 
 pub(super) async fn log_fetch(
-    artifact_root: &Path,
+    root: &Path,
     key: &CatalogKey,
-    result: &Result<hull_providers::ProviderModelList, hull_providers::ProviderError>,
+    result: &Result<ModelList, ProviderError>,
 ) {
-    let (CatalogKey::Host(identity), Some(parent)) = (key, artifact_root.parent()) else {
+    let (CatalogKey::Host(identity), Some(parent)) = (key, root.parent()) else {
         return;
     };
-    let provider = match identity.provider {
+    let provider = provider_name(identity.provider);
+    let auth = auth_name(identity.auth);
+    let (host, status, count, code) = match result {
+        Ok(list) => (
+            list.source_host
+                .as_deref()
+                .filter(|host| LOG_HOSTS.contains(host))
+                .unwrap_or(list.source_host.as_ref().map_or("unknown", |_| "custom")),
+            list.http_status
+                .map_or_else(|| "unknown".to_owned(), |status| status.to_string()),
+            list.models.len(),
+            "none",
+        ),
+        Err(ProviderError::HttpResponse {
+            status, message, ..
+        }) => (
+            "unknown",
+            status.to_string(),
+            0,
+            message
+                .as_deref()
+                .filter(|code| OAUTH_CODES.contains(code))
+                .unwrap_or("none"),
+        ),
+        Err(error) => (
+            "unknown",
+            "unknown".to_owned(),
+            0,
+            match error {
+                ProviderError::MissingOAuthProfile => "no_saved_sign_in",
+                ProviderError::KeychainAccessDenied => "keychain_access_denied",
+                _ => "local_or_transport_error",
+            },
+        ),
+    };
+    let path = parent.join("model-lists.log");
+    let line = format!(
+        "provider={provider} auth={auth} host={host} status={status} count={count} error={code}\n"
+    );
+    let result = async {
+        let mut file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .await?;
+        file.write_all(line.as_bytes()).await
+    }
+    .await;
+    if let Err(error) = result {
+        tracing::warn!(%error, "model list diagnostic write failed");
+    }
+}
+
+fn provider_name(provider: ProviderKind) -> &'static str {
+    match provider {
         ProviderKind::Openai => "openai",
         ProviderKind::Anthropic => "anthropic",
         ProviderKind::Openrouter => "openrouter",
-        ProviderKind::ChatCompletions => "openai-compatible",
-    };
-    let auth = match identity.auth {
-        RouteAuth::ApiKey => "api-key",
-        RouteAuth::OpenaiSiwc => "chatgpt-sign-in",
-        RouteAuth::AnthropicSubscriptionOauth => "claude-sign-in",
-    };
-    let (host, status, count) = match result {
-        Ok(list) => {
-            let host = match list.source_host.as_deref() {
-                Some(
-                    host @ ("chatgpt.com" | "api.openai.com" | "api.anthropic.com"
-                    | "openrouter.ai"),
-                ) => host,
-                Some(_) => "custom",
-                None => "unknown",
-            };
-            (
-                host,
-                list.http_status
-                    .map_or_else(|| "unknown".to_owned(), |status| status.to_string()),
-                list.models.len(),
-            )
-        }
-        Err(hull_providers::ProviderError::HttpResponse { status, .. }) => {
-            ("unknown", status.to_string(), 0)
-        }
-        Err(_) => ("unknown", "unknown".to_owned(), 0),
-    };
-    let path = parent.join("model-lists.log");
-    let line =
-        format!("provider={provider} auth={auth} host={host} status={status} count={count}\n");
-    match tokio::task::spawn_blocking(move || {
-        use std::io::Write as _;
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?
-            .write_all(line.as_bytes())
-    })
-    .await
-    {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => tracing::warn!(%error, "model list diagnostic write failed"),
-        Err(error) => tracing::warn!(%error, "model list diagnostic worker failed"),
+        ProviderKind::ChatCompletions => "chat_completions",
+    }
+}
+
+fn auth_name(auth: RouteAuth) -> &'static str {
+    match auth {
+        RouteAuth::ApiKey => "api_key",
+        RouteAuth::OpenaiSiwc => "openai_siwc",
+        RouteAuth::AnthropicSubscriptionOauth => "anthropic_subscription_oauth",
     }
 }
 
@@ -86,17 +120,8 @@ fn cache_path(data_dir: &Path, key: &CatalogKey) -> Option<PathBuf> {
     if !key.keyless() {
         return None;
     }
-    let provider = match identity.provider {
-        ProviderKind::Openai => "openai",
-        ProviderKind::Anthropic => "anthropic",
-        ProviderKind::Openrouter => "openrouter",
-        ProviderKind::ChatCompletions => "chat_completions",
-    };
-    let auth = match identity.auth {
-        RouteAuth::ApiKey => "api_key",
-        RouteAuth::OpenaiSiwc => "openai_siwc",
-        RouteAuth::AnthropicSubscriptionOauth => "anthropic_subscription_oauth",
-    };
+    let provider = provider_name(identity.provider);
+    let auth = auth_name(identity.auth);
     let mut hash = Sha256::new();
     for part in [
         provider,
