@@ -152,9 +152,11 @@ impl Runtime {
     /// Returns an error if the route registry or cache worker cannot be read.
     pub async fn cached_route_models(
         &self,
-        data_dir: &Path,
         route_id: RouteId,
     ) -> Result<Option<IdentifiedRouteModelDiscovery>, RuntimeError> {
+        let Some(data_dir) = self.inner.data_dir.as_deref() else {
+            return Ok(None);
+        };
         let Some(key) = catalog_key(&self.route_registry_snapshot()?, &route_id) else {
             return Ok(None);
         };
@@ -217,10 +219,12 @@ impl Runtime {
     /// Returns an error if the registry or cache write fails.
     pub async fn cache_route_models(
         &self,
-        data_dir: &Path,
         route_id: RouteId,
         discovered: &IdentifiedRouteModelDiscovery,
     ) -> Result<(), RuntimeError> {
+        let Some(data_dir) = self.inner.data_dir.as_deref() else {
+            return Ok(());
+        };
         if discovered.built_in || discovered.refused {
             return Ok(());
         }

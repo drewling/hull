@@ -988,7 +988,7 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
     let route = RouteId::from("a");
     assert!(
         runtime
-            .cached_route_models(root.path(), route.clone())
+            .cached_route_models(route.clone())
             .await
             .unwrap()
             .is_none()
@@ -1008,13 +1008,13 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
         && models[0].pricing.as_ref().and_then(|price| price.input.as_deref()) == Some("0.000001"))
     );
     runtime
-        .cache_route_models(root.path(), route.clone(), &live)
+        .cache_route_models(route.clone(), &live)
         .await
         .unwrap();
     let mut partial = live.clone();
     partial.outcome = hull_runtime::RouteModelDiscovery::Incomplete { models: vec![] };
     runtime
-        .cache_route_models(root.path(), route.clone(), &partial)
+        .cache_route_models(route.clone(), &partial)
         .await
         .unwrap();
     fail.store(true, Ordering::Release);
@@ -1033,11 +1033,11 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
         hull_runtime::RouteModelDiscovery::Failed { .. }
     ));
     reopened
-        .cache_route_models(root.path(), route.clone(), &failure)
+        .cache_route_models(route.clone(), &failure)
         .await
         .unwrap();
     let cached = reopened
-        .cached_route_models(root.path(), route.clone())
+        .cached_route_models(route.clone())
         .await
         .unwrap()
         .unwrap();
@@ -1054,7 +1054,7 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
     std::fs::write(&cache_file, serde_json::to_vec(&old_cache).unwrap()).unwrap();
     assert!(
         reopened
-            .cached_route_models(root.path(), route.clone())
+            .cached_route_models(route.clone())
             .await
             .unwrap()
             .is_none()
@@ -1065,13 +1065,7 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
     )
     .unwrap();
     reopened.refresh_host_provider_routes(root.path()).unwrap();
-    assert!(
-        reopened
-            .cached_route_models(root.path(), route)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(reopened.cached_route_models(route).await.unwrap().is_none());
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
     server.abort();
 }
