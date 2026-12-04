@@ -1,7 +1,8 @@
 use chrono::Weekday;
 use gpui::{
     App, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StyleRefinement, Styled, Window, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    prelude::FluentBuilder as _, px,
 };
 use rust_i18n::t;
 
@@ -171,8 +172,10 @@ impl RenderOnce for Calendar {
                     },
                 )
                 .when(state.is_muted(), |this| {
-                    this.text_color(cx.theme().muted_foreground)
-                        .when(state.is_disabled(), |this| this.opacity(0.5))
+                    this.text_color(cx.theme().muted_foreground).when(
+                        state.is_disabled() && state.kind() != CalendarItemKind::Weekday,
+                        |this| this.opacity(0.5),
+                    )
                 })
                 .when(state.is_in_range(), |this| {
                     this.bg(cx.theme().accent)
@@ -184,9 +187,20 @@ impl RenderOnce for Calendar {
                         && state.kind() != CalendarItemKind::Weekday,
                     |this| {
                         this.hover(|this| {
-                            this.bg(cx.theme().tokens.secondary_hover)
-                                .text_color(cx.theme().foreground)
+                            this.bg(if single_date && state.kind() == CalendarItemKind::Day {
+                                cx.theme().list_hover.into()
+                            } else {
+                                cx.theme().tokens.secondary_hover
+                            })
+                            .text_color(cx.theme().foreground)
                         })
+                        .when(
+                            single_date
+                                && state.kind() == CalendarItemKind::Day
+                                && !state.is_today()
+                                && !state.is_keyboard_highlighted(),
+                            |this| this.active(|this| this.bg(cx.theme().list_active)),
+                        )
                     },
                 )
                 .when(state.is_active(), |this| {
@@ -198,7 +212,11 @@ impl RenderOnce for Calendar {
                         .text_color(cx.theme().accent_foreground)
                 })
                 .when(state.is_keyboard_highlighted(), |this| {
-                    this.border_1().border_color(cx.theme().ring)
+                    this.border_color(cx.theme().ring).when_else(
+                        single_date && state.kind() == CalendarItemKind::Day,
+                        |this| this.border_2(),
+                        |this| this.border_1(),
+                    )
                 })
                 .into_any_element()
             })

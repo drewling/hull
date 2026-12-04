@@ -165,6 +165,8 @@ pub(super) struct ModelPage {
     source: Option<ModelCatalogSource>,
     pub(super) selected: HashSet<String>,
     pub(super) failed_models: Option<Rc<[String]>>,
+    save_retry_cancellation: CancellationToken,
+    save_visit_cancellation: CancellationToken,
     refresh_failure: Option<Rc<()>>,
     saving: bool,
     pub(super) default_model: Option<String>,
@@ -205,6 +207,18 @@ impl ProviderProfiles {
         }
     }
 
+    pub(in crate::settings_view) fn invalidate_model_save_retry(&mut self) {
+        if let Some(page) = self
+            .model_page
+            .as_ref()
+            .and_then(|route| self.model_drafts.get_mut(route))
+        {
+            page.save_retry_cancellation.cancel();
+            page.save_visit_cancellation.cancel();
+            page.failed_models = None;
+        }
+    }
+
     pub(in crate::settings_view) fn open_models(
         &mut self,
         route: RouteId,
@@ -230,6 +244,7 @@ impl ProviderProfiles {
             .credential_route
             .clone()
             .unwrap_or_else(|| route.id.clone());
+        self.invalidate_model_save_retry();
         if self.model_page.as_ref() == Some(&base) {
             self.model_page = None;
             self.refresh_model_toast(window, cx);
@@ -308,6 +323,8 @@ impl ProviderProfiles {
                     .map(|item| item.model.clone())
                     .collect(),
                 failed_models: None,
+                save_retry_cancellation: CancellationToken::new(),
+                save_visit_cancellation: CancellationToken::new(),
                 refresh_failure: None,
                 saving: false,
                 default_model: routes
@@ -533,7 +550,7 @@ impl ModelPage {
                         )
                         .flex_shrink_0()
                         .accessibility_label(name)
-                        .on_change(move |state, _, _, cx| {
+                        .on_change(move |state, _, window, cx| {
                             weak.update(cx, |view, cx| {
                                 if let Some(page) =
                                     view.provider_profiles.model_drafts.get_mut(&route)
@@ -543,7 +560,10 @@ impl ModelPage {
                                     } else {
                                         page.selected.remove(&id);
                                     }
+                                    page.save_retry_cancellation.cancel();
+                                    page.failed_models = None;
                                 }
+                                view.provider_profiles.refresh_model_toast(window, cx);
                                 cx.notify();
                             })
                             .ok();

@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read, path::Path, rc::Rc, sync::Arc};
+use std::{fs::File, io::Read, path::Path, sync::Arc};
 
 use crate::toast_stack::ToastWindowExt as _;
 use gpui::{
@@ -101,20 +101,6 @@ impl SeatView {
         if !self.active || self.attachment_task.is_some() || self.composer_sending {
             return;
         }
-        #[cfg(feature = "offscreen-capture")]
-        let picker_error = cx
-            .try_global::<crate::offscreen_capture::CaptureScenario>()
-            .is_some_and(|scenario| scenario.attachment_picker_error);
-        #[cfg(feature = "offscreen-capture")]
-        if picker_error
-            && !self
-                .data
-                .data_dir()
-                .is_some_and(crate::offscreen_capture::is_marked_scratch)
-        {
-            return;
-        }
-        self.attachment_retry = None;
         window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
         let window_handle = window.window_handle();
         let options = PathPromptOptions {
@@ -130,10 +116,9 @@ impl SeatView {
             .filter(|root| crate::offscreen_capture::is_marked_scratch(root))
             .map(|root| root.join(format!("hull-missing-{}", uuid::Uuid::now_v7())));
         #[cfg(feature = "offscreen-capture")]
-        let response = if picker_error
-            || cx
-                .try_global::<crate::offscreen_capture::CaptureScenario>()
-                .is_some_and(|scenario| scenario.attachment_read_error)
+        let response = if cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .is_some_and(|scenario| scenario.attachment_read_error)
         {
             None
         } else {
@@ -147,9 +132,6 @@ impl SeatView {
             #[cfg(feature = "offscreen-capture")]
             let response = match response {
                 Some(response) => response.await,
-                None if picker_error => {
-                    Ok(Err(std::io::Error::other("scratch picker failure").into()))
-                }
                 None => {
                     let path = capture_path.filter(|path| {
                         std::fs::symlink_metadata(path)
@@ -162,27 +144,8 @@ impl SeatView {
             let response = response.await;
             let path = match response {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) => None,
-                Ok(Err(_)) | Err(_) => {
-                    // Never display platform error text because it may contain a local path.
-                    cx.update_window(window_handle, |_, window, cx| {
-                        this.update(cx, |view, cx| {
-                            if view.target == target {
-                                view.attachment_task = None;
-                                view.attachment_error_toast(
-                                    "Couldn’t open the file picker.",
-                                    true,
-                                    window,
-                                    cx,
-                                );
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                    })
-                    .ok();
-                    return;
-                }
+                // A failed or cancelled picker leaves the existing draft untouched.
+                Ok(Ok(None)) | Ok(Err(_)) | Err(_) => None,
             };
             let Some(path) = path else {
                 // Cancellation leaves the selected file and text draft untouched.
@@ -229,55 +192,25 @@ impl SeatView {
                     self.schedule_selected,
                 );
             }
-            Err(error) => self.attachment_error_toast(error.message(), false, window, cx),
+            Err(error) => {
+                let message = error.message();
+                let note = crate::toast_stack::Notice::error()
+                    .id1::<Self>(("attachment", cx.entity_id()))
+                    .with_dismiss("attachment-error-dismiss")
+                    .content(move || {
+                        div()
+                            .id("attachment-error-message")
+                            .role(gpui::Role::Status)
+                            .aria_label(message)
+                            .text_size(px(crate::theme::BODY_SIZE))
+                            .child(message)
+                            .test_support()
+                            .into_any_element()
+                    });
+                window.push_toast(note, cx);
+            }
         }
         cx.notify();
-    }
-
-    pub(super) fn attachment_error_toast(
-        &mut self,
-        message: &'static str,
-        retry: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let failure = retry.then(|| Rc::new(()));
-        self.attachment_retry = failure.clone();
-        if retry {
-            cx.notify();
-            return;
-        }
-        let note = crate::toast_stack::Notice::error()
-            .id1::<Self>(("attachment", cx.entity_id()))
-            .with_dismiss("attachment-error-dismiss")
-            .content(move || {
-                div()
-                    .id("attachment-error-message")
-                    .role(gpui::Role::Status)
-                    .aria_label(message)
-                    .text_size(px(crate::theme::BODY_SIZE))
-                    .child(message)
-                    .test_support()
-                    .into_any_element()
-            });
-        window.push_toast(note, cx);
-    }
-
-    pub(super) fn retry_attachment(
-        &mut self,
-        target: super::SeatViewTarget,
-        failure: &Rc<()>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.target == target
-            && self
-                .attachment_retry
-                .as_ref()
-                .is_some_and(|current| Rc::ptr_eq(current, failure))
-        {
-            self.select_attachment(window, cx);
-        }
     }
 
     pub(super) fn remove_attachment(

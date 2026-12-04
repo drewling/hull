@@ -153,6 +153,15 @@ impl RuntimeHostData {
         decision: DecisionId,
         before_id: Option<u64>,
     ) -> Result<DecisionHistoryPage, ProjectLoadError> {
+        #[cfg(feature = "offscreen-capture")]
+        if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+            && std::env::var("HULL_CAPTURE_INBOX_HISTORY_ERROR").as_deref() == Ok("1")
+            && self
+                .data_dir()
+                .is_some_and(crate::offscreen_capture::is_marked_scratch)
+        {
+            return Err(ProjectLoadError::Busy);
+        }
         let project = project.into();
         let runtime = self.runtime.clone();
         self.run_tracked_read(async move {

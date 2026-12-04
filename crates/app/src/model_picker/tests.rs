@@ -1,5 +1,5 @@
+use super::has_no_configured_model;
 use super::menu::{selection_notice, unavailable_saved_model_label};
-use super::{MODEL_DISCOVERY_FAILED, discovery, has_no_configured_model};
 use crate::model_picker::pending_failure_message;
 use gpui::AppContext;
 use hull_core::SeatModelRoute;
@@ -343,20 +343,6 @@ fn failed_pending_notice_uses_generic_copy_for_long_model_names() {
 }
 
 #[gpui::test]
-async fn stalled_provider_discovery_surfaces_a_timeout_error() {
-    let result = discovery::complete_before_timeout(
-        futures_util::future::pending::<discovery::DiscoveryStatus>(),
-        futures_util::future::ready(()),
-    )
-    .await;
-
-    assert_eq!(
-        discovery::discovery_status(result),
-        Some(MODEL_DISCOVERY_FAILED)
-    );
-}
-
-#[gpui::test]
 async fn dismissing_picker_cancels_provider_model_discovery(test_cx: &mut gpui::TestAppContext) {
     let (_root, runtime, executor, data) =
         crate::runtime_data::test_support::local_project_fixture();
@@ -389,15 +375,4 @@ async fn dismissing_picker_cancels_provider_model_discovery(test_cx: &mut gpui::
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
-}
-
-#[gpui::test]
-async fn stalled_model_selection_can_become_a_retryable_error() {
-    let result = discovery::complete_before_timeout(
-        futures_util::future::pending::<()>(),
-        futures_util::future::ready(()),
-    )
-    .await;
-
-    assert_eq!(result, Err(()));
 }
