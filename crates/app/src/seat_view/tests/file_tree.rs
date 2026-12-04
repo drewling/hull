@@ -444,6 +444,18 @@ async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui:
                 .any(|item| item.visible() && item.label() == Some(file_label.as_str()))
         );
     });
+    window.simulate_keystrokes("left");
+    assert_eq!(focused_label(window).as_deref(), root_path.to_str());
+    window.simulate_keystrokes("left");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.visible() && item.label() == Some(folder_label.as_str()))
+        );
+    });
+    window.simulate_keystrokes("right");
     window.simulate_keystrokes("tab");
     assert!(!focused_label(window).as_deref().is_some_and(in_tree));
     tab_to_folder(window);
