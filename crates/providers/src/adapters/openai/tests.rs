@@ -94,7 +94,8 @@ async fn codex_refusals_never_dispatch_fallback_but_transient_failure_does() {
         let server = thread::spawn(move || {
             let (mut socket, _) = codex.accept().unwrap();
             let mut request = [0; 4096];
-            socket.read(&mut request).unwrap();
+            let count = socket.read(&mut request).unwrap();
+            assert!(String::from_utf8_lossy(&request[..count]).starts_with("GET /codex/models "));
             write!(
                 socket,
                 "HTTP/1.1 {status} error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
