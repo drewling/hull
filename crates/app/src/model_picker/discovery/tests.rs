@@ -17,6 +17,80 @@ use super::super::{DiscoveredModel, ModelCatalogSource, ModelPicker};
 use super::{DiscoveryStatus, discovery_status, list_routes_until};
 use crate::runtime_data::RuntimeModelData;
 
+#[gpui::test]
+fn failed_pending_model_still_allows_live_choices(cx: &mut TestAppContext) {
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let route = route("openai:current");
+    let settings = hull_runtime::HostProviderRouteSettings {
+        route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
+            id: route.clone(),
+            enabled: true,
+            provider_id: "openai".to_owned(),
+            credential_route: None,
+            model: "gpt-current".to_owned(),
+            provider_name: "OpenAI",
+            oauth_provider: None,
+            supports_effort: true,
+            allows_keyless: true,
+            has_credential_metadata: false,
+        }],
+        ..Default::default()
+    };
+    let seat = hull_core::SeatId::new();
+    let selection = hull_runtime::SeatModelSelectionView {
+        selection: hull_core::SeatModelSelection {
+            project: None,
+            seat,
+            revision: 1,
+            current: Some(hull_core::SeatModelRoute {
+                route_id: route.as_str().to_owned(),
+            }),
+            pending: Some(hull_core::SeatModelRoute {
+                route_id: "failed-route".to_owned(),
+            }),
+            pending_failed: true,
+        },
+        route_settings: Some(settings.clone()),
+        current_route: hull_runtime::SeatModelRouteStatus::Configured {
+            route_id: route.clone(),
+            provider_id: "openai".to_owned(),
+            provider_name: "OpenAI".to_owned(),
+            model: "gpt-current".to_owned(),
+        },
+        pending_route: None,
+    };
+    let picker = cx.update(|cx| {
+        cx.new(|_| {
+            ModelPicker::new(RuntimeModelData::new(
+                data.host_data(),
+                Some(data.project()),
+            ))
+        })
+    });
+    picker.update(cx, |picker, cx| {
+        picker.include_catalog = true;
+        assert!(super::install_selection(picker, &selection, Ok(settings)));
+        picker.discovered_models = vec![discovered(route.clone(), "gpt-new")];
+        let choices = picker.choices();
+        assert!(choices.iter().any(|choice| matches!(
+            &choice.target,
+            Some(crate::composer_pill::ModelChoiceTarget::Catalog { model, .. }) if model == "gpt-new"
+        )));
+        assert!(picker.menu_status().is_some());
+        picker.discovered_models[0].source = ModelCatalogSource::BuiltIn;
+        picker.status = Some("Fetch failed · Built-in models".to_owned());
+        let Some(crate::composer_pill::ModelMenuNotice::PendingModelFailed(Some(message))) =
+            picker.menu_status()
+        else {
+            panic!("failed selection and fallback remain visible");
+        };
+        assert!(message.contains("Couldn’t apply"));
+        assert!(message.contains("Fetch failed · Built-in models"));
+        cx.notify();
+    });
+}
+
 type Listing =
     Pin<Box<dyn Future<Output = Result<hull_runtime::IdentifiedRouteModelDiscovery, String>>>>;
 type Budget = Pin<Box<dyn Future<Output = ()>>>;
@@ -517,7 +591,7 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
         assert_eq!(
             picker.menu_status(),
             Some(crate::composer_pill::ModelMenuNotice::Text(
-                "Provider access was denied. Check its connection in Settings.".to_owned()
+                "Access denied · Built-in models".to_owned()
             ))
         );
         assert!(picker.discovery_retry_routes.is_empty());
