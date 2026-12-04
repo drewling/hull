@@ -2,6 +2,204 @@ use super::{ToolActivityPhase, ToolActivityRegistry};
 use hull_core::{AttemptId, RunId, ToolCallId};
 use std::sync::Arc;
 
+#[tokio::test]
+async fn fast_skill_request_waits_for_expected_view_attachment() {
+    let registry = Arc::new(ToolActivityRegistry::default());
+    let run = RunId::new();
+    let mut subscription = registry.prepare(run).unwrap();
+    subscription.expect_skill_install_presenter();
+    let presenter = subscription.skill_install_presenter();
+    let mut presentations = subscription.take_skill_install_presentations().unwrap();
+    let (started, started_rx) = tokio::sync::oneshot::channel();
+    let pending = {
+        let registry = registry.clone();
+        tokio::spawn(async move {
+            started.send(()).unwrap();
+            registry
+                .present_skill_install(
+                    run,
+                    "/scratch/skill".into(),
+                    &tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+        })
+    };
+    started_rx.await.unwrap();
+    tokio::task::yield_now().await;
+    assert!(
+        !pending.is_finished(),
+        "dispatch waits for the expected view, not a timer"
+    );
+    presenter.set_available(true);
+    let request = presentations.recv().await.unwrap();
+    assert!(!pending.is_finished());
+    request.acknowledge();
+    assert!(pending.await.unwrap());
+}
+
+#[tokio::test]
+async fn unavailable_or_cancelled_expected_presenter_does_not_wait_for_a_view() {
+    for cancel in [false, true] {
+        let registry = Arc::new(ToolActivityRegistry::default());
+        let run = RunId::new();
+        let subscription = registry.prepare(run).unwrap();
+        subscription.expect_skill_install_presenter();
+        let presenter = subscription.skill_install_presenter();
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        let (started, started_rx) = tokio::sync::oneshot::channel();
+        let pending = {
+            let registry = registry.clone();
+            let cancellation = cancellation.clone();
+            tokio::spawn(async move {
+                started.send(()).unwrap();
+                registry
+                    .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+                    .await
+            })
+        };
+        started_rx.await.unwrap();
+        if cancel {
+            cancellation.cancel();
+        } else {
+            presenter.set_available(false);
+        }
+        assert!(!pending.await.unwrap());
+    }
+}
+
+#[tokio::test]
+async fn unattached_skill_presenter_is_released_without_a_write() {
+    let registry = Arc::new(ToolActivityRegistry::default());
+    let run = RunId::new();
+    let subscription = registry.prepare(run).unwrap();
+    subscription.expect_skill_install_presenter();
+    let (started, started_rx) = tokio::sync::oneshot::channel();
+    let pending = {
+        let registry = registry.clone();
+        tokio::spawn(async move {
+            started.send(()).unwrap();
+            registry
+                .present_skill_install(
+                    run,
+                    "/scratch/skill".into(),
+                    &tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+        })
+    };
+    started_rx.await.unwrap();
+    drop(subscription);
+    assert!(!pending.await.unwrap());
+}
+
+#[tokio::test]
+async fn skill_destination_requires_a_live_presenter_and_render_acknowledgement() {
+    let registry = Arc::new(ToolActivityRegistry::default());
+    let run = RunId::new();
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    assert!(
+        !registry
+            .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+            .await
+    );
+    let mut subscription = registry.prepare(run).unwrap();
+    let presenter = subscription.skill_install_presenter();
+    let mut presentations = subscription.take_skill_install_presentations().unwrap();
+    assert!(
+        !registry
+            .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+            .await
+    );
+    presenter.set_available(true);
+    let pending = {
+        let registry = registry.clone();
+        let cancellation = cancellation.clone();
+        tokio::spawn(async move {
+            registry
+                .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+                .await
+        })
+    };
+    let request = presentations.recv().await.unwrap();
+    assert_eq!(request.destination(), "/scratch/skill");
+    assert!(!pending.is_finished());
+    assert!(
+        !registry
+            .present_skill_install(run, "/scratch/other".into(), &cancellation)
+            .await
+    );
+    request.acknowledge();
+    presenter.set_available(false);
+    assert!(
+        pending.await.unwrap(),
+        "dismissal after the frame cannot undo acknowledgement"
+    );
+    presenter.set_available(true);
+    let pending = {
+        let registry = registry.clone();
+        let cancellation = cancellation.clone();
+        tokio::spawn(async move {
+            registry
+                .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+                .await
+        })
+    };
+    let stale = presentations.recv().await.unwrap();
+    presenter.set_available(false);
+    assert!(
+        !pending.await.unwrap(),
+        "revocation wins before acknowledgement"
+    );
+    presenter.set_available(true);
+    let pending = {
+        let registry = registry.clone();
+        let cancellation = cancellation.clone();
+        tokio::spawn(async move {
+            registry
+                .present_skill_install(run, "/scratch/other".into(), &cancellation)
+                .await
+        })
+    };
+    let current = presentations.recv().await.unwrap();
+    stale.acknowledge();
+    assert!(
+        !pending.is_finished(),
+        "a stale frame cannot acknowledge a newer request"
+    );
+    current.acknowledge();
+    assert!(pending.await.unwrap());
+    let cancel_pending = tokio_util::sync::CancellationToken::new();
+    let pending = {
+        let registry = registry.clone();
+        let cancellation = cancel_pending.clone();
+        tokio::spawn(async move {
+            registry
+                .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+                .await
+        })
+    };
+    let request = presentations.recv().await.unwrap();
+    cancel_pending.cancel();
+    assert!(!pending.await.unwrap(), "cancellation releases the wait");
+    drop(request);
+    let pending = {
+        let registry = registry.clone();
+        let cancellation = cancellation.clone();
+        tokio::spawn(async move {
+            registry
+                .present_skill_install(run, "/scratch/skill".into(), &cancellation)
+                .await
+        })
+    };
+    let request = presentations.recv().await.unwrap();
+    drop(subscription);
+    assert!(
+        !pending.await.unwrap(),
+        "closing the observer revokes presentation"
+    );
+    drop(request);
+}
+
 #[test]
 fn descriptions_are_fixed_and_unknown_names_are_redacted() {
     assert_eq!(

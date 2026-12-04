@@ -1,6 +1,130 @@
 use super::*;
 
+fn free_gaps(
+    content: gpui::Bounds<gpui::Pixels>,
+    horizontal: (gpui::Pixels, gpui::Pixels),
+    obstructions: impl Iterator<Item = gpui::Bounds<gpui::Pixels>>,
+) -> Vec<(gpui::Pixels, gpui::Pixels)> {
+    let mut gaps = vec![(content.top(), content.bottom())];
+    for bounds in obstructions {
+        if bounds.left() >= horizontal.1 || bounds.right() <= horizontal.0 {
+            continue;
+        }
+        let top = (bounds.top() - px(TOAST_OBSTRUCTION_GAP)).floor();
+        let bottom = (bounds.bottom() + px(TOAST_OBSTRUCTION_GAP)).ceil();
+        gaps = gaps
+            .into_iter()
+            .flat_map(|(start, end)| {
+                [(start, end.min(top)), (start.max(bottom), end)]
+                    .into_iter()
+                    .filter(|(start, end)| end > start)
+            })
+            .collect();
+    }
+    gaps
+}
+
 impl ToastLayer {
+    fn shelf_metrics(
+        &self,
+        content_height: gpui::Pixels,
+        cx: &App,
+    ) -> (gpui::Pixels, gpui::Pixels) {
+        let count = self.top.notices.iter().count();
+        let (height, minimum) = self.top.notices.iter().fold(
+            (
+                px(spacing::XS * count.saturating_sub(1) as f32),
+                px(TOAST_MIN_HEIGHT),
+            ),
+            |(height, minimum), (_, notice, _)| {
+                let pill = notice
+                    .read(cx)
+                    .pill_bounds
+                    .get()
+                    // The measurement canvas is inside the pill's one-pixel border.
+                    .map_or(px(TOAST_MAX_HEIGHT), |bounds| bounds.size.height + px(2.));
+                (height + pill, minimum.max(pill))
+            },
+        );
+        let cap = (content_height / 2.)
+            .max(px(TOAST_MAX_HEIGHT))
+            .min(content_height);
+        (height.min(cap), minimum.min(content_height))
+    }
+
+    pub(super) fn popup_blocks(&self, window: &Window, cx: &App) -> bool {
+        let Some(root) = window.root::<Root>().flatten() else {
+            return false;
+        };
+        let Some(content) = root.read(cx).content_bounds() else {
+            return false;
+        };
+        let width = (content.size.width - px(2. * spacing::LG))
+            .max(px(0.))
+            .min(px(WIDE_TOAST_WIDTH));
+        let left = content.origin.x + (content.size.width - width) / 2.;
+        let (_, minimum) = self.shelf_metrics(content.size.height, cx);
+        !free_gaps(content, (left, left + width), window.popup_obstructions())
+            .iter()
+            .any(|(start, end)| *end - *start >= minimum)
+    }
+
+    pub(crate) fn reserved_height(window: &Window, cx: &App) -> gpui::Pixels {
+        let Some(layer) = Self::get(window, cx) else {
+            return px(0.);
+        };
+        let layer = layer.read(cx);
+        if layer.top.notices.is_empty() {
+            layer.reserving_flow.set(false);
+            return px(0.);
+        }
+        let Some(root) = window.root::<Root>().flatten() else {
+            return px(0.);
+        };
+        let root = root.read(cx);
+        let Some(content) = root.content_bounds() else {
+            return px(0.);
+        };
+        let width = (content.size.width - px(2. * spacing::LG))
+            .max(px(0.))
+            .min(px(WIDE_TOAST_WIDTH));
+        let left = content.origin.x + (content.size.width - width) / 2.;
+        let right = left + width;
+        let gaps = free_gaps(
+            content,
+            (left, right),
+            window
+                .popup_obstructions()
+                .chain(root.actionable_bounds().iter().copied())
+                .chain(
+                    root.content_obstructions()
+                        .iter()
+                        .map(|(bounds, _)| *bounds),
+                ),
+        );
+        let (height, minimum) = layer.shelf_metrics(content.size.height, cx);
+        let preferred = content.top() + px(TOAST_OBSTRUCTION_GAP);
+        if !gaps
+            .iter()
+            .any(|(start, end)| *start <= preferred && *end >= preferred + minimum)
+        {
+            layer.reserving_flow.set(true);
+        }
+        if !layer.reserving_flow.get() {
+            return px(0.);
+        }
+        let gaps = free_gaps(content, (left, right), window.popup_obstructions());
+        let Some((start, end)) = gaps
+            .into_iter()
+            .find(|(start, end)| *end - *start >= minimum)
+        else {
+            return px(0.);
+        };
+        let top = preferred.max(start).min(end - minimum);
+        (top - content.top() + height.min(end - top) + px(TOAST_OBSTRUCTION_GAP))
+            .min(content.size.height)
+    }
+
     pub(crate) fn overlay(window: &Window, cx: &App) -> Option<impl gpui::IntoElement + use<>> {
         let layer = Self::get(window, cx)?;
         let layer = layer.read(cx);
@@ -17,80 +141,55 @@ impl ToastLayer {
             .max(px(0.))
             .min(px(WIDE_TOAST_WIDTH));
         let mut cap = (content.size.height / 2.)
-            .max(px(TOAST_HEIGHT))
+            .max(px(TOAST_MAX_HEIGHT))
             .min(content.size.height);
-        let count = layer.top.notices.iter().count();
-        let height =
-            px(TOAST_HEIGHT * count as f32 + spacing::XS * count.saturating_sub(1) as f32).min(cap);
-        let mut bottom = px(TOAST_BOTTOM_MARGIN);
+        let (height, minimum) = layer.shelf_metrics(content.size.height, cx);
+        let mut top = px(TOAST_OBSTRUCTION_GAP);
         let left = content.origin.x + (content.size.width - width) / 2.;
         let right = left + width;
-        let minimum = px(TOAST_HEIGHT).min(content.size.height);
-        if let Some((obstruction, anchor_above)) = root.content_obstruction() {
-            let shelf_bottom = content.bottom() - bottom;
-            let shelf_top = shelf_bottom - height;
-            let overlaps_horizontal = obstruction.left() < right && obstruction.right() > left;
-            let overlaps_vertical = obstruction.top() < shelf_bottom + px(TOAST_OBSTRUCTION_GAP)
-                && obstruction.bottom() > shelf_top - px(TOAST_OBSTRUCTION_GAP);
-            if overlaps_horizontal && (anchor_above || overlaps_vertical) {
-                let above = obstruction.top() - px(TOAST_OBSTRUCTION_GAP) - content.top();
-                let below = content.bottom() - obstruction.bottom() - px(TOAST_OBSTRUCTION_GAP);
-                if above >= minimum {
-                    bottom = bottom.max(content.size.height - above);
-                } else if below >= minimum {
-                    bottom = px(TOAST_OBSTRUCTION_GAP).min((below - minimum).max(px(0.)));
-                    cap = cap.min(below - bottom);
-                } else {
-                    bottom = (content.size.height - minimum).max(px(0.));
-                }
-            }
-        }
-        bottom = bottom.min((content.size.height - px(TOAST_HEIGHT)).max(px(0.)));
-        let mut popups = window.popup_obstructions().peekable();
-        if popups.peek().is_some() {
-            let mut gaps = vec![(content.top(), content.bottom())];
-            for obstruction in popups
+        top = top.min((content.size.height - minimum).max(px(0.)));
+        let preferred = content.top() + top;
+        let gaps = free_gaps(
+            content,
+            (left, right),
+            window
+                .popup_obstructions()
                 .chain(root.actionable_bounds().iter().copied())
-                .chain(root.content_obstruction().map(|(bounds, _)| bounds))
-            {
-                if obstruction.left() >= right || obstruction.right() <= left {
-                    continue;
-                }
-                let top = (obstruction.top() - px(TOAST_OBSTRUCTION_GAP)).floor();
-                let bottom = (obstruction.bottom() + px(TOAST_OBSTRUCTION_GAP)).ceil();
-                gaps = gaps
-                    .into_iter()
-                    .flat_map(|(start, end)| {
-                        [(start, end.min(top)), (start.max(bottom), end)]
-                            .into_iter()
-                            .filter(|(start, end)| end > start)
-                    })
-                    .collect();
+                .chain(
+                    root.content_obstructions()
+                        .iter()
+                        .map(|(bounds, _)| *bounds),
+                ),
+        );
+        let mut choice = None;
+        for (start, end) in gaps {
+            let available = end - start;
+            if available < minimum {
+                continue;
             }
-            let preferred = content.bottom() - bottom;
-            let mut choice = None;
-            for (start, end) in gaps {
-                let available = end - start;
-                if available < minimum {
-                    continue;
-                }
-                let shelf_height = height.min(available);
-                let shelf_bottom = preferred.max(start + shelf_height).min(end);
-                let distance = (shelf_bottom - preferred).abs();
-                if choice.is_none_or(|(best, _, _)| distance < best) {
-                    choice = Some((distance, shelf_bottom, available));
-                }
-            }
-            if let Some((_, shelf_bottom, available)) = choice {
-                bottom = content.bottom() - shelf_bottom;
-                cap = cap.min(available);
+            let shelf_height = height.min(available);
+            let shelf_top = preferred.max(start).min(end - shelf_height);
+            let distance = (shelf_top - preferred).abs();
+            if choice.is_none_or(|(best, _, _)| distance < best) {
+                choice = Some((distance, shelf_top, available));
             }
         }
-        let max_height = cap.min((content.size.height - bottom).max(px(0.)));
+        let (_, shelf_top, available) = choice?;
+        top = shelf_top - content.top();
+        cap = cap.min(available);
+        let max_height = cap.min((content.size.height - top).max(px(0.)));
         let scroll = &layer.top.flow_scroll;
+        let action_focused = layer.top.notices.iter().any(|(_, notice, _)| {
+            notice
+                .read(cx)
+                .action_focus
+                .as_ref()
+                .is_some_and(|focus| focus.contains_focused(window, cx))
+        });
         if scroll.bounds().size.height > max_height
             && scroll.offset().y <= -scroll.max_offset().y
             && !layer.top.flow_focus.contains_focused(window, cx)
+            && !action_focused
         {
             scroll.scroll_to_bottom();
         }
@@ -98,7 +197,7 @@ impl ToastLayer {
             div()
                 .id("hull-toasts-flow")
                 .absolute()
-                .bottom(bottom)
+                .top(top)
                 .left_0()
                 .right_0()
                 .w_full()
@@ -106,54 +205,6 @@ impl ToastLayer {
                 .justify_center()
                 .child(layer.flow_content(width, max_height, cx)),
         )
-    }
-
-    pub(crate) fn compact_chat_overlay(
-        window: &Window,
-        cx: &App,
-    ) -> impl gpui::IntoElement + use<> {
-        let content = if Self::flow_host(window, cx) {
-            Self::get(window, cx).and_then(|layer| {
-                let layer = layer.read(cx);
-                (!layer.top.notices.is_empty()).then(|| {
-                    let bounds = window
-                        .root::<Root>()
-                        .flatten()
-                        .and_then(|root| root.read(cx).content_bounds())
-                        .unwrap_or(gpui::Bounds {
-                            origin: gpui::point(px(0.), px(0.)),
-                            size: window.viewport_size(),
-                        });
-                    let width = (bounds.size.width - px(2. * spacing::LG))
-                        .max(px(0.))
-                        .min(px(WIDE_TOAST_WIDTH));
-                    let (left, width) =
-                        compact_flow_position(bounds, width, window.popup_obstructions());
-                    gpui::deferred(
-                        div()
-                            .absolute()
-                            .top(px(TOAST_OBSTRUCTION_GAP))
-                            .left(left - bounds.origin.x)
-                            .w(width)
-                            .flex()
-                            .justify_center()
-                            .child(layer.flow_content(width, px(TOAST_HEIGHT), cx)),
-                    )
-                    .with_priority(gpui_kit::base::POPUP_PRIORITY)
-                    .preserve_content_mask()
-                })
-            })
-        } else {
-            None
-        };
-        div()
-            .id("compact-chat-notice-overlay")
-            .debug_selector(|| "compact-chat-notice-overlay".to_owned())
-            .relative()
-            .w_full()
-            .h(px(0.))
-            .flex_shrink_0()
-            .children(content)
     }
 
     fn flow_content(
@@ -167,7 +218,7 @@ impl ToastLayer {
             .debug_selector(|| "hull-toasts-flow-scroll".to_owned())
             .w(width)
             .max_w_full()
-            .min_h(px(TOAST_HEIGHT).min(max_height))
+            .min_h(px(TOAST_MIN_HEIGHT).min(max_height))
             .max_h(max_height)
             .overflow_y_scroll()
             .track_focus(&self.top.flow_focus)
@@ -179,7 +230,7 @@ impl ToastLayer {
                 let item = div().flex_shrink_0().child(notice.clone());
                 if notice.read(cx).scope.is_some() {
                     gpui::deferred(item)
-                        .with_priority(gpui_kit::base::POPUP_PRIORITY)
+                        .with_priority(gpui_kit::base::POPUP_PRIORITY + 1)
                         .preserve_content_mask()
                         .into_any_element()
                 } else {
@@ -187,45 +238,4 @@ impl ToastLayer {
                 }
             }))
     }
-}
-
-pub(super) fn compact_flow_position(
-    content: gpui::Bounds<gpui::Pixels>,
-    width: gpui::Pixels,
-    popups: impl Iterator<Item = gpui::Bounds<gpui::Pixels>>,
-) -> (gpui::Pixels, gpui::Pixels) {
-    let mut regions = vec![(content.left(), content.right())];
-    for popup in popups {
-        if popup.bottom() <= content.top() || popup.top() >= content.bottom() {
-            continue;
-        }
-        regions = regions
-            .into_iter()
-            .flat_map(|(start, end)| {
-                [
-                    (start, end.min(popup.left())),
-                    (start.max(popup.right()), end),
-                ]
-                .into_iter()
-                .filter(|(start, end)| end > start)
-            })
-            .collect();
-    }
-
-    let required_width = width + px(2. * TOAST_OBSTRUCTION_GAP);
-    let mut best: Option<(gpui::Pixels, gpui::Pixels, gpui::Pixels)> = None;
-    for (start, end) in regions {
-        if end - start < required_width {
-            continue;
-        }
-        let distance = (start + (end - start) / 2. - content.center().x).abs();
-        if best.is_none_or(|(_, _, best_distance)| distance < best_distance) {
-            best = Some((start, end, distance));
-        }
-    }
-
-    let Some((start, end, _)) = best else {
-        return (content.origin.x + (content.size.width - width) / 2., width);
-    };
-    (start + (end - start - width) / 2., width)
 }

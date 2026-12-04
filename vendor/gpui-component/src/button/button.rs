@@ -9,6 +9,7 @@ use crate::{
     styled::{FocusLine, focus_style, primary_focus_outlines},
     tooltip::{ManagedTooltipExt as _, Tooltip},
 };
+use gpui_base::ElementExt as _;
 use gpui::{
     AnyElement, App, Background, ClickEvent, Corners, Edges, ElementId, Hsla, InteractiveElement,
     Interactivity, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce, Role, SharedString,
@@ -737,6 +738,9 @@ impl RenderOnce for Button {
         }
         let instance_style = base.style().clone();
         let root = base
+            .when(interactive && !disabled, |button| {
+                button.on_prepaint(gpui_base::Root::observe_actionable_bounds)
+            })
             .cursor_default()
             .flex()
             .flex_shrink_0()

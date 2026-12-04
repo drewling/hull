@@ -3,7 +3,8 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
 };
-use tokio::sync::watch;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ToolActivityPhase {
@@ -32,15 +33,25 @@ pub struct ToolActivitySnapshot {
 struct ActivityState {
     snapshot: ToolActivitySnapshot,
     active_calls: HashMap<ToolCallId, Option<String>>,
+    presenter_available: bool,
+    pending_presentation: Option<PendingSkillPresentation>,
+}
+
+struct PendingSkillPresentation {
+    identity: Arc<()>,
+    revoked: CancellationToken,
+    acknowledged: bool,
 }
 
 struct ActivitySession {
     sender: watch::Sender<ToolActivitySnapshot>,
+    skill_presentations: mpsc::Sender<SkillInstallPresentation>,
+    presenter_ready: watch::Sender<Option<bool>>,
     state: Mutex<ActivityState>,
 }
 
 impl ActivitySession {
-    fn new(run: RunId, attempt: AttemptId) -> Self {
+    fn new(run: RunId, attempt: AttemptId) -> (Self, mpsc::Receiver<SkillInstallPresentation>) {
         let snapshot = ToolActivitySnapshot {
             run,
             attempt,
@@ -50,13 +61,22 @@ impl ActivitySession {
             phase: ToolActivityPhase::Pending,
         };
         let (sender, _) = watch::channel(snapshot.clone());
-        Self {
-            sender,
-            state: Mutex::new(ActivityState {
-                snapshot,
-                active_calls: HashMap::new(),
-            }),
-        }
+        let (skill_presentations, receiver) = mpsc::channel(1);
+        let (presenter_ready, _) = watch::channel(Some(false));
+        (
+            Self {
+                sender,
+                skill_presentations,
+                presenter_ready,
+                state: Mutex::new(ActivityState {
+                    snapshot,
+                    active_calls: HashMap::new(),
+                    presenter_available: false,
+                    pending_presentation: None,
+                }),
+            },
+            receiver,
+        )
     }
 
     fn begin(&self, attempt: AttemptId, call: ToolCallId, description: Option<String>) {
@@ -128,6 +148,13 @@ impl ActivitySession {
         if state.snapshot.phase == ToolActivityPhase::Finished {
             return;
         }
+        state.presenter_available = false;
+        self.presenter_ready.send_replace(Some(false));
+        if let Some(pending) = &state.pending_presentation
+            && !pending.acknowledged
+        {
+            pending.revoked.cancel();
+        }
         state.active_calls.clear();
         state.snapshot.active_call_count = 0;
         state.snapshot.description = None;
@@ -170,10 +197,76 @@ pub struct ToolActivitySubscription {
     run: RunId,
     session: Weak<ActivitySession>,
     receiver: watch::Receiver<ToolActivitySnapshot>,
+    skill_presentations: Option<mpsc::Receiver<SkillInstallPresentation>>,
     registry: Weak<ToolActivityRegistry>,
 }
 
+/// One destination awaiting a rendered-frame acknowledgement, not user approval.
+pub struct SkillInstallPresentation {
+    destination: String,
+    acknowledged: oneshot::Sender<()>,
+    session: Weak<ActivitySession>,
+    identity: Arc<()>,
+}
+
+impl SkillInstallPresentation {
+    #[must_use]
+    pub fn destination(&self) -> &str {
+        &self.destination
+    }
+
+    pub fn acknowledge(self) {
+        if let Some(session) = self.session.upgrade() {
+            let mut state = lock_state(&session.state);
+            if let Some(pending) = &mut state.pending_presentation
+                && Arc::ptr_eq(&pending.identity, &self.identity)
+                && !pending.revoked.is_cancelled()
+            {
+                pending.acknowledged = self.acknowledged.send(()).is_ok();
+            }
+        }
+    }
+}
+
+/// Revokes pending skill presentations when the owning view is no longer eligible.
+#[derive(Clone)]
+pub struct SkillInstallPresenter(Weak<ActivitySession>);
+
+impl SkillInstallPresenter {
+    pub fn set_available(&self, available: bool) {
+        if let Some(session) = self.0.upgrade() {
+            let mut state = lock_state(&session.state);
+            state.presenter_available = available;
+            session.presenter_ready.send_replace(Some(available));
+            if !available
+                && let Some(pending) = &state.pending_presentation
+                && !pending.acknowledged
+            {
+                pending.revoked.cancel();
+            }
+        }
+    }
+}
+
 impl ToolActivitySubscription {
+    /// The app calls this before dispatch when it will attach the run to a view.
+    pub fn expect_skill_install_presenter(&self) {
+        if let Some(session) = self.session.upgrade() {
+            session.presenter_ready.send_replace(None);
+        }
+    }
+
+    #[must_use]
+    pub fn skill_install_presenter(&self) -> SkillInstallPresenter {
+        SkillInstallPresenter(self.session.clone())
+    }
+
+    pub fn take_skill_install_presentations(
+        &mut self,
+    ) -> Option<mpsc::Receiver<SkillInstallPresentation>> {
+        self.skill_presentations.take()
+    }
+
     #[must_use]
     pub fn receiver_mut(&mut self) -> &mut watch::Receiver<ToolActivitySnapshot> {
         &mut self.receiver
@@ -215,13 +308,15 @@ impl ToolActivityRegistry {
         if sessions.contains_key(&run) {
             return None;
         }
-        let session = Arc::new(ActivitySession::new(run, AttemptId::FIRST));
+        let (session, skill_presentations) = ActivitySession::new(run, AttemptId::FIRST);
+        let session = Arc::new(session);
         sessions.insert(run, session.clone());
         let receiver = session.sender.subscribe();
         Some(ToolActivitySubscription {
             run,
             session: Arc::downgrade(&session),
             receiver,
+            skill_presentations: Some(skill_presentations),
             registry: Arc::downgrade(self),
         })
     }
@@ -240,6 +335,62 @@ impl ToolActivityRegistry {
             attempt,
             call,
         })
+    }
+
+    pub(crate) async fn present_skill_install(
+        &self,
+        run: RunId,
+        destination: String,
+        cancellation: &CancellationToken,
+    ) -> bool {
+        let Some(session) = self.session(run) else {
+            return false;
+        };
+        let mut ready = session.presenter_ready.subscribe();
+        loop {
+            match *ready.borrow_and_update() {
+                Some(true) => break,
+                Some(false) => return false,
+                None => {}
+            }
+            tokio::select! {
+                _ = cancellation.cancelled() => return false,
+                result = ready.changed() => if result.is_err() { return false; },
+            }
+        }
+        let (acknowledged, result) = oneshot::channel();
+        let revoked = CancellationToken::new();
+        let identity = Arc::new(());
+        {
+            let mut state = lock_state(&session.state);
+            if !state.presenter_available || state.pending_presentation.is_some() {
+                return false;
+            }
+            if session
+                .skill_presentations
+                .try_send(SkillInstallPresentation {
+                    destination,
+                    acknowledged,
+                    session: Arc::downgrade(&session),
+                    identity: identity.clone(),
+                })
+                .is_err()
+            {
+                return false;
+            }
+            state.pending_presentation = Some(PendingSkillPresentation {
+                identity,
+                revoked: revoked.clone(),
+                acknowledged: false,
+            });
+        }
+        let pending = SkillPresentationGuard { session, revoked };
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => false,
+            _ = pending.revoked.cancelled() => false,
+            result = result => result.is_ok() && !pending.revoked.is_cancelled() && !cancellation.is_cancelled(),
+        }
     }
 
     pub(crate) fn set_attempt(&self, run: RunId, attempt: AttemptId) {
@@ -268,6 +419,7 @@ impl ToolActivityRegistry {
             .get(&run)
             .is_some_and(|registered| Arc::ptr_eq(registered, session));
         if is_same {
+            SkillInstallPresenter(Arc::downgrade(session)).set_available(false);
             sessions.remove(&run);
         }
     }
@@ -277,6 +429,17 @@ impl ToolActivityRegistry {
             registry: self.clone(),
             run,
         }
+    }
+}
+
+struct SkillPresentationGuard {
+    session: Arc<ActivitySession>,
+    revoked: CancellationToken,
+}
+
+impl Drop for SkillPresentationGuard {
+    fn drop(&mut self) {
+        lock_state(&self.session.state).pending_presentation = None;
     }
 }
 

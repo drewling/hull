@@ -16,6 +16,22 @@ impl TranscriptView {
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.active != active {
             self.active = active;
+            if !active {
+                if let Some(presenter) = &self.skill_install_presenter {
+                    presenter.set_available(false);
+                }
+            } else {
+                let window = self.window;
+                let weak = cx.weak_entity();
+                cx.defer(move |cx| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            weak.update(cx, |view, _| view.sync_skill_install_presenter(window))
+                                .ok();
+                        })
+                        .ok();
+                });
+            }
             self.sync_error_toast(cx);
         }
     }
