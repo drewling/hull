@@ -587,7 +587,7 @@ impl ModelPage {
             (None, Some(ModelCatalogSource::BuiltIn)) => format!(
                 "Couldn’t fetch the live list ({}); showing built-in models.",
                 if self.discovery_refused {
-                    "sign-in not accepted"
+                    "access denied"
                 } else {
                     "request failed"
                 }
