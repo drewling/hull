@@ -42,17 +42,6 @@ struct ReloadRequest {
     window: Option<AnyWindowHandle>,
 }
 
-pub(super) async fn complete_before_timeout<F, T, Timer>(future: F, timer: Timer) -> Result<T, ()>
-where
-    F: Future<Output = T>,
-    Timer: Future<Output = ()>,
-{
-    tokio::select! {
-        result = future => Ok(result),
-        () = timer => Err(()),
-    }
-}
-
 impl ModelPicker {
     pub(super) fn reload_selection(
         &mut self,
@@ -411,7 +400,11 @@ where
                 denied_routes,
             );
         }
-        match complete_before_timeout(list_route(route.clone()), budget()).await {
+        let result = tokio::select! {
+            result = list_route(route.clone()) => Ok(result),
+            () = budget() => Err(()),
+        };
+        match result {
             Ok(Ok(identified)) => {
                 if identified.credential_denied {
                     denied_routes.push(route.clone());
@@ -492,6 +485,40 @@ async fn discover_models(
     request: &ReloadRequest,
     cx: &mut AsyncApp,
 ) -> (DiscoveryResult, Vec<CatalogDiscoveryAttempt>) {
+    #[cfg(feature = "offscreen-capture")]
+    if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
+        && std::env::var("HULL_CAPTURE_COMPLETE_MODEL_CATALOG").as_deref() == Ok("1")
+        && request
+            .data
+            .data_dir()
+            .is_some_and(crate::offscreen_capture::is_marked_scratch)
+    {
+        let models = request
+            .discovery_routes
+            .iter()
+            .map(|route| super::DiscoveredModel {
+                route_id: route.clone(),
+                model: hull_runtime::ProviderModel {
+                    id: "claude-haiku-4-5".to_owned(),
+                    display_name: None,
+                    context_window_tokens: None,
+                    max_output_tokens: None,
+                    pricing: None,
+                },
+                source: super::ModelCatalogSource::Live,
+            })
+            .collect();
+        return (
+            (
+                models,
+                Ok(DiscoveryStatus::Complete),
+                Vec::new(),
+                request.discovery_routes.clone(),
+                Vec::new(),
+            ),
+            Vec::new(),
+        );
+    }
     let deadline = Instant::now() + DISCOVERY_TIMEOUT;
     let denials = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let listed = list_routes_until(

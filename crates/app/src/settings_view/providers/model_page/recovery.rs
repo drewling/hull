@@ -75,22 +75,13 @@ impl ProviderProfiles {
             .model_page
             .as_ref()
             .and_then(|route| self.model_drafts.get_key_value(route))
-            .filter(|(_, page)| page.has_save_failure())
-            .or_else(|| {
-                self.model_drafts
-                    .iter()
-                    .filter(|(_, page)| page.has_save_failure())
-                    .min_by_key(|(route, _)| route.as_str())
-            });
+            .filter(|(_, page)| page.has_save_failure());
         if let Some((route, page)) = failed
             && let Some(failure) = &page.refresh_failure
         {
             return Some((
                 route.clone(),
-                format!(
-                    "Saved {} models, but couldn’t refresh provider settings.",
-                    page.name
-                ),
+                "Models saved. Couldn’t refresh provider settings.".to_owned(),
                 FailedModelOperation::Refresh(failure.clone()),
             ));
         }
@@ -99,10 +90,7 @@ impl ProviderProfiles {
         {
             return Some((
                 route.clone(),
-                format!(
-                    "Couldn’t save {} models. Retry saves the previous selection.",
-                    page.name
-                ),
+                format!("Couldn’t save {} models.", page.name),
                 FailedModelOperation::Save(models.clone()),
             ));
         }
@@ -127,18 +115,22 @@ impl ProviderProfiles {
         };
         match failure {
             FailedModelOperation::Save(models)
-                if page
-                    .failed_models
-                    .as_ref()
-                    .is_some_and(|live| Rc::ptr_eq(live, models)) =>
+                if self.model_page.as_ref() == Some(route)
+                    && page.selected.len() == models.len()
+                    && models.iter().all(|model| page.selected.contains(model))
+                    && page
+                        .failed_models
+                        .as_ref()
+                        .is_some_and(|live| Rc::ptr_eq(live, models)) =>
             {
                 self.update_model_settings(route.clone(), Some(models.clone()), window, cx);
             }
             FailedModelOperation::Refresh(failure)
-                if page
-                    .refresh_failure
-                    .as_ref()
-                    .is_some_and(|live| Rc::ptr_eq(live, failure)) =>
+                if self.model_page.as_ref() == Some(route)
+                    && page
+                        .refresh_failure
+                        .as_ref()
+                        .is_some_and(|live| Rc::ptr_eq(live, failure)) =>
             {
                 self.update_model_settings(route.clone(), None, window, cx);
             }
@@ -194,8 +186,10 @@ impl ProviderProfiles {
                 message,
                 false,
                 cx.listener(move |view, _, window, cx| {
-                    view.provider_profiles
-                        .retry_model_operation(&route, &failure, window, cx);
+                    if view.visible && view.page == crate::settings_view::SettingsPage::Providers {
+                        view.provider_profiles
+                            .retry_model_operation(&route, &failure, window, cx);
+                    }
                 }),
                 cx,
             )
@@ -274,16 +268,8 @@ impl ProviderProfiles {
         window.push_toast(
             crate::toast_stack::Notice::error()
                 .id::<ProviderProfiles>()
-                .content(move || {
-                    div()
-                        .id("provider-model-error-message")
-                        .text_size(px(BODY_SIZE))
-                        .role(gpui::Role::Label)
-                        .aria_label(message.clone())
-                        .child(message.clone())
-                        .test_support()
-                        .into_any_element()
-                })
+                .with_dismiss("dismiss-provider-model-save")
+                .message(message)
                 .action(move |_, _| {
                     let route = route.clone();
                     let failure = failure.clone();
@@ -291,8 +277,12 @@ impl ProviderProfiles {
                     crate::theme::toast_retry("provider-model-save-retry").on_click(
                         move |_, window, cx| {
                             weak.update(cx, |view, cx| {
-                                view.provider_profiles
-                                    .retry_model_operation(&route, &failure, window, cx);
+                                if view.visible
+                                    && view.page == crate::settings_view::SettingsPage::Providers
+                                {
+                                    view.provider_profiles
+                                        .retry_model_operation(&route, &failure, window, cx);
+                                }
                             })
                             .ok();
                         },
@@ -337,6 +327,11 @@ impl ProviderProfiles {
         page.saving = true;
         page.failed_models = None;
         page.refresh_failure = None;
+        page.save_retry_cancellation = CancellationToken::new();
+        page.save_visit_cancellation = CancellationToken::new();
+        // These tokens invalidate recovery UI only; an admitted write may still commit.
+        let retry_cancellation = page.save_retry_cancellation.clone();
+        let visit_cancellation = page.save_visit_cancellation.clone();
         let window_handle = window.window_handle();
         self.refresh_model_toast(window, cx);
         cx.spawn(async move |this, cx| {
@@ -357,15 +352,23 @@ impl ProviderProfiles {
                     {
                         return;
                     }
+                    let current_visit = !visit_cancellation.is_cancelled()
+                        && view.visible
+                        && view.page == crate::settings_view::SettingsPage::Providers
+                        && profiles.model_page.as_ref() == Some(&route);
                     if let Some(page) = profiles.model_drafts.get_mut(&route) {
                         page.saving = false;
                         match &result {
                             Ok(()) => {}
+                            Err(_) if !current_visit => {}
                             Err(_) if models.is_none() => page.refresh_failure = Some(Rc::new(())),
                             Err(ProviderConnectionError::Configuration(
                                 HostProviderConfigError::ModelsSavedRefreshFailed,
                             )) => page.refresh_failure = Some(Rc::new(())),
-                            Err(_) => page.failed_models = models,
+                            Err(_) if !retry_cancellation.is_cancelled() => {
+                                page.failed_models = models
+                            }
+                            Err(_) => {}
                         }
                     }
                     if result.is_ok() {
