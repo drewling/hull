@@ -750,7 +750,6 @@ impl ProviderProfiles {
                     && !page.discovery_retryable
                 {
                     page.load_error = None;
-                    page.discovery_dismissed = false;
                 }
                 let Some(index) = profiles
                     .rows
