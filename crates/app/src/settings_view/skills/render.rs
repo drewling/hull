@@ -343,7 +343,7 @@ fn render_skill_row(
         .items_center()
         .gap(px(spacing::MD))
         .px(px(spacing::MD))
-        .py(px(spacing::SM))
+        .py(px(spacing::COMPACT))
         .border_b_1()
         .border_color(theme.border)
         .child(skill_icon(theme))
