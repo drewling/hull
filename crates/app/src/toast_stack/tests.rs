@@ -730,12 +730,20 @@ fn long_notice_stays_one_line_with_accessible_actions(cx: &mut gpui::TestAppCont
         (
             snapshots
                 .iter()
-                .find(|item| item.visible() && item.label() == Some("Retry"))
+                .find(|item| {
+                    item.visible()
+                        && item.label() == Some("Retry")
+                        && pill.contains(&item.bounds().center())
+                })
                 .unwrap()
                 .bounds(),
             snapshots
                 .iter()
-                .find(|item| item.visible() && item.label() == Some("Dismiss"))
+                .find(|item| {
+                    item.visible()
+                        && item.label() == Some("Dismiss")
+                        && pill.contains(&item.bounds().center())
+                })
                 .unwrap()
                 .bounds(),
             snapshots
@@ -751,7 +759,10 @@ fn long_notice_stays_one_line_with_accessible_actions(cx: &mut gpui::TestAppCont
     );
     for button in [&retry, &dismiss] {
         assert!(button.left() >= pill.left() && button.right() <= pill.right());
-        assert!(button.top() >= pill.top() && button.bottom() <= pill.bottom());
+        assert!(
+            button.top() >= pill.top() && button.bottom() <= pill.bottom(),
+            "button {button:?} outside pill {pill:?}"
+        );
     }
 }
 
