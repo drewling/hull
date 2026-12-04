@@ -686,6 +686,7 @@ impl SeatView {
                 .child(
                     div()
                         .w_full()
+                        .max_w(px(CHAT_COLUMN_MAX_WIDTH))
                         .when(menu_open, |composer| composer.min_h_0().flex_shrink_1())
                         .when(!menu_open, |composer| composer.flex_shrink_0())
                         .child(self.composer_with_suggestions(
