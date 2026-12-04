@@ -44,7 +44,7 @@ fn failed_pending_model_still_allows_live_choices(cx: &mut TestAppContext) {
             seat,
             revision: 1,
             current: Some(hull_core::SeatModelRoute {
-                route_id: route.to_string(),
+                route_id: route.as_str().to_owned(),
             }),
             pending: Some(hull_core::SeatModelRoute {
                 route_id: "failed-route".to_owned(),
@@ -60,7 +60,14 @@ fn failed_pending_model_still_allows_live_choices(cx: &mut TestAppContext) {
         },
         pending_route: None,
     };
-    let picker = cx.update(|cx| cx.new(|_| ModelPicker::new(RuntimeModelData::new(data, None))));
+    let picker = cx.update(|cx| {
+        cx.new(|_| {
+            ModelPicker::new(RuntimeModelData::new(
+                data.host_data(),
+                Some(data.project()),
+            ))
+        })
+    });
     picker.update(cx, |picker, cx| {
         picker.include_catalog = true;
         assert!(super::install_selection(picker, &selection, Ok(settings)));
