@@ -37,29 +37,15 @@ impl ToastLayer {
         let left = content.origin.x + (content.size.width - width) / 2.;
         let right = left + width;
         let minimum = minimum.min(content.size.height);
-        if let Some((obstruction, _)) = root.content_obstruction() {
-            let shelf_top = content.top() + top;
-            if obstruction.left() < right
-                && obstruction.right() > left
-                && obstruction.top() < shelf_top + height + px(TOAST_OBSTRUCTION_GAP)
-                && obstruction.bottom() > shelf_top - px(TOAST_OBSTRUCTION_GAP)
-            {
-                let below = obstruction.bottom() + px(TOAST_OBSTRUCTION_GAP) - content.top();
-                if content.size.height - below >= minimum {
-                    top = below;
-                } else {
-                    let above = obstruction.top() - content.top() - top;
-                    if above >= minimum {
-                        cap = cap.min(above);
-                    }
-                }
-            }
-        }
         top = top.min((content.size.height - minimum).max(px(0.)));
         let mut obstructions = window
             .popup_obstructions()
             .chain(root.actionable_bounds().iter().copied())
-            .chain(root.content_obstruction().map(|(bounds, _)| bounds))
+            .chain(
+                root.content_obstructions()
+                    .iter()
+                    .map(|(bounds, _)| *bounds),
+            )
             .peekable();
         if obstructions.peek().is_some() {
             let mut gaps = vec![(content.top(), content.bottom())];

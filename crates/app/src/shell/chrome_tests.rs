@@ -1270,7 +1270,7 @@ async fn compact_chat_notice_uses_an_unobstructed_shell_slot(cx: &mut gpui::Test
     assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
     let toast = window.debug_bounds("hull-toast-pill").unwrap();
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    let (dismiss, obstruction, actionable) = window.update(|window, cx| {
+    let (dismiss, obstructions, actionable) = window.update(|window, cx| {
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
         let root = root.read(cx);
@@ -1280,16 +1280,16 @@ async fn compact_chat_notice_uses_an_unobstructed_shell_slot(cx: &mut gpui::Test
                 .find(|item| item.label() == Some("Dismiss") && item.visible())
                 .unwrap()
                 .bounds(),
-            root.content_obstruction().map(|(bounds, _)| bounds),
+            root.content_obstructions().to_vec(),
             root.actionable_bounds().to_vec(),
         )
     });
     assert!(shelf.contains(&dismiss.center()));
-    if let Some(obstruction) = obstruction {
+    assert!(!obstructions.is_empty(), "painted content remains measured");
+    for (bounds, _) in obstructions {
         assert!(
-            shelf.bottom() + px(12.) <= obstruction.top()
-                || obstruction.bottom() + px(12.) <= shelf.top(),
-            "notice shelf overlaps painted content: {shelf:?}, {obstruction:?}"
+            shelf.bottom() + px(12.) <= bounds.top() || bounds.bottom() + px(12.) <= shelf.top(),
+            "notice shelf overlaps painted content: {shelf:?}, {bounds:?}"
         );
     }
     for bounds in actionable {
@@ -1370,22 +1370,25 @@ async fn compact_chat_notice_overlay_keeps_multiple_actions_reachable(
         }
     });
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    assert_eq!(shelf.size.height, px(48.));
+    assert!(shelf.size.height > px(48.));
     assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
     assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
-    let before = window.debug_bounds("hull-toast-content").unwrap();
-    window.simulate_mouse_move(shelf.center(), None, Modifiers::default());
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: shelf.center(),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(100.))),
-        ..Default::default()
+    let actions = window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        ["Retry", "Dismiss"].map(|label| {
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some(label))
+                .unwrap()
+                .bounds()
+        })
     });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let after = window.debug_bounds("hull-toast-content").unwrap();
-    assert!(
-        after.top() > before.top(),
-        "before {before:?}, after {after:?}"
-    );
+    for bounds in actions {
+        assert!(
+            bounds.top() >= shelf.top() && bounds.bottom() <= shelf.bottom(),
+            "action must be fully visible inside the shelf: {bounds:?}, {shelf:?}"
+        );
+    }
     for label in ["Retry", "Dismiss"] {
         assert!(
             (0..40).any(|_| {

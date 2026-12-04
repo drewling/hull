@@ -904,19 +904,26 @@ fn compact_learned_notice_stack_remains_scrollable_and_keyboard_reachable(
         }
     });
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    let (obstruction, actionable) = window.update(|window, cx| {
+    let (obstructions, actionable) = window.update(|window, cx| {
         let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
         let root = root.read(cx);
         (
-            root.content_obstruction().map(|(bounds, _)| bounds),
+            root.content_obstructions().to_vec(),
             root.actionable_bounds().to_vec(),
         )
     });
-    if let Some(obstruction) = obstruction {
+    let settings_viewport = window.debug_bounds("settings-page-scroll").unwrap();
+    assert!(!obstructions.is_empty(), "Learned content remains measured");
+    assert!(
+        obstructions
+            .iter()
+            .all(|(bounds, _)| *bounds != settings_viewport),
+        "scroll viewport is not treated as a painted obstruction: {obstructions:?}"
+    );
+    for (bounds, _) in obstructions {
         assert!(
-            shelf.bottom() + px(12.) <= obstruction.top()
-                || obstruction.bottom() + px(12.) <= shelf.top(),
-            "notice stack overlaps visible Learned content: {shelf:?}, {obstruction:?}"
+            shelf.bottom() + px(12.) <= bounds.top() || bounds.bottom() + px(12.) <= shelf.top(),
+            "notice stack overlaps visible Learned content: {shelf:?}, {bounds:?}"
         );
     }
     for bounds in actionable {
@@ -1631,6 +1638,25 @@ async fn compact_first_run_keeps_actions_stable_when_notice_appears_and_dismisse
         shelf.bottom() + px(12.) <= reserved_viewport.top(),
         "compact notice must precede the reserved Welcome viewport {reserved_viewport:?}: {shelf:?}"
     );
+    let visible_content = window.update(|window, cx| {
+        window
+            .root::<gpui_kit::base::Root>()
+            .flatten()
+            .unwrap()
+            .read(cx)
+            .content_obstructions()
+            .to_vec()
+    });
+    assert!(
+        !visible_content.is_empty(),
+        "Welcome content remains measured"
+    );
+    for (bounds, _) in visible_content {
+        assert!(
+            shelf.bottom() + px(12.) <= bounds.top() || bounds.bottom() + px(12.) <= shelf.top(),
+            "notice overlaps visible Welcome content: {shelf:?}, {bounds:?}"
+        );
+    }
     window.update(|window, _| {
         assert!(
             gpui_kit::base::test_support::snapshots(window)
@@ -2829,30 +2855,36 @@ async fn startup_toast_clears_the_welcome_hero_and_composer(test_cx: &mut gpui::
         window.draw(cx).clear(cx);
     });
     let toast = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    window.update(|window, cx| {
+    let welcome_content = window.update(|window, cx| {
         let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
-        let root = root.read(cx);
-        let (obstruction, _) = root.content_obstruction().unwrap();
-        assert!(
-            toast.bottom() + px(12.) <= obstruction.top()
-                || obstruction.bottom() + px(12.) <= toast.top(),
-            "top stack {toast:?} must clear the hero and composer {obstruction:?}"
-        );
+        let content = root.read(cx).content_obstructions().to_vec();
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
         assert!(snapshots.iter().any(|item| item.label() == Some("Details")));
         assert!(!snapshots.iter().any(|item| item.label() == Some("Dismiss")));
+        content
     });
-    window.update(|window, cx| {
+    assert!(!welcome_content.is_empty(), "Welcome geometry is measured");
+    for (bounds, _) in &welcome_content {
+        assert!(
+            toast.bottom() + px(12.) <= bounds.top() || bounds.bottom() + px(12.) <= toast.top(),
+            "top stack {toast:?} must clear Welcome content {bounds:?}"
+        );
+    }
+    let settings_content = window.update(|window, cx| {
         view.update(cx, |shell, cx| shell.open_settings(window, cx));
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
         let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
-        assert!(
-            root.read(cx).content_obstruction().is_none(),
-            "navigation clears Welcome geometry"
-        );
+        root.read(cx).content_obstructions().to_vec()
     });
+    assert!(!settings_content.is_empty(), "Settings content is measured");
+    assert_ne!(
+        settings_content, welcome_content,
+        "navigation clears Welcome geometry"
+    );
+    assert!(window.debug_bounds("settings-page-scroll").is_some());
+    assert!(window.debug_bounds("hull-welcome-scroll").is_none());
 }
 
 #[gpui::test]
