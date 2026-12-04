@@ -37,7 +37,7 @@ Each unfinished page needs its main states compared in light and dark, plus its 
 - **01b Lifecycle · Store:** Rename Retry updates the titlebar; left: check main states in both themes.
 - **01c Away · FigCraft, Runtime:** Scroll continuation and recovery checked in scratch; left: main states in both themes.
 - **02 Transcript · Store:** Tool rows and failed-image Edit partly compared; left: main states in both themes.
-- **02a Viewer · Review:** Markdown, source and image compared; left: remaining states and shared grip.
+- **02a Viewer · Review:** Markdown, source, image and focused splitter compared; left: remaining states.
 - **03 Work plan · Review:** Scroll compared in both themes; left: recovery states.
 - **04 Composer · App:** Picker and warning removal landed; left: compare main states in both themes.
 - **05 Models and commands · App:** Ghost pressed matched in both themes; left: picker and command main states in both themes.
@@ -61,7 +61,7 @@ All 21 pages remain listed. Evidence and unobserved actions are recorded in the 
 | 01b Project lifecycle | `90194326062` | Store | partly compared: Rename save failure, both themes |
 | 01c Away & briefing | `90194326063` | FigCraft | partly compared: light Waiting layout and scroll recovery |
 | 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice, tools and attachments |
-| 02a File viewer | `128849023456` | Review | partly compared: Markdown, source and image, both themes |
+| 02a File viewer | `128849023456` | Review | partly compared: Markdown, source, image and focused splitter, both themes |
 | 03 Seat header & work plan | `77309427660` | Review | partly compared: scrolling in both themes; recovery remains |
 | 04 Composer | `68719480652` | App | partly compared: seat image attachment and Hull composer; native glass remains |
 | 05 Models & skill commands | `64424514012` | App | partly compared: skill token insertion and no-match anchor |
