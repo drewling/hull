@@ -615,20 +615,42 @@ impl ModelPage {
                             .w(px(PROVIDER_MODEL_FIND_WIDTH))
                             .on_click(cx.listener(
                                 move |view, _, window, cx| {
-                                    let profiles = &mut view.provider_profiles;
+                                    let profiles = &view.provider_profiles;
                                     if profiles.model_page.as_ref() != Some(&route) {
                                         return;
                                     }
-                                    if let Some(page) = profiles
+                                    let Some(page) = profiles
                                         .model_drafts
                                         .get(&route)
                                         .filter(|page| !page.loading)
-                                    {
-                                        if page.load_error.is_some() && !page.discovery_retryable {
-                                            profiles.open_models(route.clone(), window, cx);
+                                    else {
+                                        return;
+                                    };
+                                    if page.load_error.is_some() && !page.discovery_retryable {
+                                        if let Some(index) = profiles.rows.iter().position(|row| {
+                                            row.option.route_id.as_str() == route.as_str()
+                                        }) {
+                                            let focus = view.focus.clone();
+                                            let context = super::provider_action_context(
+                                                view,
+                                                focus.clone(),
+                                                focus,
+                                            );
+                                            view.provider_profiles.start_action(
+                                                index,
+                                                super::ProfileAction::SignIn,
+                                                context,
+                                                cx,
+                                            );
                                         } else {
-                                            profiles.find_models(window, cx);
+                                            view.provider_profiles.open_models(
+                                                route.clone(),
+                                                window,
+                                                cx,
+                                            );
                                         }
+                                    } else {
+                                        view.provider_profiles.find_models(window, cx);
                                     }
                                 },
                             )),

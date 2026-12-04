@@ -35,7 +35,7 @@ pub(super) fn choices(
             .map(|route| model_identity(route, &route.model))
     });
     let route_display_names = route_display_names(settings);
-    let (discovered, mut seen_models) = if include_catalog {
+    let discovered = if include_catalog {
         discovered_choices(
             settings,
             discovered_models,
@@ -43,22 +43,12 @@ pub(super) fn choices(
             &route_display_names,
         )
     } else {
-        (Vec::new(), HashSet::new())
+        Vec::new()
     };
     let mut choices = disconnected_action(settings, selected, include_catalog)
         .into_iter()
         .collect::<Vec<_>>();
-    let mut groups = if choices.is_empty() && !include_catalog {
-        provider_choices(
-            settings,
-            (selected, saved.and_then(|saved| saved.current.as_ref())),
-            include_catalog,
-            &mut seen_models,
-            &route_display_names,
-        )
-    } else {
-        ProviderGroups::new()
-    };
+    let mut groups = ProviderGroups::new();
     for (provider, choice) in discovered {
         groups.entry((false, provider)).or_default().push(choice);
     }
@@ -178,83 +168,12 @@ fn is_disconnected_route(route: &ConfiguredRouteSummary) -> bool {
     route.oauth_provider.is_some() && !route.has_credential_metadata
 }
 
-fn provider_choices(
-    settings: &HostProviderRouteSettings,
-    (selected, current): (Option<&SeatModelRoute>, Option<&SeatModelRoute>),
-    include_catalog: bool,
-    seen_models: &mut HashSet<ModelIdentity>,
-    route_display_names: &HashMap<String, String>,
-) -> ProviderGroups {
-    let mut groups: BTreeMap<&'static str, Vec<&ConfiguredRouteSummary>> = BTreeMap::new();
-    for route in &settings.route_summaries {
-        groups.entry(route.provider_name).or_default().push(route);
-    }
-    let mut choices = ProviderGroups::new();
-    let selected_identity = selected.and_then(|saved| {
-        settings
-            .route_summaries
-            .iter()
-            .find(|route| route.id.as_str() == saved.route_id)
-            .map(|route| model_identity(route, &route.model))
-    });
-    let selected_discovered = selected_identity
-        .as_ref()
-        .is_some_and(|id| seen_models.contains(id));
-    if include_catalog && let Some(identity) = selected_identity {
-        seen_models.insert(identity);
-    }
-    for (provider_name, routes) in groups {
-        let signed_out = routes.iter().copied().all(is_disconnected_route);
-        let disconnected = include_catalog && signed_out;
-        let group = choices.entry((signed_out, provider_name)).or_default();
-        for route in routes {
-            let saved = selected.is_some_and(|selected| selected.route_id == route.id.as_str());
-            let current = current.is_some_and(|current| current.route_id == route.id.as_str());
-            if !route.enabled && !saved && !current {
-                continue;
-            }
-            if disconnected && !saved {
-                continue;
-            }
-            let identity = model_identity(route, &route.model);
-            if include_catalog
-                && !disconnected
-                && !seen_models.insert(identity)
-                && !(current && !saved)
-                && !(saved && !selected_discovered)
-            {
-                continue;
-            }
-            let target = SeatModelRoute {
-                route_id: route.id.as_str().to_owned(),
-            };
-            group.push(ModelPickerChoice {
-                label: crate::model_display::label(&route.model, None),
-                route_label: route_display_names.get(route.id.as_str()).cloned(),
-                selected: if disconnected {
-                    saved
-                } else {
-                    selected.is_some_and(|selected| selected == &target)
-                },
-                target: Some(ModelChoiceTarget::Configured(target)),
-                disabled: !route.enabled
-                    || (route.oauth_provider.is_some() && !route.has_credential_metadata),
-                ..Default::default()
-            });
-        }
-    }
-    choices
-}
-
 fn discovered_choices(
     settings: &HostProviderRouteSettings,
     models: &[DiscoveredModel],
     selected_discovered: Option<&ModelIdentity>,
     route_display_names: &HashMap<String, String>,
-) -> (
-    Vec<(&'static str, ModelPickerChoice)>,
-    HashSet<ModelIdentity>,
-) {
+) -> Vec<(&'static str, ModelPickerChoice)> {
     let mut seen = HashSet::new();
     let mut choices = Vec::new();
     for discovered in models {
@@ -288,7 +207,7 @@ fn discovered_choices(
             },
         ));
     }
-    (choices, seen)
+    choices
 }
 
 #[cfg(test)]
