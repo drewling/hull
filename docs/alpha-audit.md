@@ -21,9 +21,9 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 ## 3. Remaining work
 
-- **Providers · Runtime, QA:** Code verified with fake servers (live lists, refusal latch, fallback); verify with the user's real accounts too (OpenAI/ChatGPT, Anthropic, OpenRouter, images); the team does it, no asking.
-- **Shared controls · App, Cleanup:** Ghost pressed matched in light and dark; left: shared Button, native glass and accessible fallback parity.
-- **Shared toast · QA:** Shared variants exist; left: unobstructed placement and wrapping without content jumps.
+- **Providers · Runtime, QA:** Provider-only live lists and last-good recovery; verify real accounts and images.
+- **Shared controls · App, Cleanup:** One Button and popover system; retain Quiet controls, glass and accessible fallback.
+- **Shared toast · Runtime, App, QA:** Restore visible text, overlay without layout shift, and auto-dismiss after ~8 seconds.
 - **Shared lists · Store:** Scroll continuation and guarded Retry are implemented; left: confirm shared list parity in representative states.
 - **Skill installation · Runtime, QA:** Preview and destination checks exist; left: prove the complete pinned path was presented before any write, or fail without writing.
 
@@ -31,7 +31,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 Each unfinished page needs its main states compared in light and dark, plus its main compact state. Fix only visible differences of at least 2 pt or clearly noticeable colour or ink; smaller differences are accepted. Reuse existing captures and shared components.
 
-- **00 Design system · Cleanup:** Other controls, glass and toast parity.
+- **00 Design system · Design, FigCraft:** Unify control masters and restructure Foundations, Atoms, Molecules and Organisms.
 - **01 Shell · Design:** Shared material, notices and other main states.
 - **01a Project home · FigCraft:** Main states in both themes.
 - **01b Lifecycle · Store:** Main states in both themes.
@@ -55,7 +55,7 @@ All 21 pages remain listed. Evidence and unobserved actions are recorded in the 
 
 | Page | FigCraft id | Owner | Status |
 | --- | --- | --- | --- |
-| 00 Design system | `64424514014` | Cleanup | partly compared: Outline/Small Button; other controls and material remain |
+| 00 Design system | `64424514014` | Design, FigCraft | control consolidation and page restructure |
 | 01 Shell & navigation | `1` | Design | partly compared: expanded sidebar geometry in both themes; material remains |
 | 01a Project home | `90194326061` | FigCraft | partly compared: compact dark Active work surface, results and recovery |
 | 01b Project lifecycle | `90194326062` | Store | partly compared: Rename save failure, both themes |

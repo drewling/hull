@@ -33,7 +33,7 @@ Follow `docs/RUST.md`. In particular:
 - Store is synchronous; runtime calls it through `spawn_blocking`. Never hold a lock across `.await`. Cancel with `CancellationToken` or by dropping the GPUI `Task`; no generation/epoch counters.
 - Keep keys and tokens out of commits. Tests and captures use `--data-dir <scratch>`, scratch `HOME`/`TMPDIR` and a unique `HULL_KEYCHAIN_SERVICE_SUFFIX`. The user has granted the team full, standing use of his real data, provider accounts, credentials and system permissions for any Hull work, at any time, with no asking; use them to test and verify against real accounts. Never print or commit a secret.
 - Open agent-supplied URLs and paths without a confirmation prompt (the user does not want to be asked); strip control and bidi characters, allow only http(s) links, and refuse anything that could launch a program.
-- Do not hammer a provider after an actual refusal, access denial or quota limit: make one informative diagnostic, record the result and move on (this protects the accounts; it is not a permission gate). A generic local or authentication error alone does not establish a refusal.
+- Avoid tight provider retry loops. Retry after any credential change or user action; do not treat a refusal as a standing block.
 
 ## Tests
 
