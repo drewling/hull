@@ -82,14 +82,6 @@ impl ModelPicker {
         let discovery_routes: Vec<RouteId> = discovery_routes
             .into_iter()
             .filter(|route| {
-                let Some(current) = self.data.catalog_request_identity(route).ok().flatten() else {
-                    return false;
-                };
-                self.discovery_denied_routes
-                    .iter()
-                    .all(|(denied, identity)| denied != route || current != *identity)
-            })
-            .filter(|route| {
                 retry_routes
                     .as_ref()
                     .is_none_or(|retry| retry.contains(route))
@@ -669,8 +661,7 @@ fn update_discovered_models(
                 this.discovered_model_identities
                     .push((route.clone(), identity.clone()));
             }
-            this.discovery_denied_routes
-                .retain(|(id, previous)| id != &route || previous == &identity);
+            this.discovery_denied_routes.retain(|(id, _)| id != &route);
             if denial.is_some()
                 && !this
                     .discovery_denied_routes

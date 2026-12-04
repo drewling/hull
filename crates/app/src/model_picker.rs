@@ -151,29 +151,11 @@ impl ModelPicker {
             return;
         }
         self.open = open;
-        if open {
-            self.discovery_denied_routes.retain(|(route, identity)| {
-                let changed = self
-                    .data
-                    .catalog_request_identity(route)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|current| current != *identity);
-                if changed && !self.discovery_reopen_routes.contains(route) {
-                    self.discovery_reopen_routes.push(route.clone());
-                }
-                !changed
-            });
-        }
         if !open {
             self.cancel_discovery();
             *self.menu.borrow_mut() = None;
         }
-        if open
-            && !self.saving
-            && self.discovery_cancellation.is_none()
-            && self.discovery_error.is_none()
-        {
+        if open && !self.saving && self.discovery_cancellation.is_none() {
             self.reload_selection(true, None, Some(window.window_handle()), cx);
         }
         cx.notify();

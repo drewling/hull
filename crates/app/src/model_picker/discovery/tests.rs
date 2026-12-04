@@ -695,11 +695,12 @@ async fn reopening_during_and_after_retry_keeps_the_denial(test_cx: &mut TestApp
             picker.open = false;
             picker.loading = true;
             picker.discovery_cancellation = None;
+            picker.discovery_error = Some(tokio_util::sync::CancellationToken::new());
             picker.reload_task = None;
             picker.set_open(true, window, cx);
             assert!(
                 picker.reload_task.is_some(),
-                "opening during a selection-only read starts discovery"
+                "reopening after a failure starts discovery"
             );
         });
     });
