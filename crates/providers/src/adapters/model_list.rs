@@ -320,7 +320,11 @@ pub(super) async fn list_compatible_models(
             None | Some(Value::Bool(false)) => {}
             _ => return Err(ProviderError::Protocol),
         }
-        let completeness = if openrouter || links.is_some() || value.get("has_more").is_some() {
+        let completeness = if openrouter
+            || base_url.trim_end_matches('/') == "https://api.openai.com/v1"
+            || links.is_some()
+            || value.get("has_more").is_some()
+        {
             ModelListCompleteness::Complete
         } else {
             ModelListCompleteness::Incomplete

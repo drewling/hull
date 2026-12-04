@@ -272,11 +272,11 @@ async fn compatible_catalogs_keep_full_empty_and_cursor_responses() {
     let (endpoint, server) = fixture(vec![
         (
             "GET /v1/models ",
-            r#"{"data":[{"id":"a"},{"id":"b"}],"has_more":true,"last_id":"b"}"#,
+            r#"{"data":[{"id":"a","created":1},{"id":"b"}],"has_more":true,"last_id":"b"}"#,
         ),
         (
             "GET /v1/models?after=b ",
-            r#"{"data":[{"id":"c"}],"has_more":false}"#,
+            r#"{"data":[{"id":"c","created":3}],"has_more":false}"#,
         ),
     ]);
     let result = list_compatible_models(
