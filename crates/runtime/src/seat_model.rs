@@ -275,9 +275,8 @@ impl Runtime {
             .list_models(route, cancellation.clone())
             .await;
         catalog_cache::log_fetch(&self.inner.artifact_root, &key, &result).await;
-        let oauth_refresh_rejected =
-            matches!(&result, Err(error) if error.is_oauth_refresh_rejected());
-        let refused = !oauth_refresh_rejected
+        let oauth_refresh_error = matches!(&result, Err(error) if error.is_oauth_refresh_error());
+        let refused = !oauth_refresh_error
             && (matches!(
                 &result,
                 Err(ProviderError::HttpResponse {
@@ -302,7 +301,7 @@ impl Runtime {
         ) || matches!(
             &result,
             Err(ProviderError::HttpResponse { status: 403, .. })
-                if oauth_refresh_rejected
+                if oauth_refresh_error
         ));
         let credential_denied = matches!(&result, Err(ProviderError::KeychainAccessDenied));
         if cancellation.is_cancelled() {

@@ -222,7 +222,7 @@ async fn subscription_catalog_preserves_refresh_denial_status_without_secrets() 
             &error,
             ProviderError::HttpResponse { status: code, message: None, .. } if *code == status
         ));
-        assert!(error.is_oauth_refresh_rejected());
+        assert!(error.is_oauth_refresh_error());
         assert!(!format!("{error:?}").contains("old-refresh-test"));
         server.await.unwrap();
     }

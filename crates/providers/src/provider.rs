@@ -351,25 +351,25 @@ impl StdError for ProviderErrorSource {
 
 #[derive(Debug, thiserror::Error)]
 #[error("OAuth refresh rejected")]
-struct OAuthRefreshRejected;
+struct OAuthRefreshFailure;
 
 impl ProviderError {
-    /// Marks an HTTP response as a rejection of an OAuth token refresh.
+    /// Marks an HTTP response as an error from an OAuth token refresh.
     #[must_use]
-    pub fn oauth_refresh_rejected(status: u16, message: Option<String>) -> Self {
+    pub fn oauth_refresh_error(status: u16, message: Option<String>) -> Self {
         Self::HttpResponse {
             status,
             message,
             source: Box::new(Self::with_source(
                 FailureKind::Authentication,
-                OAuthRefreshRejected,
+                OAuthRefreshFailure,
             )),
         }
     }
 
-    /// Whether this HTTP response came from a rejected OAuth refresh, not the catalog request.
+    /// Whether this HTTP response came from an OAuth refresh, not the catalog request.
     #[must_use]
-    pub fn is_oauth_refresh_rejected(&self) -> bool {
+    pub fn is_oauth_refresh_error(&self) -> bool {
         matches!(
             self,
             Self::HttpResponse { source, .. }
@@ -378,7 +378,7 @@ impl ProviderError {
                     Self::Caused {
                         kind: FailureKind::Authentication,
                         source,
-                    } if source.source().is_some_and(|cause| cause.is::<OAuthRefreshRejected>())
+                    } if source.source().is_some_and(|cause| cause.is::<OAuthRefreshFailure>())
                 )
         )
     }

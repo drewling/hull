@@ -49,7 +49,7 @@ impl OpenAiCredentials {
                 .await
                 .map_err(|source| match source {
                     super::OAuthError::Refused { status, code } => {
-                        ProviderError::oauth_refresh_rejected(status, code.map(str::to_owned))
+                        ProviderError::oauth_refresh_error(status, code.map(str::to_owned))
                     }
                     source if source.is_keychain_denied() => ProviderError::KeychainAccessDenied,
                     source => ProviderError::with_source(FailureKind::Authentication, source),
