@@ -84,6 +84,70 @@ fn only_explicit_context_length_code_maps_to_context_window_error() {
 }
 
 #[tokio::test]
+async fn codex_refusals_never_dispatch_fallback_but_transient_failure_does() {
+    use base64::Engine as _;
+    for status in [401, 402, 403, 429, 500] {
+        let codex = TcpListener::bind("127.0.0.1:0").unwrap();
+        let fallback = TcpListener::bind("127.0.0.1:0").unwrap();
+        let codex_url = format!("http://{}/codex/models", codex.local_addr().unwrap());
+        let base_url = format!("http://{}/v1", fallback.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut socket, _) = codex.accept().unwrap();
+            let mut request = [0; 4096];
+            socket.read(&mut request).unwrap();
+            write!(
+                socket,
+                "HTTP/1.1 {status} error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            )
+            .unwrap();
+        });
+        let fallback_server = if status == 500 {
+            let listener = fallback.try_clone().unwrap();
+            Some(thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut request = [0; 4096];
+                let count = socket.read(&mut request).unwrap();
+                assert!(String::from_utf8_lossy(&request[..count]).starts_with("GET /v1/models "));
+                let body = r#"{"data":[{"id":"gpt-fallback"}]}"#;
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }))
+        } else {
+            None
+        };
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(r#"{"https://api.openai.com/auth":{"chatgpt_account_id":"fixture-account"}}"#);
+        let secret = Secret::new(format!("fixture.{payload}.signature"));
+        let result = super::list_openai_models(
+            &reqwest::Client::new(),
+            &base_url,
+            Some(&codex_url),
+            &secret,
+            &CancellationToken::new(),
+        )
+        .await;
+        server.join().unwrap();
+        if let Some(server) = fallback_server {
+            server.join().unwrap();
+            assert_eq!(result.unwrap().models[0].id, "gpt-fallback");
+        } else {
+            assert!(
+                matches!(result, Err(ProviderError::HttpResponse { status: actual, .. }) if actual == status)
+            );
+            fallback.set_nonblocking(true).unwrap();
+            assert_eq!(
+                fallback.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn model_discovery_uses_the_connected_route_credentials_and_returns_offered_ids() {
     let body = r#"{"data":[{"id":"gpt-offered"},{"id":"gpt-next"}]}"#;
     let (endpoint, received, server) = fixture("200 OK", "", body);
