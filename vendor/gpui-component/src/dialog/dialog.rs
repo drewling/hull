@@ -826,7 +826,8 @@ impl RenderOnce for Dialog {
                                                         DialogTitle::new()
                                                             .min_h(px(28.))
                                                             .flex()
-                                                            .items_center()
+                                                            .flex_col()
+                                                            .justify_center()
                                                             .pl(paddings.left)
                                                             .pr(if self.props.close_button { paddings.right.max(px(8.)) + px(36.) } else { paddings.right })
                                                             .child(title),
