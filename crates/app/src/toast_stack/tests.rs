@@ -223,6 +223,46 @@ impl Render for HeadingHost {
 }
 
 #[gpui::test]
+fn notice_reports_only_fully_visible_message(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let content = cx.new(|_| HeadingHost);
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    let short = std::rc::Rc::new(std::cell::Cell::new(false));
+    let observed = short.clone();
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::default()
+                .message("Installing /tmp/skill")
+                .persistent()
+                .on_full_message(move |_, _| observed.set(true)),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    assert!(short.get(), "fully visible message must be reported");
+    let long = std::rc::Rc::new(std::cell::Cell::new(false));
+    let observed = long.clone();
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::default()
+                .message(format!("Installing /tmp/{}", "long-path/".repeat(100)))
+                .persistent()
+                .on_full_message(move |_, _| observed.set(true)),
+            cx,
+        );
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    assert!(!long.get(), "truncated message must not be reported");
+}
+
+#[gpui::test]
 fn top_notice_clears_heading_without_moving_it(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (_, window) = cx.add_window_view(|window, cx| {
