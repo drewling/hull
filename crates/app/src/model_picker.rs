@@ -34,16 +34,6 @@ pub(crate) enum ModelCatalogSource {
     LastRecorded,
 }
 
-impl ModelCatalogSource {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Live => "Live provider list",
-            Self::BuiltIn => "Built-in model list",
-            Self::LastRecorded => "Last recorded model list",
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct DiscoveredModel {
     pub route_id: hull_runtime::RouteId,
