@@ -262,7 +262,7 @@ impl Composer {
         let (config, status) = (&self.config, &self.status);
         let id = format!("{}.send", config.id_prefix);
         #[cfg(target_os = "macos")]
-        let glass = !status.stop_active && !status.sending && super::control_glass::enabled(window);
+        let glass = super::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]
         let glass = false;
         let stop_action = !presentation.send_disabled && (status.stop_active || status.sending);

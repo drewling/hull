@@ -424,10 +424,7 @@ impl Composer {
         let open_handler = Self::open_listener(cx);
         let focus = self.focus.model.clone();
         #[cfg(target_os = "macos")]
-        let glass = (self.status.model_chip_state == ModelChipState::Ready
-            || label == crate::model_picker::NO_MODEL_SELECTED)
-            && can_open
-            && super::control_glass::enabled(window);
+        let glass = super::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]
         let glass = false;
         let mut trigger = model_trigger(self, id.to_owned(), label, (quiet, glass), cx);
