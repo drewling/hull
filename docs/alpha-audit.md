@@ -44,7 +44,6 @@ Each unfinished page needs its main states compared in light and dark, plus its 
 - **05 Models and commands · App:** Ghost pressed matched in both themes; left: picker and command main states in both themes.
 - **06 Providers · FigCraft:** Catalog and save recovery partly compared; left: main states in both themes.
 - **07 Provider forms · Runtime:** OpenRouter form compared in both themes; left: other main states.
-- **09 Learned · QA:** Empty, populated and recovery states partly compared; left: main states in both themes.
 - **10 Skills · QA, FigCraft:** Library rows compared in both themes; left: other main states and the installation presentation invariant.
 - **10a Tools and Appearance · QA:** Tools and selection partly compared; left: main states in both themes.
 - **13 Inbox · FigCraft:** Selection and guarded recovery partly compared; left: main states in both themes and shared notice placement.
@@ -69,7 +68,7 @@ All 21 pages remain listed. Evidence and unobserved actions are recorded in the 
 | 05 Models & skill commands | `64424514012` | App | partly compared: skill token insertion and no-match anchor |
 | 06 Settings / Providers | `64424514013` | FigCraft | partly compared: catalog and selection |
 | 07 Settings / Provider forms | `77309420719` | Runtime | partly compared: OpenRouter form, both themes |
-| 09 Settings / Learned | `68719480614` | QA | partly compared: profile and recovery |
+| 09 Settings / Learned | `68719480614` | QA | visually compared: empty compact and paused profile, both themes; different evidence-list content and native actions unobserved |
 | 10 Settings / Skills | `68719480617` | QA | partly compared: library rows, both themes, and conflict preview |
 | 10a Settings / Tools and Appearance | `85899356348` | QA | partly compared: Tools, Appearance selection and dark failure |
 | 11 Settings / MCP targets | `68719480618` | Runtime | visually compared: empty and managed list, both themes |
