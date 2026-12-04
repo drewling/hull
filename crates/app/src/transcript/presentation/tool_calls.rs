@@ -153,7 +153,7 @@ fn render_tool_call_card(
     let mut card = div()
         .w_full()
         .min_w_0()
-        .px(px(crate::theme::spacing::MD))
+        .px(px(crate::theme::spacing::LG))
         .py(px(crate::theme::spacing::XS))
         .child(button);
     if expanded {
