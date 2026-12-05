@@ -28,7 +28,6 @@ To work in FigCraft, join the live file as a guest with `figcraft-cli mcp` and `
 Why: sign-in was unreliable because credentials lived in the legacy Keychain, whose items trust the code signature of the build that wrote them (they now live in `credentials.json` in the data directory). A receipt-and-gate machine between sign-in and model refresh discards errors and leaves a stale model list. The pi-rust and jcode references keep credentials in a 0600 file and re-read it; neither has this failure. Reference code: `references/pi-rust/crates/pi-ai/src/auth/` and `references/jcode/crates/jcode-base/src/auth/`.
 
 - **A4. One model catalog.** Rebase #6348 (model picker simplification) onto main, then finish it: keep one cache in `runtime/src/seat_model/catalog_cache.rs`, delete app-side discovery and caching (`app/src/model_picker/discovery.rs`, `discovery_denied_routes`, `discovery_retry_routes`, `CatalogGate`, `CatalogRequestIdentity`), and make the composer chip, picker and settings model page render one shared model menu. The picker reloads unconditionally when credentials change. Done: one model menu component; model code under 700 lines in the app; picker shows new models after sign-in without reopening; GOAL 18 state (current, pending, error) still survives restart. Expect about 4,000 production lines and 5,000 test lines removed.
-- **A5. Codex callback.** Rebase or close #6370. Keep port 1455 (OpenAI fixes it). Serialize the callback tests with one mutex and show a specific message when the port is in use. Done: provider tests pass ten times in a row at default parallelism.
 - **A6. Claude sign-in errors.** Add a paste-the-code fallback for when the callback is blocked, and distinct messages for denied, state mismatch and exchange refused. Done: sign-in completes with the callback blocked.
 
 ## B. Glass and shared surfaces
@@ -83,4 +82,3 @@ Each of these was a draft that its author never ran. Rebase, make the named test
 
 - **#6369 hide the root row for empty project trees.** Its new test `seat_view::file_tree::tests::empty_project_root_stays_out_of_tree_navigation` is not deterministic (work on a Tokio thread during a GPUI test). Any workstream.
 - **#6348 model picker simplification.** Conflicts with the model refresh that landed; rebase in A4.
-- **#6370 Codex Responses centralization.** Conflicts with newer Codex work on main; rebase or close in A5.
