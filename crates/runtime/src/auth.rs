@@ -111,6 +111,8 @@ pub enum AuthError {
     UnsupportedProvider(String),
     #[error("provider authentication failed; try again")]
     Provider,
+    #[error("sign-in callback port 1455 is in use")]
+    CallbackPortInUse,
     #[error("provider sign-in was cancelled")]
     SignInCancelled,
     #[error("could not confirm provider sign-out; the route remains saved for retry")]
@@ -254,10 +256,13 @@ pub async fn login(
                 OpenAiSiwcSessionManager::new(data_dir)
                     .map_err(|error| provider_auth_failure("manager", &error))?,
             );
-            let attempt = sessions
-                .begin_sign_in(existing)
-                .await
-                .map_err(|error| provider_auth_failure("begin", &error))?;
+            let attempt = sessions.begin_sign_in(existing).await.map_err(|error| {
+                if error.is_callback_port_in_use() {
+                    AuthError::CallbackPortInUse
+                } else {
+                    provider_auth_failure("begin", &error)
+                }
+            })?;
             open_browser(attempt.authorization_url().as_str()).await?;
             sessions
                 .complete_sign_in(attempt, Some(guarded_commit(receipt)))

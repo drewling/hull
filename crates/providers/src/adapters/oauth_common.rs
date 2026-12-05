@@ -30,6 +30,9 @@ pub enum OAuthError {
     /// An OAuth or validation step failed.
     #[error("sign-in failed")]
     Other,
+    /// The fixed loopback callback port is held by another process.
+    #[error("sign-in callback port is in use")]
+    CallbackPortInUse,
     /// The user explicitly declined the provider's OAuth consent screen.
     #[error("sign-in was cancelled")]
     UserCancelled,
@@ -49,6 +52,12 @@ impl OAuthError {
     #[must_use]
     pub const fn is_user_cancelled(&self) -> bool {
         matches!(self, Self::UserCancelled)
+    }
+
+    /// Whether the fixed loopback callback port was already taken.
+    #[must_use]
+    pub const fn is_callback_port_in_use(&self) -> bool {
+        matches!(self, Self::CallbackPortInUse)
     }
 
     pub(super) fn with_source<E>(error: E) -> Self

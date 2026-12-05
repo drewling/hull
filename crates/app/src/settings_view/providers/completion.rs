@@ -9,6 +9,9 @@ use gpui::{Context, Window};
 use hull_runtime::{ProviderConnectionError, auth::AuthError};
 use std::rc::Rc;
 
+const CALLBACK_PORT_IN_USE: &str =
+    "Port 1455 is in use. Quit the other ChatGPT or Codex sign-in, then try again.";
+
 pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion {
     if error.is_user_cancelled() {
         ActionCompletion {
@@ -24,6 +27,9 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             ) => "Couldn’t open the browser.",
             ProviderConnectionError::Authentication(AuthError::Provider) => {
                 "Provider sign-in failed. Check your account."
+            }
+            ProviderConnectionError::Authentication(AuthError::CallbackPortInUse) => {
+                CALLBACK_PORT_IN_USE
             }
             ProviderConnectionError::CatalogCache => {
                 "Signed in, but Hull couldn’t clear the old model list."
@@ -291,6 +297,14 @@ mod tests {
         let error = ProviderConnectionError::Authentication(AuthError::Provider);
         let feedback = sign_in_error_completion(&error).feedback.unwrap();
         assert!(!feedback.retry_sign_in);
+    }
+
+    #[test]
+    fn busy_callback_port_has_its_own_message_and_offers_a_retry() {
+        let error = ProviderConnectionError::Authentication(AuthError::CallbackPortInUse);
+        let feedback = sign_in_error_completion(&error).feedback.unwrap();
+        assert_eq!(feedback.message, CALLBACK_PORT_IN_USE);
+        assert!(feedback.is_error && feedback.retry_sign_in);
     }
 
     #[test]
