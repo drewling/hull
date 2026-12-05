@@ -94,7 +94,7 @@ CREATE TABLE activity(
     at TEXT NOT NULL,
     project_id TEXT REFERENCES projects(id),
     seat_id TEXT REFERENCES seats(id),
-    kind TEXT NOT NULL CHECK(kind IN ('run_failed','run_interrupted','decision_opened','decision_routed','decision_answered','decision_cancelled','work_blocked','work_unblocked','work_completed','work_cancelled')),
+    kind TEXT NOT NULL CHECK(kind IN ('run_failed','run_interrupted','decision_opened','decision_answered','decision_cancelled','work_blocked','work_unblocked','work_completed','work_cancelled')),
     ref_id TEXT NOT NULL,
     summary_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(summary_json))
 );
