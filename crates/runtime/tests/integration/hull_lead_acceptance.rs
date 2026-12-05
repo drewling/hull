@@ -313,7 +313,7 @@ use hull_core::{
 };
 use hull_runtime::{
     AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, RuntimeChange,
-    WakeDispatchInput, WakeDispatchOutcome, WakeFailure, WakeRetryDecision,
+    WakeDispatchInput, WakeDispatchOutcome, WakeFailure,
 };
 
 struct HostQuestionFixture {
@@ -608,7 +608,7 @@ async fn answer_host_question(fixture: &HostQuestionFixture) -> (WakeId, WakeDis
             .defer_wake_failure(wakes[0].clone(), WakeFailure::Transient, past)
             .await
             .unwrap(),
-        WakeRetryDecision::RetryAt(_)
+        Some(_)
     ));
     assert!(
         runtime
