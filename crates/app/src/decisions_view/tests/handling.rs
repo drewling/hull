@@ -246,7 +246,6 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
             (later_project, later_seat, "Later worker"),
         ],
         requests,
-        false,
     )
     .expect("seed seat-held questions");
     let runtime = executor

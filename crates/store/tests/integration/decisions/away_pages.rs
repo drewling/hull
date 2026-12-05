@@ -2,12 +2,10 @@ use super::{request, setup};
 use hull_core::{
     Actor, ArtifactRef, AwayBriefingInput, AwayBriefingPageInput, AwayIntervalId,
     AwayPolicyRevision, CommandId, ContentHash, CreateWorkInput, DecisionAnswer,
-    DecisionResponsePayload, DecisionRevision, DecisionValue, PresenceMode, ProjectId,
-    ProjectRelativePath, Scope, SetPresenceInput, TaskId,
+    DecisionResponsePayload, DecisionValue, PresenceMode, ProjectId, ProjectRelativePath, Scope,
+    SetPresenceInput, TaskId,
 };
-use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, Store, StoreError,
-};
+use hull_store::{AnswerDecisionInput, CreateDecisionInput, Store, StoreError};
 
 fn page_input(briefing: AwayBriefingInput, cursor: Option<String>) -> AwayBriefingPageInput {
     AwayBriefingPageInput { briefing, cursor }
@@ -123,16 +121,6 @@ fn away_briefing_pages_match_the_complete_read_when_rows_are_stable() {
         .unwrap();
     store
         .finish_run(run, hull_core::RunState::Failed, owner, Some("failed"))
-        .unwrap();
-
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision: answered_id,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(requester),
-            owner: Some(owner),
-            user_override_reason: None,
-        })
         .unwrap();
     store
         .answer_decision(AnswerDecisionInput {

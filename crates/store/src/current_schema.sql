@@ -28,7 +28,6 @@ CREATE TABLE decisions(
     away_triage_json TEXT CHECK(away_triage_json IS NULL OR json_valid(away_triage_json)),
     ambiguous_triage_json TEXT NOT NULL CHECK(json_valid(ambiguous_triage_json)),
     answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
-    override_reasons_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(override_reasons_json) AND json_type(override_reasons_json)='array'),
     CHECK((blocker_task_id IS NULL)=(blocker_owner_id IS NULL)),
     CHECK(project_id IS NOT NULL OR (mission_id IS NULL AND slice_id IS NULL)),
     CHECK(slice_id IS NULL OR mission_id IS NOT NULL),

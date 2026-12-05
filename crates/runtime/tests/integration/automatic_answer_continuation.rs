@@ -15,9 +15,7 @@ use hull_runtime::{
     WakeDispatchInput, WakeDispatchOutcome, WorkExecutionInputV1,
     testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn},
 };
-use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, Store,
-};
+use hull_store::{AnswerDecisionInput, CreateDecisionForRunInput, Store};
 use std::{fs, path::Path, sync::Arc, time::Duration};
 use tokio::sync::Notify;
 
@@ -305,7 +303,12 @@ fn create_block(
         option,
         created_at,
     };
-    let request = decision_request(&fixture);
+    let mut request = decision_request(&fixture);
+    if route_to_user {
+        request.route.remove(0);
+        request.route[0].state = hull_core::DecisionHopState::Current;
+        request.current_hop = Some(0);
+    }
     store
         .create_decision_for_run(CreateDecisionForRunInput {
             source: hull_core::DecisionSource::ToolCall {
@@ -322,17 +325,6 @@ fn create_block(
     store
         .finish_run(run, RunState::Completed, seat, None)
         .unwrap();
-    if route_to_user {
-        store
-            .advance_decision_route(AdvanceDecisionRouteInput {
-                decision,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(seat),
-                owner: Some(seat),
-                user_override_reason: None,
-            })
-            .unwrap();
-    }
     (decision, option)
 }
 

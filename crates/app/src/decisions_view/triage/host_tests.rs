@@ -70,7 +70,7 @@ async fn host_seat_held_question_allows_manual_answer_but_not_retry(
             hull_core::DecisionValue::Text("A manual host answer".into()),
         ])];
     let decision = snapshot.request.id;
-    seed_inbox_questions(&root, &[], &[], [snapshot.request], false).unwrap();
+    seed_inbox_questions(&root, &[], &[], [snapshot.request]).unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let data = crate::runtime_data::test_support::host_without_projects(

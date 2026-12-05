@@ -720,7 +720,6 @@ async fn answered_team_question_leaves_handling_group(cx: &mut gpui::TestAppCont
         &[(project, "Inbox", &project_root)],
         &[(project, seat, "Requester")],
         [snapshot.request],
-        false,
     )
     .expect("question");
     let runtime = executor
