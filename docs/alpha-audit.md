@@ -83,5 +83,10 @@ Do this once, after B and C, on the signed Dev build with scratch data.
 
 ## Open PRs carried into this list
 
-- #6348 model picker simplification: conflicts with the model refresh that landed; rebase in A4.
-- #6370 Codex Responses centralization: conflicts with newer Codex work on main; rebase or close in A5.
+Each of these was a draft that its author never ran. Rebase, make the named test pass (or delete it if it pins behaviour the PR removes on purpose), then squash-merge. Do them first in their workstream.
+
+- **B0a. #6362 quiet buttons without resting glass.** Fails `theme::tests::shared_glass_buttons_preserve_material_and_size_roles`: the test builds Ghost icon buttons and expects glass, which this PR removes on purpose. Point the test at a glass tone and fix its ink expectations.
+- **B0b. #6353 transient toasts**, then **#6357** and **#6359** (recovery stays in view after a toast expires), which sit on top of it. Together they fail `shell::startup_tests::failed_login_details_start_collapsed_and_expand_on_request`, `shell::startup_tests::toast_shelf_scrolls_in_a_short_window` and `settings_view::skills::tests::stale_discover_read_retry_does_not_run_after_page_exit`. A merged, compiling version of all three is on branch `triage/integrate`.
+- **#6369 hide the root row for empty project trees.** Its new test `seat_view::file_tree::tests::empty_project_root_stays_out_of_tree_navigation` is not deterministic (work on a Tokio thread during a GPUI test). Any workstream.
+- **#6348 model picker simplification.** Conflicts with the model refresh that landed; rebase in A4.
+- **#6370 Codex Responses centralization.** Conflicts with newer Codex work on main; rebase or close in A5.
