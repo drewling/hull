@@ -409,7 +409,7 @@ impl AppShell {
             .tab_group()
             .tab_stop(false);
         #[cfg(target_os = "macos")]
-        if crate::composer_pill::control_glass::enabled(window) {
+        {
             main_panel = main_panel.child(crate::composer_pill::control_glass::backdrop(theme.bg));
         }
         let mut content_panel = div().flex_1().min_h_0().min_w_0().flex().flex_col();

@@ -5,7 +5,6 @@ use gpui::{Window, canvas, prelude::*};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 unsafe extern "C" {
-    fn hull_control_glass_available(view: *mut c_void) -> bool;
     fn hull_control_glass_backdrop_create(view: *mut c_void) -> *mut c_void;
     fn hull_control_glass_backdrop_frame(
         backdrop: *mut c_void,
@@ -52,18 +51,6 @@ fn native_view(window: &Window) -> Option<NonNull<c_void>> {
         RawWindowHandle::AppKit(handle) => Some(handle.ns_view),
         _ => None,
     }
-}
-
-pub(crate) fn enabled(window: &Window) -> bool {
-    #[cfg(feature = "offscreen-capture")]
-    if std::env::var_os("HULL_OFFSCREEN_SCENARIO").is_some() {
-        return false;
-    }
-    !objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
-        && native_view(window).is_some_and(|view| {
-            // SAFETY: GPUI exposes its live NSView during rendering on the UI thread.
-            unsafe { hull_control_glass_available(view.as_ptr()) }
-        })
 }
 
 pub(crate) fn backdrop(color: gpui::Rgba) -> impl IntoElement {

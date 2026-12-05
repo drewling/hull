@@ -57,47 +57,35 @@ impl Composer {
             let label = if available { "Schedule" } else { "Run now" };
             let handler = Self::emit(cx, ComposerEvent::RoutineIntent(available && !selected));
             let click_handler = handler.clone();
-            #[cfg(target_os = "macos")]
-            let glass = super::control_glass::enabled(window);
-            #[cfg(not(target_os = "macos"))]
-            let glass = false;
-            let button = action_button(
-                id("schedule"),
-                if glass {
-                    ActionVariant::Ghost
+            let button = action_button(id("schedule"), ActionVariant::Ghost, ActionSize::Default)
+                .accessibility_label(label)
+                .child(div().text_size(px(META_SIZE)).child(label))
+                .toggled(available && selected)
+                .icon(if available && selected {
+                    Icon::new(IconName::Check)
                 } else {
-                    ActionVariant::Outline
-                },
-                ActionSize::Default,
-            )
-            .accessibility_label(label)
-            .child(div().text_size(px(META_SIZE)).child(label))
-            .toggled(available && selected)
-            .icon(if available && selected {
-                Icon::new(IconName::Check)
-            } else {
-                Icon::new(gpui_kit::assets::IconName::CalendarClock)
-            })
-            .when(available && selected, |button| {
-                button
-                    .border_color(theme.accent)
-                    .bg(theme.selected)
-                    .pointer_border(
-                        theme.accent,
-                        theme.accent,
-                        (theme.hover, theme.pressed),
-                        gpui_component::button::PointerBorderPlacement::Inside,
-                    )
-            })
-            .tooltip(if available {
-                "Schedule this message"
-            } else {
-                "Run now"
-            })
-            .tab_stop(false)
-            .on_click(move |event, window, cx| click_handler(event, window, cx))
-            .w(px(96.))
-            .when(glass, |button| button.glass());
+                    Icon::new(gpui_kit::assets::IconName::CalendarClock)
+                })
+                .when(available && selected, |button| {
+                    button
+                        .border_color(theme.accent)
+                        .bg(theme.selected)
+                        .pointer_border(
+                            theme.accent,
+                            theme.accent,
+                            (theme.hover, theme.pressed),
+                            gpui_component::button::PointerBorderPlacement::Inside,
+                        )
+                })
+                .tooltip(if available {
+                    "Schedule this message"
+                } else {
+                    "Run now"
+                })
+                .tab_stop(false)
+                .on_click(move |event, window, cx| click_handler(event, window, cx))
+                .w(px(96.))
+                .glass();
             let control = Self::focusable_control(
                 inset_focus_control(
                     button,
@@ -194,7 +182,7 @@ impl Composer {
             selectors = selectors.child(self.model_chip(window, cx));
         }
         if let Some((route, effort)) = &self.status.effort {
-            selectors = selectors.child(self.effort_chip(route, effort.clone(), window, cx));
+            selectors = selectors.child(self.effort_chip(route, effort.clone(), cx));
         }
         let actions = self.action_controls(presentation, dictate_shortcut, window, cx);
 
@@ -214,12 +202,7 @@ impl Composer {
         let id = format!("{}.attach-file", self.config.id_prefix);
         let disabled =
             self.status.host_unavailable || self.status.attachment_busy || self.status.sending;
-        #[cfg(target_os = "macos")]
-        let glass = super::control_glass::enabled(window);
-        #[cfg(not(target_os = "macos"))]
-        let glass = false;
         let icon = Icon::new(IconName::Plus);
-        let fallback_background = cx.hull_theme().surface;
         let listener = Self::emit(cx, ComposerEvent::AttachFile);
         let click_handler = listener.clone();
         let button = crate::components::action_button(
@@ -231,8 +214,7 @@ impl Composer {
         .accessibility_label("Attach file. Files up to 5 MiB.")
         .tooltip("Files up to 5 MiB.")
         .icon(icon)
-        .when(!glass, |button| button.bg(fallback_background))
-        .when(glass, |button| button.glass())
+        .glass()
         .disabled(disabled)
         .tab_stop(false)
         .on_click(move |event, window, cx| click_handler(event, window, cx))
@@ -261,10 +243,7 @@ impl Composer {
         let theme = cx.hull_theme();
         let (config, status) = (&self.config, &self.status);
         let id = format!("{}.send", config.id_prefix);
-        #[cfg(target_os = "macos")]
-        let glass = !status.stop_active && !status.sending && super::control_glass::enabled(window);
-        #[cfg(not(target_os = "macos"))]
-        let glass = false;
+        let glass = !status.stop_active && !status.sending;
         let stop_action = !presentation.send_disabled && (status.stop_active || status.sending);
         let spinner_ink = if presentation.send_disabled {
             theme.disabled_text

@@ -193,20 +193,20 @@ fn main() {
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]
             cx.set_global(gpui_component::button::ButtonGlass(
-                |window, id, radius, tint| {
-                    composer_pill::control_glass::enabled(window).then(|| {
+                |_, id, radius, tint| {
+                    Some(
                         composer_pill::control_glass::underlay(id, radius.into(), tint, 1.)
-                            .into_any_element()
-                    })
+                            .into_any_element(),
+                    )
                 },
             ));
             #[cfg(target_os = "macos")]
             cx.set_global(gpui_component::menu::MenuSurfaceGlass(
-                |window, id, radius, tint| {
-                    composer_pill::control_glass::enabled(window).then(|| {
+                |_, id, radius, tint| {
+                    Some(
                         composer_pill::control_glass::underlay(id, radius.into(), tint, 1.)
-                            .into_any_element()
-                    })
+                            .into_any_element(),
+                    )
                 },
             ));
             toast_stack::ToastLayer::register(cx);
