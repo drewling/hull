@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui::{
-    AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
+    AppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use gpui_component::input::InputState;
@@ -19,8 +19,8 @@ mod rows;
 
 pub(super) use completion::schedule_toasts as schedule_feedback_toasts;
 use completion::{reconnect_completion, sign_in_error_completion};
-use model_page::render_connection_list;
 use route_management::RouteManagement;
+use rows::render_connection_list;
 
 use super::{SettingsEvent, SettingsView};
 use crate::{
@@ -379,40 +379,14 @@ impl ProviderProfiles {
                             cx,
                         )
                     });
-                    let focus_menu = instance.downgrade();
                     let current_menu = std::rc::Rc::downgrade(&menu);
-                    let dismiss_menu = current_menu.clone();
                     let popover = cx.entity().downgrade();
-                    let focus_popover = popover.clone();
-                    let starting_focus = window.focused(cx);
-                    let menu_id = instance.entity_id();
-                    window.on_next_frame(move |window, cx| {
-                        let (Some(menu), Some(cache), Some(popover)) = (
-                            focus_menu.upgrade(),
-                            current_menu.upgrade(),
-                            focus_popover.upgrade(),
-                        ) else {
-                            return;
-                        };
-                        let current = cache
-                            .borrow()
-                            .as_ref()
-                            .is_some_and(|menu| menu.entity_id() == menu_id);
-                        let focus = menu.focus_handle(cx);
-                        if current
-                            && popover.read(cx).is_open()
-                            && popover.focus_handle(cx).contains(&focus, window)
-                            && window.focused(cx) == starting_focus
-                        {
-                            focus.focus(window, cx);
-                        }
-                    });
                     window
                         .subscribe(
                             &instance,
                             cx,
                             move |sender, _: &gpui::DismissEvent, window, cx| {
-                                let current = dismiss_menu.upgrade().is_some_and(|cache| {
+                                let current = current_menu.upgrade().is_some_and(|cache| {
                                     cache
                                         .borrow()
                                         .as_ref()
@@ -605,7 +579,7 @@ impl ProviderProfiles {
             content = content.child(observe(
                 route_management::render_status(self, _window, cx).into_any_element(),
             ));
-            if let Some(recovery) = self.model_content_recovery(_window, cx) {
+            if let Some(recovery) = self.model_content_recovery(cx) {
                 content = content.child(observe(recovery));
             }
         }
@@ -798,10 +772,9 @@ impl ProviderProfiles {
                 true
             });
             if credentials_changed {
-                cx.update_window(window_handle, |_, window, cx| {
+                cx.update_window(window_handle, |_, _window, cx| {
                     this.update(cx, |view, cx| {
-                        view.provider_profiles
-                            .credentials_changed(&route_id, window, cx);
+                        view.provider_profiles.credentials_changed(&route_id, cx);
                         cx.emit(super::SettingsEvent::ProviderCredentialsChanged);
                     })
                     .ok();

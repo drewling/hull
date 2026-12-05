@@ -178,45 +178,45 @@ struct ModelChipFocusActions {
     unavailable_picker_policy: UnavailablePickerPolicy,
 }
 
-fn restore_model_chip_focus(
-    state: &std::rc::Rc<std::cell::Cell<ModelChipState>>,
+/// Where focus goes when the model menu closes: the chip, Connect, or the editor.
+#[derive(Clone)]
+struct FocusRestore {
+    state: Rc<std::cell::Cell<ModelChipState>>,
     actions: ModelChipFocusActions,
-    return_focus: &gpui::FocusHandle,
-    provider_focus: &gpui::FocusHandle,
-    editor: &gpui::Entity<gpui_component::input::TextareaState>,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) {
-    let focus_target = model_focus_target(
-        state.get(),
-        actions.has_model_menu,
-        actions.has_provider_settings,
-        actions.unavailable_picker_policy,
-    );
-    match focus_target {
-        Some(ModelFocusTarget::Picker) => {
-            return_focus.focus(window, cx);
-        }
-        Some(ModelFocusTarget::ProviderSettings) => {
-            provider_focus.focus(window, cx);
-        }
-        None => {
-            editor.read(cx).focus_handle(cx).focus(window, cx);
+    picker: gpui::FocusHandle,
+    provider: gpui::FocusHandle,
+    editor: gpui::Entity<gpui_component::input::TextareaState>,
+}
+
+impl FocusRestore {
+    fn run(&self, window: &mut Window, cx: &mut gpui::App) {
+        let target = model_focus_target(
+            self.state.get(),
+            self.actions.has_model_menu,
+            self.actions.has_provider_settings,
+            self.actions.unavailable_picker_policy,
+        );
+        match target {
+            Some(ModelFocusTarget::Picker) => self.picker.focus(window, cx),
+            Some(ModelFocusTarget::ProviderSettings) => self.provider.focus(window, cx),
+            None => self.editor.read(cx).focus_handle(cx).focus(window, cx),
         }
     }
 }
 
 impl Composer {
+    fn focus_restore(&self) -> FocusRestore {
+        FocusRestore {
+            state: self.focus.model_chip_state.clone(),
+            actions: self.model_chip_focus_actions(),
+            picker: self.focus.model.clone(),
+            provider: self.focus.provider_settings.clone(),
+            editor: self.editor.clone(),
+        }
+    }
+
     pub(crate) fn restore_model_focus(&self, window: &mut Window, cx: &mut gpui::App) {
-        restore_model_chip_focus(
-            &self.focus.model_chip_state,
-            self.model_chip_focus_actions(),
-            &self.focus.model,
-            &self.focus.provider_settings,
-            &self.editor,
-            window,
-            cx,
-        );
+        self.focus_restore().run(window, cx);
     }
 
     fn model_chip_presentation(&self) -> ModelChipPresentation {
@@ -262,8 +262,12 @@ impl Composer {
         // Opening the picker starts a reload, but that must not replace the open popover.
         let refreshing_open_menu =
             self.status.model_menu_open && self.status.model_chip_state == ModelChipState::Loading;
-        if !presentation.can_open && !refreshing_open_menu {
-            let mut chip = inactive_model_chip(
+        let inactive = !presentation.can_open && !refreshing_open_menu;
+        let show_sign_in = self.status.model_chip_state == ModelChipState::Unavailable
+            && self.config.reserve_model_status_line
+            && !quiet;
+        let chip = if inactive {
+            let chip = inactive_model_chip(
                 id,
                 &presentation.label,
                 self.status.model_chip_state,
@@ -271,58 +275,45 @@ impl Composer {
                 quiet,
                 cx,
             );
-            if self.status.model_chip_state == ModelChipState::Unavailable
-                && self.config.reserve_model_status_line
-                && !quiet
-            {
-                let focus = &self.focus.model;
-                chip = div()
+            if show_sign_in {
+                div()
                     .min_w_0()
                     .flex_shrink_1()
-                    .child(crate::theme::focus_ring(chip, focus, window, cx))
-                    .into_any_element();
+                    .child(crate::theme::focus_ring(
+                        chip,
+                        &self.focus.model,
+                        window,
+                        cx,
+                    ))
+                    .into_any_element()
+            } else {
+                chip
             }
-            let mut row = div()
-                .flex()
-                .items_center()
-                .gap(px(spacing::XS))
-                .min_w_0()
-                .flex_shrink_0()
-                .child(chip);
-            if self.status.model_chip_state == ModelChipState::Unavailable
-                && self.config.reserve_model_status_line
-                && !quiet
-                && let Some(sign_in) = self.provider_settings_control(window, cx)
-            {
-                row = row.child(sign_in);
-            }
-            return row.into_any_element();
-        }
-        let chip = self.active_model_chip(
-            &id,
-            &presentation.label,
-            presentation.can_open,
-            quiet,
-            window,
-            cx,
-        );
-        if self.status.model_chip_state == ModelChipState::Unavailable
-            && self.config.reserve_model_status_line
-            && !quiet
-            && let Some(sign_in) = self.provider_settings_control(window, cx)
-        {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(spacing::XS))
-                .min_w_0()
-                .flex_shrink_0()
-                .child(chip)
-                .child(sign_in)
-                .into_any_element()
         } else {
-            chip
+            self.active_model_chip(
+                &id,
+                &presentation.label,
+                presentation.can_open,
+                quiet,
+                window,
+                cx,
+            )
+        };
+        let sign_in = show_sign_in
+            .then(|| self.provider_settings_control(window, cx))
+            .flatten();
+        if !inactive && sign_in.is_none() {
+            return chip;
         }
+        div()
+            .flex()
+            .items_center()
+            .gap(px(spacing::XS))
+            .min_w_0()
+            .flex_shrink_0()
+            .child(chip)
+            .children(sign_in)
+            .into_any_element()
     }
 
     pub(crate) fn ensure_model_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -344,34 +335,9 @@ impl Composer {
                 cx,
             )
         });
-        let menu_id = menu.entity_id();
-        let focus_menu = menu.downgrade();
-        let owner = cx.weak_entity();
-        let starting_focus = window.focused(cx);
-        window.on_next_frame(move |window, cx| {
-            let current = owner.upgrade().is_some_and(|owner| {
-                let composer = owner.read(cx);
-                composer.status.model_menu_open
-                    && composer
-                        .status
-                        .model_menu
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|menu| menu.entity_id() == menu_id)
-            });
-            if current
-                && window.focused(cx) == starting_focus
-                && let Some(menu) = focus_menu.upgrade()
-            {
-                menu.focus_handle(cx).focus(window, cx);
-            }
-        });
         let cache = std::rc::Rc::downgrade(&self.status.model_menu);
         let open_handler = Self::open_listener(cx);
-        let provider_focus = self.focus.provider_settings.clone();
-        let focus_state = self.focus.model_chip_state.clone();
-        let actions = self.model_chip_focus_actions();
-        let editor = self.editor.clone();
+        let restore_focus = self.focus_restore();
         window
             .subscribe(
                 &menu,
@@ -389,15 +355,7 @@ impl Composer {
                     let restore = menu.focus_handle(cx).contains_focused(window, cx);
                     open_handler(&false, window, cx);
                     if restore {
-                        restore_model_chip_focus(
-                            &focus_state,
-                            actions,
-                            &return_focus,
-                            &provider_focus,
-                            &editor,
-                            window,
-                            cx,
-                        );
+                        restore_focus.run(window, cx);
                     }
                 },
             )
@@ -436,17 +394,9 @@ impl Composer {
                 cx,
             );
         }
-        let return_focus = focus.clone();
-        let provider_focus = self.focus.provider_settings.clone();
-        let focus_state = self.focus.model_chip_state.clone();
-        let focus_actions = self.model_chip_focus_actions();
-        let editor = self.editor.clone();
+        let restore_focus = self.focus_restore();
         let content_menu = self.status.model_menu.clone();
         let open_menu = content_menu.clone();
-        let close_focus = return_focus.clone();
-        let close_provider_focus = provider_focus.clone();
-        let close_focus_state = focus_state.clone();
-        let close_editor = editor.clone();
         let fallback = content_menu
             .borrow()
             .as_ref()
@@ -475,15 +425,7 @@ impl Composer {
                         .is_some_and(|menu| menu.focus_handle(cx).contains_focused(window, cx));
                     *open_menu.borrow_mut() = None;
                     if restore {
-                        restore_model_chip_focus(
-                            &close_focus_state,
-                            focus_actions,
-                            &close_focus,
-                            &close_provider_focus,
-                            &close_editor,
-                            window,
-                            cx,
-                        );
+                        restore_focus.run(window, cx);
                     }
                 }
                 open_handler(open, window, cx);

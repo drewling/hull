@@ -6,7 +6,7 @@ use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView,
 };
 
-use super::{DiscoveredModel, ModelSource};
+use super::DiscoveredModel;
 use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice, ModelTag};
 
 /// Label of the saved row whose route no longer exists.
@@ -93,10 +93,6 @@ pub(super) fn choices(
                     found.model.display_name.as_deref(),
                 ),
                 route_label: names.get(route.id.as_str()).cloned(),
-                tags: (found.source == ModelSource::LastRecorded)
-                    .then_some(ModelTag::LastRecorded)
-                    .into_iter()
-                    .collect(),
                 selected: Some(&key) == selected_identity.as_ref(),
                 target: Some(ModelChoiceTarget::Catalog {
                     source_route: route.credential_route.clone().unwrap_or(route.id.clone()),

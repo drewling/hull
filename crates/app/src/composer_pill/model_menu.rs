@@ -80,6 +80,15 @@ impl ModelMenu {
         };
         menu.selected = menu.default_selection(None);
         menu.reveal_selected(cx);
+        // Take focus on the next frame unless the opener already moved it somewhere else.
+        let (menu_focus, starting_focus) = (cx.entity().downgrade(), window.focused(cx));
+        window.on_next_frame(move |window, cx| {
+            if window.focused(cx) == starting_focus
+                && let Some(menu) = menu_focus.upgrade()
+            {
+                menu.focus_handle(cx).focus(window, cx);
+            }
+        });
         if as_select {
             cx.on_next_frame(window, |menu, _, cx| {
                 if std::mem::take(&mut menu.initial_reveal_pending) {

@@ -122,7 +122,6 @@ impl SettingsView {
         }
         self.recording = None;
         self.provider_profiles.clear_add_retry(cx);
-        self.provider_profiles.invalidate_model_save_retry();
         #[cfg(feature = "voice")]
         if let Some(card) = &self.voice_install {
             card.update(cx, |card, _| card.restore_focus = false);
