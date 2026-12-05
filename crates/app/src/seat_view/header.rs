@@ -40,7 +40,7 @@ impl SeatView {
         let seat = cx.weak_entity();
         let overflow = crate::components::action_button(
             "seat-overflow",
-            crate::components::ActionVariant::IconSquare,
+            crate::components::ActionVariant::QuietIcon,
             crate::components::ActionSize::Default,
         )
         .w(px(SEAT_ACTIONS_TRIGGER_SIZE))
@@ -157,7 +157,7 @@ impl SeatView {
         };
         let button = crate::components::action_button(
             "seat-work-plan",
-            crate::components::ActionVariant::IconSquare,
+            crate::components::ActionVariant::QuietIcon,
             crate::components::ActionSize::Default,
         )
         .w(px(WORK_PLAN_TRIGGER_SIZE))

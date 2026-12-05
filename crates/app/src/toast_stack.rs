@@ -239,7 +239,7 @@ impl Render for Notice {
         let dismiss = self.dismiss_id.map(|id| {
             crate::components::action_button(
                 id,
-                crate::components::ActionVariant::Outline,
+                crate::components::ActionVariant::Default,
                 crate::components::ActionSize::Default,
             )
             .label("Dismiss")

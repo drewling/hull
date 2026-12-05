@@ -664,7 +664,7 @@ impl ModelPage {
                             row.child(
                                 crate::components::action_button(
                                     "find-provider-models",
-                                    crate::components::ActionVariant::Outline,
+                                    crate::components::ActionVariant::Default,
                                     crate::components::ActionSize::Default,
                                 )
                                 .label("Find models")
@@ -738,7 +738,6 @@ impl ModelPage {
             crate::components::ActionSize::Default,
         )
         .label("Save")
-        .glass()
         .disabled(self.saving || self.refresh_failure.is_some())
         .w(px(PROVIDER_MODEL_SAVE_WIDTH))
         .on_click(cx.listener(move |view, _, window, cx| {

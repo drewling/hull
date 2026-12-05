@@ -76,7 +76,7 @@ impl AwayView {
                 failure.as_ref().map(Rc::as_ptr),
             );
             self.retain_page_focus(&control_id, window, cx);
-            let control = action_button(control_id, ActionVariant::Ghost, ActionSize::Small)
+            let control = action_button(control_id, ActionVariant::Quiet, ActionSize::Small)
                 .accessibility_label(label)
                 .when(self.page_loading, |button| {
                     button

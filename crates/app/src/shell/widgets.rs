@@ -281,7 +281,7 @@ pub(super) fn main_region(
                 div().track_focus(&retry_focus).tab_stop(false).child(
                     crate::components::action_button(
                         "Retry",
-                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionVariant::Default,
                         crate::components::ActionSize::Default,
                     )
                     .label("Retry")
@@ -372,7 +372,7 @@ pub(super) fn no_project_empty_state(
             let settings = cx.entity().downgrade();
             crate::components::action_button(
                 "no-project-provider-settings",
-                crate::components::ActionVariant::Ghost,
+                crate::components::ActionVariant::Quiet,
                 crate::components::ActionSize::Default,
             )
             .label("Connect a provider")
@@ -454,7 +454,7 @@ pub(super) fn detail_header(
         .child(
             crate::components::action_button(
                 "seat-control-unavailable",
-                crate::components::ActionVariant::Outline,
+                crate::components::ActionVariant::Default,
                 crate::components::ActionSize::Small,
             )
             .label("Control")

@@ -173,7 +173,7 @@ fn rename_footer(
         .child(
             crate::components::action_button(
                 format!("cancel-project-rename-{project}"),
-                crate::components::ActionVariant::Outline,
+                crate::components::ActionVariant::Default,
                 crate::components::ActionSize::Default,
             )
             .label("Cancel")

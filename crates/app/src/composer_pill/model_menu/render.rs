@@ -235,7 +235,7 @@ impl Render for ModelMenu {
                                             .w_full()
                                             .h(px(CONTROL_HEIGHT))
                                             .menu_row_style(cx),
-                                        crate::components::ActionVariant::Ghost,
+                                        crate::components::ActionVariant::Quiet,
                                     )
                                     .child(
                                         div()

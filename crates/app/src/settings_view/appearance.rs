@@ -155,7 +155,7 @@ impl SettingsView {
                             content.child(
                                 crate::components::action_button(
                                     "retry-saving-appearance",
-                                    crate::components::ActionVariant::Outline,
+                                    crate::components::ActionVariant::Default,
                                     crate::components::ActionSize::Small,
                                 )
                                 .label("Retry saving appearance")

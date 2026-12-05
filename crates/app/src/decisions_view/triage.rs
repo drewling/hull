@@ -85,7 +85,7 @@ impl DecisionsView {
                     content.child(
                         action_button(
                             format!("ask-hull-again-{decision}-{}", revision.get()),
-                            ActionVariant::Outline,
+                            ActionVariant::Default,
                             ActionSize::Small,
                         )
                         .label(label)

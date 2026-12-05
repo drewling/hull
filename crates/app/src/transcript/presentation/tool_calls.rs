@@ -117,7 +117,7 @@ fn render_tool_call_card(
     };
     let button = Button::new(id.clone());
     let button =
-        crate::components::apply_action_variant(button, crate::components::ActionVariant::Ghost)
+        crate::components::apply_action_variant(button, crate::components::ActionVariant::Quiet)
             .debug_selector(move || id.clone())
             .accessibility_label(accessibility_label)
             .tooltip(if expanded {

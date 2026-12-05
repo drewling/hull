@@ -353,7 +353,7 @@ pub(super) fn result_details_button(
     let id = format!("transcript-{id_prefix}-toggle-{}", key.suffix());
     crate::components::action_button(
         id.clone(),
-        crate::components::ActionVariant::Ghost,
+        crate::components::ActionVariant::Quiet,
         crate::components::ActionSize::Small,
     )
     .debug_selector(move || id.clone())

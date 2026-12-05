@@ -154,7 +154,7 @@ impl TranscriptView {
         let selection = self.navigator.selection;
         let button = crate::components::action_button(
             "transcript-follow-latest",
-            crate::components::ActionVariant::Outline,
+            crate::components::ActionVariant::Default,
             crate::components::ActionSize::Default,
         )
         .track_focus(&self.follow_latest_focus)
@@ -221,7 +221,7 @@ impl TranscriptView {
             toolbar = toolbar.child(
                 crate::components::action_button(
                     id,
-                    crate::components::ActionVariant::Ghost,
+                    crate::components::ActionVariant::Quiet,
                     crate::components::ActionSize::Small,
                 )
                 .debug_selector(move || id.to_owned())

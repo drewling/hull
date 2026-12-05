@@ -525,7 +525,7 @@ impl SeatView {
                     .child(
                         crate::components::action_button(
                             "retry-project-files",
-                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Default,
                         )
                         .label("Retry")

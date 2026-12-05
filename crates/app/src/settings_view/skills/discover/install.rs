@@ -255,7 +255,7 @@ fn render_install_trigger(display: &InstallDialogDisplay, candidate_key: &str) -
     };
     crate::components::action_button(
         format!("add-github-skill-{candidate_key}"),
-        crate::components::ActionVariant::Outline,
+        crate::components::ActionVariant::Default,
         crate::components::ActionSize::Default,
     )
     .label(label)
@@ -421,7 +421,7 @@ pub(super) fn render_candidate_metadata(
                 row.child(
                     crate::components::action_button(
                         "github-skill-source",
-                        crate::components::ActionVariant::Ghost,
+                        crate::components::ActionVariant::Quiet,
                         crate::components::ActionSize::Small,
                     )
                     .label("View source")
@@ -467,7 +467,7 @@ fn render_install_footer(
                     } else {
                         crate::components::style_action_button(
                             button,
-                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Default,
                         )
                         .with_size(gpui_component::Size::Medium)
