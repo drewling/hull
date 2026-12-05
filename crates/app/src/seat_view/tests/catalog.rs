@@ -244,7 +244,8 @@ async fn reopened_model_menu_keeps_cached_rows_and_selection(test_cx: &mut gpui:
     window.update(|_, cx| {
         assert!(
             picker.read(cx).status.is_none(),
-            "reopening cached rows does not report a failed live refresh"
+            "reopening cached rows does not report a failed live refresh: {:?}",
+            picker.read(cx).status
         );
     });
     stop_server.send(()).unwrap();
@@ -1015,7 +1016,7 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
     window
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
-    window.update(|window, cx| picker.update(cx, |picker, cx| picker.set_open(true, window, cx)));
+    window.update(|_, cx| picker.update(cx, |picker, cx| picker.set_open(true, cx)));
     let mut started = false;
     for _ in 0..250 {
         if first_started.try_recv().is_ok() {
@@ -1037,7 +1038,7 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
     window
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
-    window.update(|window, cx| picker.update(cx, |picker, cx| picker.set_open(true, window, cx)));
+    window.update(|_, cx| picker.update(cx, |picker, cx| picker.set_open(true, cx)));
     window
         .condition(&picker, |picker, _| {
             picker
@@ -1413,7 +1414,7 @@ async fn dismissing_model_menu_during_selection_load_does_not_leave_a_discovery_
             }),
         )
     });
-    window.update(|window, cx| picker.update(cx, |picker, cx| picker.set_open(false, window, cx)));
+    window.update(|_, cx| picker.update(cx, |picker, cx| picker.set_open(false, cx)));
     window.condition(&picker, |picker, _| !picker.open).await;
     assert!(window.update(|_, cx| picker.read(cx).is_loading()));
 

@@ -57,24 +57,10 @@ pub(crate) fn catalog_key(
     ))
 }
 
-/// Opaque, nonsecret identity of a catalog configuration and credential source.
-#[derive(Clone, PartialEq)]
-pub struct CatalogRequestIdentity(CatalogKey);
-
-impl Eq for CatalogRequestIdentity {}
-impl std::fmt::Debug for CatalogRequestIdentity {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("CatalogRequestIdentity([REDACTED])")
-    }
-}
-
-/// A discovery result paired with the exact configuration snapshot used for admission.
+/// One route's model list as the picker and the settings page show it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct IdentifiedRouteModelDiscovery {
-    pub identity: Option<CatalogRequestIdentity>,
+pub struct RouteModels {
     pub outcome: RouteModelDiscovery,
-    /// True when model IDs come from Hull's built-in catalog, not the provider.
-    pub built_in: bool,
     /// True when this result was reused rather than fetched for this request.
     pub cached: bool,
     /// The OAuth provider rejected the saved sign-in and requires a new one.
@@ -146,35 +132,22 @@ impl Runtime {
             .await
     }
 
-    /// Returns the current nonsecret catalog identity, if the route and provider are present.
-    ///
-    /// # Errors
-    /// Returns an error if the route registry cannot be read.
-    pub fn catalog_request_identity(
-        &self,
-        route_id: &RouteId,
-    ) -> Result<Option<CatalogRequestIdentity>, RuntimeError> {
-        Ok(catalog_key(&self.route_registry_snapshot()?, route_id).map(CatalogRequestIdentity))
-    }
-
-    /// Lists models with the exact nonsecret identity and explicit-refusal classification.
-    /// Reports provider-guaranteed pagination completeness and sanitizes failures.
+    /// Lists a route's models, saves a complete live list as the route's last recorded catalog,
+    /// and reports provider-guaranteed pagination completeness. Failures are sanitized.
     ///
     /// # Errors
     /// Returns an error when cancelled or when the route snapshot is unavailable.
-    pub async fn discover_route_models_identified(
+    pub async fn discover_route_models(
         &self,
         route_id: RouteId,
         cancellation: CancellationToken,
-    ) -> Result<IdentifiedRouteModelDiscovery, RuntimeError> {
+    ) -> Result<RouteModels, RuntimeError> {
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
         let registry = self.route_registry_snapshot()?;
         let Some(route) = registry.routes.get(&route_id) else {
-            return Ok(IdentifiedRouteModelDiscovery {
-                identity: None,
-                built_in: false,
+            return Ok(RouteModels {
                 cached: false,
                 authentication_required: false,
                 refused: false,
@@ -185,9 +158,7 @@ impl Runtime {
             });
         };
         let Some(adapter) = registry.providers.get(&route.provider) else {
-            return Ok(IdentifiedRouteModelDiscovery {
-                identity: None,
-                built_in: false,
+            return Ok(RouteModels {
                 cached: false,
                 authentication_required: false,
                 refused: false,
@@ -200,27 +171,8 @@ impl Runtime {
         let Some(key) = catalog_key(&registry, &route_id) else {
             return Err(RuntimeError::StoreWorkerFailed);
         };
-        let identified = |outcome, refused, built_in| IdentifiedRouteModelDiscovery {
-            identity: Some(CatalogRequestIdentity(key.clone())),
-            outcome,
-            built_in,
-            cached: false,
-            authentication_required: false,
-            refused,
-        };
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
-        }
-        let current = self.route_registry_snapshot()?;
-        if catalog_key(&current, &route_id).as_ref() != Some(&key) {
-            return Ok(identified(
-                RouteModelDiscovery::Failed {
-                    reason: "Provider settings changed.".to_owned(),
-                    retryable: true,
-                },
-                false,
-                false,
-            ));
         }
         let result = adapter
             .adapter
@@ -258,7 +210,7 @@ impl Runtime {
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
-        let result = match result {
+        let outcome = match result {
             Ok(models) => Ok(match models.completeness {
                 ModelListCompleteness::Complete => RouteModelDiscovery::Complete {
                     models: models.models,
@@ -309,12 +261,28 @@ impl Runtime {
                 }
                 .to_owned(),
             }),
-        }.map(|outcome| {
-            let mut result = identified(outcome, refused, false);
-            result.authentication_required = authentication_required;
-            result
-        })?;
-        Ok(result)
+        }?;
+        // A fetch that raced a settings or sign-in change describes the old configuration.
+        if catalog_key(&self.route_registry_snapshot()?, &route_id).as_ref() != Some(&key) {
+            return Ok(RouteModels {
+                outcome: RouteModelDiscovery::Failed {
+                    reason: "Provider settings changed.".to_owned(),
+                    retryable: true,
+                },
+                cached: false,
+                authentication_required: false,
+                refused: false,
+            });
+        }
+        let models = RouteModels {
+            outcome,
+            cached: false,
+            authentication_required,
+            refused,
+        };
+        // A disk-cache failure must not discard a live provider response.
+        drop(self.store_route_models(&route_id, &models).await);
+        Ok(models)
     }
 
     /// Creates or reuses the catalog route, refreshes configuration, and saves the seat selection.

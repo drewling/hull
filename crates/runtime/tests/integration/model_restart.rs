@@ -917,11 +917,10 @@ async fn runtime_discovers_models_from_a_configured_provider_route() {
     let runtime = open_scripted_catalog_runtime(root.path(), settings).await;
 
     let discovered = runtime
-        .discover_route_models_identified(route_id, tokio_util::sync::CancellationToken::new())
+        .discover_route_models(route_id, tokio_util::sync::CancellationToken::new())
         .await
         .unwrap();
 
-    assert!(!discovered.built_in);
     assert_eq!(
         discovered.outcome,
         hull_runtime::RouteModelDiscovery::Complete {
@@ -994,7 +993,7 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
             .is_none()
     );
     let live = runtime
-        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
+        .discover_route_models(route.clone(), tokio_util::sync::CancellationToken::new())
         .await
         .unwrap();
     assert!(
@@ -1007,16 +1006,6 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
         && models[0].max_output_tokens == Some(4096)
         && models[0].pricing.as_ref().and_then(|price| price.input.as_deref()) == Some("0.000001"))
     );
-    runtime
-        .cache_route_models(route.clone(), &live)
-        .await
-        .unwrap();
-    let mut partial = live.clone();
-    partial.outcome = hull_runtime::RouteModelDiscovery::Incomplete { models: vec![] };
-    runtime
-        .cache_route_models(route.clone(), &partial)
-        .await
-        .unwrap();
     fail.store(true, Ordering::Release);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
@@ -1025,17 +1014,13 @@ async fn cached_live_models_survive_restart_and_failed_refresh_but_not_route_cha
         .unwrap()
         .runtime;
     let failure = reopened
-        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
+        .discover_route_models(route.clone(), tokio_util::sync::CancellationToken::new())
         .await
         .unwrap();
     assert!(matches!(
         failure.outcome,
         hull_runtime::RouteModelDiscovery::Failed { .. }
     ));
-    reopened
-        .cache_route_models(route.clone(), &failure)
-        .await
-        .unwrap();
     let cached = reopened
         .cached_route_models(route.clone())
         .await
@@ -1080,7 +1065,7 @@ async fn runtime_preserves_incomplete_model_list_status() {
     let runtime = open_runtime(root.path(), provider).await;
 
     let discovered = runtime
-        .discover_route_models_identified(
+        .discover_route_models(
             RouteId::from("route-a"),
             tokio_util::sync::CancellationToken::new(),
         )
@@ -1114,7 +1099,7 @@ async fn runtime_maps_model_list_failure_without_partial_ids() {
     let runtime = open_runtime(root.path(), provider).await;
 
     let discovered = runtime
-        .discover_route_models_identified(
+        .discover_route_models(
             RouteId::from("route-a"),
             tokio_util::sync::CancellationToken::new(),
         )
@@ -1141,7 +1126,7 @@ async fn explicit_catalog_refusal_stays_denied_on_repeat() {
     let runtime = open_runtime(root.path(), provider).await;
     for _ in 0..2 {
         let result = runtime
-            .discover_route_models_identified(
+            .discover_route_models(
                 RouteId::from("route-a"),
                 tokio_util::sync::CancellationToken::new(),
             )
@@ -1192,7 +1177,7 @@ async fn model_discovery_distinguishes_local_credentials_from_provider_rejection
         let provider = Arc::new(ScriptedProvider::new(vec![]).with_model_list_error(error));
         let runtime = open_runtime(root.path(), provider).await;
         let discovered = runtime
-            .discover_route_models_identified(
+            .discover_route_models(
                 RouteId::from("route-a"),
                 tokio_util::sync::CancellationToken::new(),
             )
@@ -1256,15 +1241,15 @@ async fn host_catalog_refusal_does_not_block_later_requests() {
         .unwrap()
         .runtime;
     let (a, b, c) = tokio::join!(
-        runtime.discover_route_models_identified(
+        runtime.discover_route_models(
             RouteId::from("a"),
             tokio_util::sync::CancellationToken::new()
         ),
-        runtime.discover_route_models_identified(
+        runtime.discover_route_models(
             RouteId::from("b"),
             tokio_util::sync::CancellationToken::new()
         ),
-        runtime.discover_route_models_identified(
+        runtime.discover_route_models(
             RouteId::from("c"),
             tokio_util::sync::CancellationToken::new()
         ),
@@ -1278,19 +1263,6 @@ async fn host_catalog_refusal_does_not_block_later_requests() {
             ..
         }
     ));
-    let original_identity = a.identity.unwrap();
-    assert_eq!(
-        runtime
-            .catalog_request_identity(&RouteId::from("a"))
-            .unwrap(),
-        Some(original_identity.clone())
-    );
-    assert_eq!(
-        runtime
-            .catalog_request_identity(&RouteId::from("b"))
-            .unwrap(),
-        Some(original_identity.clone())
-    );
     assert!(matches!(
         b.unwrap().outcome,
         hull_runtime::RouteModelDiscovery::Failed {
@@ -1307,14 +1279,8 @@ async fn host_catalog_refusal_does_not_block_later_requests() {
     ));
     assert_eq!(count.load(Ordering::Acquire), 3);
     runtime.refresh_host_provider_routes(root.path()).unwrap();
-    assert_eq!(
-        runtime
-            .catalog_request_identity(&RouteId::from("a"))
-            .unwrap(),
-        Some(original_identity.clone())
-    );
     let again = runtime
-        .discover_route_models_identified(
+        .discover_route_models(
             RouteId::from("a"),
             tokio_util::sync::CancellationToken::new(),
         )
@@ -1335,14 +1301,8 @@ async fn host_catalog_refusal_does_not_block_later_requests() {
     )
     .unwrap();
     runtime.refresh_host_provider_routes(root.path()).unwrap();
-    assert_ne!(
-        runtime
-            .catalog_request_identity(&RouteId::from("a"))
-            .unwrap(),
-        Some(original_identity)
-    );
     let changed = runtime
-        .discover_route_models_identified(
+        .discover_route_models(
             RouteId::from("a"),
             tokio_util::sync::CancellationToken::new(),
         )
@@ -1367,11 +1327,11 @@ async fn host_catalog_refusal_does_not_block_later_requests() {
             .await
             .unwrap();
     let (a, b) = tokio::join!(
-        injected.discover_route_models_identified(
+        injected.discover_route_models(
             RouteId::from("a"),
             tokio_util::sync::CancellationToken::new()
         ),
-        injected.discover_route_models_identified(
+        injected.discover_route_models(
             RouteId::from("a"),
             tokio_util::sync::CancellationToken::new()
         ),
@@ -1463,13 +1423,12 @@ async fn transient_authentication_failure_does_not_permanently_block_catalog() {
     .await
     .unwrap();
     let first = runtime
-        .discover_route_models_identified(
+        .discover_route_models(
             RouteId::from("test"),
             tokio_util::sync::CancellationToken::new(),
         )
         .await
         .unwrap();
-    assert!(first.identity.is_some());
     assert!(!first.refused);
     assert!(matches!(
         first.outcome,
@@ -1479,7 +1438,7 @@ async fn transient_authentication_failure_does_not_permanently_block_catalog() {
         }
     ));
     let second = runtime
-        .discover_route_models_identified(
+        .discover_route_models(
             RouteId::from("test"),
             tokio_util::sync::CancellationToken::new(),
         )
@@ -1504,7 +1463,7 @@ async fn unsupported_model_discovery_reports_a_safe_capability_failure() {
     let runtime = open_runtime(root.path(), provider).await;
 
     let discovered = runtime
-        .discover_route_models_identified(
+        .discover_route_models(
             RouteId::from("route-a"),
             tokio_util::sync::CancellationToken::new(),
         )
@@ -1532,7 +1491,7 @@ async fn model_discovery_reports_catalog_limit_without_returning_partial_ids() {
     let runtime = open_runtime(root.path(), provider).await;
 
     let discovered = runtime
-        .discover_route_models_identified(
+        .discover_route_models(
             RouteId::from("route-a"),
             tokio_util::sync::CancellationToken::new(),
         )
@@ -1560,7 +1519,7 @@ async fn runtime_keeps_model_list_cancellation_as_an_error() {
     let runtime = open_runtime(root.path(), provider).await;
 
     let result = runtime
-        .discover_route_models_identified(
+        .discover_route_models(
             RouteId::from("route-a"),
             tokio_util::sync::CancellationToken::new(),
         )
@@ -1583,7 +1542,7 @@ async fn runtime_returns_cancellation_when_discovery_token_is_already_cancelled(
     cancellation.cancel();
 
     let result = runtime
-        .discover_route_models_identified(RouteId::from("route-a"), cancellation)
+        .discover_route_models(RouteId::from("route-a"), cancellation)
         .await;
 
     assert!(matches!(

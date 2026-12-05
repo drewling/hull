@@ -110,7 +110,7 @@ async fn keyless_catalog_http_statuses_distinguish_denials_from_missing_endpoint
             .refresh_host_provider_routes(directory.path())
             .unwrap();
         let result = runtime
-            .discover_route_models_identified(
+            .discover_route_models(
                 RouteId::from("a"),
                 tokio_util::sync::CancellationToken::new(),
             )
@@ -156,10 +156,7 @@ async fn explicit_model_list_retry_can_recover_after_refusal() {
             registry.providers.get_mut(&provider_id).unwrap().adapter = provider;
         }
         let result = runtime
-            .discover_route_models_identified(
-                route.clone(),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .discover_route_models(route.clone(), tokio_util::sync::CancellationToken::new())
             .await
             .unwrap();
         assert_eq!(result.refused, matches!(status, Some(400 | 401 | 403)));
@@ -183,10 +180,7 @@ async fn explicit_model_list_retry_can_recover_after_refusal() {
                 );
             }
             let refresh = runtime
-                .discover_route_models_identified(
-                    route.clone(),
-                    tokio_util::sync::CancellationToken::new(),
-                )
+                .discover_route_models(route.clone(), tokio_util::sync::CancellationToken::new())
                 .await
                 .unwrap();
             assert!(refresh.authentication_required);
@@ -207,7 +201,7 @@ async fn explicit_model_list_retry_can_recover_after_refusal() {
                 );
             }
             let again = runtime
-                .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
+                .discover_route_models(route, tokio_util::sync::CancellationToken::new())
                 .await
                 .unwrap();
             assert!(!again.refused);
@@ -252,10 +246,7 @@ async fn codex_refresh_403_requires_sign_in_without_refusing_catalog_request() {
             registry.providers.get_mut(&provider_id).unwrap().adapter = provider;
         }
         let result = runtime
-            .discover_route_models_identified(
-                route.clone(),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .discover_route_models(route.clone(), tokio_util::sync::CancellationToken::new())
             .await
             .unwrap();
         assert_eq!(result.refused, expected_refused);
@@ -300,10 +291,7 @@ async fn explicit_keyless_refresh_fetches_after_success() {
             );
         }
         let first = runtime
-            .discover_route_models_identified(
-                route.clone(),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .discover_route_models(route.clone(), tokio_util::sync::CancellationToken::new())
             .await
             .unwrap();
         assert!(matches!(
@@ -321,10 +309,7 @@ async fn explicit_keyless_refresh_fetches_after_success() {
             );
         }
         let refreshed = runtime
-            .discover_route_models_identified(
-                route.clone(),
-                tokio_util::sync::CancellationToken::new(),
-            )
+            .discover_route_models(route.clone(), tokio_util::sync::CancellationToken::new())
             .await
             .unwrap();
         assert!(!refreshed.cached);
@@ -340,7 +325,7 @@ async fn explicit_keyless_refresh_fetches_after_success() {
             );
         }
         let failed = runtime
-            .discover_route_models_identified(route, tokio_util::sync::CancellationToken::new())
+            .discover_route_models(route, tokio_util::sync::CancellationToken::new())
             .await
             .unwrap();
         assert!(!failed.cached);
@@ -375,10 +360,10 @@ async fn explicit_retry_can_recover_after_a_credential_failure() {
         );
     }
     let first = runtime
-        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
+        .discover_route_models(route.clone(), tokio_util::sync::CancellationToken::new())
         .await
         .unwrap();
-    assert!(!first.refused && !first.built_in);
+    assert!(!first.refused);
     assert!(matches!(
         first.outcome,
         crate::RouteModelDiscovery::Failed {
@@ -397,7 +382,7 @@ async fn explicit_retry_can_recover_after_a_credential_failure() {
         );
     }
     let again = runtime
-        .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
+        .discover_route_models(route.clone(), tokio_util::sync::CancellationToken::new())
         .await
         .unwrap();
     assert!(

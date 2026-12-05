@@ -593,9 +593,7 @@ fn refresh_menu_after_discovery_failure(
         menu.update(cx, |menu, cx| {
             menu.update_contents(
                 choices,
-                Some(ModelMenuNotice::Text(
-                    crate::model_picker::MODEL_DISCOVERY_FAILED.to_owned(),
-                )),
+                Some(ModelMenuNotice::Text("Couldn’t load models.".to_owned())),
                 cx,
             );
         });
@@ -603,9 +601,7 @@ fn refresh_menu_after_discovery_failure(
         assert_eq!(menu.entity_id(), menu_id);
         assert_eq!(
             menu.read(cx).status,
-            Some(ModelMenuNotice::Text(
-                crate::model_picker::MODEL_DISCOVERY_FAILED.to_owned()
-            ))
+            Some(ModelMenuNotice::Text("Couldn’t load models.".to_owned()))
         );
         assert!(
             menu.read(cx).choices.iter().any(|choice| {

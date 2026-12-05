@@ -9,11 +9,11 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     tooltip::{ManagedTooltipExt as _, Tooltip},
 };
-use hull_runtime::{RouteId, RouteModelDiscovery};
+use hull_runtime::RouteId;
 use tokio_util::sync::CancellationToken;
 
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
-use crate::model_picker::ModelCatalogSource;
+use crate::model_catalog::{self, ModelSource};
 use crate::theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, spacing};
 use gpui_kit::{TestSupportExt, base::CheckboxState};
 
@@ -162,9 +162,8 @@ pub(super) struct ModelPage {
     route: RouteId,
     pub(super) name: String,
     pub(super) models: Vec<hull_runtime::ProviderModel>,
-    source: Option<ModelCatalogSource>,
+    source: Option<ModelSource>,
     discovered_count: usize,
-    discovery_refused: bool,
     pub(super) selected: HashSet<String>,
     pub(super) failed_models: Option<Rc<[String]>>,
     save_retry_cancellation: CancellationToken,
@@ -317,7 +316,6 @@ impl ProviderProfiles {
                     .collect(),
                 source: None,
                 discovered_count: 0,
-                discovery_refused: false,
                 selected: routes
                     .iter()
                     .filter(|item| item.enabled)
@@ -371,78 +369,22 @@ impl ProviderProfiles {
         let visit = page.model_visit.clone();
         let window_handle = window.window_handle();
         page.task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .discover_route_models(route.clone(), cancellation.clone())
-                .await;
+            let catalog = model_catalog::live(&data, route.clone(), &cancellation).await;
             cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |view, cx| {
-                    let Some(page) = view.provider_profiles.model_drafts.get_mut(&route) else {
+                    let (Some(catalog), Some(page)) =
+                        (catalog, view.provider_profiles.model_drafts.get_mut(&route))
+                    else {
                         return;
                     };
                     if cancellation.is_cancelled() || !Rc::ptr_eq(&page.model_visit, &visit) {
                         return;
                     }
                     page.loading = false;
-                    let result = result.and_then(|identified| {
-                        let current = data.catalog_request_identity(&route)?;
-                        if identified.identity.is_none() || identified.identity != current {
-                            page.discovery_retryable = current.is_some();
-                            return Err("Provider settings changed.".to_owned());
-                        }
-                        Ok(identified)
-                    });
-                    let authentication_required = result
-                        .as_ref()
-                        .is_ok_and(|identified| identified.authentication_required);
-                    page.discovery_incomplete = matches!(
-                        result.as_ref().map(|identified| &identified.outcome),
-                        Ok(RouteModelDiscovery::Incomplete { .. })
-                    );
-                    match result {
-                        Ok(identified) => {
-                            page.discovery_refused = identified.refused;
-                            match identified.outcome {
-                                RouteModelDiscovery::Complete { models }
-                                | RouteModelDiscovery::Incomplete { models } => {
-                                    page.discovered_count = models.len();
-                                    if !page.discovery_incomplete {
-                                        let selected = &page.selected;
-                                        let default_model = &page.default_model;
-                                        page.models.retain(|model| {
-                                            selected.contains(&model.id)
-                                                || default_model.as_ref() == Some(&model.id)
-                                        });
-                                    }
-                                    page.source = Some(if identified.built_in {
-                                        ModelCatalogSource::BuiltIn
-                                    } else if identified.cached {
-                                        ModelCatalogSource::LastRecorded
-                                    } else {
-                                        ModelCatalogSource::Live
-                                    });
-                                    for model in models {
-                                        if let Some(existing) = page
-                                            .models
-                                            .iter_mut()
-                                            .find(|saved| saved.id == model.id)
-                                        {
-                                            *existing = model;
-                                        } else {
-                                            page.models.push(model);
-                                        }
-                                    }
-                                }
-                                RouteModelDiscovery::Failed { reason, retryable } => {
-                                    page.load_error = Some(reason.into());
-                                    page.discovery_retryable = retryable;
-                                }
-                            }
-                        }
-                        Err(_) => {
-                            page.load_error = Some("Couldn’t load models.".into());
-                        }
-                    }
-                    if authentication_required
+                    page.apply_catalog(&catalog);
+                    if catalog
+                        .problem
+                        .is_some_and(|problem| problem.sign_in_required)
                         && let Some(row) = view
                             .provider_profiles
                             .rows
@@ -469,6 +411,31 @@ impl ProviderProfiles {
 }
 
 impl ModelPage {
+    /// Merges a live list into the saved choices: selected and default models stay listed even
+    /// when the provider no longer reports them, unless the list is partial.
+    fn apply_catalog(&mut self, catalog: &model_catalog::RouteCatalog) {
+        if let Some(problem) = &catalog.problem {
+            self.load_error = Some(problem.message.as_str().into());
+            self.discovery_retryable = problem.retryable;
+            return;
+        }
+        self.discovery_incomplete = !catalog.complete;
+        self.discovered_count = catalog.models.len();
+        if catalog.complete {
+            let (selected, default_model) = (&self.selected, &self.default_model);
+            self.models.retain(|model| {
+                selected.contains(&model.id) || default_model.as_ref() == Some(&model.id)
+            });
+        }
+        self.source = Some(catalog.source);
+        for model in &catalog.models {
+            match self.models.iter_mut().find(|saved| saved.id == model.id) {
+                Some(existing) => *existing = model.clone(),
+                None => self.models.push(model.clone()),
+            }
+        }
+    }
+
     fn has_save_failure(&self) -> bool {
         self.failed_models.is_some() || self.refresh_failure.is_some()
     }
@@ -567,27 +534,12 @@ impl ModelPage {
         let count = rows.len();
         let status = match (self.load_error.as_ref(), self.source) {
             (Some(reason), _) => format!("Couldn’t fetch the live list ({reason})."),
-            (None, Some(ModelCatalogSource::Live)) => {
-                let label = if self.discovery_incomplete {
-                    "Partial live list"
-                } else {
-                    "Live list"
-                };
-                format!("{label}: {} models", self.discovered_count)
-            }
-            (None, Some(ModelCatalogSource::BuiltIn)) => format!(
-                "Couldn’t fetch the live list ({}); showing built-in models.",
-                if self.discovery_refused {
-                    "access denied"
-                } else {
-                    "request failed"
-                }
-            ),
-            (None, Some(ModelCatalogSource::LastRecorded)) => {
-                let label = if self.discovery_incomplete {
-                    "Partial last recorded list"
-                } else {
-                    "Last recorded list"
+            (None, Some(source)) => {
+                let label = match (source, self.discovery_incomplete) {
+                    (ModelSource::Live, false) => "Live list",
+                    (ModelSource::Live, true) => "Partial live list",
+                    (ModelSource::LastRecorded, false) => "Last recorded list",
+                    (ModelSource::LastRecorded, true) => "Partial last recorded list",
                 };
                 format!("{label}: {} models", self.discovered_count)
             }

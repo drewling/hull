@@ -86,7 +86,7 @@ impl ModelMenu {
     ) -> gpui::AnyElement {
         if matches!(
             choice.target,
-            Some(ModelChoiceTarget::RefreshSelection | ModelChoiceTarget::RetryDiscovery(_))
+            Some(ModelChoiceTarget::RefreshSelection | ModelChoiceTarget::RetryDiscovery)
         ) {
             return self.retry_row(index, choice, keyboard, cx);
         }
