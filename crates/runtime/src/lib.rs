@@ -39,7 +39,6 @@ mod project_file_write;
 mod project_home;
 mod project_output_pages;
 mod provider_dispatch;
-mod wake_backoff;
 pub use project_file_read::open_project_file;
 mod host_mcp_api;
 mod host_mcp_import;
@@ -177,10 +176,9 @@ pub use tool_activity::{
     ToolActivitySubscription,
 };
 mod tools;
-mod wake_consumer;
 #[doc(hidden)]
 pub mod wake_diagnostics;
-pub use wake_consumer::run_wake_consumer;
+pub use wake_scan::run_wake_consumer;
 mod wake_runtime;
 mod wake_scan;
 
@@ -197,7 +195,6 @@ pub use tools::{
     ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
     ToolRegistrationError,
 };
-pub use wake_backoff::WakeRetryDecision;
 pub use wake_runtime::{
     WakeDispatchDelivery, WakeDispatchInput, WakeDispatchOutcome, WakeDispatchStart,
     WakeUnavailableReason,

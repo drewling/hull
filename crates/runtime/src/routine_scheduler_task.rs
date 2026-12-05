@@ -318,8 +318,8 @@ async fn defer_scheduled_wake_failure(
         )
         .await
     {
-        Ok(crate::WakeRetryDecision::RetryAt(retry_at)) => Ok(Some(retry_at)),
-        Ok(crate::WakeRetryDecision::Stop) => {
+        Ok(Some(retry_at)) => Ok(Some(retry_at)),
+        Ok(None) => {
             tracing::error!(wake = %wake.id, "scheduled wake retries exhausted");
             Ok(None)
         }
