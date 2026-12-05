@@ -433,7 +433,7 @@ impl Runtime {
         input: DeliverSeatMessageInput,
         pending_message: PendingMessage,
     ) -> Result<(), RuntimeError> {
-        self.send_to_seat_with_pending(input, Some(pending_message))
+        self.send_to_seat(input, Some(pending_message), None)
             .await?
             .wait_for_completion()
             .await

@@ -69,23 +69,18 @@ impl Runtime {
         effort: Option<ProviderEffort>,
         cancellation: CancellationToken,
         publish_provisional: bool,
-        dispatch_context: crate::provider_dispatch::ProviderDispatchContext,
+        dispatch_context: (Option<hull_core::ProjectId>, hull_core::SeatId),
         include_saved_plan: bool,
         max_text_bytes: Option<usize>,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         // Internal compaction calls suppress provisional text and must not replace chat usage.
         let publish_context_usage = publish_provisional
-            && matches!(
-                &dispatch_context,
-                crate::provider_dispatch::ProviderDispatchContext::Store {
-                    project: None,
-                    owner,
-                } if *owner == self.hull_seat_id()
-            );
+            && dispatch_context.0.is_none()
+            && dispatch_context.1 == self.hull_seat_id();
         let messages = match crate::provider_dispatch::prepare_dispatch(
             self,
             messages,
-            &dispatch_context,
+            dispatch_context,
             include_saved_plan,
             publish_provisional,
         )

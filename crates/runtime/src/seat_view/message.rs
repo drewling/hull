@@ -40,7 +40,7 @@ struct SeatMessageRun {
     provisional_events: mpsc::Sender<ProvisionalOutput>,
 }
 
-struct SeatMessageCancellation {
+pub(crate) struct SeatMessageCancellation {
     cancellation: CancellationToken,
     finished: CancellationToken,
 }
@@ -66,20 +66,10 @@ impl Runtime {
             cancellation,
             finished: CancellationToken::new(),
         };
-        self.send_to_seat_with_pending_and_cancellation(input, None, Some(watch))
-            .await
+        self.send_to_seat(input, None, Some(watch)).await
     }
 
-    pub(crate) async fn send_to_seat_with_pending(
-        &self,
-        input: DeliverSeatMessageInput,
-        pending_message: Option<hull_store::PendingMessage>,
-    ) -> Result<RunHandle, RuntimeError> {
-        self.send_to_seat_with_pending_and_cancellation(input, pending_message, None)
-            .await
-    }
-
-    async fn send_to_seat_with_pending_and_cancellation(
+    pub(crate) async fn send_to_seat(
         &self,
         mut input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
@@ -435,15 +425,32 @@ impl Runtime {
         } = request;
         let _cancellation_finished = cancellation_finished;
         let (admission_sender, mut admission) = oneshot::channel();
-        let generation = self.generate_for_seat_message(
-            input,
+        let execution = input.execution;
+        // Project pending deliveries are constructed internally without a caller-supplied route.
+        // Their execution placeholder must not become a fallback when a real route shares its name.
+        let route_id = if pending_message.is_some() && execution.work.is_some() {
+            None
+        } else {
+            Some(execution.route)
+        };
+        let generation = self.generate_operation(crate::generation_payload::GenerateInnerInput {
+            run: execution.run,
+            work: execution.work,
+            owner: input.seat,
+            route_id,
+            messages: vec![input.message],
+            max_output_tokens: execution.max_output_tokens,
+            effort: None,
+            wake_admission: None,
+            route_registry: None,
+            use_seat_model_selection: true,
+            seat_model_admission: None,
+            persist_user_turn: true,
             pending_message,
-            crate::generation_commands::SeatMessageGenerationReceipts {
-                admission: Some(admission_sender),
-                submission,
-                provisional_events,
-            },
-        );
+            admission_receipt: Some(admission_sender),
+            submission_receipt: submission,
+            provisional_events: Some(provisional_events),
+        });
         tokio::pin!(generation);
         let mut started_sender = Some(started);
         let mut start_notified = false;

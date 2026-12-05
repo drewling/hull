@@ -1,26 +1,16 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{ContentBlock, Message, MessageId, PresenceMode, ProjectId, Role, SeatId};
 
-#[derive(Clone)]
-pub(super) enum ProviderDispatchContext {
-    Store {
-        project: Option<ProjectId>,
-        owner: SeatId,
-    },
-}
-
 pub(super) async fn prepare_dispatch(
     runtime: &Runtime,
     messages: Vec<Message>,
-    context: &ProviderDispatchContext,
+    (project, owner): (Option<ProjectId>, SeatId),
     include_plan: bool,
     include_profile: bool,
 ) -> Result<Vec<Message>, RuntimeError> {
-    let ProviderDispatchContext::Store { project, owner } = context;
-
     let nudge = if include_plan {
         runtime
-            .unfinished_todo_nudge(*project, *owner)
+            .unfinished_todo_nudge(project, owner)
             .await
             .map_err(|error| RuntimeError::SavedPlanRefreshFailed(Box::new(error)))?
     } else {
