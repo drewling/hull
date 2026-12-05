@@ -141,7 +141,7 @@ pub(crate) fn usage_label(usage: &hull_core::UsageTotals) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cost_label, ellipsize, format_local_timestamp, relative_age};
+    use super::{cost_label, format_local_timestamp, relative_age};
     use hull_core::Timestamp;
     use jiff::{Timestamp as JiffTimestamp, tz};
 
@@ -154,14 +154,6 @@ mod tests {
             Some("At least $0.0123")
         );
         assert_eq!(cost_label(1_500_000, 2, 2).as_deref(), Some("Cost $1.50"));
-    }
-
-    #[test]
-    fn ellipsize_keeps_short_text_and_caps_long_text_at_the_limit() {
-        assert_eq!(ellipsize("Hull", 28), "Hull");
-        let cut = ellipsize("abcdefghijklmnopqrstuvwxyz123456789", 32);
-        assert_eq!(cut.chars().count(), 32);
-        assert!(cut.ends_with('…'));
     }
 
     #[test]

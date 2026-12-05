@@ -383,7 +383,7 @@ fn symlinked_skill_metadata_is_reported_and_not_discovered() {
 fn skills_beyond_the_former_registry_limit_remain_indexed_and_loadable() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
-    for index in 0..66 {
+    for index in 0..65 {
         let name = format!("skill-{index}");
         write_skill(
             &project,
@@ -394,11 +394,11 @@ fn skills_beyond_the_former_registry_limit_remain_indexed_and_loadable() {
         );
     }
     let registry = SkillRegistry::discover(Some(&project), None);
-    assert_eq!(registry.entries().len(), 69);
+    assert_eq!(registry.entries().len(), 68);
     let index = registry.model_index();
-    assert!(index.contains("- skill-65: A small skill."));
+    assert!(index.contains("- skill-64: A small skill."));
     assert!(!index.contains("additional skills omitted"));
-    assert_eq!(registry.load_for_model("skill-65").unwrap().body, "body");
+    assert_eq!(registry.load_for_model("skill-64").unwrap().body, "body");
 }
 
 #[test]

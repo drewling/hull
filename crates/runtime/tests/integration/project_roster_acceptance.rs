@@ -775,25 +775,11 @@ async fn create_active_target(
 }
 
 #[tokio::test]
-async fn admitted_active_work_tool_finishes_during_drain() {
-    assert_tools_finish_during_drain(
-        |project| vec![ToolRegistration::project_list_active_work(project)],
-        |_, _| {
-            vec![(
-                "active-work",
-                "project.list_active_work",
-                serde_json::json!({}),
-            )]
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn admitted_team_read_tools_finish_during_drain() {
     assert_tools_finish_during_drain(
         |project| {
             vec![
+                ToolRegistration::project_list_active_work(project),
                 ToolRegistration::project_list_seats(project),
                 ToolRegistration::project_list_missions(project),
                 ToolRegistration::project_read_task_result(project),
@@ -801,6 +787,11 @@ async fn admitted_team_read_tools_finish_during_drain() {
         },
         |seat, task| {
             vec![
+                (
+                    "active-work",
+                    "project.list_active_work",
+                    serde_json::json!({}),
+                ),
                 ("seats", "project.list_seats", serde_json::json!({})),
                 ("missions", "project.list_missions", serde_json::json!({})),
                 (

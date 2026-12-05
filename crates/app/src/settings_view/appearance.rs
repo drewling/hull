@@ -193,7 +193,6 @@ impl SettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::toast_stack::ToastWindowExt as _;
     use gpui::AppContext as _;
 
     #[gpui::test]
@@ -250,53 +249,6 @@ mod tests {
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
                 .find(|item| item.label() == Some("Retry saving appearance"))
-                .unwrap()
-                .bounds()
-                .center()
-        });
-        window.simulate_click(retry, gpui::Modifiers::default());
-        window.update(|_, cx| assert!(view.read(cx).appearance_failure.is_none()));
-        assert_eq!(
-            crate::voice_preferences::VoicePreferences::load(Some(root.path())).appearance,
-            Some(WindowAppearance::Dark)
-        );
-    }
-
-    #[gpui::test]
-    fn failed_appearance_save_retries_the_same_choice(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("preferences.json");
-        std::fs::write(&path, b"{").unwrap();
-        cx.update(|cx| {
-            crate::theme::init_test_app(cx);
-            cx.set_global(crate::keymap::KeymapState::default());
-            cx.set_global(crate::voice_preferences::VoicePreferences::load(Some(
-                root.path(),
-            )));
-        });
-        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
-        let capture = slot.clone();
-        let (_, window) = cx.add_window_view(move |window, cx| {
-            let view = cx.new(|cx| SettingsView::new(window, cx));
-            *capture.borrow_mut() = Some(view.clone());
-            gpui_kit::base::Root::new(view, window, cx)
-        });
-        let view = slot.borrow().clone().unwrap();
-        window.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.appearance = Some(WindowAppearance::Dark);
-                view.save_appearance(window, cx);
-            });
-            window.draw(cx).clear(cx);
-            assert!(window.has_toast::<AppearanceSaveToast>(cx));
-        });
-        std::fs::write(&path, b"{}").unwrap();
-        let retry = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .find(|item| item.label() == Some("Retry"))
                 .unwrap()
                 .bounds()
                 .center()

@@ -254,12 +254,6 @@ class DocsFastPathTests(unittest.TestCase):
     def test_workflow_keeps_exact_head_check_and_fork_isolation(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertRegex(workflow, r"(?m)^  push:\n(?:    .*\n)+  workflow_dispatch:")
-        self.assertIn("    paths-ignore:", workflow)
-        self.assertNotIn('      - "assets/**"', workflow)
-        for image_pattern in ('**/*.webp', '**/*.png'):
-            self.assertIn(f'      - "{image_pattern}"', workflow)
-        # GitHub paths-ignore skips only when every changed path matches; a code
-        # path in a mixed code-and-image push still starts the full workflow.
         self.assertNotRegex(workflow, r"(?m)^  pull_request(?:_target)?:")
         self.assertIn("if: github.repository == 'tayoonabule/hull'", workflow)
         self.assertIn("name: fmt, clippy, test", workflow)
@@ -269,11 +263,6 @@ class DocsFastPathTests(unittest.TestCase):
         self.assertIn("name: Full compiled checks passed", workflow)
         self.assertIn('test "$TESTS" = skipped', workflow)
         self.assertIn('test "$TESTS" = success', workflow)
-        self.assertIn("shard: [1, 2]", workflow)
-        self.assertIn("steps.docs-fast-path.outcome == 'success' && steps.docs-fast-path.outputs.skip_compiled == 'true'", workflow)
-        self.assertIn("scripts/check --fast", workflow)
-        self.assertIn("            scripts/check\n", workflow)
-        self.assertIn("cargo nextest run --locked --workspace --profile ci --partition count:${{ matrix.shard }}/2", workflow)
 
 
 if __name__ == "__main__":

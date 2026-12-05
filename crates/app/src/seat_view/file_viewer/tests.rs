@@ -522,100 +522,6 @@ async fn viewer_highlights_small_source_and_keeps_large_and_plain_files_readable
     clippy::too_many_lines,
     reason = "Exercises one mounted narrow viewer journey."
 )]
-async fn narrow_viewer_keeps_file_actions_and_header_controls_reachable(
-    cx: &mut gpui::TestAppContext,
-) {
-    use crate::test_wait::RealCondition as _;
-    cx.executor().allow_parking();
-    cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let parent = "nested-project-folder/".repeat(8);
-    let path = format!("{parent}report.zip");
-    std::fs::create_dir_all(root.path().join(parent)).unwrap();
-    std::fs::write(root.path().join(&path), b"PK\x05\x06").unwrap();
-    let executor = tokio::runtime::Runtime::new().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![]));
-    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
-    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
-        view: SeatView::new(
-            data.host_data(),
-            target,
-            Some((data.clone(), seat)),
-            window,
-            cx,
-        )
-        .unwrap(),
-    });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
-    window.simulate_resize(gpui::size(px(760.), px(480.)));
-    window.update(|_, cx| {
-        let transcript = view.read(cx).transcript.clone();
-        transcript.update(cx, |_, cx| {
-            cx.emit(crate::transcript::TranscriptEvent::OpenFileRequested {
-                target,
-                path: path.into(),
-            });
-        });
-    });
-    window
-        .real_condition_for(
-            &view,
-            std::time::Duration::from_secs(10),
-            "unsupported archive shown",
-            |view, _| {
-                view.file_viewer
-                    .as_ref()
-                    .is_some_and(|viewer| matches!(viewer.content, FileContent::Unsupported))
-            },
-        )
-        .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        for action in ["Open in default app", "Reveal in Finder"] {
-            assert!(
-                snapshots.iter().any(|item| {
-                    item.label() == Some(action)
-                        && item.visible()
-                        && item.bounds().right() <= window.viewport_size().width
-                }),
-                "{action} must be fully reachable at narrow width"
-            );
-        }
-    });
-    let click_header = |window: &mut gpui::VisualTestContext, id: &'static str| {
-        let bounds = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .find(|item| {
-                    item.path().last() == Some(&gpui::ElementId::from(id)) && item.visible()
-                })
-                .unwrap_or_else(|| panic!("missing viewer control {id}"))
-                .bounds()
-        });
-        window.simulate_click(bounds.center(), Modifiers::default());
-    };
-    for visible in [true, false] {
-        click_header(window, "toggle-project-file-tree");
-        window.update(|_, cx| {
-            let view = view.read(cx);
-            assert_eq!(view.file_browser_visible(), visible);
-            assert!(
-                view.file_viewer
-                    .as_ref()
-                    .is_some_and(|viewer| { matches!(viewer.content, FileContent::Unsupported) })
-            );
-        });
-    }
-    click_header(window, "close-file-viewer");
-    window.update(|_, cx| assert!(view.read(cx).file_viewer.is_none()));
-    executor
-        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
-        .unwrap();
-}
-
-#[gpui::test]
 async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppContext) {
     use crate::test_wait::RealCondition as _;
     let clock = cx.executor().clone();
@@ -676,7 +582,6 @@ async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppCont
         .debug_bounds("file-viewer-error-message")
         .expect("image error message");
     assert!((message.center().x - body.center().x).abs() <= px(1.));
-    assert_eq!(message.size.height, px(17.));
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();

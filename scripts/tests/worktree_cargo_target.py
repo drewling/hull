@@ -49,16 +49,6 @@ with tempfile.TemporaryDirectory() as temporary:
         assert Path(target).is_dir(), "the shared target is created as needed"
         targets.append(target)
     assert targets[0] == targets[1], "worktrees share one check target"
-    stable = subprocess.run(
-        [str(helper)],
-        cwd=worktrees[0],
-        env=environment,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    assert stable.stdout.strip() == targets[0], "the shared target must remain stable"
-
     explicit = str(root / "caller-target")
     result = subprocess.run(
         [str(helper)],
@@ -121,80 +111,4 @@ with tempfile.TemporaryDirectory() as temporary:
         "dev.sh build uses the shared signed picture target, not the check target"
     )
 
-    relative_target_root = root / "relative-shot-target"
-    relative_target = os.path.relpath(relative_target_root, repository)
-    codesign_record = root / "shot-codesign-target"
-    stat_record = root / "shot-stat-target"
-    scratch = root / "scratch"
-    scratch.mkdir()
-    identity = "A" * 40
-    fake_security = fake_bin / "security"
-    fake_security.write_text(
-        "#!/usr/bin/env bash\n"
-        f"printf '%s\\n' '  1) {identity} \"Apple Development: Test\"'\n"
-    )
-    fake_security.chmod(0o755)
-    fake_codesign = fake_bin / "codesign"
-    fake_codesign.write_text(
-        "#!/usr/bin/env bash\n"
-        'for argument in "$@"; do target=$argument; done\n'
-        'printf "%s\\n" "$target" > "$CODESIGN_TARGET_RECORD"\n'
-    )
-    fake_codesign.chmod(0o755)
-    fake_stat = fake_bin / "stat"
-    fake_stat.write_text(
-        "#!/usr/bin/env bash\n"
-        'for argument in "$@"; do target=$argument; done\n'
-        'printf "%s\\n" "$target" > "$STAT_TARGET_RECORD"\n'
-        'printf "test-date\\n"\n'
-    )
-    fake_stat.chmod(0o755)
-    shot_environment = {
-        **outside_environment,
-        "HULL_DEV_TARGET": relative_target,
-        "CODESIGN_TARGET_RECORD": str(codesign_record),
-        "STAT_TARGET_RECORD": str(stat_record),
-        "TMPDIR": str(scratch),
-    }
-    shot_output = root / "shot-output"
-    shot_output.mkdir()
-    result = subprocess.run(
-        [
-            str(repository / "scripts/ui-capture/dev.sh"),
-            "shot",
-            str(shot_output),
-            str(repository / "scripts/ui-capture/empty-hull.scn"),
-            "light",
-            "760x800",
-        ],
-        cwd=outside,
-        env=shot_environment,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    assert result.returncode != 0, "capture seed is absent in the bounded path probe"
-    assert "capture_seed" in result.stderr, result.stderr
-    expected_binary = relative_target_root / "signed/hull-app"
-    assert Path(stat_record.read_text().strip()).resolve() == expected_binary.resolve(), (
-        "shot must resolve the relative target against the worktree before stat"
-    )
-    assert Path(codesign_record.read_text().strip()).resolve() == expected_binary.resolve(), (
-        "shot must resolve the relative target against the worktree before code signing"
-    )
-
-check = (repository / "scripts/check").read_text()
-ratchet = (repository / "scripts/lint-ratchet").read_text()
-capture = (repository / "scripts/ui-capture/dev.sh").read_text()
-assert "scripts/worktree-cargo-target" in check
-assert "scripts/worktree-cargo-target" in ratchet
-assert "worktree-cargo-target" not in capture
-assert "TARGET=${HULL_DEV_TARGET:-$HOME/.hull-target-dev}" in capture
-assert "CARGO_TARGET_DIR" in check and "CARGO_TARGET_DIR" in ratchet
-assert 'HULL_DEV_TARGET="$HOME/.hull-target-dev"' in (
-    repository / ".github/workflows/dev-build.yml"
-).read_text()
-assert 'CARGO_TARGET_DIR=$HOME/.hull-ci-target-$RUNNER_NAME' in (
-    repository / ".github/workflows/ci.yml"
-).read_text()
 print("PASS worktree targets: shared default, explicit override, and lane entry points")

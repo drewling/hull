@@ -1273,6 +1273,14 @@ async fn projects_created_and_renamed_elsewhere_refresh_the_paged_list(
         .build()
         .expect("executor starts");
     let selected = ProjectId::new();
+    std::fs::create_dir(root.path().join(selected.to_string())).unwrap();
+    crate::runtime_data::test_support::seed_project_list(
+        &root,
+        std::iter::once((selected, "Selected project".to_owned())).chain(
+            (0..PROJECT_PAGE_SIZE)
+                .map(|index| (ProjectId::new(), format!("Other project {index:03}"))),
+        ),
+    );
     let environment = executor.block_on(crate::runtime_data::test_support::test_shell_environment(
         root.path(),
     ));
@@ -1280,23 +1288,6 @@ async fn projects_created_and_renamed_elsewhere_refresh_the_paged_list(
         .block_on(open_project_free_host_runtime(root.path(), environment))
         .expect("Runtime starts")
         .runtime;
-    for index in 0..=PROJECT_PAGE_SIZE {
-        let project = if index == 0 {
-            selected
-        } else {
-            ProjectId::new()
-        };
-        let project_root = root.path().join(project.as_uuid().to_string());
-        std::fs::create_dir(&project_root).expect("fixture project directory");
-        let name = if index == 0 {
-            "Selected project".to_owned()
-        } else {
-            format!("Other project {:03}", index - 1)
-        };
-        executor
-            .block_on(runtime.create_project(project, name, project_root))
-            .expect("fixture project is persisted");
-    }
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
@@ -1314,7 +1305,7 @@ async fn projects_created_and_renamed_elsewhere_refresh_the_paged_list(
         .block_on(runtime.create_project(
             ProjectId::new(),
             "Created elsewhere".to_owned(),
-            std::env::temp_dir(),
+            root.path().canonicalize().unwrap(),
         ))
         .expect("project is created outside the sidebar");
     executor

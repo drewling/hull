@@ -3,34 +3,6 @@ use crate::runtime_data::test_support::generate_saved_plan;
 use hull_core::RunId;
 use hull_runtime::ShutdownMode;
 
-#[test]
-fn waiting_plan_copy_uses_one_plain_reason() {
-    let item = hull_core::TodoItem {
-        id: hull_core::TodoItemId::new(),
-        title: "Check project dependencies".into(),
-        status: TodoStatus::InProgress,
-        blocked_reason: Some("Waiting for package scan".into()),
-    };
-    assert_eq!(
-        plan_item_copy(&item, false),
-        (
-            "Check project dependencies",
-            Some("Waiting for package scan")
-        )
-    );
-
-    let stale_item = hull_core::TodoItem {
-        id: hull_core::TodoItemId::new(),
-        title: "Blocked: Resume work after seat recovery".into(),
-        status: TodoStatus::InProgress,
-        blocked_reason: Some("The seat has not checked in".into()),
-    };
-    assert_eq!(
-        plan_item_copy(&stale_item, true),
-        ("Resume work after seat recovery", Some(SEAT_RECOVERY_WAIT))
-    );
-}
-
 #[gpui::test]
 async fn large_saved_plan_shows_its_first_page_without_changing_it(
     test_cx: &mut gpui::TestAppContext,
@@ -745,7 +717,7 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
 }
 
 #[gpui::test]
-fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
+async fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use crate::toast_stack::ToastWindowExt as _;
@@ -864,12 +836,28 @@ fn dismissed_work_plan_toast_reveals_retry_and_does_not_reannounce(
             .bounds()
             .center()
     });
+    let previous_failure = window.update(|_, cx| match &view.read(cx).state {
+        TodoPlanLoadState::Failed(failure) => failure.clone(),
+        _ => unreachable!("retry is shown for a failed work-plan read"),
+    });
     window.simulate_click(retry, gpui::Modifiers::default());
+    let previous_failure_for_wait = previous_failure.clone();
+    window
+        .condition(&view, move |view, _| match &view.state {
+            TodoPlanLoadState::Loading => false,
+            TodoPlanLoadState::Failed(failure) => !Rc::ptr_eq(failure, &previous_failure_for_wait),
+            TodoPlanLoadState::Ready(_) => true,
+        })
+        .await;
     window.update(|window, cx| {
-        assert!(matches!(view.read(cx).state, TodoPlanLoadState::Loading));
+        let view = view.read(cx);
         assert!(
-            view.read(cx).close_focus.contains_focused(window, cx),
-            "Retry keeps focus in the work plan while it loads"
+            !matches!(&view.state, TodoPlanLoadState::Failed(failure) if Rc::ptr_eq(failure, &previous_failure)),
+            "Retry starts a fresh work-plan read"
+        );
+        assert!(
+            view.close_focus.contains_focused(window, cx),
+            "Retry keeps focus in the work plan after the read"
         );
     });
 }

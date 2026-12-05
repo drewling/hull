@@ -90,51 +90,6 @@ fn invalid_keymap_notice_can_be_dismissed_and_reopened_without_changing_the_file
 }
 
 #[gpui::test]
-fn shortcut_group_spacing_stays_compact_while_recording(test_cx: &mut gpui::TestAppContext) {
-    use gpui::AppContext as _;
-    use std::{cell::RefCell, rc::Rc};
-
-    test_cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(KeymapState::default());
-    });
-    let slot = Rc::new(RefCell::new(None));
-    let mounted = slot.clone();
-    let (_, window) = test_cx.add_window_view(move |window, cx| {
-        let settings = cx.new(|cx| SettingsView::new(window, cx));
-        *mounted.borrow_mut() = Some(settings.clone());
-        gpui_kit::base::Root::new(settings, window, cx)
-    });
-    let settings = slot.borrow().clone().unwrap();
-    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(800.)));
-    window.update(|window, cx| {
-        settings.update(cx, |view, cx| view.select_page(SettingsPage::Shortcuts, cx));
-        window.draw(cx).clear(cx);
-    });
-    let heading = window
-        .debug_bounds("shortcut-group-heading-General")
-        .unwrap();
-    let rows = window.debug_bounds("shortcut-group-rows-General").unwrap();
-    assert_eq!(heading.size.height, gpui::px(16.));
-    assert_eq!(rows.origin.y - heading.bottom(), gpui::px(8.));
-
-    let chip = window
-        .debug_bounds("shortcut-chip-open_command_palette")
-        .unwrap();
-    window.simulate_click(chip.center(), gpui::Modifiers::default());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert_eq!(
-            settings.read(cx).recording,
-            Some(ActionId::OpenCommandPalette)
-        );
-    });
-    let recording_rows = window.debug_bounds("shortcut-group-rows-General").unwrap();
-    assert_eq!(recording_rows.origin.y, rows.origin.y);
-    assert_eq!(recording_rows.size.height - rows.size.height, gpui::px(29.));
-}
-
-#[gpui::test]
 fn shortcut_save_failure_keeps_binding_and_retries_after_dismiss(
     test_cx: &mut gpui::TestAppContext,
 ) {

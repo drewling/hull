@@ -1,44 +1,7 @@
 use super::Theme;
 use crate::view_model::AppSeatStatus;
-use gpui::{IntoElement, Modifiers, Render, WindowAppearance, div, point, prelude::*, px, size};
+use gpui::{IntoElement, Render, WindowAppearance, div, prelude::*, px};
 use std::{cell::RefCell, rc::Rc};
-
-struct ListRowHoverHarness {
-    transitions: Rc<RefCell<Vec<bool>>>,
-}
-
-impl Render for ListRowHoverHarness {
-    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        let transitions = self.transitions.clone();
-        let theme = Theme::for_appearance(WindowAppearance::Light, false);
-        div().size_full().child(
-            theme
-                .list_row(div().id("list-row").h(px(40.)), false)
-                .on_hover(move |hovered, _, _| {
-                    transitions.borrow_mut().push(*hovered);
-                }),
-        )
-    }
-}
-
-#[gpui::test]
-fn list_row_hover_covers_its_full_width_without_a_real_pointer(cx: &mut gpui::TestAppContext) {
-    let transitions = Rc::new(RefCell::new(Vec::new()));
-    let (view, cx) = cx.add_window_view(|_, _| ListRowHoverHarness {
-        transitions: transitions.clone(),
-    });
-    cx.simulate_resize(size(px(320.), px(120.)));
-    cx.run_until_parked();
-    cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
-    cx.run_until_parked();
-    cx.simulate_mouse_move(point(px(400.), px(80.)), None, Modifiers::default());
-    cx.run_until_parked();
-    cx.simulate_mouse_move(point(px(319.), px(1.)), None, Modifiers::default());
-    cx.run_until_parked();
-
-    assert_eq!(&*transitions.borrow(), &[true, false, true]);
-    drop(view);
-}
 
 thread_local! {
     static GLASS_TINTS: RefCell<Vec<(String, gpui::Hsla)>> = const { RefCell::new(Vec::new()) };

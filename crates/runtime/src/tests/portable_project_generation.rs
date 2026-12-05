@@ -220,17 +220,21 @@ async fn add_large_team(runtime: &Runtime, project: ProjectId, added: SeatId) {
         .create_seat(project, added, "Lead".into(), "worker".into())
         .await
         .unwrap();
-    for index in 0..499 {
-        runtime
-            .create_seat(
-                project,
-                SeatId::new(),
-                format!("Teammate {index}"),
-                "worker".into(),
-            )
-            .await
-            .unwrap();
-    }
+    runtime
+        .store_change_with_team_definition(
+            project,
+            Some(project),
+            None,
+            crate::team_definition_file::ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
+            move |store| {
+                for index in 0..499 {
+                    store.create_seat(project, SeatId::new(), &format!("Teammate {index}"), "worker")?;
+                }
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
 }
 
 async fn assert_imported_source_unavailable(

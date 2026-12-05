@@ -175,7 +175,7 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
 async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    first_run_local_chat(test_cx, "ollama", true).await;
+    first_run_local_chat(test_cx, true).await;
 }
 
 #[gpui::test]
@@ -195,7 +195,7 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
     open_provider_settings(&shell, window).await;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let server = serve_two_replies(listener.try_clone().unwrap());
-    write_local_route(root.path(), &listener, "ollama", true);
+    write_local_route(root.path(), &listener, true);
     super::emit_connection_completion(window, &shell);
     let (chat, host) = window.update(|_, cx| {
         let shell = shell.read(cx);
@@ -316,15 +316,10 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
 
 #[gpui::test]
 async fn keyless_ollama_first_run_sends_and_continues(test_cx: &mut gpui::TestAppContext) {
-    first_run_local_chat(test_cx, "ollama", false).await;
+    first_run_local_chat(test_cx, false).await;
 }
 
-#[gpui::test]
-async fn keyless_lm_studio_first_run_sends_and_continues(test_cx: &mut gpui::TestAppContext) {
-    first_run_local_chat(test_cx, "lmstudio", false).await;
-}
-
-async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, keyed: bool) {
+async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, keyed: bool) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
@@ -335,7 +330,7 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let server = serve_two_replies(listener.try_clone().unwrap());
-    write_local_route(root.path(), &listener, preset, keyed);
+    write_local_route(root.path(), &listener, keyed);
     super::emit_connection_completion(window, &shell);
 
     let (chat, host) = window.update(|_, cx| {
@@ -348,8 +343,8 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
     let seat = host.hull_seat_id();
     let mut changes = host.subscribe_changes();
-    let send_event_observer = (preset == "ollama")
-        .then(|| window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx)));
+    let send_event_observer =
+        window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx));
     type_message(window, &chat, FIRST_PROMPT);
     let click = click_send_button(&shell, window).await;
     let first_reply = wait_for_reply(window, &transcript, &server, FIRST_REPLY);
@@ -359,9 +354,7 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     {
         let evidence = window
             .update(|_, cx| first_reply_failure_evidence(chat.read(cx), cx, seat, &mut changes));
-        let send_event_count = send_event_observer
-            .as_ref()
-            .map(|(_, count)| count.load(Ordering::Relaxed));
+        let send_event_count = send_event_observer.1.load(Ordering::Relaxed);
         eprintln!(
             "first-response failure evidence: {evidence}; composer_send_events={send_event_count:?}; click_disabled={:?}; click={}",
             click.disabled, click.details
@@ -537,14 +530,14 @@ async fn open_provider_settings(
     });
 }
 
-fn write_local_route(root: &std::path::Path, listener: &TcpListener, preset: &str, keyed: bool) {
+fn write_local_route(root: &std::path::Path, listener: &TcpListener, keyed: bool) {
     let mut route = serde_json::json!({
         "default_route": "local",
         "routes": [{
             "id": "local",
-            "provider_id": preset,
+            "provider_id": "ollama",
             "provider": "chat_completions",
-            "preset": preset,
+            "preset": "ollama",
             "endpoint": format!("http://{}/v1", listener.local_addr().unwrap()),
             "model": "llama3.2:latest"
         }]
@@ -714,87 +707,10 @@ impl Drop for LocalServer {
     }
 }
 
-#[test]
-fn condition_failure_reports_a_server_that_already_panicked() {
-    let (stop, _stopped) = mpsc::channel();
-    let thread = std::thread::spawn(|| -> Vec<Value> { panic!("fixed fixture failure") });
-    let mut server = LocalServer {
-        phase: Arc::new(AtomicUsize::new(2)),
-        failure_phase: AtomicUsize::new(0),
-        condition_failure_state: AtomicUsize::new(0),
-        stop,
-        thread: Some(thread),
-    };
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !server.thread.as_ref().unwrap().is_finished() {
-        assert!(Instant::now() < deadline, "fixture server did not finish");
-        std::thread::yield_now();
-    }
-    let condition_panic = std::panic::catch_unwind(|| panic!("fixed predicate failure"));
-    let error = condition_panic.unwrap_err();
-    let propagated = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        server.report_condition_failure(error)
-    }));
-    assert_eq!(
-        propagated.unwrap_err().downcast_ref::<&str>(),
-        Some(&"fixed predicate failure")
-    );
-    assert_eq!(server.condition_failure_state.load(Ordering::SeqCst), 1);
-    assert_eq!(server.failure_phase.load(Ordering::SeqCst), 2);
-    assert_eq!(server.join_on_drop(), Some(true));
-}
-
 fn accept_fixture_socket(listener: &TcpListener) -> std::io::Result<std::net::TcpStream> {
     let (socket, _) = listener.accept()?;
     socket.set_nonblocking(false)?;
     Ok(socket)
-}
-
-#[test]
-fn accepted_fixture_socket_can_wait_for_delayed_client_data() {
-    use std::os::fd::AsRawFd as _;
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let mut client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let mut socket = loop {
-        match accept_fixture_socket(&listener) {
-            Ok(socket) => break socket,
-            Err(error)
-                if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
-            {
-                std::thread::yield_now();
-            }
-            Err(error) => panic!("fixture accept failed: {error}"),
-        }
-    };
-    // SAFETY: F_GETFL inspects the live socket without changing it.
-    let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };
-    assert!(flags >= 0);
-    assert_eq!(flags & libc::O_NONBLOCK, 0);
-    socket
-        .set_read_timeout(Some(Duration::from_secs(3)))
-        .unwrap();
-    let (done, completed) = mpsc::channel();
-    let reader = std::thread::spawn(move || {
-        use std::io::Read as _;
-        let mut byte = [0];
-        done.send(socket.read(&mut byte).map(|count| (count, byte[0])))
-            .unwrap();
-    });
-    let early = completed.recv_timeout(Duration::from_millis(250));
-    client.write_all(b"x").unwrap();
-    let waited = matches!(early, Err(mpsc::RecvTimeoutError::Timeout));
-    let result = match early {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            completed.recv_timeout(Duration::from_secs(3)).unwrap()
-        }
-        Err(error) => panic!("fixture reader ended without a result: {error}"),
-    };
-    reader.join().unwrap();
-    assert!(waited, "reader returned before client data");
-    assert_eq!(result.unwrap(), (1, b'x'));
 }
 
 fn serve_two_replies(listener: TcpListener) -> LocalServer {

@@ -966,56 +966,33 @@ async fn model_choice_finishes_after_picker_switches_seats(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise a late response across a mounted seat change."
-)]
 async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui::TestAppContext) {
-    use std::io::{Read, Write};
+    use std::io::{BufRead, Write};
     use std::net::TcpListener;
-    use std::time::Duration;
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let (started, first_started) = mpsc::channel();
-    let (release, released) = mpsc::channel();
+    let (started, first_started) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
     let server = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        let mut connections = Vec::new();
-        while connections.len() < 2 {
-            match listener.accept() {
-                Ok((mut socket, _)) => {
-                    socket
-                        .set_read_timeout(Some(Duration::from_secs(5)))
-                        .unwrap();
-                    let mut request = [0; 4096];
-                    let count = socket.read(&mut request).unwrap();
-                    assert!(
-                        String::from_utf8_lossy(&request[..count]).starts_with("GET /v1/models")
-                    );
-                    connections.push(socket);
-                    if connections.len() == 1 {
-                        started.send(()).unwrap();
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(
-                        std::time::Instant::now() < deadline,
-                        "catalog request did not arrive"
-                    );
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => panic!("catalog fixture accept failed: {error}"),
+        let next_request = || loop {
+            let (socket, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            let mut reader = std::io::BufReader::new(socket);
+            if reader.read_line(&mut request).unwrap() == 0 {
+                continue;
             }
-        }
-        let mut current = connections.pop().unwrap();
-        let mut old = connections.pop().unwrap();
+            assert!(request.starts_with("GET /v1/models"));
+            break reader.into_inner();
+        };
+        let mut old = next_request();
+        started.send(()).unwrap();
+        let mut current = next_request();
         let body = r#"{"data":[{"id":"current-model"}]}"#;
         write!(current, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
-        released.recv_timeout(Duration::from_secs(10)).unwrap();
+        released.blocking_recv().unwrap();
         let body = r#"{"data":[{"id":"obsolete-model"}]}"#;
         if let Err(error) = write!(
             old,
@@ -1046,18 +1023,9 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
     window.update(|_, cx| picker.update(cx, |picker, cx| picker.set_open(true, cx)));
-    let mut started = false;
-    for _ in 0..250 {
-        if first_started.try_recv().is_ok() {
-            started = true;
-            break;
-        }
-        window.executor().timer(Duration::from_millis(20)).await;
-    }
-    assert!(
-        started,
-        "first discovery never reached the provider fixture"
-    );
+    first_started
+        .await
+        .expect("first discovery reaches the provider fixture");
     let host_data = crate::runtime_data::RuntimeModelData::new(data.host_data(), None);
     window.update(|window, cx| {
         picker.update(cx, |picker, cx| {

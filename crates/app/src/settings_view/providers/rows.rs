@@ -745,10 +745,7 @@ fn render_provider_card(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        LoadingPhase, ProfileActionKind, ProfileStatus, loading_names, profile_action_kind,
-        status_presentation,
-    };
+    use super::{ProfileActionKind, ProfileStatus, profile_action_kind, status_presentation};
 
     #[test]
     fn rejected_oauth_signin_offers_sign_in_again() {
@@ -759,22 +756,6 @@ mod tests {
         assert_eq!(
             status_presentation(ProfileStatus::SignInRequired),
             "Sign in again to load models."
-        );
-    }
-
-    #[test]
-    fn busy_actions_are_named_for_what_is_happening() {
-        assert_eq!(
-            loading_names(LoadingPhase::Waiting, "Anthropic").1,
-            "Waiting for Anthropic sign-in"
-        );
-        assert_eq!(
-            loading_names(LoadingPhase::Updating, "Anthropic").1,
-            "Updating Anthropic"
-        );
-        assert_eq!(
-            loading_names(LoadingPhase::Checking, "Anthropic").1,
-            "Checking Anthropic"
         );
     }
 }

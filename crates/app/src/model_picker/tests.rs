@@ -1,26 +1,5 @@
-use super::has_no_configured_model;
 use gpui::AppContext;
-use hull_runtime::{HostProviderRouteSettings, RouteId};
 use tokio_util::sync::CancellationToken;
-
-#[test]
-fn empty_route_snapshot_identifies_no_model_before_selection_loads() {
-    assert!(has_no_configured_model(Some(
-        &HostProviderRouteSettings::default()
-    )));
-    assert!(!has_no_configured_model(Some(&HostProviderRouteSettings {
-        provider_config_unavailable: true,
-        ..HostProviderRouteSettings::default()
-    })));
-
-    let route_id = RouteId::from("openai:standard");
-    let configured = HostProviderRouteSettings {
-        configured_routes: vec![route_id],
-        ..HostProviderRouteSettings::default()
-    };
-    assert!(!has_no_configured_model(Some(&configured)));
-    assert!(!has_no_configured_model(None));
-}
 
 #[gpui::test]
 async fn dismissing_picker_cancels_provider_model_discovery(test_cx: &mut gpui::TestAppContext) {

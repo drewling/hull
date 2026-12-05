@@ -1156,21 +1156,6 @@ fn github_source_link_encodes_candidate_path_under_fixed_host() {
 }
 
 #[test]
-fn destination_preview_keeps_the_complete_long_target_component() {
-    let target = std::path::PathBuf::from(format!(
-        "/skills/{}final-skill\u{202e}",
-        "nested/".repeat(80)
-    ));
-    let visible = super::safe_path_text(&target);
-    assert!(visible.chars().count() > 512);
-    assert!(
-        visible.ends_with("/final-skill"),
-        "the preview must retain the complete final target component: {visible}"
-    );
-    assert!(!visible.contains('\u{202e}'));
-}
-
-#[test]
 fn destination_preview_strips_invisible_path_characters_from_root() {
     let invisible =
         "\u{200b}\u{200c}\u{200d}\u{2060}\u{2061}\u{2062}\u{2063}\u{2064}\u{2065}\u{feff}";

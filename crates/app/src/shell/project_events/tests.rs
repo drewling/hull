@@ -529,16 +529,12 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         ask_routed_question, routed_question_provider, scripted_host_runtime,
     };
     let project = ProjectId::new();
+    crate::runtime_data::test_support::seed_project_list(
+        &root,
+        (0..PROJECT_PAGE_SIZE).map(|index| (ProjectId::new(), format!("Filler {index:03}"))),
+    );
     let runtime = executor.block_on(async {
         let runtime = scripted_host_runtime(root.path(), routed_question_provider()).await;
-        for index in 0..PROJECT_PAGE_SIZE {
-            let project_root = root.path().join(format!("filler-{index:03}"));
-            std::fs::create_dir_all(&project_root).expect("filler root exists");
-            runtime
-                .create_project(ProjectId::new(), format!("Filler {index:03}"), project_root)
-                .await
-                .expect("filler project is persisted");
-        }
         let project_root = root.path().join(project.as_uuid().to_string());
         std::fs::create_dir_all(&project_root).unwrap();
         runtime

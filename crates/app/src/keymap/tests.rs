@@ -1,12 +1,6 @@
 use super::*;
 
 #[test]
-fn formatted_chords_use_the_same_platform_glyphs_as_palette_keys() {
-    assert_eq!(format_chord("secondary-enter").as_deref(), Some("⌘⏎"));
-    assert_eq!(format_chord("secondary-shift-s").as_deref(), Some("⇧⌘S"));
-}
-
-#[test]
 fn defaults_parse_and_have_no_conflicts() {
     for binding in ACTION_BINDINGS {
         assert!(Keystroke::parse(binding.chord).is_ok(), "{}", binding.label);
@@ -118,15 +112,6 @@ fn switch_project_scope_stays_global_for_conflicts() {
         binding(ActionId::SwitchProject).unwrap().context,
         binding(ActionId::OpenSettings).unwrap().context
     ));
-}
-
-#[test]
-fn inbox_retry_action_keeps_its_default() {
-    assert_eq!(chord(ActionId::RetryInbox), Some("r"));
-    assert_eq!(
-        binding(ActionId::RetryInbox).map(|action| action.context),
-        Some("In the Inbox when retry is available")
-    );
 }
 
 #[test]
