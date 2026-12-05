@@ -426,7 +426,7 @@ async fn superseded_sign_out_cannot_clear_tokens_or_advance_profile() {
 
 #[tokio::test]
 async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthentication() {
-    let _port_lock = SIGN_IN_PORT_LOCK.lock().await;
+    let _port_lock = sign_in_port_lock().await;
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("bind discovery fixture");
@@ -498,7 +498,7 @@ async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthen
     reason = "One integration scenario verifies the sign-out race across exchange, validation, and token persistence."
 )]
 async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
-    let _port_lock = SIGN_IN_PORT_LOCK.lock().await;
+    let _port_lock = sign_in_port_lock().await;
     let token_listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("bind token fixture");
