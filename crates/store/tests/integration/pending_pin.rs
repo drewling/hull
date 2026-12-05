@@ -283,7 +283,6 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
             .unwrap(),
         content_hash: ContentHash::sha256(&bytes),
         media_type: Some("application/json".into()),
-        integrity_commitment: None,
     };
     let invalid = ArtifactRef {
         path: ProjectRelativePath::new(format!(
@@ -394,7 +393,6 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
         .unwrap(),
         content_hash: ContentHash::sha256(&bytes),
         media_type: Some("application/json".into()),
-        integrity_commitment: None,
     };
     store
         .insert_pending_message(&other_pending, Some(&other_work), Some(&other_artifact))

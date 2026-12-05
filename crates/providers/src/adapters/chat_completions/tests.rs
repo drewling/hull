@@ -22,7 +22,6 @@ fn user_image_is_sent_in_multimodal_content() {
         path: hull_core::ProjectRelativePath::new("images/test.png").unwrap(),
         content_hash: ContentHash::sha256(&bytes),
         media_type: Some("image/png".into()),
-        integrity_commitment: None,
     };
     let message = Message::new(
         MessageId::new(),
@@ -60,7 +59,6 @@ fn unsupported_file_is_rejected_before_request() {
         path: hull_core::ProjectRelativePath::new("attachments/file").unwrap(),
         content_hash: ContentHash::sha256(&bytes),
         media_type: Some("application/octet-stream".into()),
-        integrity_commitment: None,
     };
     let message = Message::new(
         MessageId::new(),
@@ -91,7 +89,6 @@ fn unsupported_file_is_rejected_before_request() {
         path: hull_core::ProjectRelativePath::new("attachments/pdf").unwrap(),
         content_hash: ContentHash::sha256(&bytes),
         media_type: Some("application/octet-stream".into()),
-        integrity_commitment: None,
     };
     let message = Message::new(
         MessageId::new(),

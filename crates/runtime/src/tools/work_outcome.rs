@@ -19,24 +19,13 @@ impl ToolRegistration {
                     "result": {"type": "string", "description": "A nonblank account of what this work produced or established."},
                     "evidence": {
                         "type": "array",
-                        "description": "Optional internal Hull artifact references explicitly provided to you. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
+                        "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
                             "properties": {
                                 "path": {"type": "string"},
                                 "content_hash": {"type": "string"},
-                                "media_type": {"type": ["string", "null"]},
-                                "integrity_commitment": {
-                                    "type": ["object", "null"],
-                                    "properties": {
-                                        "version": {"type": "integer"},
-                                        "chunk_size_bytes": {"type": "integer"},
-                                        "total_bytes": {"type": "integer"},
-                                        "merkle_root": {"type": "string"}
-                                    },
-                                    "required": ["version", "chunk_size_bytes", "total_bytes", "merkle_root"],
-                                    "additionalProperties": false
-                                }
+                                "media_type": {"type": ["string", "null"]}
                             },
                             "required": ["path", "content_hash", "media_type"],
                             "additionalProperties": false
@@ -65,24 +54,13 @@ impl ToolRegistration {
                     "reason": {"type": "string", "description": "A nonblank reason the whole task was canceled."},
                     "evidence": {
                         "type": "array",
-                        "description": "Optional internal Hull artifact references explicitly provided to you. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
+                        "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
                             "properties": {
                                 "path": {"type": "string"},
                                 "content_hash": {"type": "string"},
-                                "media_type": {"type": ["string", "null"]},
-                                "integrity_commitment": {
-                                    "type": ["object", "null"],
-                                    "properties": {
-                                        "version": {"type": "integer"},
-                                        "chunk_size_bytes": {"type": "integer"},
-                                        "total_bytes": {"type": "integer"},
-                                        "merkle_root": {"type": "string"}
-                                    },
-                                    "required": ["version", "chunk_size_bytes", "total_bytes", "merkle_root"],
-                                    "additionalProperties": false
-                                }
+                                "media_type": {"type": ["string", "null"]}
                             },
                             "required": ["path", "content_hash", "media_type"],
                             "additionalProperties": false
@@ -436,7 +414,6 @@ mod tests {
             path: hull_core::ProjectRelativePath::new("output.txt").unwrap(),
             content_hash: hull_core::ContentHash::sha256(b"output"),
             media_type: Some("x".repeat(64 * 1024)),
-            integrity_commitment: None,
         };
         for media_type in ["x".repeat(64 * 1024), "\\".repeat(32 * 1024)] {
             evidence.media_type = Some(media_type);

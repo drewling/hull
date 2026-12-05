@@ -306,7 +306,6 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
                 path,
                 content_hash: ContentHash::sha256(&bytes),
                 media_type: Some("text/plain".into()),
-                integrity_commitment: None,
             }
         })
         .collect();

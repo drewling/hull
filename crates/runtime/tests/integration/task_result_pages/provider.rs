@@ -174,7 +174,7 @@ fn invalid_text_cursor_turn(
     other_task: TaskId,
     cursor: &serde_json::Value,
 ) -> Vec<Result<ProviderEvent, ProviderError>> {
-    let row_id = cursor["row_id"].as_i64().unwrap();
+    let length = cursor["serialized_length"].as_i64().unwrap();
     let mutations = [
         ("wrong-task", "task", other_task.to_string().into()),
         (
@@ -202,7 +202,7 @@ fn invalid_text_cursor_turn(
             "message",
             MessageId::new().to_string().into(),
         ),
-        ("wrong-row", "row_id", (row_id + 1).into()),
+        ("wrong-length", "serialized_length", (length + 1).into()),
         ("invalid-utf8", "text_offset", 14.into()),
     ];
     let mut calls: Vec<_> = mutations

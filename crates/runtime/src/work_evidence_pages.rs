@@ -1,15 +1,8 @@
-//! Bounded authenticated reads for completed-work evidence artifacts.
+//! Reads completed-work evidence text.
 
-mod index;
-mod merkle;
-
-use crate::{DecisionReadContext, Runtime, RuntimeError};
-use hull_core::{
-    WorkEvidenceArtifactCursor, WorkEvidenceArtifactPage, WorkEvidenceArtifactRead,
-    WorkEvidenceArtifactSelection, WorkEvidenceArtifactUnavailableReason,
-};
-use hull_store::WorkEvidenceArtifactPageAuthorization;
-pub(super) use merkle::{MerkleAccumulator, create_integrity_index};
+use crate::{Runtime, RuntimeError};
+use hull_core::{ContentHash, WorkEvidenceArtifactSelection};
+use std::io::Read;
 
 const MAX_EVIDENCE_TEXT_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -25,30 +18,31 @@ impl Runtime {
         project: hull_core::ProjectId,
         selection: WorkEvidenceArtifactSelection,
     ) -> Result<(Option<String>, String), RuntimeError> {
-        let WorkEvidenceArtifactPageAuthorization::Page { artifact, .. } = self
-            .authorize_evidence_page(vec![project], selection, None)
-            .await?
-        else {
+        let artifact = self
+            .store_call(move |store| {
+                store.get_work_evidence_artifact_for_user(&[project], selection)
+            })
+            .await?;
+        if !crate::workflows::artifact_path_belongs_to_project(selection.project, &artifact.path) {
             return Err(RuntimeError::WorkEvidenceArtifactRead);
-        };
+        }
         let artifact_root = self.inner.artifact_root.clone();
         let (artifact, bytes) = self
             .blocking_call(move || {
-                let total_bytes = artifact
-                    .integrity_commitment
-                    .as_ref()
-                    .map(|commitment| commitment.total_bytes)
-                    .filter(|total| *total <= MAX_EVIDENCE_TEXT_BYTES)
-                    .ok_or(RuntimeError::WorkEvidenceArtifactRead)?;
                 let mut bytes = Vec::new();
-                loop {
-                    let page =
-                        index::read_verified_page(&artifact_root, &artifact, bytes.len() as u64)?;
-                    bytes.extend(page);
-                    if bytes.len() as u64 == total_bytes {
-                        return Ok((artifact, bytes));
-                    }
+                crate::workflows::open_artifact_file(&artifact_root, &artifact)
+                    .and_then(|file| {
+                        file.take(MAX_EVIDENCE_TEXT_BYTES + 1)
+                            .read_to_end(&mut bytes)
+                            .map_err(|_| RuntimeError::WorkEvidenceArtifactRead)
+                    })
+                    .map_err(|_| RuntimeError::WorkEvidenceArtifactRead)?;
+                if bytes.len() as u64 > MAX_EVIDENCE_TEXT_BYTES
+                    || ContentHash::sha256(&bytes) != artifact.content_hash
+                {
+                    return Err(RuntimeError::WorkEvidenceArtifactRead);
                 }
+                Ok((artifact, bytes))
             })
             .await?;
         if artifact
@@ -83,96 +77,5 @@ impl Runtime {
             return Err(RuntimeError::WorkEvidenceArtifactRead);
         }
         Ok((message.sender_label().map(str::to_owned), text))
-    }
-
-    /// Reads one authenticated page of an outcome's evidence for a local user.
-    ///
-    /// Store authorization and exact evidence-index membership are rechecked for every page.
-    /// Artifacts without a supported commitment return a typed unavailable result without file access.
-    /// An authenticated page includes its artifact reference for consistency checks across pages.
-    ///
-    /// # Errors
-    /// Returns a Store error for authorization, cursor, or outcome revision failures, or a generic
-    /// evidence-read error when the stored artifact or proof index cannot be authenticated.
-    pub async fn work_evidence_artifact_page_for_user(
-        &self,
-        context: &DecisionReadContext,
-        selection: WorkEvidenceArtifactSelection,
-        cursor: Option<WorkEvidenceArtifactCursor>,
-    ) -> Result<(WorkEvidenceArtifactRead, Option<hull_core::ArtifactRef>), RuntimeError> {
-        match self
-            .authorize_evidence_page(context.authorized_projects.clone(), selection, cursor)
-            .await?
-        {
-            WorkEvidenceArtifactPageAuthorization::Unavailable(reason) => {
-                Ok((WorkEvidenceArtifactRead::Unavailable(reason), None))
-            }
-            WorkEvidenceArtifactPageAuthorization::Page {
-                artifact,
-                byte_offset,
-                next_cursor,
-            } => {
-                let Some(commitment) = artifact.integrity_commitment.as_ref() else {
-                    return Ok((
-                        WorkEvidenceArtifactRead::Unavailable(
-                            WorkEvidenceArtifactUnavailableReason::MissingIntegrityCommitment,
-                        ),
-                        None,
-                    ));
-                };
-                if commitment.version != merkle::COMMITMENT_VERSION {
-                    return Ok((
-                        WorkEvidenceArtifactRead::Unavailable(
-                            WorkEvidenceArtifactUnavailableReason::UnsupportedCommitmentVersion,
-                        ),
-                        None,
-                    ));
-                }
-                let total_bytes = commitment.total_bytes;
-                let artifact_root = self.inner.artifact_root.clone();
-                let artifact_for_read = artifact.clone();
-                let bytes = self
-                    .blocking_call(move || {
-                        index::read_verified_page(&artifact_root, &artifact_for_read, byte_offset)
-                    })
-                    .await?;
-                Ok((
-                    WorkEvidenceArtifactRead::Page(WorkEvidenceArtifactPage {
-                        selection,
-                        byte_offset,
-                        total_bytes,
-                        bytes,
-                        next_cursor,
-                    }),
-                    Some(artifact),
-                ))
-            }
-        }
-    }
-
-    async fn authorize_evidence_page(
-        &self,
-        authorized_projects: Vec<hull_core::ProjectId>,
-        selection: WorkEvidenceArtifactSelection,
-        cursor: Option<WorkEvidenceArtifactCursor>,
-    ) -> Result<WorkEvidenceArtifactPageAuthorization, RuntimeError> {
-        let authorization = self
-            .store_call(move |store| {
-                store.get_work_evidence_artifact_page_for_user(
-                    &authorized_projects,
-                    selection,
-                    cursor,
-                )
-            })
-            .await?;
-        if let WorkEvidenceArtifactPageAuthorization::Page { artifact, .. } = &authorization
-            && !crate::workflows::artifact_path_belongs_to_project(
-                selection.project,
-                &artifact.path,
-            )
-        {
-            return Err(RuntimeError::WorkEvidenceArtifactRead);
-        }
-        Ok(authorization)
     }
 }

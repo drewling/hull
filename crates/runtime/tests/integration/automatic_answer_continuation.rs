@@ -170,7 +170,6 @@ async fn seed_project_work(
         path: ProjectRelativePath::new(format!("{project}/work/input.json")).unwrap(),
         content_hash: ContentHash::sha256(&bytes),
         media_type: Some("application/json".into()),
-        integrity_commitment: None,
     };
     write_artifact(artifact_root, &artifact, &bytes);
     runtime

@@ -349,7 +349,6 @@ mod tests {
                     path: crate::ProjectRelativePath::new("plans/weekly.md").unwrap(),
                     content_hash: crate::ContentHash::sha256(b"plan"),
                     media_type: Some("text/markdown".to_owned()),
-                    integrity_commitment: None,
                 },
             },
             recurrence: Recurrence::Weekly {
@@ -425,7 +424,6 @@ mod tests {
                     path: path.clone(),
                     content_hash: payload_hash.clone(),
                     media_type: Some("text/markdown".to_owned()),
-                    integrity_commitment: None,
                 },
             },
             recurrence: Recurrence::OneOff {

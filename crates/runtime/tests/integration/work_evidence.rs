@@ -4,9 +4,8 @@ use hull_core::{
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    DecisionReadContext, ProviderRegistration, Runtime, RuntimeError, SeatMessageExecution,
-    ShutdownMode, ToolRegistration, WorkEvidenceArtifactRead, WorkEvidenceArtifactSelection,
-    WorkEvidenceArtifactUnavailableReason,
+    ProviderRegistration, Runtime, RuntimeError, SeatMessageExecution, ShutdownMode,
+    ToolRegistration, WorkEvidenceArtifactSelection,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use hull_store::Store;
@@ -630,41 +629,7 @@ fn assert_large_outcome_snapshot(
 }
 
 #[tokio::test]
-async fn verified_artifact_pages_reassemble_over_one_mebibyte() {
-    let fixture = completed_evidence_fixture("λ".repeat(600_000)).await;
-    assert!(fixture.expected_bytes.len() > 1_048_576);
-    let mut cursor = None;
-    let mut actual = Vec::with_capacity(fixture.expected_bytes.len());
-    loop {
-        let response = fixture
-            .runtime
-            .work_evidence_artifact_page_for_user(&fixture.context, fixture.selection, cursor)
-            .await
-            .unwrap();
-        let page = match response.0 {
-            WorkEvidenceArtifactRead::Page(page) => page,
-            WorkEvidenceArtifactRead::Unavailable(reason) => {
-                panic!("unexpected unavailable evidence: {reason:?}");
-            }
-        };
-        assert_eq!(page.byte_offset, u64::try_from(actual.len()).unwrap());
-        assert_eq!(
-            page.total_bytes,
-            u64::try_from(fixture.expected_bytes.len()).unwrap()
-        );
-        assert!(page.bytes.len() <= 64 * 1024);
-        actual.extend(page.bytes);
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert_eq!(actual, fixture.expected_bytes);
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn evidence_text_authenticates_all_pages_and_hides_serialization() {
+async fn evidence_text_verifies_the_content_hash_and_hides_serialization() {
     let text = "λ".repeat(600_000);
     let fixture = completed_evidence_fixture(text.clone()).await;
     assert_eq!(
@@ -729,221 +694,6 @@ async fn evidence_text_accepts_verified_plain_text_and_rejects_binary() {
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-async fn artifact_pages_reject_forged_and_unauthorized_reads() {
-    let fixture = completed_evidence_fixture("evidence".repeat(20_000)).await;
-    let first = fixture
-        .runtime
-        .work_evidence_artifact_page_for_user(&fixture.context, fixture.selection, None)
-        .await
-        .unwrap();
-    let cursor = match first.0 {
-        WorkEvidenceArtifactRead::Page(page) => page.next_cursor.expect("second page"),
-        WorkEvidenceArtifactRead::Unavailable(reason) => {
-            panic!("unexpected unavailable evidence: {reason:?}");
-        }
-    };
-    let mut forged = cursor.clone();
-    forged.byte_offset = forged.byte_offset.saturating_add(1);
-    assert!(matches!(
-        fixture
-            .runtime
-            .work_evidence_artifact_page_for_user(
-                &fixture.context,
-                fixture.selection,
-                Some(forged),
-            )
-            .await,
-        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor
-    ));
-    let unauthorized = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
-    assert!(matches!(
-        fixture
-            .runtime
-            .work_evidence_artifact_page_for_user(&unauthorized, fixture.selection, None,)
-            .await,
-        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::WorkNotAuthorized
-    ));
-    let other_project = ProjectId::new();
-    let other_root = fixture.root.path().join("other-project");
-    std::fs::create_dir_all(&other_root).unwrap();
-    fixture
-        .runtime
-        .create_project(other_project, "Other".into(), other_root)
-        .await
-        .unwrap();
-    let cross_project_context =
-        DecisionReadContext::for_local_user(vec![fixture.selection.project, other_project])
-            .unwrap();
-    let mut cross_project_selection = fixture.selection;
-    cross_project_selection.project = other_project;
-    assert!(matches!(
-        fixture
-            .runtime
-            .work_evidence_artifact_page_for_user(
-                &cross_project_context,
-                cross_project_selection,
-                None,
-            )
-            .await,
-        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
-    ));
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn artifact_pages_reject_missing_references_and_stale_revisions() {
-    let fixture = completed_evidence_fixture("evidence".repeat(20_000)).await;
-    let first = fixture
-        .runtime
-        .work_evidence_artifact_page_for_user(&fixture.context, fixture.selection, None)
-        .await
-        .unwrap();
-    let cursor = match first.0 {
-        WorkEvidenceArtifactRead::Page(page) => page.next_cursor.expect("second page"),
-        WorkEvidenceArtifactRead::Unavailable(reason) => {
-            panic!("unexpected unavailable evidence: {reason:?}");
-        }
-    };
-    let mut missing = fixture.selection;
-    missing.evidence_index = 1;
-    assert!(matches!(
-        fixture
-            .runtime
-            .work_evidence_artifact_page_for_user(&fixture.context, missing, None)
-            .await,
-        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::WorkEvidenceMismatch
-    ));
-    let connection = rusqlite::Connection::open(fixture.root.path().join("hull.sqlite")).unwrap();
-    connection
-        .execute(
-            "UPDATE tasks SET outcome_revision=outcome_revision+1 WHERE id=?1",
-            [fixture.selection.task.to_string()],
-        )
-        .unwrap();
-    drop(connection);
-    assert!(matches!(
-        fixture
-            .runtime
-            .work_evidence_artifact_page_for_user(
-                &fixture.context,
-                fixture.selection,
-                Some(cursor),
-            )
-            .await,
-        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::RevisionConflict
-    ));
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn artifact_pages_fail_closed_when_content_or_proof_index_is_missing() {
-    let fixture = completed_evidence_fixture("evidence".repeat(10_000)).await;
-    let artifact_path = fixture
-        .root
-        .path()
-        .join("artifacts")
-        .join(fixture.artifact.path.as_str());
-    let mut tampered = fixture.expected_bytes.clone();
-    if let Some(first_byte) = tampered.first_mut() {
-        *first_byte ^= 1;
-    }
-    std::fs::write(&artifact_path, tampered).unwrap();
-    assert!(matches!(
-        fixture
-            .runtime
-            .work_evidence_artifact_page_for_user(&fixture.context, fixture.selection, None,)
-            .await,
-        Err(RuntimeError::WorkEvidenceArtifactRead)
-    ));
-    std::fs::write(&artifact_path, &fixture.expected_bytes).unwrap();
-    std::fs::remove_file(&artifact_path).unwrap();
-    assert!(matches!(
-        fixture
-            .runtime
-            .work_evidence_artifact_page_for_user(&fixture.context, fixture.selection, None)
-            .await,
-        Err(RuntimeError::WorkEvidenceArtifactRead)
-    ));
-    std::fs::write(&artifact_path, &fixture.expected_bytes).unwrap();
-    let commitment = fixture.artifact.integrity_commitment.as_ref().unwrap();
-    let index_path = fixture
-        .root
-        .path()
-        .join("artifacts")
-        .join(".hull-artifact-integrity")
-        .join(format!("{}.mtree", commitment.merkle_root));
-    std::fs::remove_file(index_path).unwrap();
-    assert!(matches!(
-        fixture
-            .runtime
-            .work_evidence_artifact_page_for_user(&fixture.context, fixture.selection, None,)
-            .await,
-        Err(RuntimeError::WorkEvidenceArtifactRead)
-    ));
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn evidence_without_commitment_stays_visible_but_is_unavailable() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let bytes = b"uncommitted evidence";
-    let artifact = ArtifactRef {
-        path: ProjectRelativePath::new(format!("{project}/uncommitted.txt")).unwrap(),
-        content_hash: ContentHash::sha256(bytes),
-        media_type: Some("text/plain".into()),
-        integrity_commitment: None,
-    };
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "outcome",
-            "project.complete_work",
-            serde_json::json!({
-                "result": "Completed with evidence without an integrity commitment",
-                "evidence": [artifact.clone()],
-            }),
-        ),
-        text_turn("Done"),
-    ]));
-    let runtime = fixture(&root, project, seat, task, provider).await;
-    let path = root.path().join("artifacts").join(artifact.path.as_str());
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, bytes).unwrap();
-    start_turn(runtime.clone(), project, seat, task)
-        .await
-        .unwrap()
-        .unwrap();
-    let outcome = runtime
-        .work_outcome_page(project, task, None)
-        .await
-        .unwrap()
-        .expect("completed outcome");
-    let selection = WorkEvidenceArtifactSelection {
-        project,
-        task,
-        outcome_revision: outcome.outcome_revision,
-        evidence_index: 0,
-    };
-    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    assert!(matches!(
-        runtime
-            .work_evidence_artifact_page_for_user(&context, selection, None)
-            .await,
-        Ok((
-            WorkEvidenceArtifactRead::Unavailable(
-                WorkEvidenceArtifactUnavailableReason::MissingIntegrityCommitment
-            ),
-            None
-        ))
-    ));
-    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
-    assert_eq!(snapshot.completion.unwrap().evidence, vec![artifact]);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
 #[cfg(unix)]
 fn replace_single_outcome_reference(
     connection: &rusqlite::Connection,
@@ -968,7 +718,7 @@ fn replace_single_outcome_reference(
 }
 
 #[tokio::test]
-async fn artifact_pages_reject_symlinked_paths_even_when_target_bytes_match() {
+async fn evidence_text_rejects_symlinked_paths_even_when_target_bytes_match() {
     let fixture = completed_evidence_fixture("symlink evidence".into()).await;
     let outside_directory = fixture.root.path().join("outside");
     std::fs::create_dir_all(&outside_directory).unwrap();
@@ -1005,51 +755,9 @@ async fn artifact_pages_reject_symlinked_paths_even_when_target_bytes_match() {
     assert!(matches!(
         fixture
             .runtime
-            .work_evidence_artifact_page_for_user(&fixture.context, fixture.selection, None)
+            .work_evidence_text(fixture.selection.project, fixture.selection)
             .await,
         Err(RuntimeError::WorkEvidenceArtifactRead)
-    ));
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn unsupported_commitment_versions_are_unavailable_without_file_access() {
-    let fixture = completed_evidence_fixture("future evidence".into()).await;
-    let connection = rusqlite::Connection::open(fixture.root.path().join("hull.sqlite")).unwrap();
-    let evidence_json: String = connection
-        .query_row(
-            "SELECT outcome_evidence_json FROM tasks WHERE id=?1",
-            [fixture.selection.task.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let mut evidence: Vec<ArtifactRef> = serde_json::from_str(&evidence_json).unwrap();
-    evidence
-        .first_mut()
-        .unwrap()
-        .integrity_commitment
-        .as_mut()
-        .unwrap()
-        .version = 2;
-    replace_single_outcome_reference(&connection, fixture.selection.task, &evidence);
-    drop(connection);
-    let artifact_path = fixture
-        .root
-        .path()
-        .join("artifacts")
-        .join(fixture.artifact.path.as_str());
-    std::fs::remove_file(artifact_path).unwrap();
-    assert!(matches!(
-        fixture
-            .runtime
-            .work_evidence_artifact_page_for_user(&fixture.context, fixture.selection, None)
-            .await,
-        Ok((
-            WorkEvidenceArtifactRead::Unavailable(
-                WorkEvidenceArtifactUnavailableReason::UnsupportedCommitmentVersion
-            ),
-            None
-        ))
     ));
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -1057,7 +765,6 @@ async fn unsupported_commitment_versions_are_unavailable_without_file_access() {
 struct CompletedEvidenceFixture {
     root: tempfile::TempDir,
     runtime: Runtime,
-    context: DecisionReadContext,
     selection: WorkEvidenceArtifactSelection,
     artifact: ArtifactRef,
     expected_bytes: Vec<u8>,
@@ -1117,7 +824,6 @@ async fn completed_evidence_fixture_with_media(
         .await
         .unwrap()
         .unwrap();
-    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let outcome = runtime
         .work_outcome_page(project, task, None)
         .await
@@ -1126,7 +832,6 @@ async fn completed_evidence_fixture_with_media(
     CompletedEvidenceFixture {
         root,
         runtime,
-        context,
         selection: WorkEvidenceArtifactSelection {
             project,
             task,

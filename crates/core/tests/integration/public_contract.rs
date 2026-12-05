@@ -128,22 +128,11 @@ fn uncommitted_artifact_refs_decode_and_keep_their_original_json_shape() {
         artifact.content_hash,
         ContentHash::sha256(b"uncommitted artifact")
     );
-    assert_eq!(artifact.integrity_commitment, None);
     let expected = format!(
         r#"{{"path":"outputs/uncommitted.json","content_hash":"{}","media_type":"application/json"}}"#,
         ContentHash::sha256(b"uncommitted artifact")
     );
     assert_eq!(serde_json::to_string(&artifact).unwrap(), expected);
-}
-
-#[test]
-fn missing_integrity_commitment_uses_a_snake_case_json_token() {
-    let serialized = serde_json::to_string(
-        &hull_core::WorkEvidenceArtifactUnavailableReason::MissingIntegrityCommitment,
-    )
-    .unwrap();
-
-    assert_eq!(serialized, "\"missing_integrity_commitment\"");
 }
 
 #[test]

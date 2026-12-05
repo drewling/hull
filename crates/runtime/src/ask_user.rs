@@ -363,7 +363,6 @@ fn build_decision_request(
                     path: source.path.clone(),
                     content_hash: source.content_hash.clone(),
                     media_type: source.media_type.clone(),
-                    integrity_commitment: source.integrity_commitment.clone(),
                 };
                 review_links.push(ReviewLink::Artifact {
                     label,

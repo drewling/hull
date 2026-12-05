@@ -159,7 +159,7 @@ fn task_result_paginates_oversized_assistant_text_at_utf8_boundaries() {
     let fixture = Fixture::new();
     let expected = format!("{}🧵{}", "a".repeat(8_191), "b".repeat(1_100_000));
     fixture.append_assistant_result(expected.clone());
-    let first_scan = fixture
+    let first_text_page = fixture
         .store
         .latest_task_result_page_for_owner(
             fixture.caller_run,
@@ -170,32 +170,6 @@ fn task_result_paginates_oversized_assistant_text_at_utf8_boundaries() {
         )
         .unwrap()
         .unwrap();
-    let hull_store::TaskResultPage::Scanning { cursor, .. } = first_scan else {
-        panic!("oversized candidate must continue validation before publishing text");
-    };
-    let mut request = hull_store::TaskResultPageRequest::Continue(cursor);
-    let first_text_page = loop {
-        let page = fixture
-            .store
-            .latest_task_result_page_for_owner(
-                fixture.caller_run,
-                fixture.caller,
-                fixture.project,
-                fixture.target_task,
-                request,
-            )
-            .unwrap()
-            .unwrap();
-        match page {
-            hull_store::TaskResultPage::Scanning { cursor, .. } => {
-                request = hull_store::TaskResultPageRequest::Continue(cursor);
-            }
-            page @ hull_store::TaskResultPage::Text { .. } => break page,
-            hull_store::TaskResultPage::NoResult { .. } => {
-                panic!("validated oversized assistant result must be returned")
-            }
-        }
-    };
     let hull_store::TaskResultPage::Text {
         text: first_text,
         next_cursor: Some(cursor),
@@ -225,122 +199,6 @@ fn task_result_paginates_oversized_assistant_text_at_utf8_boundaries() {
         .insert("extra".into(), serde_json::json!(true));
     assert!(serde_json::from_value::<hull_store::TaskResultCursor>(cursor_json).is_err());
 
-    assert_eq!(fixture.read().unwrap().as_deref(), Some(expected.as_str()));
-}
-
-#[test]
-fn task_result_resumes_bounded_search_for_a_later_oversized_text_block() {
-    let fixture = Fixture::new();
-    let later_text = format!("{}🧵", "x".repeat(1_100_000));
-    let message = fixture.append_assistant_result_blocks(vec![
-        ContentBlock::Text {
-            text: "first block".into(),
-        },
-        ContentBlock::Text {
-            text: later_text.clone(),
-        },
-    ]);
-    let connection =
-        rusqlite::Connection::open(fixture.directory.path().join("hull.sqlite3")).unwrap();
-    let serialized: String = connection
-        .query_row(
-            "SELECT message_json FROM transcripts WHERE run_id=?1 AND message_id=?2",
-            rusqlite::params![fixture.target_run.to_string(), message.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert!(serialized.contains('🧵'));
-    let escaped = serialized.replace('🧵', r"\uD83E\uDDF5");
-    assert!(escaped.contains(r"\uD83E\uDDF5"));
-    connection
-        .execute(
-            "UPDATE transcripts SET message_json=?1 WHERE run_id=?2 AND message_id=?3",
-            rusqlite::params![escaped, fixture.target_run.to_string(), message.to_string()],
-        )
-        .unwrap();
-    let mut request = hull_store::TaskResultPageRequest::Start;
-    let first_page = loop {
-        let page = fixture
-            .store
-            .latest_task_result_page_for_owner(
-                fixture.caller_run,
-                fixture.caller,
-                fixture.project,
-                fixture.target_task,
-                request,
-            )
-            .unwrap()
-            .unwrap();
-        match page {
-            hull_store::TaskResultPage::Scanning { cursor, .. } => {
-                request = hull_store::TaskResultPageRequest::Continue(cursor);
-            }
-            page @ hull_store::TaskResultPage::Text { .. } => break page,
-            hull_store::TaskResultPage::NoResult { .. } => {
-                panic!("first text block must be returned after validation")
-            }
-        }
-    };
-    let hull_store::TaskResultPage::Text {
-        text,
-        next_cursor: Some(cursor),
-        ..
-    } = first_page
-    else {
-        panic!("first text block must be returned with a continuation");
-    };
-    assert_eq!(text, "first block");
-
-    let mut request = hull_store::TaskResultPageRequest::Continue(cursor);
-    let mut saw_scanning = false;
-    let later_page = loop {
-        let page = fixture
-            .store
-            .latest_task_result_page_for_owner(
-                fixture.caller_run,
-                fixture.caller,
-                fixture.project,
-                fixture.target_task,
-                request,
-            )
-            .unwrap()
-            .unwrap();
-        match page {
-            hull_store::TaskResultPage::Scanning { cursor, .. } => {
-                if !saw_scanning {
-                    let mut tampered = serde_json::to_value(&cursor).unwrap();
-                    tampered["candidate"]["validation_checkpoint"] = serde_json::json!("{}");
-                    let forged: hull_store::TaskResultCursor =
-                        serde_json::from_value(tampered).unwrap();
-                    assert!(matches!(
-                        fixture.store.latest_task_result_page_for_owner(
-                            fixture.caller_run,
-                            fixture.caller,
-                            fixture.project,
-                            fixture.target_task,
-                            hull_store::TaskResultPageRequest::Continue(forged),
-                        ),
-                        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
-                    ));
-                }
-                saw_scanning = true;
-                request = hull_store::TaskResultPageRequest::Continue(cursor);
-            }
-            page @ hull_store::TaskResultPage::Text { .. } => break page,
-            hull_store::TaskResultPage::NoResult { .. } => {
-                panic!("later text block must be returned after bounded search")
-            }
-        }
-    };
-    let hull_store::TaskResultPage::Text { text, .. } = later_page else {
-        panic!("later text block must produce a text page");
-    };
-    assert!(
-        saw_scanning,
-        "large next-block search must yield a bounded page"
-    );
-    assert_eq!(text, "x".repeat(8192));
-    let expected = format!("first block{later_text}");
     assert_eq!(fixture.read().unwrap().as_deref(), Some(expected.as_str()));
 }
 
@@ -714,80 +572,4 @@ fn task_result_rejects_cross_project_access() {
             .unwrap()
             .is_none()
     );
-}
-
-#[test]
-fn task_result_does_not_publish_text_until_oversized_json_is_fully_validated() {
-    let fixture = Fixture::new();
-    fixture.append_assistant_result("x".repeat(1_100_000));
-    let connection =
-        rusqlite::Connection::open(fixture.directory.path().join("hull.sqlite3")).unwrap();
-    connection
-        .execute(
-            "UPDATE transcripts SET message_json=message_json || '!' WHERE run_id=?1 AND sequence=1",
-            [fixture.target_run.to_string()],
-        )
-        .unwrap();
-
-    let mut request = hull_store::TaskResultPageRequest::Start;
-    let mut scan_pages = 0;
-    loop {
-        match fixture.store.latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            request,
-        ) {
-            Err(StoreError::Persistence(hull_store::PersistenceError::MalformedRecord)) => break,
-            Err(error) => panic!("unexpected task-result error: {error:?}"),
-            Ok(Some(hull_store::TaskResultPage::Scanning { cursor, .. })) => {
-                scan_pages += 1;
-                request = hull_store::TaskResultPageRequest::Continue(cursor);
-            }
-            Ok(Some(hull_store::TaskResultPage::Text { .. })) => {
-                panic!("unvalidated text must not be published")
-            }
-            Ok(Some(hull_store::TaskResultPage::NoResult { .. })) | Ok(None) => {
-                panic!("malformed task result must not be reported as absent")
-            }
-        }
-    }
-    assert!(
-        scan_pages > 0,
-        "validation must yield a bounded continuation"
-    );
-}
-
-#[test]
-fn task_result_rejects_a_forged_validation_checkpoint() {
-    let fixture = Fixture::new();
-    fixture.append_summary("x".repeat(1_100_000));
-    let page = fixture
-        .store
-        .latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            hull_store::TaskResultPageRequest::Start,
-        )
-        .unwrap()
-        .unwrap();
-    let hull_store::TaskResultPage::Scanning { cursor, .. } = page else {
-        panic!("oversized validation must return a continuation");
-    };
-    let mut serialized = serde_json::to_value(cursor).unwrap();
-    serialized["candidate"]["validation_checkpoint"] = serde_json::json!("{}");
-    let forged = serde_json::from_value(serialized).unwrap();
-    assert!(matches!(
-        fixture.store.latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            hull_store::TaskResultPageRequest::Continue(forged),
-        ),
-        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
-    ));
 }

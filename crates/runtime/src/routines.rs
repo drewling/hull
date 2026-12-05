@@ -643,7 +643,6 @@ fn write_routine_input(
         path: relative,
         content_hash,
         media_type: Some("application/json".to_owned()),
-        integrity_commitment: None,
     };
     Ok(payload)
 }

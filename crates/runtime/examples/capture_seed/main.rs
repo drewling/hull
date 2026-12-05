@@ -636,7 +636,6 @@ async fn seed_completed_result(
         path,
         content_hash: hull_core::ContentHash::sha256(&bytes),
         media_type: Some("application/zip".into()),
-        integrity_commitment: None,
     };
     runtime.shutdown(ShutdownMode::Drain).await?;
     let store = Store::open(root.join("hull.sqlite"))?;

@@ -1,11 +1,9 @@
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, ArtifactIntegrityCommitment, ArtifactRef, AttemptId, ContentHash, ProjectId,
-    ProjectRelativePath, RunId, Scope, SeatId, TaskId, WorkEvidenceArtifactSelection,
+    Actor, ArtifactRef, AttemptId, ContentHash, ProjectId, ProjectRelativePath, RunId, Scope,
+    SeatId, TaskId, WorkEvidenceArtifactSelection,
 };
-use hull_store::{
-    PROJECT_COMPLETED_WORK_PAGE_SIZE, Store, StoreError, WorkEvidenceArtifactPageAuthorization,
-};
+use hull_store::{PROJECT_COMPLETED_WORK_PAGE_SIZE, Store, StoreError};
 
 fn replace_indexed_outcome_evidence(
     connection: &rusqlite::Connection,
@@ -151,36 +149,11 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
     store
         .create_seat(project, reader, "Reader", "worker")
         .unwrap();
-    let evidence = vec![
-        ArtifactRef {
-            path: ProjectRelativePath::new("outputs/large.json").unwrap(),
-            content_hash: ContentHash::sha256(b"raw artifact bytes"),
-            media_type: Some("application/json".into()),
-            integrity_commitment: Some(ArtifactIntegrityCommitment {
-                version: 1,
-                chunk_size_bytes: hull_core::WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES,
-                total_bytes: u64::from(hull_core::WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES) * 2,
-                merkle_root: ContentHash::sha256(b"merkle root"),
-            }),
-        },
-        ArtifactRef {
-            path: ProjectRelativePath::new("outputs/uncommitted.json").unwrap(),
-            content_hash: ContentHash::sha256(b"uncommitted artifact"),
-            media_type: Some("application/json".into()),
-            integrity_commitment: None,
-        },
-        ArtifactRef {
-            path: ProjectRelativePath::new("outputs/future.json").unwrap(),
-            content_hash: ContentHash::sha256(b"future"),
-            media_type: Some("application/json".into()),
-            integrity_commitment: Some(ArtifactIntegrityCommitment {
-                version: 2,
-                chunk_size_bytes: hull_core::WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES,
-                total_bytes: 1,
-                merkle_root: ContentHash::sha256(b"future root"),
-            }),
-        },
-    ];
+    let evidence = vec![ArtifactRef {
+        path: ProjectRelativePath::new("outputs/large.json").unwrap(),
+        content_hash: ContentHash::sha256(b"raw artifact bytes"),
+        media_type: Some("application/json".into()),
+    }];
     store
         .create_work(CreateWorkInput {
             task,
@@ -215,65 +188,21 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         .get_work_outcome_page_for_user(&[project], project, task, None)
         .unwrap()
         .unwrap();
-    assert_eq!(outcome.total_evidence, 3);
+    assert_eq!(outcome.total_evidence, 1);
     let selection = WorkEvidenceArtifactSelection {
         project,
         task,
         outcome_revision: outcome.outcome_revision,
         evidence_index: 0,
     };
-    let first = store
-        .get_work_evidence_artifact_page_for_user(&[project], selection, None)
-        .unwrap();
-    let (returned_artifact, cursor) = match first {
-        WorkEvidenceArtifactPageAuthorization::Page {
-            artifact,
-            byte_offset,
-            next_cursor: Some(cursor),
-        } => {
-            assert_eq!(byte_offset, 0);
-            (artifact, cursor)
-        }
-        other => panic!("expected first artifact page, got {other:?}"),
-    };
-    assert_eq!(returned_artifact, evidence[0]);
-    let mut forged_cursor = cursor.clone();
-    forged_cursor.byte_offset += 1;
+    assert_eq!(
+        store
+            .get_work_evidence_artifact_for_user(&[project], selection)
+            .unwrap(),
+        evidence[0]
+    );
     assert!(matches!(
-        store.get_work_evidence_artifact_page_for_user(&[project], selection, Some(forged_cursor)),
-        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
-    ));
-    assert!(matches!(
-        store.get_work_evidence_artifact_page_for_user(&[project], selection, Some(cursor.clone())),
-        Ok(WorkEvidenceArtifactPageAuthorization::Page {
-            byte_offset: 65_536,
-            next_cursor: None,
-            ..
-        })
-    ));
-    for (evidence_index, reason) in [
-        (
-            1,
-            hull_core::WorkEvidenceArtifactUnavailableReason::MissingIntegrityCommitment,
-        ),
-        (
-            2,
-            hull_core::WorkEvidenceArtifactUnavailableReason::UnsupportedCommitmentVersion,
-        ),
-    ] {
-        let selection = WorkEvidenceArtifactSelection {
-            evidence_index,
-            ..selection
-        };
-        assert_eq!(
-            store
-                .get_work_evidence_artifact_page_for_user(&[project], selection, None)
-                .unwrap(),
-            WorkEvidenceArtifactPageAuthorization::Unavailable(reason)
-        );
-    }
-    assert!(matches!(
-        store.get_work_evidence_artifact_page_for_user(&[], selection, None),
+        store.get_work_evidence_artifact_for_user(&[], selection),
         Err(StoreError::Work(hull_store::WorkErrorKind::NotAuthorized))
     ));
     let cross_project = WorkEvidenceArtifactSelection {
@@ -282,11 +211,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         ..selection
     };
     assert!(matches!(
-        store.get_work_evidence_artifact_page_for_user(
-            &[project, foreign_project],
-            cross_project,
-            None
-        ),
+        store.get_work_evidence_artifact_for_user(&[project, foreign_project], cross_project),
         Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
     let invalid_index = WorkEvidenceArtifactSelection {
@@ -294,7 +219,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         ..selection
     };
     assert!(matches!(
-        store.get_work_evidence_artifact_page_for_user(&[project], invalid_index, None),
+        store.get_work_evidence_artifact_for_user(&[project], invalid_index),
         Err(StoreError::Work(
             hull_store::WorkErrorKind::EvidenceMismatch
         ))
@@ -324,11 +249,12 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         evidence_index: 8,
         ..selection
     };
-    assert!(matches!(
-        store.get_work_evidence_artifact_page_for_user(&[project], ninth, None),
-        Ok(WorkEvidenceArtifactPageAuthorization::Page { artifact, byte_offset: 0, .. })
-            if artifact == many[8]
-    ));
+    assert_eq!(
+        store
+            .get_work_evidence_artifact_for_user(&[project], ninth)
+            .unwrap(),
+        many[8]
+    );
     connection
         .execute(
             "UPDATE tasks SET outcome_revision=outcome_revision+1 WHERE id=?1",
@@ -336,7 +262,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         )
         .unwrap();
     assert!(matches!(
-        store.get_work_evidence_artifact_page_for_user(&[project], selection, Some(cursor)),
+        store.get_work_evidence_artifact_for_user(&[project], selection),
         Err(StoreError::Command(
             hull_store::CommandErrorKind::RevisionConflict
         ))
@@ -349,7 +275,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         ..selection
     };
     let error = store
-        .get_work_evidence_artifact_page_for_user(&[project], current, None)
+        .get_work_evidence_artifact_for_user(&[project], current)
         .unwrap_err();
     assert!(error.is_kind(&StoreError::Persistence(
         hull_store::PersistenceError::MalformedRecord
@@ -491,7 +417,6 @@ fn completed_result_and_task_title_are_explicitly_paged() {
             path: hull_core::ProjectRelativePath::new(format!("evidence/{index}.txt")).unwrap(),
             content_hash: hull_core::ContentHash::sha256(index.to_string().as_bytes()),
             media_type: Some("text/plain".into()),
-            integrity_commitment: None,
         })
         .collect();
     store

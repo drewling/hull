@@ -54,7 +54,6 @@ impl Runtime {
             path,
             content_hash,
             media_type: Some("application/octet-stream".into()),
-            integrity_commitment: None,
         })
     }
 
@@ -233,25 +232,14 @@ impl Runtime {
             message.id()
         ))
         .map_err(artifact_write_cause)?;
-        let artifact_root = self.inner.artifact_root.clone();
-        let full_path = artifact_root.join(path.as_str());
+        let full_path = self.inner.artifact_root.join(path.as_str());
         let content_hash = ContentHash::sha256(&bytes);
-        let index_content_hash = content_hash.clone();
-        let integrity_commitment = self
-            .blocking_call(move || {
-                write_artifact(&full_path, &bytes)?;
-                crate::work_evidence_pages::create_integrity_index(
-                    &artifact_root,
-                    &index_content_hash,
-                    &bytes,
-                )
-            })
+        self.blocking_call(move || write_artifact(&full_path, &bytes))
             .await?;
         Ok(ArtifactRef {
             path,
             content_hash,
             media_type: Some("application/json".to_owned()),
-            integrity_commitment: Some(integrity_commitment),
         })
     }
 }
