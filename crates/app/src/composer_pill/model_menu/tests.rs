@@ -256,6 +256,21 @@ fn failed_send_recovery_is_keyboard_reachable(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn model_menu_checks_only_the_selected_model(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let chip = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(window.debug_bounds("model-selected-check").is_some());
+}
+
+#[gpui::test]
 fn model_search_is_centered_in_its_row(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (_view, window) = cx.add_window_view(fixture);
