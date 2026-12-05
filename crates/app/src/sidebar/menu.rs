@@ -195,8 +195,8 @@ pub(super) fn project_actions_button(
         ..
     } = menu;
     let (menu_weak, open_weak) = (weak.clone(), weak.clone());
-    crate::components::apply_action_variant(
-        Button::new(format!("project-menu-{id:?}")),
+    crate::components::variant_button(
+        format!("project-menu-{id:?}"),
         crate::components::ActionVariant::Quiet,
     )
     .flex_none()
@@ -324,8 +324,8 @@ fn switcher_button(
     };
     let project_name = props.project_name.clone();
     let selected = menu_open || (compact && props.switcher_active);
-    crate::components::apply_action_variant(
-        Button::new("hull-project-switcher"),
+    crate::components::variant_button(
+        "hull-project-switcher",
         crate::components::ActionVariant::Quiet,
     )
     .w(px(trigger_width))

@@ -1,7 +1,7 @@
 mod row;
 
 use super::{
-    Button, CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
+    CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
     MAX_TOOL_CARD_PREVIEW_CHARS, Message, ToolFileCardDetails, ToolResult, TranscriptMessageKey,
     TranscriptRenderContext, append_content, bounded_text, div,
     inbox_question_result_for_tool_result, px, redact_embedded_urls, render_plain_message_row,
@@ -115,9 +115,8 @@ fn render_tool_call_card(
     } else {
         format!("{action} details for {accessible_title}, status {status}")
     };
-    let button = Button::new(id.clone());
     let button =
-        crate::components::apply_action_variant(button, crate::components::ActionVariant::Quiet)
+        crate::components::variant_button(id.clone(), crate::components::ActionVariant::Quiet)
             .debug_selector(move || id.clone())
             .accessibility_label(accessibility_label)
             .tooltip(if expanded {

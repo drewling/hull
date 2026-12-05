@@ -2,10 +2,7 @@ use gpui::{
     Context, IntoElement, ParentElement as _, Styled as _, WindowAppearance, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    button::Button,
-    menu::{DropdownMenu as _, PopupMenuItem},
-};
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
 use super::{SettingsEvent, SettingsPage, SettingsView};
 use crate::components::settings_section;
@@ -82,7 +79,7 @@ impl SettingsView {
             Some(WindowAppearance::Dark | WindowAppearance::VibrantDark) => "Dark",
         };
         let weak = cx.weak_entity();
-        crate::components::select_trigger(Button::new("settings-appearance-select"), false, cx)
+        crate::components::select_trigger("settings-appearance-select", false, cx)
             .label(label)
             .w(px(SETTINGS_APPEARANCE_WIDTH))
             .dropdown_menu(move |menu, _, _| {
