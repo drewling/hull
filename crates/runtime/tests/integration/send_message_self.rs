@@ -58,14 +58,8 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
         .designation
         .seat
         .unwrap();
-    let selection = runtime.seat_model_selection(project, lead).await.unwrap();
     runtime
-        .request_seat_model_change(
-            project,
-            lead,
-            selection.selection.revision,
-            SeatModelRoute::new("provenance").unwrap(),
-        )
+        .request_seat_model_change(project, lead, SeatModelRoute::new("provenance").unwrap())
         .await
         .unwrap();
 

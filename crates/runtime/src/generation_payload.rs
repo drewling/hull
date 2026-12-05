@@ -1,7 +1,7 @@
 use crate::{RouteRegistry, RuntimeError};
 use hull_core::{Message, ProjectId, RunId, RunTarget, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
-use hull_store::{SeatModelAdmission, WakeGenerateAdmission};
+use hull_store::WakeGenerateAdmission;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::RunAdmitted;
@@ -19,7 +19,6 @@ pub(super) struct GenerateInnerInput {
     pub(super) wake_admission: Option<WakeGenerateAdmission>,
     pub(super) route_registry: Option<RouteRegistry>,
     pub(super) use_seat_model_selection: bool,
-    pub(super) seat_model_admission: Option<SeatModelAdmission>,
     pub(super) persist_user_turn: bool,
     pub(super) pending_message: Option<hull_store::PendingMessage>,
     pub(super) admission_receipt: Option<oneshot::Sender<RunAdmitted>>,

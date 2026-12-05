@@ -41,19 +41,11 @@ async fn configure_sender(garden: &Garden, sender: SeatId, name: String) {
         .create_seat(garden.project, sender, name, "worker".into())
         .await
         .unwrap();
-    let revision = garden
-        .runtime
-        .seat_model_selection(garden.project, sender)
-        .await
-        .unwrap()
-        .selection
-        .revision;
     garden
         .runtime
         .request_seat_model_change(
             garden.project,
             sender,
-            revision,
             SeatModelRoute::new("lead-route").unwrap(),
         )
         .await

@@ -81,7 +81,7 @@ async fn scripted_generate(
     Ok(run)
 }
 
-async fn seed_pending_selection(root: &Path) -> (ProjectId, SeatId, TaskId) {
+async fn seed_saved_selection(root: &Path) -> (ProjectId, SeatId, TaskId) {
     let (runtime, store) = scripted_routes_runtime(root, vec![]);
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -113,11 +113,10 @@ async fn seed_pending_selection(root: &Path) -> (ProjectId, SeatId, TaskId) {
         })
         .unwrap();
     let target = SeatModelRoute::new("route-b").unwrap();
-    let pending = runtime
-        .request_seat_model_change(project, seat, 0, target.clone())
+    runtime
+        .request_seat_model_change(project, seat, target)
         .await
         .unwrap();
-    assert_eq!(pending.pending, Some(target));
     store
         .finish_run(active_run, RunState::Completed, seat, None)
         .unwrap();
@@ -248,15 +247,15 @@ async fn malformed_routes_allow_start_without_rewriting_config_or_replacing_data
 }
 
 #[tokio::test]
-async fn invalid_provider_settings_preserve_pending_model_during_generation() {
+async fn invalid_provider_settings_preserve_saved_model_during_generation() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    let (project, seat, task) = seed_pending_selection(root).await;
+    let (project, seat, task) = seed_saved_selection(root).await;
     let opened = open_invalid_runtime(root, project).await;
     assert!(opened.route_settings.provider_config_unavailable);
     assert!(opened.route_settings.configured_routes.is_empty());
     assert_eq!(fs::read(root.join("provider-routes.json")).unwrap(), b"{");
-    let error = scripted_generate(&opened.runtime, project, task, seat, "try pending")
+    let error = scripted_generate(&opened.runtime, project, task, seat, "try saved")
         .await
         .unwrap_err();
     assert!(matches!(
@@ -270,23 +269,23 @@ async fn invalid_provider_settings_preserve_pending_model_during_generation() {
         .await
         .unwrap();
     assert_eq!(
-        selection.selection.pending,
+        selection.selection.current,
         Some(SeatModelRoute::new("route-b").unwrap())
     );
     assert!(matches!(
-        selection.pending_route,
-        Some(crate::SeatModelRouteStatus::Unavailable {
+        selection.current_route,
+        crate::SeatModelRouteStatus::Unavailable {
             reason: crate::SeatModelUnavailableReason::ProviderConfigurationUnavailable,
-        })
+        }
     ));
     opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
-async fn invalid_provider_settings_preserve_pending_model_during_wake() {
+async fn invalid_provider_settings_preserve_saved_model_during_wake() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    let (project, seat, task) = seed_pending_selection(root).await;
+    let (project, seat, task) = seed_saved_selection(root).await;
     let opened = open_invalid_runtime(root, project).await;
     let wake = hull_store::WakeIntent {
         id: hull_core::WakeId::new(),
@@ -328,17 +327,17 @@ async fn invalid_provider_settings_preserve_pending_model_during_wake() {
         .await
         .unwrap();
     assert_eq!(
-        selection.selection.pending,
+        selection.selection.current,
         Some(SeatModelRoute::new("route-b").unwrap())
     );
     opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
-async fn repaired_provider_routes_apply_the_pending_model() {
+async fn repaired_provider_routes_use_the_saved_model() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    let (project, seat, task) = seed_pending_selection(root).await;
+    let (project, seat, task) = seed_saved_selection(root).await;
     let opened = open_invalid_runtime(root, project).await;
     assert!(opened.route_settings.provider_config_unavailable);
     opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -362,7 +361,6 @@ async fn repaired_provider_routes_apply_the_pending_model() {
     let applied = runtime.seat_model_selection(project, seat).await.unwrap();
     let expected = SeatModelRoute::new("route-b").unwrap();
     assert_eq!(applied.selection.current, Some(expected));
-    assert_eq!(applied.selection.pending, None);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

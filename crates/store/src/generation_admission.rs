@@ -34,7 +34,6 @@ pub enum WakeAdmissionTarget {
 /// Optional inputs persisted as part of the Generate admission transaction.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GenerateAdmissionOptions<'a> {
-    pub selection: Option<&'a super::SeatModelAdmission>,
     pub wake: Option<&'a WakeGenerateAdmission>,
     pub initial_user_turn: Option<&'a Message>,
     /// A saved seat message consumed atomically with its first admitted turn.
@@ -52,7 +51,6 @@ impl Store {
         options: GenerateAdmissionOptions<'_>,
     ) -> Result<RunContext, StoreError> {
         let GenerateAdmissionOptions {
-            selection,
             wake,
             initial_user_turn,
             pending_message,
@@ -105,15 +103,6 @@ impl Store {
                     }
                     _ => return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible)),
                 }
-            }
-            if let Some(seat_model_admission) = selection {
-                let project = project_task.map(|(project, _)| project);
-                super::seat_model::validate_and_apply_admission(
-                    &transaction,
-                    project,
-                    owner,
-                    seat_model_admission,
-                )?;
             }
             let context = super::runs::begin_run_in_transaction(&transaction, run)?;
             if let Some(wake) = wake {

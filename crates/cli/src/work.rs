@@ -35,12 +35,7 @@ pub(super) async fn work_create(
         .transpose()?;
     let (start_route, queued_reason) = if let Some(seat) = requested_seat {
         let selection = runtime.seat_model_selection(project, seat).await?;
-        let route_status =
-            if selection.selection.pending.is_some() && !selection.selection.pending_failed {
-                selection.pending_route.as_ref()
-            } else {
-                Some(&selection.current_route)
-            };
+        let route_status = Some(&selection.current_route);
         let no_host_default = matches!(
             route_status,
             Some(SeatModelRouteStatus::Unavailable {

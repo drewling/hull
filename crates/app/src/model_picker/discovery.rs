@@ -116,10 +116,6 @@ impl ModelPicker {
             .and_then(|selection| selection.route_settings.clone())
             .or_else(|| settings.ok());
         self.selection = selection.ok();
-        self.saved_notice_pending &= self
-            .selection
-            .as_ref()
-            .is_some_and(|view| view.selection.pending.is_some() && !view.selection.pending_failed);
         let loaded = self.selection.is_some() && self.settings.is_some();
         if !loaded {
             self.cancel_discovery();

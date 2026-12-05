@@ -1036,7 +1036,6 @@ async fn cancel_active_shutdown_catches_a_run_registered_after_its_initial_snaps
         .request_seat_model_change(
             project,
             lead,
-            0,
             hull_runtime::SeatModelRoute::new("primary").unwrap(),
         )
         .await

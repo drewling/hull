@@ -96,6 +96,7 @@ pub(super) async fn prepare(
 ) -> Result<Box<GenerationActivation>, RuntimeError> {
     add_operator_instructions(runtime, &mut input).await?;
     let wake_admission = input.wake_admission.take();
+    let route_resolved = input.route_registry.is_some();
     let mut route_registry = match input.route_registry.take() {
         Some(registry) => registry,
         None => runtime.route_registry_snapshot()?,
@@ -111,7 +112,7 @@ pub(super) async fn prepare(
     add_portable_instructions(runtime, &mut input).await?;
 
     if input.use_seat_model_selection {
-        if input.seat_model_admission.is_none() {
+        if !route_resolved {
             prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;
         }
         apply_selected_route_request_defaults(&mut input, &route_registry);
@@ -214,27 +215,8 @@ async fn prepare_seat_model_selection(
             ..crate::HostProviderRouteSettings::default()
         });
     }
-    let selection = runtime.load_seat_model(project, owner).await?;
-    let (target, apply_pending) = crate::seat_model::admission_target(&selection);
-    let target = target.cloned();
-    let route = match crate::seat_model::resolve_target_route(registry, target.as_ref()) {
-        Ok(route) => route,
-        Err(error @ RuntimeError::SeatModelRouteUnavailable) if apply_pending => {
-            if target.is_some() {
-                runtime
-                    .fail_unavailable_pending_selection(project, owner, selection.revision)
-                    .await?;
-            }
-            return Err(error);
-        }
-        Err(error) => return Err(error),
-    };
+    let route = runtime.resolve_seat_route(registry, project, owner).await?;
     input.route_id = Some(hull_providers::RouteId::from(route.route_id.as_str()));
-    input.seat_model_admission = Some(hull_store::SeatModelAdmission {
-        expected_revision: selection.revision,
-        route,
-        apply_pending,
-    });
     Ok(())
 }
 
@@ -284,7 +266,6 @@ async fn prepare_first_admission(
         target: input.target(),
         seat: input.owner,
     };
-    let selection = input.seat_model_admission.clone();
     let pending_message = input.pending_message.clone();
     let changes = runtime.inner.changes.clone();
     let (decision, initial_user_turn) = runtime
@@ -292,7 +273,6 @@ async fn prepare_first_admission(
             let admitted = store.admit_generate(
                 &run,
                 hull_store::GenerateAdmissionOptions {
-                    selection: selection.as_ref(),
                     wake: wake_admission.as_ref(),
                     initial_user_turn: initial_user_turn.as_ref(),
                     pending_message: pending_message.as_ref(),

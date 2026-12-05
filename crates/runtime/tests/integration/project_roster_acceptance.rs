@@ -1448,7 +1448,6 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
         selection.current,
         Some(SeatModelRoute::new("seat-route").unwrap())
     );
-    assert_eq!(selection.pending, None);
 }
 
 #[tokio::test]
@@ -1695,17 +1694,10 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
         .create_seat(target, recipient, "Recipient".into(), "worker".into())
         .await
         .unwrap();
-    let revision = runtime
-        .seat_model_selection(target, recipient)
-        .await
-        .unwrap()
-        .selection
-        .revision;
     runtime
         .request_seat_model_change(
             target,
             recipient,
-            revision,
             hull_core::SeatModelRoute::new(reply_route.as_str()).unwrap(),
         )
         .await
