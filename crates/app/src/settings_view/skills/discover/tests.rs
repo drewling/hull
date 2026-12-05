@@ -827,11 +827,15 @@ async fn discover_keeps_partial_refresh_error_after_prior_success(cx: &mut gpui:
         ProjectId::new(),
         HostProviderRouteSettings::default(),
     );
+    let parent_slot = Rc::new(RefCell::new(None));
+    let parent_for_window = parent_slot.clone();
     let view_slot = Rc::new(RefCell::new(None));
     let view_for_window = view_slot.clone();
     let view_data = data.clone();
     let (_root, window) = cx.add_window_view(move |window, cx| {
         let parent = cx.new(|cx| SkillsView::new(None, None, window, cx));
+        parent.update(cx, |parent, _| parent.active = true);
+        *parent_for_window.borrow_mut() = Some(parent.clone());
         let view = cx.new(|cx| {
             DiscoverSkillsView::new(
                 Some(view_data.clone()),

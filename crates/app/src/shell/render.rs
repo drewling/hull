@@ -1166,7 +1166,7 @@ impl AppShell {
                                     })
                                 }
                             },
-                            None,
+                            expired.then(|| cx.weak_entity()),
                         ))
                 },
             )

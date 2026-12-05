@@ -1245,6 +1245,8 @@ fn toast_shelf_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
         }
     }
     let retry = retry.expect("Retry receives keyboard focus");
+    // The shelf moves clear of the focused control, so measure it again.
+    let viewport = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     assert!(
         retry.top() >= viewport.top() && retry.bottom() <= viewport.bottom(),
         "focused Retry is visible in shelf: {retry:?}, {viewport:?}"
