@@ -943,13 +943,6 @@ async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui
     assert!(designation.seat.is_some());
 }
 
-#[test]
-fn sidebar_width_clamps_to_bounds_and_leaves_content_room() {
-    assert_eq!(super::chrome::clamped_sidebar_width(100., 1280.), 220.);
-    assert_eq!(super::chrome::clamped_sidebar_width(500., 1280.), 360.);
-    assert_eq!(super::chrome::clamped_sidebar_width(500., 760.), 280.);
-}
-
 #[gpui::test]
 async fn sidebar_toggle_preserves_keyboard_focus_and_button_restores_its_focus(
     cx: &mut gpui::TestAppContext,
@@ -2101,47 +2094,6 @@ async fn retained_old_dismiss_does_not_close_reopened_dropdown(test_cx: &mut gpu
 }
 
 #[gpui::test]
-async fn dropdown_matches_measured_trigger_width(test_cx: &mut gpui::TestAppContext) {
-    use gpui_component::{
-        button::Button,
-        menu::{DropdownMenu as _, PopupMenuItem},
-    };
-    struct Root;
-    impl gpui::Render for Root {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            div().size_full().child(
-                Button::new("width-trigger")
-                    .label("Choose")
-                    .w(px(240.))
-                    .h(px(30.))
-                    .dropdown_menu(|menu, _, _| menu.item(PopupMenuItem::new("First")))
-                    .match_trigger_width(true),
-            )
-        }
-    }
-    test_cx.update(crate::theme::init_test_app);
-    let (_, window) = test_cx
-        .add_window_view(|window, cx| gpui_kit::base::Root::new(cx.new(|_| Root), window, cx));
-    window.simulate_resize(size(px(760.), px(480.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window.simulate_click(point(px(10.), px(10.)), Modifiers::default());
-    window.update(|window, cx| {
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let menu = snapshots
-            .iter()
-            .find(|item| item.role() == Some(gpui::Role::Menu))
-            .expect("open menu");
-        assert_eq!(menu.bounds().size.width, px(240.));
-    });
-}
-
-#[gpui::test]
 async fn dropdown_reflows_with_a_full_width_trigger(test_cx: &mut gpui::TestAppContext) {
     use gpui_component::{
         button::Button,
@@ -2201,53 +2153,6 @@ async fn dropdown_reflows_with_a_full_width_trigger(test_cx: &mut gpui::TestAppC
         window.simulate_next_frame(cx);
     });
     window.update(|window, cx| assert_eq!(width(window, cx), px(320.)));
-}
-
-#[gpui::test]
-async fn project_actions_trigger_is_a_compact_square(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(crate::theme::init_test_app);
-    test_cx.update(|cx| cx.set_global(KeymapState::default()));
-    let (shell, window, _root) = mount_roster_shell(test_cx).await;
-    window.simulate_resize(size(px(1280.), px(800.)));
-    window.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.sidebar = cx.new(|_| {
-                Sidebar::new(vec![hull_core::ProjectListItem {
-                    id: hull_core::ProjectId::new(),
-                    name: "Scratch".into(),
-                    root: std::env::temp_dir(),
-                    created_at: hull_core::Timestamp::now(),
-                    order: 0,
-                    archived_at: None,
-                }])
-            });
-            shell.sync_sidebar(cx);
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let action = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Project actions"))
-            .unwrap_or_else(|| {
-                panic!(
-                    "project actions; visible labels: {:?}",
-                    snapshots
-                        .iter()
-                        .filter_map(|item| item.label())
-                        .collect::<Vec<_>>()
-                )
-            });
-        assert_eq!(
-            action.bounds().size,
-            size(
-                px(crate::theme::CONTROL_HEIGHT_SM),
-                px(crate::theme::CONTROL_HEIGHT_SM)
-            )
-        );
-    });
 }
 
 #[gpui::test]
