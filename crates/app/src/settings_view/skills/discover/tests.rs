@@ -892,7 +892,7 @@ async fn discover_keeps_partial_refresh_error_after_prior_success(cx: &mut gpui:
             .iter()
             .find(|item| item.label() == Some("Retry"))
             .map(|item| item.bounds().center())
-            .expect("skill discovery retry is visible in the page");
+            .expect("skill discovery retry is visible in the page")
     });
     std::fs::write(&sources_path, sources).unwrap();
     window.simulate_click(retry, gpui::Modifiers::default());

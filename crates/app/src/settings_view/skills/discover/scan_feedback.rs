@@ -23,7 +23,7 @@ pub(super) fn render_read_retry(
     view: &DiscoverSkillsView,
     identity: Rc<()>,
     cx: &mut Context<DiscoverSkillsView>,
-) -> impl IntoElement {
+) -> impl gpui::IntoElement {
     let weak = cx.weak_entity();
     crate::components::error_state(
         "discover-skills-read-retry",
