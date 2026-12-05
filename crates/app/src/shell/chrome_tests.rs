@@ -1262,8 +1262,7 @@ async fn compact_chat_notice_uses_an_unobstructed_shell_slot(cx: &mut gpui::Test
         window.push_toast(
             Notice::default()
                 .message("Couldn’t load models.")
-                .with_dismiss("compact-shelf-dismiss")
-                .persistent(),
+                .with_dismiss("compact-shelf-dismiss"),
             cx,
         );
         window.draw(cx).clear(cx);
@@ -1345,20 +1344,16 @@ async fn compact_chat_notice_overlay_keeps_multiple_actions_reachable(
     let composer = window.debug_bounds("composer-surface").unwrap();
     window.update(|window, cx| {
         window.push_toast(
-            Notice::default()
-                .message("First notice")
-                .persistent()
-                .action(|_, _| {
-                    gpui_component::button::Button::new("compact-chat-retry")
-                        .label("Retry")
-                        .on_click(|_, _, _| {})
-                }),
+            Notice::default().message("First notice").action(|_, _| {
+                gpui_component::button::Button::new("compact-chat-retry")
+                    .label("Retry")
+                    .on_click(|_, _, _| {})
+            }),
             cx,
         );
         window.push_toast(
             Notice::default()
                 .message("Second notice")
-                .persistent()
                 .with_dismiss("compact-chat-dismiss"),
             cx,
         );

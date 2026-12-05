@@ -204,7 +204,7 @@ impl CompletedResults {
         let retry = cx.weak_entity();
         let offset = self.offset;
         window.push_toast(crate::toast_stack::Notice::error()
-            .id1::<Self>(key).message("Couldn’t load completed results.").persistent()
+            .id1::<Self>(key).message("Couldn’t load completed results.")
             .with_dismiss("completed-results-dismiss")
             .on_dismiss(move |_, cx| {
                 dismiss.update(cx, |view, cx| {

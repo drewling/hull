@@ -1314,7 +1314,7 @@ async fn reopening_model_discovery_can_recover_after_denial(test_cx: &mut TestAp
 }
 
 #[gpui::test]
-async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut TestAppContext) {
+async fn failed_model_discovery_keeps_manual_retry_after_expiry(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (root, runtime, executor, project_data) =
@@ -1386,20 +1386,12 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
     clock.advance_clock(Duration::from_millis(300));
     window.run_until_parked();
     let shown = rendered_labels(&mut window);
-    assert!(shown.iter().any(|label| label == "Retry"));
-    assert!(shown.iter().any(|label| label == "Dismiss"));
-    assert!(!shown.iter().any(|label| label == "Retry model discovery"));
-    click_label(&mut window, "Dismiss");
-    clock.advance_clock(Duration::from_secs(1));
-    window.run_until_parked();
-    let shown = rendered_labels(&mut window);
+    assert!(!shown.iter().any(|label| label == "Retry"));
+    assert!(!shown.iter().any(|label| label == "Dismiss"));
     assert!(!shown.iter().any(|label| label == "Couldn’t load models."));
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
     assert!(
-        rendered_labels(&mut window)
-            .iter()
-            .any(|label| label == "Retry model discovery")
+        shown.iter().any(|label| label == "Retry model discovery"),
+        "natural toast expiry leaves retry in the provider model page"
     );
     click_label(&mut window, "Retry model discovery");
     wait_for_route_management_state(

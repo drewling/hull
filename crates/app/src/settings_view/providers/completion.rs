@@ -159,7 +159,6 @@ impl ProviderProfiles {
                 crate::toast_stack::Notice::error()
                     .id1::<SettingsView>(key.clone())
                     .message("Couldn’t load provider profiles.")
-                    .persistent()
                     .with_dismiss("provider-profiles-dismiss")
                     .on_dismiss(move |_, cx| {
                         dismiss
@@ -248,7 +247,6 @@ fn connection_toast(
     let (dismissed_route, dismissed_id, dismissed_view) =
         (route.clone(), identity.clone(), view.clone());
     toast = toast
-        .persistent()
         .with_dismiss("provider-connection-dismiss")
         .on_dismiss(move |_, cx| {
             dismissed_view

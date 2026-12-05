@@ -327,7 +327,6 @@ impl SkillsView {
             crate::toast_stack::Notice::error()
                 .id1::<Self>(key)
                 .message(failure.to_string())
-                .persistent()
                 .action(move |_, _| {
                     let weak = retry.clone();
                     let failure = failure.clone();

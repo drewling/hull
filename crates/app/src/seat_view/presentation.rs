@@ -181,7 +181,7 @@ impl SeatView {
             self.provider_recovery.is_some() && self.provider_feedback_visible(cx);
         let provider_recovery_primary = self.provider_recovery_blocks_send_now(cx);
         self.sync_send_blocked_placeholder(window, cx);
-        let effort_recovery = self.dismissed_effort_recovery(cx);
+        let effort_recovery = self.effort_recovery(cx);
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
         let error = self
             .failed_sent_drafts
@@ -280,7 +280,7 @@ impl SeatView {
             ComposerEvent::Send => self.send_message(cx),
             ComposerEvent::AttachFile => self.select_attachment(window, cx),
             ComposerEvent::RetryEffort(identity) => {
-                self.retry_dismissed_effort(identity, window, cx);
+                self.retry_effort_save(identity, window, cx);
             }
             ComposerEvent::RemoveAttachment(attachment) => {
                 self.remove_attachment(attachment, window, cx);

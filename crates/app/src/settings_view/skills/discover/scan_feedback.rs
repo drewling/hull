@@ -83,7 +83,6 @@ impl SkillsView {
             Notice::error()
                 .id1::<Self>(key)
                 .message("Couldn’t load skill discovery.")
-                .persistent()
                 .with_dismiss("discover-read-dismiss")
                 .on_dismiss(move |_, cx| {
                     dismiss

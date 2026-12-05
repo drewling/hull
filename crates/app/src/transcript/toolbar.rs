@@ -70,7 +70,6 @@ impl TranscriptView {
             crate::toast_stack::Notice::error()
                 .id1::<Self>(key)
                 .message(error)
-                .persistent()
                 .with_dismiss("transcript-error-dismiss")
                 .on_dismiss(move |_, cx| {
                     dismiss
