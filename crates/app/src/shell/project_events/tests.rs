@@ -915,7 +915,8 @@ async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestA
 async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use crate::project_home::{ProjectHomeSection, ProjectRootRecoveryFeedback};
+    use crate::project_home::ProjectHomeSection;
+    use crate::runtime_data::ProjectRootRecoveryOutcome;
     const RETRY: &str = "retry-project-root-recovery";
 
     test_cx.executor().allow_parking();
@@ -996,10 +997,7 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
         );
         shell.update(cx, |shell, _| {
             let home = shell.project_home.as_mut().unwrap();
-            assert_eq!(
-                home.root_recovery_feedback,
-                ProjectRootRecoveryFeedback::Idle
-            );
+            assert!(!home.root_recovery_checking && home.root_recovery_result.is_none());
             home.selection = selection;
         });
     });
@@ -1007,7 +1005,7 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
     window
         .condition(&shell, |shell, _| {
             shell.project_home.as_ref().is_some_and(|home| {
-                home.root_recovery_feedback == ProjectRootRecoveryFeedback::StillUnavailable
+                home.root_recovery_result == Some(ProjectRootRecoveryOutcome::StillUnavailable)
             })
         })
         .await;
