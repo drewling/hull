@@ -63,9 +63,8 @@ Why: production Rust is about 165,000 lines, with another 150,000 of tests. The 
 
 Do this once, after B and C, on the signed Dev build with scratch data.
 
-- **E1. Sweep.** For each of the 19 screen pages in FigCraft, compare the app in light and dark at the same size and state. Fix visible differences of 2 pt or more, or clearly different colour or ink, through shared components. Check list views (scroll continuation, Retry) in passing.
-- **E2. Surfaces missing from FigCraft.** List every app surface with no FigCraft frame. For each: delete it from the app if it is not serving a `GOAL.md` capability, otherwise design it in FigCraft from existing components and then match the app to it.
-- **E3. Release smoke test.** One short real-model run with the owner's provider on scratch data, as `GOAL.md` requires before a prerelease.
+- **E1. Sweep (partly done).** Settings sidebar, select triggers, the model menu's empty state and the effort pill were fixed to match FigCraft. Voice, Tools and MCP match. Still to compare in light and dark in a real window (glass does not render offscreen): shell and navigation, project home and lifecycle, away and briefing, chat and transcript, file viewer, seat header, composer states, skills, learned, inbox, routines. Fix differences of 2 pt or more through shared components.
+- **E2. Surfaces missing from FigCraft.** Known: the About window (`about.rs`, a macOS convention with no frame) and the quit confirmation (native alert). Design About in FigCraft from existing components and match it, or delete it; finish the list from the rest of the app.
 
 ## Open PRs carried into this list
 
