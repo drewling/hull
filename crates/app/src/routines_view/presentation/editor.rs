@@ -504,12 +504,10 @@ impl RoutinesView {
                 |zone| format!("Time zone: {zone}"),
             )
         } else {
-            let (zone, unavailable) = recurring_zone(recurrence, system_zone.iana_name());
-            if unavailable {
-                "Time zone: UTC (local time zone unavailable)".to_owned()
-            } else {
-                format!("Time zone: {zone}")
-            }
+            recurring_zone(recurrence, system_zone.iana_name()).map_or_else(
+                || "Time zone: unavailable".to_owned(),
+                |zone| format!("Time zone: {zone}"),
+            )
         };
         let today = jiff::Zoned::now().date();
         let weekday = today.weekday();
@@ -821,29 +819,26 @@ pub(in crate::routines_view) fn recurrence_zone_name(recurrence: &Recurrence) ->
 fn recurring_zone<'a>(
     original: Option<&'a Recurrence>,
     system_zone: Option<&'a str>,
-) -> (&'a str, bool) {
-    match original.and_then(recurrence_zone_name).or(system_zone) {
-        Some(zone) => (zone, false),
-        None => ("Etc/UTC", true),
-    }
+) -> Option<&'a str> {
+    original.and_then(recurrence_zone_name).or(system_zone)
 }
 
 #[cfg(test)]
 #[test]
-fn recurring_zone_prefers_saved_or_named_system_zone_and_marks_utc_fallback() {
+fn recurring_zone_prefers_saved_or_named_system_zone_and_has_no_default() {
     let saved = Recurrence::Daily {
         at_local: jiff::civil::time(9, 0, 0, 0),
         zone: ValidatedZone::parse("America/New_York").unwrap(),
     };
     assert_eq!(
         recurring_zone(Some(&saved), Some("Europe/London")),
-        ("America/New_York", false)
+        Some("America/New_York")
     );
     assert_eq!(
         recurring_zone(None, Some("Europe/London")),
-        ("Europe/London", false)
+        Some("Europe/London")
     );
-    assert_eq!(recurring_zone(None, None), ("Etc/UTC", true));
+    assert_eq!(recurring_zone(None, None), None);
 }
 
 pub(in crate::routines_view) fn recurring_schedule(
@@ -854,7 +849,9 @@ pub(in crate::routines_view) fn recurring_schedule(
     minute: i8,
 ) -> Result<Recurrence, &'static str> {
     let system_zone = jiff::tz::TimeZone::system();
-    let (name, _) = recurring_zone(original, system_zone.iana_name());
+    let name = recurring_zone(original, system_zone.iana_name()).ok_or(
+        "This Mac's time zone could not be read, so a recurring schedule cannot be saved.",
+    )?;
     let zone = ValidatedZone::parse(name).map_err(|_| "The schedule time zone is unavailable.")?;
     let at_local = match original {
         Some(
