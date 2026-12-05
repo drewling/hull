@@ -158,6 +158,37 @@ impl SeatView {
             .map(|(_, _, message)| message.clone())
     }
 
+    /// The open model menu's one status line, shown as a toast while the menu is open.
+    fn sync_model_status_toast(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let next = self
+            .model_picker
+            .as_ref()
+            .map(|picker| picker.read(cx))
+            .filter(|picker| picker.open)
+            .and_then(|picker| picker.menu_status());
+        if next == self.model_status_toast {
+            return;
+        }
+        self.model_status_toast = next.clone();
+        cx.defer_in(window, move |view, window, cx| {
+            use crate::toast_stack::{Notice, ToastWindowExt as _};
+            let key = ("model-menu-status", cx.entity_id());
+            if view.model_status_toast != next {
+                return;
+            }
+            let Some((message, error)) = next else {
+                window.remove_toast1::<Notice>(key, cx);
+                return;
+            };
+            let notice = if error {
+                Notice::error()
+            } else {
+                Notice::default()
+            };
+            window.push_toast(notice.id1::<Notice>(key).message(message), cx);
+        });
+    }
+
     pub(super) fn sync_composer(
         &mut self,
         welcome: bool,
@@ -176,6 +207,7 @@ impl SeatView {
             });
         }
         self.sync_provider_recovery_toast(window, cx);
+        self.sync_model_status_toast(window, cx);
         let recovery_notice = self.recovery_notice(window, cx);
         let has_recovery_notice =
             self.provider_recovery.is_some() && self.provider_feedback_visible(cx);
@@ -239,7 +271,6 @@ impl SeatView {
                     <= px(crate::shell::TITLEBAR_HEIGHT
                         + crate::toast_stack::COMPACT_SHELF_MAX_HEIGHT),
             model_menu: picker.map_or_else(Default::default, |picker| picker.menu.clone()),
-            model_menu_status: picker.and_then(|picker| picker.menu_status()),
             recovery_notice,
             error_action: error_action_identity.as_ref().map(|action| match action {
                 ComposerErrorAction::SaveDraft(_) => "Retry",

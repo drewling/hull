@@ -12,7 +12,7 @@ use gpui_component::tooltip::{ManagedTooltipExt as _, Tooltip};
 use gpui_component::{ElementExt as _, Icon, IconName, Sizable, ThemeStyled as _};
 use gpui_kit::TestSupportExt;
 
-use super::{ModelChoiceListener, ModelChoiceTarget, ModelMenuNotice, ModelPickerChoice, ModelTag};
+use super::{ModelChoiceListener, ModelChoiceTarget, ModelPickerChoice, ModelTag};
 
 pub(super) const MODEL_MENU_MAX_WIDTH: f32 = 280.0;
 const MODEL_ROW_GAP: f32 = 2.0;
@@ -28,7 +28,6 @@ type FallbackScroll = (ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>);
 
 pub(crate) struct ModelMenu {
     choices: Vec<ModelPickerChoice>,
-    status: Option<ModelMenuNotice>,
     handler: Option<ModelChoiceListener>,
     search: Entity<InputState>,
     menu_focus: FocusHandle,
@@ -46,7 +45,7 @@ pub(crate) struct ModelMenu {
 
 impl ModelMenu {
     pub(crate) fn new(
-        (choices, status): (Vec<ModelPickerChoice>, Option<ModelMenuNotice>),
+        choices: Vec<ModelPickerChoice>,
         as_select: bool,
         handler: Option<ModelChoiceListener>,
         return_focus: Option<FocusHandle>,
@@ -69,7 +68,6 @@ impl ModelMenu {
             selected: choices.len(),
             as_select,
             choices,
-            status,
             handler,
             search,
             menu_focus: cx.focus_handle().tab_stop(false),
@@ -112,10 +110,9 @@ impl ModelMenu {
     pub(crate) fn update_contents(
         &mut self,
         choices: Vec<ModelPickerChoice>,
-        status: Option<ModelMenuNotice>,
         cx: &mut Context<Self>,
     ) {
-        let changed = self.choices != choices || self.status != status;
+        let changed = self.choices != choices;
         let previous = self.selected;
         let kept = self
             .choices
@@ -123,7 +120,6 @@ impl ModelMenu {
             .filter(|choice| enabled(choice))
             .and_then(|choice| choice.target.clone());
         self.choices = choices;
-        self.status = status;
         self.selected = self.default_selection(kept.as_ref());
         self.select_visible(cx);
         if changed {
@@ -226,8 +222,7 @@ impl ModelMenu {
         let Some(row) = scrolled.iter().position(|&i| i == self.selected) else {
             return;
         };
-        let prefix =
-            usize::from(self.status.is_some()) + usize::from(self.shows_no_matches(&query));
+        let prefix = usize::from(self.shows_no_matches(&query));
         self.scroll.scroll_to_item(prefix + row);
     }
 
@@ -476,46 +471,6 @@ fn model_tag(tag: ModelTag, cx: &App) -> impl IntoElement {
         .child(tag.label())
 }
 
-/// The one status line: a spinner while checking, muted text, or an error in error colour.
-fn status_line(notice: &ModelMenuNotice, cx: &App) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    let (text, icon, color) = match notice {
-        ModelMenuNotice::Text(text) => (text, None, theme.text_muted),
-        ModelMenuNotice::Busy(text) => (
-            text,
-            Some(crate::hull_spinner::hull_spinner(MODEL_ICON_SIZE, true, cx)),
-            theme.text_muted,
-        ),
-        ModelMenuNotice::Error(text) => (
-            text,
-            Some(
-                Icon::new(IconName::TriangleAlert)
-                    .size(px(MODEL_ICON_SIZE))
-                    .text_color(theme.status_error)
-                    .into_any_element(),
-            ),
-            theme.status_error,
-        ),
-    };
-    div()
-        .id("model-menu-status")
-        .role(gpui::Role::Status)
-        .aria_label(text.clone())
-        .flex()
-        .items_start()
-        .gap(px(spacing::XS))
-        .px(px(spacing::SM))
-        .py(px(spacing::XS))
-        .text_size(px(META_SIZE))
-        .text_color(color)
-        .when(matches!(notice, ModelMenuNotice::Error(_)), |line| {
-            line.font_weight(gpui::FontWeight::SEMIBOLD)
-        })
-        .children(icon)
-        .child(div().min_w_0().whitespace_normal().child(text.clone()))
-        .test_support()
-}
-
 /// Approved FigCraft provider marks, shipped unmodified. Each mark is drawn in its exported fill colour.
 pub(in crate::composer_pill) fn provider_mark(
     provider: &str,
@@ -630,7 +585,6 @@ impl Render for ModelMenu {
                     .when(!fallback, |list| {
                         list.overflow_y_scroll().track_scroll(&self.scroll)
                     })
-                    .children(self.status.as_ref().map(|status| status_line(status, cx)))
                     .when(no_matches, |list| list.child(self.no_matches(cx)))
                     .children(rows.into_iter().map(|(index, heading)| {
                         let (scroll, active) = self.fallback_scroll.clone();

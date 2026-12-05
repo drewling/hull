@@ -540,18 +540,10 @@ fn refresh_menu_after_discovery_failure(
             .clone()
             .expect("open menu survives refresh");
         menu.update(cx, |menu, cx| {
-            menu.update_contents(
-                choices,
-                Some(ModelMenuNotice::Text("Couldn’t load models.".to_owned())),
-                cx,
-            );
+            menu.update_contents(choices, cx);
         });
         assert!(view.read(cx).props.model_menu_open);
         assert_eq!(menu.entity_id(), menu_id);
-        assert_eq!(
-            menu.read(cx).status,
-            Some(ModelMenuNotice::Text("Couldn’t load models.".to_owned()))
-        );
         assert!(
             menu.read(cx).choices.iter().any(|choice| {
                 choice.label == "GPT-4.1" && choice.target == Some(saved_target())
@@ -686,7 +678,6 @@ fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
                 target: Some(ModelChoiceTarget::OpenSettings),
                 ..Default::default()
             }];
-            view.props.model_menu_status = None;
             cx.notify();
         });
     });
@@ -904,7 +895,7 @@ fn retained_model_row_activates_its_displayed_target_after_reorder(cx: &mut Test
         menu.update(cx, |menu, cx| {
             let mut choices = menu.choices.clone();
             choices.swap(1, 2);
-            menu.update_contents(choices, menu.status.clone(), cx);
+            menu.update_contents(choices, cx);
         });
         window.dispatch_event(
             gpui::MouseUpEvent {
@@ -956,7 +947,7 @@ fn retained_model_row_rejects_disabled_or_filtered_target(cx: &mut TestAppContex
         menu.update(cx, |menu, cx| {
             let mut choices = menu.choices.clone();
             choices[1].disabled = true;
-            menu.update_contents(choices, menu.status.clone(), cx);
+            menu.update_contents(choices, cx);
         });
         window.dispatch_event(
             gpui::MouseUpEvent {
@@ -981,7 +972,7 @@ fn retained_model_row_rejects_disabled_or_filtered_target(cx: &mut TestAppContex
         menu.update(cx, |menu, cx| {
             let mut choices = menu.choices.clone();
             choices[1].disabled = false;
-            menu.update_contents(choices, menu.status.clone(), cx);
+            menu.update_contents(choices, cx);
         });
         window.draw(cx).clear(cx);
     });
@@ -1054,7 +1045,7 @@ fn retained_manage_providers_opens_settings_after_catalog_growth(cx: &mut TestAp
                 target: Some(explicit_target()),
                 ..Default::default()
             });
-            menu.update_contents(choices, menu.status.clone(), cx);
+            menu.update_contents(choices, cx);
         });
         window.dispatch_event(
             gpui::MouseUpEvent {
@@ -1091,8 +1082,7 @@ fn reordered_model_refresh_reveals_preserved_keyboard_target(cx: &mut TestAppCon
         let mut choices = menu.read(cx).choices.clone();
         let last = choices.remove(choices.len() - 2);
         choices.insert(1, last);
-        let status = menu.read(cx).status.clone();
-        menu.update(cx, |menu, cx| menu.update_contents(choices, status, cx));
+        menu.update(cx, |menu, cx| menu.update_contents(choices, cx));
     });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -1715,8 +1705,7 @@ fn model_wheel_position_survives_refresh_and_click_selects_without_send(cx: &mut
     window.update(|_, cx| {
         let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
         let choices = menu.read(cx).choices.clone();
-        let status = menu.read(cx).status.clone();
-        menu.update(cx, |menu, cx| menu.update_contents(choices, status, cx));
+        menu.update(cx, |menu, cx| menu.update_contents(choices, cx));
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(

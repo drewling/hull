@@ -327,7 +327,8 @@ impl AppShell {
             home.root_recovery_issue = previous.root_recovery_issue;
             home.root_recovery_path
                 .clone_from(&previous.root_recovery_path);
-            home.root_recovery_feedback = previous.root_recovery_feedback;
+            home.root_recovery_checking = previous.root_recovery_checking;
+            home.root_recovery_result = previous.root_recovery_result;
         }
         if let Some(previous) = self.completed_results.take() {
             let window = self.window_handle;

@@ -34,14 +34,6 @@ pub(crate) type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type ModelMenuState = Rc<std::cell::RefCell<Option<Entity<model_menu::ModelMenu>>>>;
 pub(crate) type ModelChoiceListener = Rc<dyn Fn(&ModelChoiceTarget, &mut Window, &mut App)>;
 
-/// The one line of status a model menu shows above its rows.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum ModelMenuNotice {
-    Text(String),
-    Busy(String),
-    Error(String),
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ModelChoiceTarget {
     OpenSettings,
@@ -225,7 +217,6 @@ pub(crate) struct ComposerStatus {
     pub model_menu_open: bool,
     pub compact_model_menu: bool,
     pub model_menu: ModelMenuState,
-    pub model_menu_status: Option<ModelMenuNotice>,
     pub recovery_notice: Option<ComposerRecoveryNotice>,
     pub error: Option<String>,
     pub error_action: Option<&'static str>,
