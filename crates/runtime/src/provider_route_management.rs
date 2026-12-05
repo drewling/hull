@@ -9,7 +9,7 @@ use hull_providers::{
     CredentialRef, DEFAULT_ANTHROPIC_API_ENDPOINT, DEFAULT_OPENAI_API_ENDPOINT,
     DEFAULT_OPENROUTER_API_ENDPOINT, ModelListCompleteness, ProviderError, ProviderKind, RouteAuth,
     RouteEntry, RouteFile,
-    adapters::{CredentialSource, DraftCredentialSource, KeychainCredentialStore, Secret},
+    adapters::{CredentialFileStore, CredentialSource, DraftCredentialSource, Secret},
     resolve_model_discovery_probe, valid_endpoint,
 };
 use tokio_util::sync::CancellationToken;
@@ -357,7 +357,7 @@ impl Runtime {
 
     /// Saves one explicitly selected model from a successful unsaved preview.
     ///
-    /// The operation keeps the current default route and stores API keys only in Keychain.
+    /// The operation keeps the current default route and stores API keys only in the credential file.
     ///
     /// # Errors
     /// Returns an error when Runtime cannot admit the operation or the selected model is invalid.
@@ -403,7 +403,11 @@ impl Runtime {
         let credentials = if previously_saved {
             None
         } else {
-            persist_route_add_credential(prepared.credential_ref.as_ref(), draft.api_key.as_ref())?
+            persist_route_add_credential(
+                data_dir,
+                prepared.credential_ref.as_ref(),
+                draft.api_key.as_ref(),
+            )?
         };
         let path = crate::host_provider_routes_path(data_dir);
         if let Err(error) =
@@ -474,17 +478,14 @@ fn prepare_route_add(
 }
 
 fn persist_route_add_credential(
+    data_dir: &Path,
     reference: Option<&CredentialRef>,
     secret: Option<&Arc<Secret>>,
-) -> Result<Option<(KeychainCredentialStore, CredentialRef)>, HostProviderConfigError> {
+) -> Result<Option<(CredentialFileStore, CredentialRef)>, HostProviderConfigError> {
     match (reference, secret) {
         (None, None) => Ok(None),
         (Some(reference), Some(secret)) => {
-            let store = KeychainCredentialStore::open().map_err(|_| {
-                HostProviderConfigError::Read(std::io::Error::other(
-                    "could not save provider credential",
-                ))
-            })?;
+            let store = CredentialFileStore::new(data_dir);
             store.set(reference, secret).map_err(|_| {
                 HostProviderConfigError::Read(std::io::Error::other(
                     "could not save provider credential",
@@ -496,9 +497,7 @@ fn persist_route_add_credential(
     }
 }
 
-fn clear_route_add_credential(
-    credentials: Option<(KeychainCredentialStore, CredentialRef)>,
-) -> bool {
+fn clear_route_add_credential(credentials: Option<(CredentialFileStore, CredentialRef)>) -> bool {
     credentials.is_none_or(|(store, reference)| store.clear(&reference).is_ok())
 }
 

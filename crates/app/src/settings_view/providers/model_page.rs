@@ -379,18 +379,6 @@ impl ProviderProfiles {
                             page.discovery_retryable = current.is_some();
                             return Err("Provider settings changed.".to_owned());
                         }
-                        if identified.credential_denied {
-                            page.discovery_retryable = false;
-                            if page.source == Some(ModelCatalogSource::BuiltIn) {
-                                page.source = None;
-                                let selected = &page.selected;
-                                let default_model = &page.default_model;
-                                page.models.retain(|model| {
-                                    selected.contains(&model.id)
-                                        || default_model.as_ref() == Some(&model.id)
-                                });
-                            }
-                        }
                         Ok(identified)
                     });
                     page.discovery_incomplete = matches!(
@@ -398,9 +386,6 @@ impl ProviderProfiles {
                         Ok(RouteModelDiscovery::Incomplete { .. })
                     );
                     match result {
-                        Ok(identified) if identified.credential_denied => {
-                            page.load_error = Some("Credential access was denied.".into());
-                        }
                         Ok(identified) => {
                             page.discovery_refused = identified.refused;
                             match identified.outcome {

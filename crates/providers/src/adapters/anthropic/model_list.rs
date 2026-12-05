@@ -53,7 +53,6 @@ pub(super) async fn list_models(
                             source: Box::new(ProviderError::Authentication),
                         }
                     }
-                    source if source.is_keychain_denied() => ProviderError::KeychainAccessDenied,
                     source => ProviderError::with_source(FailureKind::Authentication, source),
                 })?,
             true,

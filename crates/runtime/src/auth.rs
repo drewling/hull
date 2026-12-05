@@ -1,6 +1,6 @@
 //! Hull-owned provider authentication orchestration for the command line.
 //!
-//! OAuth tokens remain in the provider managers' dedicated Keychain namespaces. This module
+//! OAuth tokens remain in the provider managers' sections of the credential file. This module
 //! stores only the opaque credential reference associated with a configured route.
 
 use hull_providers::{
@@ -86,7 +86,6 @@ pub enum OAuthCredentialObservationState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CredentialLookupUnavailable {
-    KeychainAccessDenied,
     CredentialStateUnavailable,
 }
 
@@ -112,12 +111,8 @@ pub struct OAuthProfileCredentialObservation {
 pub enum AuthError {
     #[error("unsupported provider '{0}'; choose 'openai' or 'anthropic'")]
     UnsupportedProvider(String),
-    #[error("provider authentication failed; check Keychain access and try again")]
+    #[error("provider authentication failed; try again")]
     Provider,
-    #[error(
-        "No default Keychain is available. Set a default Keychain in Keychain Access, then try again."
-    )]
-    NoDefaultKeychain,
     #[error("provider sign-in was cancelled")]
     SignInCancelled,
     #[error("could not confirm provider sign-out; the route remains saved for retry")]
@@ -215,7 +210,7 @@ pub(crate) fn route_credential_reference(
 
 /// Checks whether local route metadata contains an opaque credential reference.
 ///
-/// This does not access the provider's credential store or Keychain.
+/// This does not read the credential file.
 ///
 /// # Errors
 /// Returns an error if the local credential metadata is invalid or unavailable.
@@ -243,27 +238,16 @@ fn log_auth_failure(stage: &'static str, error_class: &'static str) {
     tracing::warn!(stage, error_class, "provider sign-in step failed");
 }
 
-fn provider_auth_failure(stage: &'static str, error: &OAuthError) -> AuthError {
-    let error_class = if error.is_no_default_keychain() {
-        "no_default_keychain"
-    } else if error.is_keychain_denied() {
-        "keychain_access_denied"
-    } else {
-        "other"
-    };
-    log_auth_failure(stage, error_class);
-    if error.is_no_default_keychain() {
-        AuthError::NoDefaultKeychain
-    } else {
-        AuthError::Provider
-    }
+fn provider_auth_failure(stage: &'static str, _error: &OAuthError) -> AuthError {
+    log_auth_failure(stage, "other");
+    AuthError::Provider
 }
 
 /// Run the provider-owned OAuth browser flow, then atomically bind the resulting reference to a
 /// route profile. The authorization URL and all tokens are intentionally never printed.
 ///
 /// # Errors
-/// Returns a redacted error for Keychain, provider, browser, profile, or metadata failures.
+/// Returns a redacted error for credential, provider, browser, profile, or metadata failures.
 pub async fn login(
     data_dir: &Path,
     provider: AuthProvider,
@@ -287,7 +271,7 @@ pub(crate) async fn login_with_receipt(
     let credential = match provider {
         AuthProvider::OpenAi => {
             let sessions = Arc::new(
-                OpenAiSiwcSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
+                OpenAiSiwcSessionManager::new(data_dir)
                     .map_err(|error| provider_auth_failure("manager", &error))?,
             );
             let attempt = sessions
@@ -331,7 +315,7 @@ async fn login_anthropic(
     commit: hull_providers::adapters::CredentialCommit,
 ) -> Result<(), AuthError> {
     let sessions = Arc::new(
-        AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
+        AnthropicOAuthSessionManager::new(data_dir)
             .map_err(|error| provider_auth_failure("manager", &error))?,
     );
     let attempt = sessions
@@ -372,36 +356,22 @@ pub async fn observe_oauth_profile_credentials(
         Ok(None) => OAuthCredentialObservationState::NoSavedSession,
         Err(error) => classify_auth_error(&error),
         Ok(Some(reference)) => {
-            let result = match provider {
-                AuthProvider::OpenAi => {
-                    let manager = OpenAiSiwcSessionManager::new_with_lock_root(
-                        data_dir.join("oauth-refresh-locks"),
-                    );
-                    match manager {
-                        Ok(manager) => manager
-                            .session_expires_at(&reference)
-                            .await
-                            .map_err(|error| error.is_keychain_denied()),
-                        Err(_) => Err(false),
-                    }
-                }
-                AuthProvider::Anthropic => {
-                    let manager = AnthropicOAuthSessionManager::new_with_lock_root(
-                        data_dir.join("oauth-refresh-locks"),
-                    );
-                    match manager {
-                        Ok(manager) => manager
-                            .session_expires_at(&reference)
-                            .await
-                            .map_err(|error| error.is_keychain_denied()),
-                        Err(_) => Err(false),
-                    }
-                }
+            let expires_at = match provider {
+                AuthProvider::OpenAi => match OpenAiSiwcSessionManager::new(data_dir) {
+                    Ok(manager) => manager.session_expires_at(&reference).await,
+                    Err(error) => Err(error),
+                },
+                AuthProvider::Anthropic => match AnthropicOAuthSessionManager::new(data_dir) {
+                    Ok(manager) => manager.session_expires_at(&reference).await,
+                    Err(error) => Err(error),
+                },
             };
-            match result {
+            match expires_at {
                 Ok(None) => OAuthCredentialObservationState::NoSavedSession,
                 Ok(Some(expires_at)) => session_state(expires_at, observed_at_unix_seconds),
-                Err(keychain_denied) => classify_lookup_error(keychain_denied),
+                Err(_) => OAuthCredentialObservationState::LookupUnavailable {
+                    reason: CredentialLookupUnavailable::CredentialStateUnavailable,
+                },
             }
         }
     };
@@ -426,18 +396,6 @@ fn classify_auth_error(error: &AuthError) -> OAuthCredentialObservationState {
     OAuthCredentialObservationState::Uninspectable { reason }
 }
 
-fn classify_lookup_error(keychain_denied: bool) -> OAuthCredentialObservationState {
-    if keychain_denied {
-        OAuthCredentialObservationState::LookupUnavailable {
-            reason: CredentialLookupUnavailable::KeychainAccessDenied,
-        }
-    } else {
-        OAuthCredentialObservationState::LookupUnavailable {
-            reason: CredentialLookupUnavailable::CredentialStateUnavailable,
-        }
-    }
-}
-
 fn session_state(expires_at: u64, observed_at: u64) -> OAuthCredentialObservationState {
     OAuthCredentialObservationState::SavedSession {
         access_token_expires_at_unix_seconds: expires_at,
@@ -454,7 +412,7 @@ fn unix_time_seconds() -> u64 {
 /// Sign out only the selected route profile and remove its opaque local reference.
 ///
 /// # Errors
-/// Returns a redacted error for Keychain, provider, profile, or metadata failures.
+/// Returns a redacted error for credential, provider, profile, or metadata failures.
 pub async fn logout(
     data_dir: &Path,
     provider: AuthProvider,
@@ -470,25 +428,21 @@ pub async fn logout(
         move |reference, commit| async move {
             match provider {
                 AuthProvider::OpenAi => {
-                    let outcome = OpenAiSiwcSessionManager::new_with_lock_root(
-                        sign_out_data_dir.join("oauth-refresh-locks"),
-                    )
-                    .map_err(|_| AuthError::Provider)?
-                    .sign_out(&reference, Some(commit))
-                    .await
-                    .map_err(|_| AuthError::Provider)?;
+                    let outcome = OpenAiSiwcSessionManager::new(&sign_out_data_dir)
+                        .map_err(|_| AuthError::Provider)?
+                        .sign_out(&reference, Some(commit))
+                        .await
+                        .map_err(|_| AuthError::Provider)?;
                     if outcome == RevocationOutcome::NotConfirmed {
                         return Err(AuthError::RevocationUnconfirmed);
                     }
                 }
                 AuthProvider::Anthropic => {
-                    AnthropicOAuthSessionManager::new_with_lock_root(
-                        sign_out_data_dir.join("oauth-refresh-locks"),
-                    )
-                    .map_err(|_| AuthError::Provider)?
-                    .sign_out(&reference, Some(commit))
-                    .await
-                    .map_err(|_| AuthError::Provider)?;
+                    AnthropicOAuthSessionManager::new(&sign_out_data_dir)
+                        .map_err(|_| AuthError::Provider)?
+                        .sign_out(&reference, Some(commit))
+                        .await
+                        .map_err(|_| AuthError::Provider)?;
                 }
             }
             Ok(())

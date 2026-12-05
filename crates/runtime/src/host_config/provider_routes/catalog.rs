@@ -94,7 +94,7 @@ mod tests {
     use crate::host_config::{host_provider_routes_path, load_host_provider_routes};
 
     #[test]
-    fn catalog_model_alias_preserves_the_source_keychain_identity() {
+    fn catalog_model_alias_preserves_the_source_credential_identity() {
         let root = tempfile::tempdir().unwrap();
         let path = host_provider_routes_path(root.path());
         let models = hull_providers::models_for_provider("openai").collect::<Vec<_>>();

@@ -133,7 +133,6 @@ fn identified(outcome: RouteModelDiscovery) -> hull_runtime::IdentifiedRouteMode
         outcome,
         built_in: false,
         cached: false,
-        credential_denied: false,
         refused: false,
     }
 }
@@ -323,39 +322,6 @@ fn denied_only_route_has_no_retry_target() {
 }
 
 #[test]
-fn credential_denial_discards_fallback_payload_without_retry() {
-    let denied_route = route("denied");
-    let mut result = identified(RouteModelDiscovery::Complete {
-        models: vec![hull_runtime::ProviderModel {
-            supported_efforts: Vec::new(),
-            id: "fallback-model".to_owned(),
-            display_name: None,
-            context_window_tokens: None,
-            max_output_tokens: None,
-            pricing: None,
-        }],
-    });
-    result.built_in = true;
-    result.credential_denied = true;
-    let (models, status, retry, completed, denied) = list_routes_until(
-        std::slice::from_ref(&denied_route),
-        |_| {
-            let result = result.clone();
-            Box::pin(async move { Ok(result) })
-        },
-        budget_never,
-        || false,
-    )
-    .now_or_never()
-    .expect("synthetic discovery completes");
-    assert!(models.is_empty());
-    assert_eq!(status, Ok(DiscoveryStatus::Failed));
-    assert!(retry.is_empty());
-    assert!(completed.is_empty());
-    assert_eq!(denied, vec![denied_route]);
-}
-
-#[test]
 fn incomplete_route_keeps_returned_models_without_an_error() {
     let routes = [route("a")];
     let (found, status) = run(&routes, |_| incomplete_models(&["m1"]), budget_never, false);
@@ -423,7 +389,7 @@ fn a_cancelled_listing_starts_no_route() {
 }
 
 #[gpui::test]
-async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_keychain(
+async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_saved_credentials(
     test_cx: &mut TestAppContext,
 ) {
     crate::theme::prepare_test_app_context(test_cx);
@@ -490,7 +456,6 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
         },
         built_in: true,
         cached: false,
-        credential_denied: false,
         refused: true,
     };
     assert!(matches!(
@@ -571,9 +536,7 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
             vec![(
                 route.clone(),
                 identity.clone(),
-                if identified.credential_denied {
-                    Some(super::RouteDiscoveryDenial::Credential)
-                } else if identified.refused {
+                if identified.refused {
                     Some(super::RouteDiscoveryDenial::Provider)
                 } else {
                     None
@@ -610,52 +573,6 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
             choice.target,
             Some(crate::composer_pill::ModelChoiceTarget::RetryDiscovery(_))
         )));
-    });
-    let mut credential_denied = identified.clone();
-    credential_denied.credential_denied = true;
-    credential_denied.refused = false;
-    let result = list_routes_until(
-        std::slice::from_ref(&route),
-        |_| {
-            let identified = credential_denied.clone();
-            Box::pin(async move { Ok(identified) })
-        },
-        budget_never,
-        || false,
-    )
-    .await;
-    picker.update(test_cx, |picker, cx| {
-        super::update_discovered_models(
-            picker,
-            &request,
-            result,
-            vec![(
-                route.clone(),
-                identity,
-                Some(super::RouteDiscoveryDenial::Credential),
-            )],
-            None,
-            cx,
-        );
-        let choices = picker.choices();
-        assert!(
-            choices
-                .iter()
-                .any(|choice| { choice.label == "Saved Older Model" && choice.selected })
-        );
-        assert!(!choices.iter().any(|choice| {
-            choice
-                .tags
-                .contains(&crate::composer_pill::ModelTag::BuiltIn)
-        }));
-        assert_eq!(
-            picker.menu_status(),
-            Some(crate::composer_pill::ModelMenuNotice::Text(
-                "macOS denied access to a saved provider credential.".to_owned()
-            ))
-        );
-        assert!(picker.discovery_retry_routes.is_empty());
-        assert!(picker.discovery_reopen_routes.is_empty());
     });
     drop(picker);
     executor

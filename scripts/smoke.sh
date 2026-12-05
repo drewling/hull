@@ -94,7 +94,7 @@ fi
 R=$D/root; mkdir -p "$R/.agents/skills/poem-style" "$R/.agents/commands"
 AUTH=${SMOKE_AUTH_DIR:?set SMOKE_AUTH_DIR to a directory holding API-key provider-routes.json}
 if ! jq -e '(.routes | type == "array" and length > 0) and all(.routes[]; (.auth // "api_key") == "api_key")' "$AUTH/provider-routes.json" > /dev/null; then
-  echo "Smoke requires API-key routes; OAuth references share the real Keychain session." >&2
+  echo "Smoke requires API-key routes; OAuth routes read the real credential file; use API-key routes or a seeded scratch data dir." >&2
   exit 1
 fi
 cp "$AUTH/provider-routes.json" "$D/data/"

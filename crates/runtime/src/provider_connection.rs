@@ -134,7 +134,7 @@ pub const PROVIDER_CHECK_FAILED_MESSAGE: &str =
     "Couldn't check your providers. Open Settings > Providers.";
 
 impl Runtime {
-    /// Lists configured OAuth connection choices without accessing Keychain or starting login.
+    /// Lists configured OAuth connection choices without reading credentials or starting login.
     ///
     /// # Errors
     /// Returns an error if the provider route configuration cannot be read or parsed.

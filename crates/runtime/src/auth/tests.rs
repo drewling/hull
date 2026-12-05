@@ -1,34 +1,12 @@
 use super::{
-    AuthError, AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
-    OAuthCredentialObservationState, OAuthProfileCredentialObservation, classify_auth_error,
-    classify_lookup_error, credential_for_async, credential_reference_configured, metadata_worker,
-    observe_oauth_profile_credentials, open_browser_with, read_metadata, remove_credential,
-    route_credential_reference, session_state, set_credential, set_credential_async,
-    spawn_logout_operation,
+    AuthError, AuthProvider, CredentialUninspectable, OAuthCredentialObservationState,
+    OAuthProfileCredentialObservation, classify_auth_error, credential_for_async,
+    credential_reference_configured, metadata_worker, observe_oauth_profile_credentials,
+    open_browser_with, read_metadata, remove_credential, route_credential_reference, session_state,
+    set_credential, set_credential_async, spawn_logout_operation,
 };
 use hull_providers::CredentialRef;
 use std::fs;
-
-#[test]
-fn sign_in_reports_a_missing_default_keychain_without_exposing_the_cause() {
-    use hull_providers::adapters::OAuthError;
-    use std::sync::Arc;
-
-    let cause = Arc::new(std::io::Error::other("private keychain detail"));
-    let missing =
-        super::provider_auth_failure("begin", &OAuthError::NoDefaultKeychainCause(cause.clone()));
-    assert!(matches!(missing, AuthError::NoDefaultKeychain));
-    assert_eq!(
-        missing.to_string(),
-        "No default Keychain is available. Set a default Keychain in Keychain Access, then try again."
-    );
-    let denied = super::provider_auth_failure("complete", &OAuthError::KeychainDeniedCause(cause));
-    assert!(matches!(denied, AuthError::Provider));
-    assert!(matches!(
-        super::provider_auth_failure("begin", &OAuthError::Other),
-        AuthError::Provider
-    ));
-}
 
 #[derive(Clone)]
 struct TraceBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
@@ -371,19 +349,7 @@ fn expired_access_token_does_not_claim_session_or_refresh_is_unusable() {
 }
 
 #[test]
-fn credential_lookup_failures_keep_safe_distinctions() {
-    assert_eq!(
-        classify_lookup_error(true),
-        OAuthCredentialObservationState::LookupUnavailable {
-            reason: CredentialLookupUnavailable::KeychainAccessDenied,
-        }
-    );
-    assert_eq!(
-        classify_lookup_error(false),
-        OAuthCredentialObservationState::LookupUnavailable {
-            reason: CredentialLookupUnavailable::CredentialStateUnavailable,
-        }
-    );
+fn credential_failures_keep_safe_distinctions() {
     assert_eq!(
         classify_auth_error(&AuthError::InvalidMetadata),
         OAuthCredentialObservationState::Uninspectable {
@@ -715,50 +681,30 @@ fn provider_auth_failures_log_only_finite_stages_and_safe_classes() {
         .without_time()
         .with_writer(TraceBuffer(trace_bytes.clone()))
         .finish();
-    let keychain_error = super::OAuthError::KeychainDeniedCause(std::sync::Arc::new(
-        std::io::Error::other("private platform detail"),
-    ));
-    let no_default_keychain_error = super::OAuthError::NoDefaultKeychainCause(std::sync::Arc::new(
-        std::io::Error::other("private default-keychain detail"),
-    ));
     let other_error = super::OAuthError::OtherCause(std::sync::Arc::new(std::io::Error::other(
         "private provider detail",
     )));
 
     let errors = tracing::subscriber::with_default(subscriber, || {
-        let manager = super::provider_auth_failure("manager", &keychain_error);
-        let keychain_read =
-            super::provider_auth_failure("keychain_read", &no_default_keychain_error);
         let begin = super::provider_auth_failure("begin", &other_error);
         let complete = super::provider_auth_failure("complete", &super::OAuthError::Other);
         super::log_auth_failure("metadata", "read_failed");
         super::log_auth_failure("metadata", "write_failed");
-        (manager, keychain_read, begin, complete)
+        (begin, complete)
     });
 
     assert_eq!(
         errors.0.to_string(),
-        "provider authentication failed; check Keychain access and try again"
+        "provider authentication failed; try again"
     );
-    assert_eq!(
-        errors.1.to_string(),
-        "No default Keychain is available. Set a default Keychain in Keychain Access, then try again."
-    );
-    assert_eq!(errors.2.to_string(), errors.0.to_string());
-    assert_eq!(errors.3.to_string(), errors.0.to_string());
+    assert_eq!(errors.1.to_string(), errors.0.to_string());
     let diagnostics = String::from_utf8(trace_bytes.lock().unwrap().clone()).unwrap();
-    assert!(diagnostics.contains("stage=\"manager\""));
-    assert!(diagnostics.contains("stage=\"keychain_read\""));
     assert!(diagnostics.contains("stage=\"begin\""));
     assert!(diagnostics.contains("stage=\"complete\""));
     assert!(diagnostics.contains("stage=\"metadata\""));
-    assert!(diagnostics.contains("error_class=\"keychain_access_denied\""));
-    assert!(diagnostics.contains("error_class=\"no_default_keychain\""));
     assert!(diagnostics.contains("error_class=\"other\""));
     assert!(diagnostics.contains("error_class=\"read_failed\""));
     assert!(diagnostics.contains("error_class=\"write_failed\""));
-    assert!(!diagnostics.contains("private platform detail"));
-    assert!(!diagnostics.contains("private default-keychain detail"));
     assert!(!diagnostics.contains("private provider detail"));
 }
 

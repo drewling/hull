@@ -189,7 +189,7 @@ enum AuthSubcommand {
         #[arg(long)]
         route: Option<String>,
     },
-    /// Show credential-reference metadata; `--check` reads the Keychain session.
+    /// Show credential-reference metadata; `--check` reads the saved session.
     Status {
         #[arg(long)]
         check: bool,

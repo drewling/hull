@@ -24,17 +24,9 @@ impl BeginFailureStep {
 }
 
 pub(super) fn record_begin_failure(step: BeginFailureStep, error: OAuthError) -> OAuthError {
-    let error_class = if error.is_no_default_keychain() {
-        "no_default_keychain"
-    } else if error.is_keychain_denied() {
-        "keychain_access_denied"
-    } else {
-        "other"
-    };
     tracing::warn!(
         stage = "begin",
         substep = step.as_str(),
-        error_class,
         "provider sign-in step failed"
     );
     error

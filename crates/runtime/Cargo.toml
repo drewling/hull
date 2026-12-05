@@ -38,10 +38,6 @@ httpdate.workspace = true
 html2md-rs.workspace = true
 url.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
-security-framework.workspace = true
-security-framework-sys.workspace = true
-
 [dev-dependencies]
 hull-runtime = { path = ".", features = ["test-support"] }
 rusqlite.workspace = true
