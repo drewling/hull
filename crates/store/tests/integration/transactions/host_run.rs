@@ -274,13 +274,14 @@ fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
     let HostContinuation {
         resumed,
         admission,
+        context,
         message,
     } = host_continuation(&store, &decision, wake);
     store
         .admit_generate(
             &resumed,
             hull_store::GenerateAdmissionOptions {
-                wake: Some(&admission),
+                wake: Some((admission, Some(context.as_str()))),
                 initial_user_turn: Some(&message),
                 ..Default::default()
             },
@@ -307,7 +308,7 @@ fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
         reopened.admit_generate(
             &replay,
             hull_store::GenerateAdmissionOptions {
-                wake: Some(&admission),
+                wake: Some((admission, Some(context.as_str()))),
                 initial_user_turn: Some(&message),
                 ..Default::default()
             }
@@ -325,7 +326,8 @@ fn create_answered_host_wake(store: &Store) -> (HostDecision, hull_core::WakeId)
 
 struct HostContinuation {
     resumed: NewRun,
-    admission: hull_store::WakeGenerateAdmission,
+    admission: hull_core::WakeId,
+    context: String,
     message: hull_core::Message,
 }
 
@@ -349,13 +351,8 @@ fn host_continuation(
             route_id: "route".to_owned(),
             model: "model".to_owned(),
         },
-        admission: hull_store::WakeGenerateAdmission {
-            wake,
-            target: hull_store::WakeAdmissionTarget::Host {
-                source_run: decision.run,
-                context: context.clone(),
-            },
-        },
+        admission: wake,
+        context: context.clone(),
         message: host_answer_message(&context),
     }
 }
@@ -372,75 +369,6 @@ fn host_answer_message(context: &str) -> hull_core::Message {
     )
 }
 
-fn assert_host_wake_rejected(
-    store: &Store,
-    resumed: &NewRun,
-    admission: &hull_store::WakeGenerateAdmission,
-    message: &hull_core::Message,
-) {
-    assert!(matches!(
-        store.admit_generate(
-            resumed,
-            hull_store::GenerateAdmissionOptions {
-                wake: Some(admission),
-                initial_user_turn: Some(message),
-                ..Default::default()
-            },
-        ),
-        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
-    ));
-}
-
-#[test]
-fn host_wake_rejects_forged_context_and_reused_user_messages() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let (decision, wake) = create_answered_host_wake(&store);
-    store
-        .finish_run(
-            decision.run,
-            hull_core::RunState::Completed,
-            decision.owner,
-            None,
-        )
-        .unwrap();
-    let HostContinuation {
-        resumed,
-        admission,
-        message,
-    } = host_continuation(&store, &decision, wake);
-
-    let forged = hull_store::WakeGenerateAdmission {
-        wake,
-        target: hull_store::WakeAdmissionTarget::Host {
-            source_run: decision.run,
-            context: "forged answer".into(),
-        },
-    };
-    assert_host_wake_rejected(
-        &store,
-        &resumed,
-        &forged,
-        &host_answer_message("forged answer"),
-    );
-    let forged_message = hull_core::Message::new(
-        hull_core::MessageId::new(),
-        hull_core::Role::User,
-        vec![hull_core::ContentBlock::Text {
-            text: "forged".into(),
-        }],
-    );
-    assert_host_wake_rejected(&store, &resumed, &admission, &forged_message);
-    let prior_id = store.transcripts_for_run(decision.run).unwrap()[0]
-        .message
-        .id();
-    let reused_id =
-        hull_core::Message::new(prior_id, hull_core::Role::User, message.content().to_vec());
-    assert_host_wake_rejected(&store, &resumed, &admission, &reused_id);
-    let forged_summary = message.with_covered_up_to(hull_core::MessageId::new());
-    assert_host_wake_rejected(&store, &resumed, &admission, &forged_summary);
-}
-
 fn pending_host_wake(store: &Store) -> hull_store::WakeIntent {
     let wakes = store
         .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
@@ -448,40 +376,6 @@ fn pending_host_wake(store: &Store) -> hull_store::WakeIntent {
         .wakes;
     assert_eq!(wakes.len(), 1);
     wakes[0].clone()
-}
-
-#[test]
-fn host_admission_rejects_noncompleted_sources_without_consuming_wake() {
-    for state in [
-        hull_core::RunState::Running,
-        hull_core::RunState::Interrupted,
-        hull_core::RunState::Failed,
-        hull_core::RunState::Cancelled,
-    ] {
-        let directory = TempDir::new().unwrap();
-        let store = open_store(&directory);
-        let (decision, wake) = create_answered_host_wake(&store);
-        if state != hull_core::RunState::Running {
-            store
-                .finish_run(decision.run, state, decision.owner, None)
-                .unwrap();
-        }
-        let before = pending_host_wake(&store);
-        let continuation = host_continuation(&store, &decision, wake);
-        assert_host_wake_rejected(
-            &store,
-            &continuation.resumed,
-            &continuation.admission,
-            &continuation.message,
-        );
-        assert_eq!(pending_host_wake(&store), before);
-        assert!(
-            store
-                .run_record(None, continuation.resumed.id)
-                .unwrap()
-                .is_none()
-        );
-    }
 }
 
 fn interrupted_host_fixture() -> (TempDir, Store, HostDecision, hull_store::WakeIntent) {

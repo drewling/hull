@@ -248,7 +248,7 @@ async fn prepare_first_admission(
     runtime: &Runtime,
     input: &GenerateInnerInput,
     routes: &PreparedGenerationRoutes,
-    wake_admission: Option<hull_store::WakeGenerateAdmission>,
+    wake_admission: Option<(hull_core::WakeId, Option<String>)>,
 ) -> Result<(hull_core::RunContext, Vec<Message>, u64), RuntimeError> {
     let initial_user_turn = if input.persist_user_turn {
         input
@@ -273,7 +273,9 @@ async fn prepare_first_admission(
             let admitted = store.admit_generate(
                 &run,
                 hull_store::GenerateAdmissionOptions {
-                    wake: wake_admission.as_ref(),
+                    wake: wake_admission
+                        .as_ref()
+                        .map(|(wake, context)| (*wake, context.as_deref())),
                     initial_user_turn: initial_user_turn.as_ref(),
                     pending_message: pending_message.as_ref(),
                 },

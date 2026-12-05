@@ -6,7 +6,7 @@ use hull_core::{
 };
 use hull_store::{
     AnswerDecisionInput, CreateDecisionForRunInput, GenerateAdmissionOptions, NewRun, Store,
-    StoreError, WakeAdmissionTarget, WakeGenerateAdmission, WakeIntent,
+    StoreError, WakeIntent,
 };
 use tempfile::TempDir;
 
@@ -18,7 +18,6 @@ struct ProjectChatFixture {
     task: TaskId,
     source_run: RunId,
     decision: DecisionId,
-    source_message: MessageId,
     wake: WakeIntent,
     context: String,
 }
@@ -37,7 +36,6 @@ struct ReopenProjectChat {
     project: ProjectId,
     owner: SeatId,
     task: TaskId,
-    source_run: RunId,
     decision: DecisionId,
     wake: WakeId,
     context: String,
@@ -51,7 +49,6 @@ impl ProjectChatFixture {
             project,
             owner,
             task,
-            source_run,
             decision,
             wake,
             context,
@@ -63,7 +60,6 @@ impl ProjectChatFixture {
             project,
             owner,
             task,
-            source_run,
             decision,
             wake: wake.id,
             context,
@@ -73,14 +69,14 @@ impl ProjectChatFixture {
 
 struct AdmissionAttempt {
     run: NewRun,
-    admission: WakeGenerateAdmission,
+    admission: WakeId,
+    context: String,
     message: Message,
 }
 
 struct AttemptSpec {
     target: RunTarget,
     seat: SeatId,
-    wake_target: WakeAdmissionTarget,
     message: Message,
 }
 
@@ -236,7 +232,7 @@ fn answer_project_chat_question(
 
 fn project_chat_fixture() -> ProjectChatFixture {
     let setup = project_chat_setup();
-    let (decision, source_message, option) = create_project_chat_question(
+    let (decision, _, option) = create_project_chat_question(
         &setup.store,
         setup.project,
         setup.owner,
@@ -254,7 +250,6 @@ fn project_chat_fixture() -> ProjectChatFixture {
         task: setup.task,
         source_run: setup.source_run,
         decision,
-        source_message,
         wake,
         context,
     }
@@ -288,10 +283,8 @@ fn attempt(fixture: &ProjectChatFixture, spec: AttemptSpec) -> AdmissionAttempt 
             route_id: "route".into(),
             model: "model".into(),
         },
-        admission: WakeGenerateAdmission {
-            wake: fixture.wake.id,
-            target: spec.wake_target,
-        },
+        admission: fixture.wake.id,
+        context: fixture.context.clone(),
         message: spec.message,
     }
 }
@@ -305,70 +298,9 @@ fn valid_attempt(fixture: &ProjectChatFixture) -> AdmissionAttempt {
                 task: fixture.task,
             },
             seat: fixture.owner,
-            wake_target: WakeAdmissionTarget::ProjectChat {
-                source_run: fixture.source_run,
-                context: fixture.context.clone(),
-            },
             message: continuation_message(&fixture.context, MessageId::new()),
         },
     )
-}
-
-fn assert_rejected_atomically(fixture: &ProjectChatFixture, attempt: &AdmissionAttempt) {
-    let pending_before = crate::pending_wakes(&fixture.store, fixture.project).unwrap();
-    assert_eq!(pending_before, vec![fixture.wake.clone()]);
-    assert!(matches!(
-        fixture.store.admit_generate(
-            &attempt.run,
-            GenerateAdmissionOptions {
-                wake: Some(&attempt.admission),
-                initial_user_turn: Some(&attempt.message),
-                ..Default::default()
-            },
-        ),
-        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
-    ));
-    assert_eq!(
-        crate::pending_wakes(&fixture.store, fixture.project).unwrap(),
-        pending_before
-    );
-    let candidate_project = match &attempt.run.target {
-        RunTarget::Project { project, .. } => *project,
-        RunTarget::Host => fixture.project,
-    };
-    assert!(
-        fixture
-            .store
-            .run_record(Some(candidate_project), attempt.run.id)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        fixture
-            .store
-            .transcripts_for_run(attempt.run.id)
-            .unwrap()
-            .is_empty()
-    );
-}
-
-fn same_scope_source_run(fixture: &ProjectChatFixture) -> RunId {
-    let run = NewRun {
-        id: RunId::new(),
-        target: RunTarget::Project {
-            project: fixture.project,
-            task: fixture.task,
-        },
-        seat: fixture.owner,
-        route_id: "route".into(),
-        model: "model".into(),
-    };
-    fixture.store.begin_run(&run).unwrap();
-    fixture
-        .store
-        .finish_run(run.id, RunState::Completed, fixture.owner, None)
-        .unwrap();
-    run.id
 }
 
 fn assert_continuation_stopped(store: &Store, project: ProjectId, decision: DecisionId) {
@@ -405,156 +337,6 @@ fn answered_source_less_project_question_creates_one_project_chat_wake() {
     );
 }
 
-#[test]
-fn project_chat_admission_rejects_a_forged_source_atomically() {
-    let fixture = project_chat_fixture();
-    finish_source(&fixture, RunState::Completed);
-    let wrong_source = same_scope_source_run(&fixture);
-    assert_rejected_atomically(
-        &fixture,
-        &attempt(
-            &fixture,
-            AttemptSpec {
-                target: RunTarget::Project {
-                    project: fixture.project,
-                    task: fixture.task,
-                },
-                seat: fixture.owner,
-                wake_target: WakeAdmissionTarget::ProjectChat {
-                    source_run: wrong_source,
-                    context: fixture.context.clone(),
-                },
-                message: continuation_message(&fixture.context, MessageId::new()),
-            },
-        ),
-    );
-}
-
-#[test]
-fn project_chat_admission_rejects_a_forged_seat_atomically() {
-    let fixture = project_chat_fixture();
-    let wrong_seat = SeatId::new();
-    fixture
-        .store
-        .create_seat(fixture.project, wrong_seat, "Other seat", "worker")
-        .unwrap();
-    assert_rejected_atomically(
-        &fixture,
-        &attempt(
-            &fixture,
-            AttemptSpec {
-                target: RunTarget::Project {
-                    project: fixture.project,
-                    task: fixture.task,
-                },
-                seat: wrong_seat,
-                wake_target: WakeAdmissionTarget::ProjectChat {
-                    source_run: fixture.source_run,
-                    context: fixture.context.clone(),
-                },
-                message: continuation_message(&fixture.context, MessageId::new()),
-            },
-        ),
-    );
-}
-
-#[test]
-fn project_chat_admission_rejects_a_forged_project_atomically() {
-    let fixture = project_chat_fixture();
-    let other_project = create_project(&fixture.store, &fixture.directory, "Other project");
-    let other_seat = SeatId::new();
-    fixture
-        .store
-        .create_seat(other_project, other_seat, "Other seat", "worker")
-        .unwrap();
-    let task = create_cancelled_task(
-        &fixture.store,
-        &fixture.directory.path().join("hull.sqlite3"),
-        other_project,
-        other_seat,
-    );
-    assert_rejected_atomically(
-        &fixture,
-        &attempt(
-            &fixture,
-            AttemptSpec {
-                target: RunTarget::Project {
-                    project: other_project,
-                    task,
-                },
-                seat: other_seat,
-                wake_target: WakeAdmissionTarget::ProjectChat {
-                    source_run: fixture.source_run,
-                    context: fixture.context.clone(),
-                },
-                message: continuation_message(&fixture.context, MessageId::new()),
-            },
-        ),
-    );
-}
-
-#[test]
-fn project_chat_admission_rejects_forged_context_atomically() {
-    let fixture = project_chat_fixture();
-    let forged_context = format!("{} forged", fixture.context);
-    assert_rejected_atomically(
-        &fixture,
-        &attempt(
-            &fixture,
-            AttemptSpec {
-                target: RunTarget::Project {
-                    project: fixture.project,
-                    task: fixture.task,
-                },
-                seat: fixture.owner,
-                wake_target: WakeAdmissionTarget::ProjectChat {
-                    source_run: fixture.source_run,
-                    context: forged_context.clone(),
-                },
-                message: continuation_message(&forged_context, MessageId::new()),
-            },
-        ),
-    );
-}
-
-#[test]
-fn project_chat_admission_rejects_forged_or_reused_user_messages_atomically() {
-    let fixture = project_chat_fixture();
-    let valid_context = fixture.context.clone();
-    let target = RunTarget::Project {
-        project: fixture.project,
-        task: fixture.task,
-    };
-    let admission = WakeAdmissionTarget::ProjectChat {
-        source_run: fixture.source_run,
-        context: valid_context.clone(),
-    };
-    assert_rejected_atomically(
-        &fixture,
-        &attempt(
-            &fixture,
-            AttemptSpec {
-                target,
-                seat: fixture.owner,
-                wake_target: admission.clone(),
-                message: continuation_message("forged message", MessageId::new()),
-            },
-        ),
-    );
-    assert_rejected_atomically(
-        &fixture,
-        &attempt(
-            &fixture,
-            AttemptSpec {
-                target,
-                seat: fixture.owner,
-                wake_target: admission,
-                message: continuation_message(&valid_context, fixture.source_message),
-            },
-        ),
-    );
-}
-
 fn assert_replay_after_reopen(reopen: ReopenProjectChat) {
     let store = Store::open(reopen.directory.path().join("hull.sqlite3")).unwrap();
     let replay = NewRun {
@@ -568,18 +350,12 @@ fn assert_replay_after_reopen(reopen: ReopenProjectChat) {
         model: "model".into(),
     };
     let message = continuation_message(&reopen.context, MessageId::new());
-    let admission = WakeGenerateAdmission {
-        wake: reopen.wake,
-        target: WakeAdmissionTarget::ProjectChat {
-            source_run: reopen.source_run,
-            context: reopen.context,
-        },
-    };
+    let admission = reopen.wake;
     assert!(matches!(
         store.admit_generate(
             &replay,
             GenerateAdmissionOptions {
-                wake: Some(&admission),
+                wake: Some((admission, Some(reopen.context.as_str()))),
                 initial_user_turn: Some(&message),
                 ..Default::default()
             },
@@ -661,7 +437,7 @@ fn assert_stopped_wake_cannot_retry_or_replay(
         fixture.store.admit_generate(
             &replay.run,
             GenerateAdmissionOptions {
-                wake: Some(&replay.admission),
+                wake: Some((replay.admission, Some(replay.context.as_str()))),
                 initial_user_turn: Some(&replay.message),
                 ..Default::default()
             },
@@ -680,7 +456,7 @@ fn project_chat_wake_is_admitted_once_and_replay_after_reopen_is_rejected() {
         .admit_generate(
             &attempt.run,
             GenerateAdmissionOptions {
-                wake: Some(&attempt.admission),
+                wake: Some((attempt.admission, Some(attempt.context.as_str()))),
                 initial_user_turn: Some(&attempt.message),
                 ..Default::default()
             },

@@ -58,9 +58,7 @@ pub use decision::{
     AwayTriageClaim, AwayTriageClaimMode, CreateDecisionForRunInput, DecisionHistoryPage,
     DecisionReadScope, DecisionRecord, StopRunWithDecisionInput,
 };
-pub use generation_admission::{
-    GenerateAdmissionOptions, WakeAdmissionTarget, WakeGenerateAdmission,
-};
+pub use generation_admission::GenerateAdmissionOptions;
 pub use hull_core::MAX_DUE_WAKE_PAGE_SIZE;
 pub use hull_core::NewRun;
 pub use hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
