@@ -5,7 +5,7 @@ use hull_core::{
     DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState,
     DecisionUrgency, DecisionValue, ProjectId, Scope, SeatId, SliceId, TaskId, Timestamp,
 };
-use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, Store};
+use hull_store::{CreateDecisionInput, Store};
 use tempfile::TempDir;
 
 #[test]
@@ -213,15 +213,6 @@ fn create_slice_decisions(
         })
         .unwrap();
     store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(seat),
-            owner: Some(seat),
-            user_override_reason: None,
-        })
-        .unwrap();
-    store
         .create_decision(CreateDecisionInput {
             actor: Actor::Seat(seat),
             owner: seat,
@@ -268,18 +259,11 @@ fn decision_request(
             task: Some(task),
             requester,
         },
-        route: vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(requester),
-                entered_at: now,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: now,
-                state: DecisionHopState::Waiting,
-            },
-        ],
+        route: vec![DecisionRouteHop {
+            holder: Actor::User,
+            entered_at: now,
+            state: DecisionHopState::Current,
+        }],
         current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,

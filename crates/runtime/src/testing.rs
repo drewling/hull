@@ -127,7 +127,6 @@ pub fn seed_inbox_questions(
     projects: &[(hull_core::ProjectId, &str, &std::path::Path)],
     seats: &[(hull_core::ProjectId, SeatId, &str)],
     requests: impl IntoIterator<Item = hull_core::DecisionRequest>,
-    advance_to_user: bool,
 ) -> Result<(), crate::RuntimeError> {
     let store = hull_store::Store::open(root.path().join("hull.sqlite"))
         .map_err(crate::RuntimeError::from_store)?;
@@ -142,7 +141,6 @@ pub fn seed_inbox_questions(
             .map_err(crate::RuntimeError::from_store)?;
     }
     for request in requests {
-        let decision = request.id;
         let owner = request.origin.requester;
         let actor = Actor::Seat(owner);
         store
@@ -152,17 +150,6 @@ pub fn seed_inbox_questions(
                 request,
             })
             .map_err(crate::RuntimeError::from_store)?;
-        if advance_to_user {
-            store
-                .advance_decision_route(hull_core::AdvanceDecisionRouteInput {
-                    decision,
-                    expected_revision: hull_core::DecisionRevision::FIRST,
-                    actor,
-                    owner: Some(owner),
-                    user_override_reason: None,
-                })
-                .map_err(crate::RuntimeError::from_store)?;
-        }
     }
     Ok(())
 }

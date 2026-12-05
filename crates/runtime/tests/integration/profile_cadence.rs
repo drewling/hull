@@ -10,8 +10,8 @@ use hull_core::{
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, HostProviderRouteSettings,
-    ProviderRegistration, Runtime, ShutdownMode,
+    AnswerDecisionInput, CreateDecisionInput, HostProviderRouteSettings, ProviderRegistration,
+    Runtime, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::Store;
@@ -286,18 +286,11 @@ pub(super) fn create_question(
             task: None,
             requester: seat,
         },
-        route: vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(seat),
-                entered_at: now,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: now,
-                state: DecisionHopState::Waiting,
-            },
-        ],
+        route: vec![DecisionRouteHop {
+            holder: Actor::User,
+            entered_at: now,
+            state: DecisionHopState::Current,
+        }],
         current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
@@ -322,15 +315,6 @@ pub(super) fn create_question(
             actor: Actor::Seat(seat),
             owner: seat,
             request,
-        })
-        .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(seat),
-            owner: Some(seat),
-            user_override_reason: None,
         })
         .unwrap();
     AnswerDecisionInput {

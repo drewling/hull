@@ -1,8 +1,8 @@
-use super::{AdvanceDecisionRouteInput, AnswerDecisionInput, insert_snapshot, latest_decision};
+use super::{AnswerDecisionInput, insert_snapshot};
 use crate::{Store, StoreError};
 use hull_core::{
     Actor, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision, DecisionScope,
-    DecisionSnapshot, DecisionSource, DecisionState, RunState, Scope, Timestamp,
+    DecisionSnapshot, DecisionSource, DecisionState, RunState, Scope,
 };
 use rusqlite::{TransactionBehavior, params};
 
@@ -98,122 +98,6 @@ impl Store {
                 Actor::Seat(input.owner),
                 super::DecisionActivity::Opened,
             )?;
-            transaction.commit()?;
-            Ok(())
-        })
-    }
-
-    /// Advances a decision to its next persisted route hop.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for stale revisions, unauthorized actors, or invalid route state.
-    pub fn advance_decision_route(
-        &self,
-        input: AdvanceDecisionRouteInput,
-    ) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let mut record = latest_decision(&transaction, input.decision)?;
-            let request = &mut record.request;
-            if request.state != DecisionState::Open {
-                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
-            }
-            if request.revision != input.expected_revision {
-                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
-            }
-            let current_hop = request.current_hop.ok_or(StoreError::Decision(crate::DecisionErrorKind::InvalidPayload))?;
-            let current = usize::try_from(current_hop).map_err(|_| StoreError::Decision(crate::DecisionErrorKind::InvalidPayload))?;
-            let current_route_hop = request
-                .route
-                .get(current)
-                .ok_or(StoreError::Decision(crate::DecisionErrorKind::InvalidPayload))?;
-            let current_holder = current_route_hop.holder;
-            let next = current.checked_add(1).ok_or(StoreError::Decision(crate::DecisionErrorKind::InvalidPayload))?;
-            let next_hop = *request
-                .route
-                .get(next)
-                .ok_or(StoreError::Run(crate::RunErrorKind::InvalidTransition))?;
-            let is_override = input.actor == Actor::User && current_holder != Actor::User;
-            if input.actor == current_holder {
-                match (input.actor, input.owner) {
-                    (Actor::Seat(seat), Some(owner)) if seat == owner => {
-                        super::validate_decision_seat(&transaction, request.scope, seat)?;
-                    }
-                    (Actor::User, None) => {}
-                    _ => return Err(StoreError::Decision(crate::DecisionErrorKind::NotAuthorized)),
-                }
-                if input.user_override_reason.is_some() {
-                    return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidPayload));
-                }
-            } else if is_override {
-                if input.owner.is_some()
-                    || input
-                        .user_override_reason
-                        .as_deref()
-                        .is_none_or(|reason| reason.trim().is_empty())
-                {
-                    return Err(StoreError::Decision(crate::DecisionErrorKind::NotAuthorized));
-                }
-            } else {
-                return Err(StoreError::Decision(crate::DecisionErrorKind::NotAuthorized));
-            }
-            if next_hop.state != DecisionHopState::Waiting {
-                return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
-            }
-            let next_revision = request.revision.next().ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
-            request.route[current].state = DecisionHopState::Superseded;
-            request.route[next].state = DecisionHopState::Current;
-            request.route[next].entered_at = Timestamp::now();
-            request.current_hop = Some(
-                u32::try_from(next)
-                    .map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?,
-            );
-            request.revision = next_revision;
-            let snapshot = record;
-            if is_override && let Some(reason) = input.user_override_reason.as_deref() {
-                let evidence_id = hull_core::EventId::new();
-                crate::user_profile::record_decision_evidence(
-                    &transaction,
-                    hull_core::ProfileEvidenceSource::Override(input.decision),
-                    evidence_id,
-                    &format!(
-                        "Question: {}\nUser override: {}",
-                        crate::user_profile::bounded_evidence_field(
-                            &snapshot.request.question,
-                            768
-                        ),
-                        crate::user_profile::bounded_evidence_field(reason, 1024),
-                    ),
-                )?;
-            }
-            let decision = input.decision.to_string();
-            transaction.execute(
-                "UPDATE decisions SET revision=?2, route_json=?3, current_hop=?4,
-                 current_holder_json=?5 WHERE decision_id=?1",
-                params![
-                    decision,
-                    i64::try_from(next_revision.get()).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
-                    serde_json::to_string(&snapshot.request.route)?,
-                    snapshot.request.current_hop,
-                    serde_json::to_string(&next_hop.holder)?,
-                ],
-            )?;
-            let activity_id = super::append_decision_activity(
-                &transaction,
-                &snapshot,
-                input.actor,
-                super::DecisionActivity::Routed {
-                    reason: input.user_override_reason.as_deref(),
-                },
-            )?;
-            if let Some(reason) = input.user_override_reason {
-                transaction.execute(
-                    "UPDATE decisions SET override_reasons_json=json_insert(override_reasons_json,'$[#]',json_object('activity_id',?2,'reason',?3)) WHERE decision_id=?1",
-                    params![decision, activity_id, reason],
-                )?;
-            }
             transaction.commit()?;
             Ok(())
         })

@@ -19,7 +19,7 @@ use hull_core::{
     ToolOutcome, ToolResult,
 };
 use hull_runtime::{Runtime, ShutdownMode};
-use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, ReplaceSeatTodoPlanInput, Store};
+use hull_store::{CreateDecisionInput, ReplaceSeatTodoPlanInput, Store};
 use std::{fs, path::PathBuf, process::ExitCode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1232,13 +1232,6 @@ fn seed_questions(
             |batch| format!("{question} (batch {batch})"),
         );
         let request = seed_question(store, project, seat, &question, options)?;
-        store.advance_decision_route(AdvanceDecisionRouteInput {
-            decision: request.id,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(seat),
-            owner: Some(seat),
-            user_override_reason: None,
-        })?;
         requests.push((request, seat));
     }
     Ok(requests)
@@ -1262,18 +1255,11 @@ fn seed_question(
             task: None,
             requester: seat,
         },
-        route: vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(seat),
-                entered_at: created_at,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: created_at,
-                state: DecisionHopState::Waiting,
-            },
-        ],
+        route: vec![DecisionRouteHop {
+            holder: Actor::User,
+            entered_at: created_at,
+            state: DecisionHopState::Current,
+        }],
         current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,

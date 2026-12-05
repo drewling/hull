@@ -8,7 +8,7 @@ fn unconfirmed_questions(
     tokio::runtime::Runtime,
     crate::runtime_data::RuntimeProjectData,
 ) {
-    use hull_core::{DecisionHopState, DecisionRouteHop, Scope};
+    use hull_core::Scope;
     use hull_runtime::{Runtime, testing::seed_inbox_questions};
 
     let root = tempfile::tempdir().unwrap();
@@ -21,15 +21,6 @@ fn unconfirmed_questions(
         let mut request = snapshot.request;
         request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
         request.origin.requester = requester;
-        request.route[0].state = DecisionHopState::Waiting;
-        request.route.insert(
-            0,
-            DecisionRouteHop {
-                holder: Actor::Seat(requester),
-                entered_at: request.created_at,
-                state: DecisionHopState::Current,
-            },
-        );
         request
     });
     seed_inbox_questions(
@@ -37,7 +28,6 @@ fn unconfirmed_questions(
         &[(project, "Inbox", &project_root)],
         &[(project, requester, "Requester")],
         requests,
-        true,
     )
     .unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();

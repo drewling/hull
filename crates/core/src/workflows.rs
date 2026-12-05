@@ -36,16 +36,6 @@ pub struct CreateDecisionInput {
     pub request: DecisionRequest,
 }
 
-/// A request to advance a decision to its next holder.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct AdvanceDecisionRouteInput {
-    pub decision: DecisionId,
-    pub expected_revision: DecisionRevision,
-    pub actor: crate::Actor,
-    pub owner: Option<crate::SeatId>,
-    pub user_override_reason: Option<String>,
-}
-
 /// A user or seat answer and the wake to create after it is recorded.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AnswerDecisionInput {
