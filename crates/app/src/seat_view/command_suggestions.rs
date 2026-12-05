@@ -7,7 +7,7 @@ use gpui_component::{ElementExt as _, FocusableExt as _, Icon, ThemeStyled as _,
 use gpui_kit::TestSupportExt;
 use hull_runtime::commands::{CommandEntry, CommandKind, CommandRegistry, CommandScope};
 
-use crate::components::{ActionVariant, apply_action_variant};
+use crate::components::{ActionVariant, variant_button};
 use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
@@ -344,8 +344,7 @@ impl SeatView {
                 }
             }
         }
-        let manage_skills =
-            apply_action_variant(Button::new("manage-skills"), ActionVariant::Quiet);
+        let manage_skills = variant_button("manage-skills", ActionVariant::Quiet);
         let target = self.target;
         let rendered_draft = text.to_string();
         Some(
@@ -460,74 +459,74 @@ impl SeatView {
             || "Hull built-in".to_owned(),
             |path| path.display().to_string(),
         );
-        let button = Button::new(format!("seat-command-suggestion-{target:?}-{index}"));
-        apply_action_variant(button, ActionVariant::Quiet)
-            .w_full()
-            .h(px(crate::theme::CONTROL_HEIGHT))
-            .menu_row_style(cx)
-            .focus_ring(false)
-            .focus(|style| crate::components::composer_menu_row_focus(style, cx))
-            .px_0()
-            .justify_start()
-            .child(
-                crate::components::composer_menu_row(false, cx)
-                    .when(selected, |row| row.bg(cx.hull_theme().selected))
-                    .gap(px(spacing::XS))
-                    .child(
-                        div()
-                            .w(px(COMMAND_MENU_NAME_WIDTH))
+        variant_button(
+            format!("seat-command-suggestion-{target:?}-{index}"),
+            ActionVariant::Quiet,
+        )
+        .w_full()
+        .h(px(crate::theme::CONTROL_HEIGHT))
+        .menu_row_style(cx)
+        .focus_ring(false)
+        .focus(|style| crate::components::composer_menu_row_focus(style, cx))
+        .px_0()
+        .justify_start()
+        .child(
+            crate::components::composer_menu_row(false, cx)
+                .when(selected, |row| row.bg(cx.hull_theme().selected))
+                .gap(px(spacing::XS))
+                .child(
+                    div()
+                        .w(px(COMMAND_MENU_NAME_WIDTH))
+                        .flex_shrink_0()
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(cx.hull_theme().text)
+                        .truncate()
+                        .child(format!("/{}", entry.name)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(META_SIZE))
+                        .text_color(cx.hull_theme().text_muted)
+                        .truncate()
+                        .child(entry.description.clone()),
+                )
+                .when(selected, |row| {
+                    row.child(
+                        svg()
+                            .path("icons/corner-down-left.svg")
+                            .size(px(INLINE_ICON_SIZE))
                             .flex_shrink_0()
-                            .text_size(px(crate::theme::BODY_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(cx.hull_theme().text)
-                            .truncate()
-                            .child(format!("/{}", entry.name)),
+                            .text_color(cx.hull_theme().text_faint),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(META_SIZE))
-                            .text_color(cx.hull_theme().text_muted)
-                            .truncate()
-                            .child(entry.description.clone()),
-                    )
-                    .when(selected, |row| {
-                        row.child(
-                            svg()
-                                .path("icons/corner-down-left.svg")
-                                .size(px(INLINE_ICON_SIZE))
-                                .flex_shrink_0()
-                                .text_color(cx.hull_theme().text_faint),
-                        )
-                    }),
-            )
-            .accessibility_label(accessibility_label)
-            .tooltip(format!("/{} · {source_path}", entry.name))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                let current = view.editor.read(cx).value();
-                let eligible = view.active
-                    && view.target == target
-                    && current.as_str() == rendered_draft
-                    && !view.transcript.read(cx).is_initial_hull_history_pending()
-                    && view.command_task.is_none()
-                    && view.command_dismissed.as_deref() != Some(current.as_str())
-                    && command_query(&current).is_some_and(|query| {
-                        view.command_registry
-                            .as_ref()
-                            .and_then(|result| result.as_ref().ok())
-                            .is_some_and(|registry| {
-                                command_suggestion_indices(registry, &query)
-                                    .into_iter()
-                                    .any(|index| {
-                                        registry.entries().get(index) == Some(&rendered_entry)
-                                    })
-                            })
-                    });
-                if eligible {
-                    view.select_command_suggestion(&value, window, cx);
-                }
-            }))
+                }),
+        )
+        .accessibility_label(accessibility_label)
+        .tooltip(format!("/{} · {source_path}", entry.name))
+        .on_click(cx.listener(move |view, _, window, cx| {
+            let current = view.editor.read(cx).value();
+            let eligible = view.active
+                && view.target == target
+                && current.as_str() == rendered_draft
+                && !view.transcript.read(cx).is_initial_hull_history_pending()
+                && view.command_task.is_none()
+                && view.command_dismissed.as_deref() != Some(current.as_str())
+                && command_query(&current).is_some_and(|query| {
+                    view.command_registry
+                        .as_ref()
+                        .and_then(|result| result.as_ref().ok())
+                        .is_some_and(|registry| {
+                            command_suggestion_indices(registry, &query)
+                                .into_iter()
+                                .any(|index| registry.entries().get(index) == Some(&rendered_entry))
+                        })
+                });
+            if eligible {
+                view.select_command_suggestion(&value, window, cx);
+            }
+        }))
     }
 
     pub(super) fn handle_command_suggestion_action(

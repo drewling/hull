@@ -9,7 +9,6 @@ use gpui::{
     AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
-use gpui_component::button::Button;
 use gpui_component::input::InputState;
 use gpui_component::{Disableable, ElementExt as _, h_flex, popover::Popover};
 
@@ -301,11 +300,10 @@ impl ProviderProfiles {
             })
             .collect();
         let disabled = options.is_empty() || self.default_saving;
-        let select =
-            crate::components::select_trigger(Button::new("settings-default-model"), disabled, cx)
-                .label(label)
-                .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
-                .disabled(disabled);
+        let select = crate::components::select_trigger("settings-default-model", disabled, cx)
+            .label(label)
+            .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
+            .disabled(disabled);
         let select = if disabled {
             select.into_any_element()
         } else {
