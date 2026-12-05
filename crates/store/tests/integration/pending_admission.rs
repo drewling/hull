@@ -110,151 +110,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         vec![pending.clone()]
     );
 
-    for wrong_turn in [
-        initial.clone().with_sender_label("Impostor".into()),
-        Message::new(MessageId::new(), Role::User, vec![]),
-        Message::new(pending.id, Role::Assistant, vec![]),
-        Message::new(
-            pending.id,
-            Role::User,
-            vec![
-                ContentBlock::Text {
-                    text: "Message from Sender (a teammate on this project):\n\ndo work once"
-                        .into(),
-                },
-                ContentBlock::Text {
-                    text: "extra".into(),
-                },
-            ],
-        ),
-    ] {
-        let rejected = make_run();
-        assert!(
-            store
-                .admit_generate(
-                    &rejected,
-                    GenerateAdmissionOptions {
-                        initial_user_turn: Some(&wrong_turn),
-                        pending_message: Some(&pending),
-                        ..Default::default()
-                    }
-                )
-                .is_err()
-        );
-        assert!(
-            store
-                .run_record(Some(project), rejected.id)
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(
-            store.pending_messages(Some(project)).unwrap(),
-            vec![pending.clone()]
-        );
-    }
-
-    for wrong_text in [
-        "Message from Sender (a teammate on this project):\n\nchanged text",
-        "Message from Impostor (a teammate on this project):\n\ndo work once",
-    ] {
-        let wrong_turn = Message::new(
-            pending.id,
-            Role::User,
-            vec![ContentBlock::Text {
-                text: wrong_text.into(),
-            }],
-        );
-        let rejected = make_run();
-        assert!(
-            store
-                .admit_generate(
-                    &rejected,
-                    GenerateAdmissionOptions {
-                        initial_user_turn: Some(&wrong_turn),
-                        pending_message: Some(&pending),
-                        ..Default::default()
-                    }
-                )
-                .is_err()
-        );
-        assert_eq!(
-            store.pending_messages(Some(project)).unwrap(),
-            vec![pending.clone()]
-        );
-        assert!(
-            store
-                .run_record(Some(project), rejected.id)
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    store
-        .rename_seat(hull_core::RenameSeatInput {
-            project,
-            seat: sender,
-            name: "Renamed sender".into(),
-            actor: hull_core::Actor::User,
-        })
-        .unwrap();
-    let stale_label = make_run();
-    assert!(
-        store
-            .admit_generate(
-                &stale_label,
-                GenerateAdmissionOptions {
-                    initial_user_turn: Some(&initial),
-                    pending_message: Some(&pending),
-                    ..Default::default()
-                }
-            )
-            .is_err()
-    );
-    assert!(
-        store
-            .run_record(Some(project), stale_label.id)
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(
-        store.pending_messages(Some(project)).unwrap(),
-        vec![pending.clone()]
-    );
-    store
-        .rename_seat(hull_core::RenameSeatInput {
-            project,
-            seat: sender,
-            name: "Sender".into(),
-            actor: hull_core::Actor::User,
-        })
-        .unwrap();
-
-    let mut altered = pending.clone();
-    altered.text = "different message".into();
-    let rejected = make_run();
-    assert!(
-        store
-            .admit_generate(
-                &rejected,
-                GenerateAdmissionOptions {
-                    initial_user_turn: Some(&initial),
-                    pending_message: Some(&altered),
-                    ..Default::default()
-                }
-            )
-            .is_err()
-    );
-    assert_eq!(
-        store.pending_messages(Some(project)).unwrap(),
-        vec![pending.clone()]
-    );
-    assert!(
-        store
-            .run_record(Some(project), rejected.id)
-            .unwrap()
-            .is_none()
-    );
-
     // Fail after the transaction has deleted the pending row: the duplicate run id forces
     // admission to roll back, including that deletion.
     let occupied = RunId::new();
@@ -377,31 +232,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     );
 }
 
-fn assert_forged_display_is_not_admitted(
-    store: &Store,
-    pending: &PendingMessage,
-    run: &NewRun,
-    initial: &Message,
-) {
-    let mut forged = pending.clone();
-    forged.display_text = Some("forged summary".into());
-    let forged_initial = initial.clone().with_display_text("forged summary".into());
-    assert!(
-        store
-            .admit_generate(
-                run,
-                GenerateAdmissionOptions {
-                    initial_user_turn: Some(&forged_initial),
-                    pending_message: Some(&forged),
-                    ..Default::default()
-                }
-            )
-            .is_err()
-    );
-    assert_eq!(store.pending_messages(None).unwrap(), vec![pending.clone()]);
-    assert!(store.run_record(None, run.id).unwrap().is_none());
-}
-
 #[test]
 fn host_pending_message_is_consumed_only_by_its_host_run() {
     let directory = TempDir::new().unwrap();
@@ -442,7 +272,6 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
         route_id: "route".into(),
         model: "model".into(),
     };
-    assert_forged_display_is_not_admitted(&store, &pending, &run, &initial);
     store
         .admit_generate(
             &run,

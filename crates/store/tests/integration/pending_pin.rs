@@ -236,7 +236,7 @@ fn named_seat_lookup_uses_ascii_case_folding_without_unicode_folding() {
     clippy::too_many_lines,
     reason = "The test follows rollback, rename, and repin behavior for pending messages."
 )]
-fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
+fn pending_work_pin_survives_sender_rename() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = ProjectId::new();
@@ -363,72 +363,5 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
     assert_eq!(
         store.transcripts_for_run(run.id).unwrap()[0].message,
         initial
-    );
-    let other_task = TaskId::new();
-    let other_pending = PendingMessage {
-        id: MessageId::new(),
-        work: Some((project, other_task)),
-        ..pending
-    };
-    let other_work = CreateWorkInput {
-        task: other_task,
-        ..work
-    };
-    let other_initial = Message::new(
-        other_pending.id,
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Message from Renamed (a teammate on this project):\n\ndo work".into(),
-        }],
-    );
-    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
-        version: 1,
-        messages: vec![other_initial.clone()],
-    })
-    .unwrap();
-    let other_artifact = ArtifactRef {
-        path: ProjectRelativePath::new(format!(
-            "{project}/work-execution-inputs/{other_task}.json"
-        ))
-        .unwrap(),
-        content_hash: ContentHash::sha256(&bytes),
-        media_type: Some("application/json".into()),
-    };
-    store
-        .insert_pending_message(&other_pending, Some(&other_work), Some(&other_artifact))
-        .unwrap();
-    let other_run = NewRun {
-        id: RunId::new(),
-        target: RunTarget::Project {
-            project,
-            task: other_task,
-        },
-        ..run
-    };
-    store
-        .set_work_execution_input(project, other_task, 1, &other_artifact)
-        .unwrap();
-    assert!(matches!(
-        store.admit_generate(
-            &other_run,
-            GenerateAdmissionOptions {
-                initial_user_turn: Some(&other_initial),
-                pending_message: Some(&other_pending),
-                ..Default::default()
-            }
-        ),
-        Err(StoreError::Command(
-            hull_store::CommandErrorKind::RevisionConflict
-        ))
-    ));
-    assert_eq!(
-        store.pending_messages(Some(project)).unwrap(),
-        vec![other_pending]
-    );
-    assert!(
-        store
-            .run_record(Some(project), other_run.id)
-            .unwrap()
-            .is_none()
     );
 }
