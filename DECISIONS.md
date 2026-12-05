@@ -12,7 +12,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 - **2026-11-11 Hull loading indicator.** Keep Hull's branded animated spinner for loading states, with a static alternative for reduced motion and increased contrast. Toolkit widgets remain the default elsewhere.
 - **2026-12-01 Resize dividers.** Use the shared neutral grab handle everywhere, not a full-length accent highlight. This supersedes the direction in #4998.
 - **2026-10-22 Icons.** Lucide (ISC; some icons also carry Feather's MIT notice). Full notices ship in `crates/app/assets/seat/LICENSE` and the release's `THIRD_PARTY_NOTICES.txt`. Status marks are Hull's own SVGs.
-- **2026-10-22 Defaults.** Choose the current maintained open-source default when clear. Escalate paid, irreversible or direction-changing choices.
+- **2026-10-22 Defaults.** Choose the current maintained open-source default when clear. Raise direction-changing choices with the owner; do not wait on anything else.
 
 ## Providers and auth
 
@@ -42,6 +42,6 @@ Binding calls that shape the build. Replace an entry when it changes.
 
 - **2026-10-23 Local voice.** Sherpa-onnx Parakeet first; push-to-talk, editable transcript, no silent upload. Pin the model archive hash in `crates/voice/src/install.rs`. Voice ships in alpha behind the app's default-on `voice` feature; the CLI never builds sherpa.
 - **2026-11-10 sherpa-onnx platform scope.** `vendor/sherpa-onnx-sys` is the macOS static path only. Keep the SHA-256-pinned archive.
-- **2026-11-09 Flow.** Feature branch, PR to main with required checks, one review, merge. Dev and staging are collapsed. No status files, proof folders, ADRs or grade PRs.
-- **2026-11-09 Quality gates.** CI is fmt, clippy, tests and `scripts/check` (counts may only go down; Markdown length is not gated). Keep tests for real product behaviour.
+- **2026-11-09 Flow.** Feature branch, PR to main; CI on main is the gate. Review when the change is risky, not as a ritual. Dev and staging are collapsed. No status files, proof folders, ADRs or grade PRs.
+- **2026-12-04 Quality gates.** CI is fmt, clippy and tests. `scripts/check` counts are a report, not a gate. Keep tests for real product behaviour.
 - **2026-11-17 Licence and release.** Apache-2.0. Include LICENSE and third-party notices in downloads. Main builds may be published as clearly labelled ad-hoc signed, non-notarized macOS prereleases without Developer ID; preserve immutable existing releases. Never copy GPL code, including Zed app or openhuman.

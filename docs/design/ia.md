@@ -1,6 +1,6 @@
 # Hull app map
 
-The UX authority. The desktop captures below and screenshots in [`references/mobbin/`](references/mobbin/README.md) set the bar; they are not mockups to copy. A new or restructured screen gets a spec in `screens/` first (one page, at most 40 lines: job, primary action, layout, states, keys). Every UI PR names the job below that it serves.
+The app's structure and jobs. Live FigCraft is the visual spec; the screenshots in [`references/mobbin/`](references/mobbin/README.md) are reference only.
 
 ## Structure
 
