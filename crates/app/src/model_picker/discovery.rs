@@ -4,7 +4,7 @@ use gpui::{AsyncApp, Context, WeakEntity};
 use hull_runtime::{HostProviderRouteSettings, RouteId, SeatModelSelectionView};
 use tokio_util::sync::CancellationToken;
 
-use super::{DiscoveredModel, ModelMenuNotice, ModelPicker, pending_failure_message};
+use super::{DiscoveredModel, ModelPicker};
 use crate::model_catalog::{self, ModelSource};
 
 /// Overall budget for listing every connected route before the picker stops waiting.
@@ -20,12 +20,10 @@ impl ModelPicker {
         }
         let Some(seat) = self.seat else {
             self.loading = false;
-            self.status = Some("Choose an available seat to select its model.".to_owned());
             cx.notify();
             return;
         };
         self.loading = true;
-        self.menu_notice = None;
         if discover_models {
             self.discovery_problem = None;
             self.discovery_note = None;
@@ -51,10 +49,9 @@ impl ModelPicker {
             let selection = data.seat_model_selection(seat).await;
             let loaded = this
                 .update(cx, |this, cx| {
-                    update_selection(this, selection, settings, cx)
+                    this.install_selection(selection, settings, cx)
                 })
-                .ok()
-                .is_some_and(|loaded| loaded);
+                .unwrap_or(false);
             if loaded && !routes.is_empty() {
                 discover(&this, cx, &data, routes, &cancellation).await;
             }
@@ -157,7 +154,8 @@ async fn discover(
         this.discovery_cancellation = None;
         if timed_out {
             cancellation.cancel();
-            this.discovery_problem = Some("Loading models took too long.".to_owned());
+            this.discovery_problem
+                .get_or_insert_with(|| "Loading models took too long.".to_owned());
         }
         this.finish_discovery(cx);
     })
@@ -206,75 +204,34 @@ impl ModelPicker {
     }
 
     fn finish_discovery(&mut self, cx: &mut Context<Self>) {
-        let message = self
-            .discovery_problem
-            .clone()
-            .or_else(|| self.discovery_note.clone());
-        if !self.saved_notice_pending {
-            self.status = message;
-        }
         self.sync_open_menu(cx);
         cx.notify();
     }
-}
 
-fn update_selection(
-    this: &mut ModelPicker,
-    selection: Result<SeatModelSelectionView, String>,
-    settings: Result<HostProviderRouteSettings, String>,
-    cx: &mut Context<ModelPicker>,
-) -> bool {
-    this.loading = false;
-    let selection_loaded = match (selection, settings) {
-        (Ok(selection), settings) => install_selection(this, &selection, settings),
-        (Err(_), Ok(settings)) => {
-            this.selection = None;
-            this.settings = Some(settings);
-            this.menu_notice = Some(this.selection_unavailable_notice());
-            this.status = None;
-            false
+    /// Installs a freshly read selection. Returns whether discovery may follow.
+    fn install_selection(
+        &mut self,
+        selection: Result<SeatModelSelectionView, String>,
+        settings: Result<HostProviderRouteSettings, String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.loading = false;
+        self.settings = selection
+            .as_ref()
+            .ok()
+            .and_then(|selection| selection.route_settings.clone())
+            .or_else(|| settings.ok());
+        self.selection = selection.ok();
+        self.saved_notice_pending &= self
+            .selection
+            .as_ref()
+            .is_some_and(|view| view.selection.pending.is_some() && !view.selection.pending_failed);
+        let loaded = self.selection.is_some() && self.settings.is_some();
+        if !loaded {
+            self.cancel_discovery();
         }
-        (Err(_), Err(_)) => {
-            this.selection = None;
-            this.settings = None;
-            this.menu_notice = Some(ModelMenuNotice::SelectionUnavailableNoRoutes);
-            this.status = None;
-            false
-        }
-    };
-    if !selection_loaded {
-        this.cancel_discovery();
-    }
-    this.sync_open_menu(cx);
-    cx.notify();
-    selection_loaded
-}
-
-fn install_selection(
-    this: &mut ModelPicker,
-    selection: &SeatModelSelectionView,
-    settings: Result<HostProviderRouteSettings, String>,
-) -> bool {
-    let route_settings = selection.route_settings.clone().or_else(|| settings.ok());
-    this.selection = Some(selection.clone());
-    this.settings = route_settings.clone();
-    this.status = None;
-    this.saved_notice_pending &=
-        selection.selection.pending.is_some() && !selection.selection.pending_failed;
-    if this.saved_notice_pending {
-        this.status = Some(super::MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
-    }
-    if selection.selection.pending_failed {
-        this.saved_notice_pending = false;
-        this.menu_notice = Some(ModelMenuNotice::PendingModelFailed(Some(
-            pending_failure_message(selection),
-        )));
-        route_settings.is_some()
-    } else if route_settings.is_none() {
-        this.menu_notice = Some(ModelMenuNotice::ModelDetailsUnavailable);
-        false
-    } else {
-        this.menu_notice = None;
-        true
+        self.sync_open_menu(cx);
+        cx.notify();
+        loaded
     }
 }

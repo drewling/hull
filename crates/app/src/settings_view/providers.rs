@@ -340,7 +340,6 @@ impl ProviderProfiles {
                 .as_ref()
                 .map(|menu| menu.read(cx).fallback_scroll.clone())
                 .unwrap_or_default();
-            let content_fallback = fallback.clone();
             let weak = cx.weak_entity();
             let handler: crate::composer_pill::ModelChoiceListener =
                 std::rc::Rc::new(move |target, window, cx| {
@@ -372,7 +371,8 @@ impl ProviderProfiles {
                     }
                     let instance = cx.new(|cx| {
                         crate::composer_pill::model_menu::ModelMenu::new(
-                            (choices.clone(), None, false, content_fallback.clone()),
+                            (choices.clone(), None),
+                            true,
                             Some(handler.clone()),
                             None,
                             window,

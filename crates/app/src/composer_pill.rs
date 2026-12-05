@@ -19,7 +19,6 @@ mod effort;
 mod focus;
 mod model_chip;
 pub(crate) mod model_menu;
-mod model_warning;
 mod outline;
 mod status;
 mod surface;
@@ -35,22 +34,19 @@ pub(crate) type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type ModelMenuState = Rc<std::cell::RefCell<Option<Entity<model_menu::ModelMenu>>>>;
 pub(crate) type ModelChoiceListener = Rc<dyn Fn(&ModelChoiceTarget, &mut Window, &mut App)>;
 
+/// The one line of status a model menu shows above its rows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ModelMenuNotice {
     Text(String),
-    Checking,
-    Refreshing,
-    SelectionUnavailableWithRoutes,
-    SelectionUnavailableNoRoutes,
-    PendingModelFailed(Option<String>),
-    ModelDetailsUnavailable,
+    Busy(String),
+    Error(String),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ModelChoiceTarget {
     OpenSettings,
-    RefreshSelection,
-    RetryDiscovery,
+    /// Reload the saved selection and ask the connected providers for their models again.
+    Refresh,
     Configured(SeatModelRoute),
     Catalog {
         source_route: hull_runtime::RouteId,
@@ -90,14 +86,6 @@ impl ModelTag {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum ModelPickerChoiceStyle {
-    #[default]
-    Standard,
-    InlineRetry,
-    StandaloneAction,
-}
-
 #[derive(Clone, Default, Eq, PartialEq)]
 pub(crate) struct ModelPickerChoice {
     pub heading: Option<String>,
@@ -106,11 +94,20 @@ pub(crate) struct ModelPickerChoice {
     pub route_label: Option<String>,
     pub target: Option<ModelChoiceTarget>,
     pub selected: bool,
-    /// Prevents selection when a route is unavailable, without requiring reason copy.
     pub disabled: bool,
+    /// Why the row cannot be chosen; shown under its label.
     pub disabled_reason: Option<String>,
     pub tags: Vec<ModelTag>,
-    pub style: ModelPickerChoiceStyle,
+}
+
+impl ModelPickerChoice {
+    /// A row that chooses a model, as opposed to an action such as refresh or manage providers.
+    pub(crate) fn is_model(&self) -> bool {
+        matches!(
+            self.target,
+            Some(ModelChoiceTarget::Configured(_) | ModelChoiceTarget::Catalog { .. })
+        )
+    }
 }
 
 #[derive(Clone)]

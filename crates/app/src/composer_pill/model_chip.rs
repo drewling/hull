@@ -8,7 +8,7 @@ use std::rc::Rc;
 use super::focus::{ModelFocusTarget, UnavailablePickerPolicy, model_focus_target};
 use super::{
     CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, Composer, ComposerEvent,
-    ModelChipState, ModelChoiceTarget, ModelPickerChoice, model_menu,
+    ModelChipState, model_menu,
 };
 use crate::theme::{
     CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing,
@@ -339,9 +339,8 @@ impl Composer {
                 (
                     self.status.model_choices.clone(),
                     self.status.model_menu_status.clone(),
-                    true,
-                    Default::default(),
                 ),
+                false,
                 Some(handler),
                 Some(return_focus.clone()),
                 window,
@@ -513,7 +512,11 @@ impl Composer {
     ) -> AnyElement {
         let open = self.status.model_menu_open;
         let keyboard_open = Self::open_listener(cx);
-        let search_available = offers_model_search(&self.status.model_choices);
+        let search_available = self
+            .status
+            .model_choices
+            .iter()
+            .any(super::ModelPickerChoice::is_model);
         // Connect-only empty menus use the row chevron as guidance; keyboard hints are shown only
         // when the menu contains models to search and choose.
         let legend = (open && search_available && window.last_input_was_keyboard())
@@ -603,15 +606,6 @@ impl Composer {
     }
 }
 
-fn offers_model_search(choices: &[ModelPickerChoice]) -> bool {
-    choices.iter().any(|choice| {
-        matches!(
-            choice.target,
-            Some(ModelChoiceTarget::Configured(_) | ModelChoiceTarget::Catalog { .. })
-        )
-    })
-}
-
 /// Keyboard hints for the open picker, with search only when the menu contains model choices.
 fn picker_legend(cx: &gpui::App) -> impl IntoElement {
     let hints = [("↑↓", "move"), ("↵", "select"), ("esc", "close")];
@@ -644,27 +638,4 @@ fn picker_legend(cx: &gpui::App) -> impl IntoElement {
                 .child("←")
                 .child("search"),
         )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn provider_recovery_actions_do_not_advertise_model_search() {
-        let connect = ModelPickerChoice {
-            target: Some(ModelChoiceTarget::OpenSettings),
-            ..Default::default()
-        };
-        let model = ModelPickerChoice {
-            target: Some(ModelChoiceTarget::Catalog {
-                source_route: hull_runtime::RouteId::from("route"),
-                model: "model".to_owned(),
-            }),
-            ..Default::default()
-        };
-
-        assert!(!offers_model_search(&[connect]));
-        assert!(offers_model_search(&[model]));
-    }
 }

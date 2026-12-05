@@ -120,20 +120,8 @@ async fn discovery_refresh_survives_the_real_menu_dismissal(test_cx: &mut gpui::
     window.simulate_click(refresh.center(), Modifiers::default());
     window
         .condition(&picker, |picker, _| {
-            !picker.open
-                && !picker.is_loading()
-                && picker
-                    .choices()
-                    .iter()
-                    .any(|choice| choice.label == crate::model_display::name("offered-model"))
-        })
-        .await;
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
-    window.simulate_click(trigger.center(), Modifiers::default());
-    window
-        .condition(&picker, |picker, _| {
             picker.open
+                && !picker.is_loading()
                 && picker
                     .choices()
                     .iter()
@@ -243,9 +231,9 @@ async fn reopened_model_menu_keeps_cached_rows_and_selection(test_cx: &mut gpui:
     );
     window.update(|_, cx| {
         assert!(
-            picker.read(cx).status.is_none(),
+            picker.read(cx).menu_status().is_none(),
             "reopening cached rows does not report a failed live refresh: {:?}",
-            picker.read(cx).status
+            picker.read(cx).menu_status()
         );
     });
     stop_server.send(()).unwrap();
@@ -1385,17 +1373,13 @@ fn assert_removed_model_menu(window: &mut gpui::VisualTestContext) {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(snapshots.iter().any(|snapshot| {
-            snapshot.role() == Some(gpui::Role::Status)
-                && snapshot.label() == Some("Removed model, Choose another configured model")
+            snapshot.role() == Some(gpui::Role::MenuItem)
+                && snapshot.label()
+                    == Some("Removed model · Saved, Choose another configured model")
         }));
         assert!(snapshots.iter().any(|snapshot| {
             snapshot.role() == Some(gpui::Role::MenuItem)
                 && snapshot.label() == Some("Manage providers…")
-        }));
-        assert!(snapshots.iter().any(|snapshot| {
-            snapshot
-                .label()
-                .is_some_and(|label| label.starts_with("Search models."))
         }));
         assert!(snapshots.iter().all(|snapshot| {
             snapshot.label().is_none_or(|label| {
@@ -1503,7 +1487,7 @@ async fn dismissing_model_menu_during_selection_load_does_not_leave_a_discovery_
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let picker = picker.read(cx);
-        let checking = crate::model_picker::LOADING_MODEL_STATUS;
+        let checking = "Checking providers…";
         assert_ne!(picker.notice().as_deref(), Some(checking));
         assert!(
             !gpui_kit::base::test_support::snapshots(window)
@@ -1565,7 +1549,7 @@ async fn removed_model_menu_stays_truthful_when_routes_disappear_and_restores_ch
                 && picker
                     .choices()
                     .iter()
-                    .any(|choice| choice.label == crate::model_picker::REMOVED_MODEL_LABEL)
+                    .any(|choice| choice.label == "Removed model")
         })
         .await;
     let chip = window
@@ -1600,18 +1584,14 @@ fn assert_model_load_error(
         assert!(
             matches!(
                 picker.read(cx).menu_status(),
-                Some(crate::composer_pill::ModelMenuNotice::SelectionUnavailableWithRoutes)
+                Some(crate::composer_pill::ModelMenuNotice::Error(_))
             ),
-            "a selection read failure with saved routes uses the inline retry state"
+            "a selection read failure shows an error with a retry row"
         );
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|snapshot| {
-                    snapshot.label().is_some_and(|label| {
-                        label.starts_with("Can’t confirm the current model. Retry")
-                    })
-                })
+                .any(|snapshot| { snapshot.label() == Some("Retry") })
         );
     });
     assert!(
@@ -1662,7 +1642,7 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
             picker.open
                 && matches!(
                     picker.menu_status(),
-                    Some(crate::composer_pill::ModelMenuNotice::SelectionUnavailableWithRoutes)
+                    Some(crate::composer_pill::ModelMenuNotice::Error(_))
                 )
                 && !picker.is_loading()
         })
@@ -1677,7 +1657,7 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
             picker.open
                 && matches!(
                     picker.menu_status(),
-                    Some(crate::composer_pill::ModelMenuNotice::SelectionUnavailableWithRoutes)
+                    Some(crate::composer_pill::ModelMenuNotice::Error(_))
                 )
                 && !picker.is_loading()
         })
@@ -2004,7 +1984,7 @@ async fn save_alternate_model_during_active_turn(
     });
     window
         .condition(picker, |picker, _| {
-            picker.status.as_deref()
+            picker.notice().as_deref()
                 == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
         })
         .await;
@@ -2117,9 +2097,7 @@ async fn immediate_model_save_never_claims_next_turn(test_cx: &mut gpui::TestApp
     assert_eq!(provider.request_count(), 1);
     assert!(window.update(|_, cx| {
         let picker = picker.read(cx);
-        picker.status.is_none()
-            && picker.notice().as_deref()
-                != Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+        picker.notice().as_deref() != Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
     }));
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

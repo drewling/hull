@@ -491,7 +491,6 @@ impl SeatView {
             let model_data =
                 crate::runtime_data::RuntimeModelData::new(data.clone(), target.project);
             let picker = crate::model_picker::create(model_data, cx);
-            picker.update(cx, |picker, _| picker.set_include_catalog(true));
             cx.observe(&picker, |_, _, cx| cx.notify()).detach();
             picker
         });
@@ -767,7 +766,6 @@ impl SeatView {
                 let model_data =
                     crate::runtime_data::RuntimeModelData::new(data.clone(), target.project);
                 let picker = crate::model_picker::create(model_data, cx);
-                picker.update(cx, |picker, _| picker.set_include_catalog(true));
                 cx.observe(&picker, |_, _, cx| cx.notify()).detach();
                 picker
             });
