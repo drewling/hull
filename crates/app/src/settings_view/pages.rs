@@ -15,8 +15,7 @@ use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, INLINE_ICON_
 
 /// The "Settings" heading above the Settings page list.
 const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
-const BACK_BUTTON_TOP_SHIFT: f32 = 11.0;
-const NAV_ROWS_EXTRA_TOP_INSET: f32 = 3.0;
+const BACK_BUTTON_TOP_SHIFT: f32 = 8.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SettingsPage {
@@ -197,10 +196,17 @@ impl SettingsView {
     ) -> AnyElement {
         let theme = cx.hull_theme();
         let back = self.settings_back_button(compact, cx);
-        let (top, heading_top, nav_top) = if compact {
-            (spacing::SM + spacing::XS, spacing::XS, spacing::XXS)
+        // Compact keeps its own rhythm; the wide sidebar follows FigCraft: back, heading and nav rows 29 pt apart.
+        let (top, gap, heading_top, heading_bottom, nav_top) = if compact {
+            (
+                spacing::SM + spacing::XS,
+                spacing::XS,
+                spacing::XS,
+                spacing::XS,
+                spacing::XXS + 3.0,
+            )
         } else {
-            (spacing::SM, spacing::MD, spacing::XXXS)
+            (spacing::SM, 0.0, 9.0, 0.0, 0.0)
         };
         let items = SettingsPage::ALL
             .into_iter()
@@ -213,7 +219,7 @@ impl SettingsView {
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap(px(spacing::XS))
+            .gap(px(gap))
             .pt(px(top))
             .bg(if theme.dark && crate::sidebar_material_enabled() {
                 theme
@@ -235,7 +241,7 @@ impl SettingsView {
                 div()
                     .px(px(SIDEBAR_ROW_PAD_X))
                     .pt(px(heading_top))
-                    .pb(px(spacing::XS))
+                    .pb(px(heading_bottom))
                     .text_size(px(SETTINGS_NAV_TITLE_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text)
@@ -253,7 +259,7 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XXS))
-                    .pt(px(nav_top + NAV_ROWS_EXTRA_TOP_INSET))
+                    .pt(px(nav_top))
                     .children(items),
             )
             .into_any_element()
