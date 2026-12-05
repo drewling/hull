@@ -1194,7 +1194,6 @@ async fn stale_permission_read_retry_does_not_become_a_write(cx: &mut gpui::Test
             view.agent_install_enabled = None;
             view.agent_install_error = Some("Couldn’t load the setting.".into());
             view.agent_install_retry = None;
-            view.sync_agent_install_toast(cx);
             cx.notify();
         });
     });
@@ -1246,6 +1245,43 @@ async fn stale_permission_read_retry_does_not_become_a_write(cx: &mut gpui::Test
             .block_on(fixture.runtime.github_skill_agent_install_enabled())
             .unwrap()
     );
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[gpui::test]
+async fn agent_install_setting_retry_recovers_without_a_toast(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let fixture = skills_test_fixture();
+    let (view, window) = mount_skills_view(cx, fixture.data.clone(), fixture.project_a);
+    window
+        .real_condition(&view, "Skills install permission load", |view, _| {
+            view.agent_install_enabled == Some(false)
+        })
+        .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_active(true, cx);
+            view.agent_install_enabled = None;
+            view.agent_install_error = Some("Couldn’t load the setting.".into());
+            view.agent_install_retry = None;
+            cx.notify();
+        });
+    });
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .map(|item| item.bounds().center())
+            .expect("the setting recovery remains in the view without a toast")
+    });
+    window.simulate_click(retry, gpui::Modifiers::default());
+    window
+        .real_condition(&view, "Skills install permission retry", |view, _| {
+            view.agent_install_enabled == Some(false) && view.agent_install_error.is_none()
+        })
+        .await;
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

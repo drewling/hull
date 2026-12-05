@@ -320,47 +320,43 @@ impl SkillsView {
         let Some(failure) = self.agent_install_error.clone() else {
             return;
         };
-        let host = self.data.clone();
-        let retry_value = self.agent_install_retry;
-        let retry = cx.weak_entity();
         window.push_toast(
             crate::toast_stack::Notice::error()
                 .id1::<Self>(key)
                 .message(failure.to_string())
-                .action(move |_, _| {
-                    let weak = retry.clone();
-                    let failure = failure.clone();
-                    let host = host.clone();
-                    crate::theme::toast_retry("github-skill-agent-install-check").on_click(
-                        move |_, _, cx| {
-                            weak.update(cx, |view, cx| {
-                                if !view.active
-                                    || view.discover.is_some()
-                                    || view.agent_install_busy
-                                    || view.agent_install_read_task.is_some()
-                                    || view.agent_install_retry != retry_value
-                                    || !view
-                                        .agent_install_error
-                                        .as_ref()
-                                        .is_some_and(|current| Rc::ptr_eq(current, &failure))
-                                    || !view.data.as_ref().zip(host.as_ref()).is_some_and(
-                                        |(current, rendered)| current.same_host(rendered),
-                                    )
-                                {
-                                    return;
-                                }
-                                if let Some(enabled) = retry_value {
-                                    view.set_agent_install_enabled(enabled, cx);
-                                } else {
-                                    view.refresh_agent_install_setting(cx);
-                                }
-                            })
-                            .ok();
-                        },
-                    )
-                }),
             cx,
         );
+    }
+
+    fn retry_agent_install_setting(
+        &mut self,
+        failure: &Rc<str>,
+        host: &Option<RuntimeHostData>,
+        retry_value: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.active
+            || self.discover.is_some()
+            || self.agent_install_busy
+            || self.agent_install_read_task.is_some()
+            || self.agent_install_retry != retry_value
+            || !self
+                .agent_install_error
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(current, failure))
+            || !self
+                .data
+                .as_ref()
+                .zip(host.as_ref())
+                .is_some_and(|(current, rendered)| current.same_host(rendered))
+        {
+            return;
+        }
+        if let Some(enabled) = retry_value {
+            self.set_agent_install_enabled(enabled, cx);
+        } else {
+            self.refresh_agent_install_setting(cx);
+        }
     }
 
     fn refresh_agent_install_setting(&mut self, cx: &mut Context<Self>) {

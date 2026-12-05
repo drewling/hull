@@ -19,6 +19,28 @@ pub(super) fn scan_source(data: &RuntimeHostData, cx: &gpui::App) -> ScanSource 
     ScanSource::GitHub
 }
 
+pub(super) fn render_read_retry(
+    view: &DiscoverSkillsView,
+    identity: Rc<()>,
+    cx: &mut Context<DiscoverSkillsView>,
+) -> impl IntoElement {
+    let weak = cx.weak_entity();
+    crate::components::error_state(
+        "discover-skills-read-retry",
+        "Couldn’t load skill discovery.",
+        view.loading,
+        move |_, _, cx| {
+            weak.update(cx, |view, cx| {
+                if !view.loading && view.is_current_read_error(&identity) {
+                    view.refresh(cx);
+                }
+            })
+            .ok();
+        },
+        cx,
+    )
+}
+
 impl ScanSource {
     pub(super) async fn run(
         self,
@@ -75,10 +97,8 @@ impl SkillsView {
         {
             return;
         }
-        let discover_id = discover.entity_id();
         let dismiss = discover.downgrade();
         let dismissed = identity.clone();
-        let weak = cx.weak_entity();
         window.push_toast(
             Notice::error()
                 .id1::<Self>(key)
@@ -92,28 +112,6 @@ impl SkillsView {
                             }
                         })
                         .ok();
-                })
-                .action(move |_, _| {
-                    let weak = weak.clone();
-                    let identity = identity.clone();
-                    crate::theme::toast_retry("discover-read-retry").on_click(move |_, _, cx| {
-                        weak.update(cx, |view, cx| {
-                            if let Some(discover) = view
-                                .discover
-                                .as_ref()
-                                .filter(|item| view.active && item.entity_id() == discover_id)
-                            {
-                                discover.update(cx, |discover, cx| {
-                                    if !discover.loading
-                                        && discover.is_current_read_error(&identity)
-                                    {
-                                        discover.refresh(cx);
-                                    }
-                                });
-                            }
-                        })
-                        .ok();
-                    })
                 }),
             cx,
         );
