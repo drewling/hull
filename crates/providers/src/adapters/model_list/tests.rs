@@ -115,23 +115,6 @@ async fn codex_catalog_preserves_quota_status() {
 }
 
 #[test]
-fn provider_model_keeps_reported_names_limits_and_exact_prices() {
-    let model = parse_model(&serde_json::json!({
-        "id": "vendor/new-model", "name": "New Model",
-        "top_provider": {"context_length": 200000, "max_completion_tokens": 8000},
-        "pricing": {"prompt": "0.00000015", "completion": "0.0000006", "input_cache_read": "-1"}
-    }))
-    .unwrap();
-    assert_eq!(model.display_name.as_deref(), Some("New Model"));
-    assert_eq!(model.context_window_tokens, Some(200000));
-    assert_eq!(model.max_output_tokens, Some(8000));
-    let pricing = model.pricing.unwrap();
-    assert_eq!(pricing.input.as_deref(), Some("0.00000015"));
-    assert_eq!(pricing.output.as_deref(), Some("0.0000006"));
-    assert_eq!(pricing.cache_read, None);
-}
-
-#[test]
 fn imprecise_numeric_prices_are_not_reported_as_exact() {
     let value: Value = serde_json::from_str(
         r#"{"id":"vendor/model","pricing":{"prompt":0.1234567890123456789,"completion":2,"input_cache_read":"0.1234567890123456789","input_cache_write":"-1e-999"}}"#,

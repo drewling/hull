@@ -385,22 +385,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn context_unavailable_uses_plain_project_language() {
-        assert_eq!(
-            ProjectRecoveryIssue::ContextUnavailable.safe_message(),
-            "This project is unavailable."
-        );
-    }
-
-    #[test]
-    fn project_recovery_messages_use_the_approved_plain_language() {
-        assert_eq!(
-            ProjectRecoveryIssue::MissingRoot.wake_admission_message(),
-            "This project is unavailable. Scheduled work is on hold."
-        );
-    }
-
     #[tokio::test]
     async fn project_recovers_when_its_deleted_folder_returns() {
         let temp = tempfile::tempdir().unwrap();

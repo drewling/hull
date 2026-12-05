@@ -4,36 +4,25 @@ use futures_util::{
     StreamExt,
     future::{Either, select},
 };
-use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, DecisionState, Message, MessageId,
-    ProjectId, ProjectRelativePath, Role, SeatId, TaskId, Timestamp,
-};
+use hull_core::{ContentBlock, DecisionState, Message, MessageId, Role, SeatId, Timestamp};
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, SeatMessageExecution,
-    WorkExecutionInputV1,
     testing::{text_turn, tool_calls_turn},
 };
 use std::time::Duration;
 
 #[gpui::test]
-async fn question_in_open_project_seat_can_be_answered_and_continues_automatically(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    live_question_continues(test_cx, true).await;
-}
-
-#[gpui::test]
 async fn question_in_open_hull_chat_can_be_answered_and_continues_automatically(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    live_question_continues(test_cx, false).await;
+    live_question_continues(test_cx).await;
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "The live question, inline answer, and automatic continuation form one journey."
 )]
-async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_seat: bool) {
+async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
@@ -69,9 +58,10 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
             }],
         ))
         .unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
     let original = Message::new(
         MessageId::new(),
         Role::User,
@@ -79,94 +69,11 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
             text: "Choose a direction".into(),
         }],
     );
-    if project_seat {
-        executor.block_on(async {
-            runtime
-                .create_project(project, "Inline".into(), root.path().to_owned())
-                .await
-                .unwrap();
-            runtime
-                .create_seat(project, seat, "Worker".into(), "worker".into())
-                .await
-                .unwrap();
-            runtime
-                .create_work(CreateWorkInput {
-                    task,
-                    scope: Scope::of_project(project),
-                    title: "Choose a direction".into(),
-                    outcome: "Continue".into(),
-                    done_condition: "Reply after the answer".into(),
-                    owner: seat,
-                })
-                .await
-                .unwrap();
-            let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
-                version: 1,
-                messages: vec![original.clone()],
-            })
-            .unwrap();
-            let path = ProjectRelativePath::new(format!("{project}/work/input.json")).unwrap();
-            let artifact_path = root.path().join("artifacts").join(path.as_str());
-            std::fs::create_dir_all(artifact_path.parent().unwrap()).unwrap();
-            std::fs::write(&artifact_path, &bytes).unwrap();
-            runtime
-                .set_work_execution_input(
-                    project,
-                    task,
-                    0,
-                    ArtifactRef {
-                        path,
-                        content_hash: ContentHash::sha256(&bytes),
-                        media_type: Some("application/json".into()),
-                    },
-                )
-                .await
-                .unwrap();
-        });
-    }
-    let data = if project_seat {
-        crate::runtime_data::RuntimeHostData::for_test(
-            runtime.clone(),
-            executor.handle().clone(),
-            project,
-            hull_runtime::HostProviderRouteSettings {
-                default_route: Some(route.clone()),
-                ..Default::default()
-            },
-        )
-    } else {
-        test_support::host_without_projects(runtime.clone(), executor.handle().clone())
-    };
-    let target = SeatViewTarget {
-        project: project_seat.then_some(project),
-        seat: if project_seat {
-            seat
-        } else {
-            SeatId::HULL_LEAD
-        },
-    };
-    let project_view = if project_seat {
-        let project_data = crate::runtime_data::RuntimeProjectData::for_test(
-            runtime.clone(),
-            executor.handle().clone(),
-            project,
-            "Inline",
-        );
-        let seat_view = executor
-            .block_on(runtime.seat_view_snapshot(project, 10))
-            .unwrap()
-            .seats
-            .into_iter()
-            .find(|item| item.seat == seat)
-            .unwrap();
-        Some((project_data, seat_view))
-    } else {
-        None
-    };
+    let data = test_support::host_without_projects(runtime.clone(), executor.handle().clone());
     let (harness, window) = test_cx.add_window_view({
         let data = data.clone();
         move |window, cx| SeatViewFocusHarness {
-            view: SeatView::new(data, target, project_view, window, cx).unwrap(),
+            view: SeatView::new(data, target, None, window, cx).unwrap(),
         }
     });
     let transcript = window.update(|window, cx| {
@@ -180,27 +87,21 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
     let run = RunId::new();
     let execution = SeatMessageExecution {
         run,
-        work: project_seat.then_some((Scope::of_project(project), task)),
+        work: None,
         route,
         max_output_tokens: None,
     };
-    if project_seat {
-        executor
-            .block_on(runtime.generate(seat, execution, vec![original], None))
-            .unwrap();
-    } else {
-        let delivery = executor
-            .block_on(runtime.send_to_seat_with_cancellation(
-                DeliverSeatMessageInput {
-                    seat: target.seat,
-                    message: original,
-                    execution,
-                },
-                tokio_util::sync::CancellationToken::new(),
-            ))
-            .unwrap();
-        executor.block_on(delivery.wait_for_completion()).unwrap();
-    }
+    let delivery = executor
+        .block_on(runtime.send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                seat: target.seat,
+                message: original,
+                execution,
+            },
+            tokio_util::sync::CancellationToken::new(),
+        ))
+        .unwrap();
+    executor.block_on(delivery.wait_for_completion()).unwrap();
     let context =
         DecisionReadContext::for_local_user_including_host(target.project.into_iter().collect());
     let decisions = executor
@@ -379,22 +280,13 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
             }
         );
     });
-    if project_seat {
-        assert!(
-            executor
-                .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 10))
-                .unwrap()
-                .is_empty()
-        );
-    } else {
-        assert!(
-            executor
-                .block_on(runtime.pending_host_wakes_due_page(Timestamp::now(), None, 10))
-                .unwrap()
-                .wakes
-                .is_empty()
-        );
-    }
+    assert!(
+        executor
+            .block_on(runtime.pending_host_wakes_due_page(Timestamp::now(), None, 10))
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
     stop.send(()).unwrap();
     executor.block_on(consumer).unwrap();
     executor

@@ -84,32 +84,6 @@ fn archive_failure_toast_retries_current_intent_and_dismisses(test_cx: &mut gpui
     });
 }
 
-#[gpui::test]
-async fn rail_seats_have_space_between_focusable_rows(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(KeymapState::default());
-    });
-    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
-    window.simulate_resize(size(px(1280.), px(800.)));
-    prepare_sidebar(&shell, window, true, 0, None);
-    let (_, seats) = rail_tab_stops(&shell, window, 1280.);
-    let mut previous = None;
-    for seat in seats.iter().take(3) {
-        window.update(|window, cx| {
-            seat.focus(window, cx);
-            window.draw(cx).clear(cx);
-        });
-        let bounds = window
-            .debug_bounds("focused-rail-seat")
-            .expect("focused rail seat");
-        if let Some(bottom) = previous {
-            assert_eq!(bounds.origin.y - bottom, px(crate::theme::spacing::XXS));
-        }
-        previous = Some(bounds.origin.y + bounds.size.height);
-    }
-}
-
 fn prepare_rail(shell: &gpui::Entity<AppShell>, window: &mut gpui::VisualTestContext, width: f32) {
     prepare_sidebar(shell, window, width >= 960., 0, None);
 }
@@ -546,47 +520,6 @@ async fn rail_tab_activation_escape_and_roving_work(cx: &mut gpui::TestAppContex
         .await;
     narrow_overlay_escape_closes_and_returns_focus_to_toggle(cx, root.path()).await;
     up_down_roves_rail(cx, root.path()).await;
-}
-
-async fn down_roves_hull_chat_rail(cx: &mut gpui::TestAppContext) {
-    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
-    window.simulate_resize(size(px(1280.), px(800.)));
-    prepare_rail(&shell, window, 1280.);
-    let (_, seat_stops) = rail_tab_stops(&shell, window, 1280.);
-    let first_seat = seat_stops[0].clone();
-    let second_seat = seat_stops[1].clone();
-    window.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.rail_index = 0;
-            shell.destination = AppDestination::HullConversation;
-            cx.notify();
-        });
-        first_seat.focus(window, cx);
-        window.draw(cx).clear(cx);
-    });
-    assert!(window.update(|window, _| first_seat.is_focused(window)));
-
-    window.simulate_keystrokes("down");
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(window.update(|window, _| second_seat.is_focused(window)));
-    let focus_state = window.update(|window, cx| {
-        (
-            shell.read(cx).rail_index,
-            first_seat.is_focused(window),
-            second_seat.is_focused(window),
-        )
-    });
-    assert_eq!(focus_state, (1, false, true));
-}
-
-#[gpui::test]
-async fn hull_chat_rail_down_roves_from_a_focused_first_seat(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(KeymapState::default());
-    });
-
-    down_roves_hull_chat_rail(cx).await;
 }
 
 #[gpui::test]

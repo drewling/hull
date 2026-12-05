@@ -11,16 +11,8 @@ failure-output = "final"
 status-level = "retry"
 final-status-level = "slow"
 
-# Temporary CI-only stopgap; remove after dev.qa's GPUI wait fix is integrated.
-# The removal is tracked by qitem-20261123144832-107250ecb84bbceb.
-# GPUI interaction tests wait on a real event loop and flake when the shared Mac is busy: retry them, report as flaky.
-[[profile.ci.overrides]]
-filter = 'package(hull-app)'
-retries = 2
-
 [[profile.ci.overrides]]
 filter = 'test(/settings_view::providers::/)'
-retries = 2
 failure-output = "immediate"
 
 [test-groups]

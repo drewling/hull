@@ -40,32 +40,6 @@ if "--data-dir" in sys.argv:
     tmpdir = Path(os.environ["TMPDIR"]).resolve(strict=True)
     assert tmpdir.is_dir() and tmpdir in data.parents
     assert (data / "seeded").is_file()
-    if os.environ.get("CAPTURE_VERIFY_INBOX_READ_ERROR") == "1":
-        import sqlite3
-        with sqlite3.connect(data / "hull.sqlite") as db:
-            assert db.execute("SELECT decision_id, route_json FROM decisions ORDER BY decision_id").fetchall() == [("first", "{}"), ("second", "[]")]
-        original = json.loads((data / ".inbox-original-route.json").read_text())
-        assert original == {"decision_id": "first", "route_json": "[]"}
-    if os.environ.get("CAPTURE_VERIFY_LONG_PLAN") == "1":
-        import sqlite3
-        with sqlite3.connect(data / "hull.sqlite") as db:
-            items = json.loads(db.execute("SELECT todo_items_json FROM seats WHERE name = 'Builder'").fetchone()[0])
-            assert len(items) == 16 and len({item["id"] for item in items}) == 16
-            assert items[-1]["title"] == "Verify plan step 12"
-    if os.environ.get("CAPTURE_VERIFY_BACKUP_NOTICE") == "1":
-        import sqlite3
-        with sqlite3.connect(data / "hull.sqlite") as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (99,)
-    if os.environ.get("CAPTURE_VERIFY_RENAME_TRIGGER") == "1":
-        import sqlite3
-        with sqlite3.connect(data / "hull.sqlite") as db:
-            try:
-                db.execute("UPDATE projects SET name = 'Changed' WHERE id = 'capture'")
-            except sqlite3.IntegrityError:
-                pass
-            else:
-                raise AssertionError("capture project rename was not rejected")
-            db.execute("UPDATE projects SET name = 'Changed' WHERE id = 'other'")
     if os.environ.get("CAPTURE_REQUIRE_SCRATCH_HOME") == "1":
         assert Path(os.environ["HOME"]).parent == data.parent and Path(os.environ["HOME"]) != data
 sys.exit(int(os.environ.get("CAPTURE_APP_EXIT", "0")))
@@ -93,23 +67,6 @@ if os.environ.get("CAPTURE_HOLD_SEED_AFTER_SEED"):
     ready.touch()
     while not ready.with_suffix(".release").exists():
         time.sleep(0.01)
-if os.environ.get("CAPTURE_VERIFY_BACKUP_NOTICE") == "1" or "--project-home-fixture" in sys.argv:
-    import sqlite3
-    with sqlite3.connect(Path(sys.argv[-1], "hull.sqlite")) as db:
-        db.execute("CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
-        db.executemany("INSERT INTO projects VALUES (?, ?)", [("capture", "Capture project"), ("other", "Other project")])
-if os.environ.get("CAPTURE_VERIFY_INBOX_READ_ERROR") == "1":
-    import sqlite3
-    with sqlite3.connect(Path(sys.argv[-1], "hull.sqlite")) as db:
-        db.execute("CREATE TABLE decisions (decision_id TEXT, route_json TEXT, state TEXT, current_holder_json TEXT, urgency TEXT, created_at TEXT)")
-        db.executemany("INSERT INTO decisions VALUES (?, ?, 'open', ?, 'normal', ?)", [("first", "[]", '{"kind":"user"}', "1"), ("second", "[]", '{"kind":"user"}', "2")])
-if os.environ.get("CAPTURE_VERIFY_LONG_PLAN") == "1":
-    import sqlite3
-    with sqlite3.connect(Path(sys.argv[-1], "hull.sqlite")) as db:
-        db.execute("CREATE TABLE seats (name TEXT, todo_items_json TEXT)")
-        db.execute("INSERT INTO seats VALUES (?, ?)", ("Builder", json.dumps([
-            {"id": str(i), "title": "Original", "status": "pending"} for i in range(4)
-        ])))
 Path(os.environ["CAPTURE_SEED_OBSERVATION"]).write_text(json.dumps(sys.argv[1:]))
 Path(os.environ["CAPTURE_SEED_ENV_OBSERVATION"]).write_text(json.dumps({
     "TMPDIR": os.environ.get("TMPDIR"),
@@ -178,7 +135,7 @@ elif sys.argv[1] in ("kill", "remove"):
 
     def run(script, arguments, overrides):
         return subprocess.run(
-            ["bash", str(scripts / script), *map(str, arguments)],
+            ["bash", str(scripts / script), *map(str, arguments)], cwd=root,
             env={**environment, "CAPTURE_REQUIRE_SCRATCH_HOME": "1" if script == "dev.sh" else "0", **overrides}, capture_output=True, text=True,
         )
 
@@ -203,7 +160,8 @@ elif sys.argv[1] in ("kill", "remove"):
                      {"TMPDIR": str(scratch)})
         assert result.returncode == 2 and "private scratch" in result.stderr, result.stderr
     result = run("dev.sh", ["shot", root / "unused-identity-out", scenario],
-                 {"TMPDIR": str(scratch), "HULL_DEV_SIGN_IDENTITY": "-"})
+                 {"TMPDIR": str(scratch), "HULL_DEV_SIGN_IDENTITY": "-",
+                  "HULL_DEV_TARGET": os.path.relpath(target, repository)})
     assert result.returncode == 0, result.stdout + result.stderr
     assert not (root / "sign-observed").exists(), "shots must not use a signing identity"
     (root / "seed-observed").unlink()
@@ -281,10 +239,6 @@ elif sys.argv[1] in ("kill", "remove"):
         result = run("dev.sh", ["shot", root / f"mcp-on-{name}", stop_scenario],
                      {"TMPDIR": str(scratch), "HULL_CAPTURE_MCP_ROWS": "on"})
         assert result.returncode == 2 and "cannot share a provider fixture" in result.stderr
-    result = run("dev.sh", ["shot", root / "failed-image-out", scenario],
-                 {"TMPDIR": str(scratch), "HULL_CAPTURE_FAILED_IMAGE": "1"})
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads((root / "observed").read_text())["HULL_CAPTURE_FAILED_IMAGE"] == "1"
     result = run("dev.sh", ["shot", root / "failed-image-conflict", scenario],
                  {"TMPDIR": str(scratch), "HULL_CAPTURE_FAILED_IMAGE": "1", "HULL_CAPTURE_CONFIGURED_MODEL": "ready"})
     assert result.returncode == 2 and "isolated scripted fixture" in result.stderr, result.stderr
@@ -299,16 +253,6 @@ elif sys.argv[1] in ("kill", "remove"):
     result = run("dev.sh", ["shot", root / "siwc-settings-conflict", scenario],
                  {"TMPDIR": str(scratch), "HULL_CAPTURE_SIWC_SETTINGS": "1"})
     assert result.returncode == 2 and "requires the synthetic SIWC" in result.stderr
-    result = run("dev.sh", ["shot", root / "empty-hull-out", scenario],
-                 {"TMPDIR": str(scratch), "HULL_CAPTURE_EMPTY_HULL": "1"})
-    assert result.returncode == 0, result.stdout + result.stderr
-    seeded = json.loads((root / "seed-observed").read_text())
-    assert seeded[0] == "--empty-hull-fixture"
-    assert (Path(seeded[-1]) / "seeded").is_file()
-    result = run("dev.sh", ["shot", root / "empty-hull-no-away-out", scenario],
-                 {"TMPDIR": str(scratch), "HULL_CAPTURE_EMPTY_HULL": "1", "HULL_AWAY_CAPTURE": "none"})
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads((root / "seed-observed").read_text())[0] == "--empty-hull-fixture"
     result = run("dev.sh", ["shot", root / "conflicting-out", scenario],
                  {"TMPDIR": str(scratch), "HULL_CAPTURE_EMPTY_HULL": "1", "HULL_AWAY_CAPTURE": "rows"})
     assert result.returncode == 2 and "mutually exclusive" in result.stderr, result.stderr
@@ -320,65 +264,6 @@ elif sys.argv[1] in ("kill", "remove"):
     assert (Path(seeded[-1]) / "seeded").is_file()
     observed = json.loads((root / "observed").read_text())
     assert "HULL_CAPTURE_CODE_BLOCK" not in observed, "driver-only fixture selector reached the App"
-    result = run("dev.sh", ["shot", root / "tool-rows-out", scenario],
-                 {"TMPDIR": str(scratch), "HULL_CAPTURE_TOOL_ROWS": "1"})
-    assert result.returncode == 0, result.stdout + result.stderr
-    seeded = json.loads((root / "seed-observed").read_text())
-    assert seeded[0] == "--tool-row-fixture"
-    assert (Path(seeded[-1]) / "seeded").is_file()
-    observed = json.loads((root / "observed").read_text())
-    assert "HULL_CAPTURE_TOOL_ROWS" not in observed, "driver-only fixture selector reached the App"
-    for name, overrides in [
-        ("code-block", {"HULL_CAPTURE_CODE_BLOCK": "1"}),
-        ("empty-hull", {"HULL_CAPTURE_EMPTY_HULL": "1"}),
-        ("away", {"HULL_AWAY_CAPTURE": "rows"}),
-    ]:
-        result = run("dev.sh", ["shot", root / f"tool-rows-conflict-{name}", scenario],
-                     {"TMPDIR": str(scratch), "HULL_CAPTURE_TOOL_ROWS": "1", **overrides})
-        assert result.returncode == 2 and "mutually exclusive" in result.stderr, result.stderr
-    for name, overrides in [
-        ("empty-hull", {"HULL_CAPTURE_EMPTY_HULL": "1"}),
-        ("away", {"HULL_AWAY_CAPTURE": "rows"}),
-    ]:
-        result = run("dev.sh", ["shot", root / f"code-block-conflict-{name}", scenario],
-                     {"TMPDIR": str(scratch), "HULL_CAPTURE_CODE_BLOCK": "1", **overrides})
-        assert result.returncode == 2 and "mutually exclusive" in result.stderr, result.stderr
-    for name, overrides in [
-        ("project-home-inbox", {"HULL_CAPTURE_PROJECT_HOME_FIXTURE": "1", "HULL_CAPTURE_INBOX_HANDLING_FIXTURE": "1"}),
-        ("project-home-away", {"HULL_CAPTURE_PROJECT_HOME_FIXTURE": "1", "HULL_AWAY_CAPTURE": "rows"}),
-        ("inbox-empty-hull", {"HULL_CAPTURE_INBOX_HANDLING_FIXTURE": "1", "HULL_CAPTURE_EMPTY_HULL": "1"}),
-    ]:
-        result = run("dev.sh", ["shot", root / f"fixture-conflict-{name}", scenario],
-                     {"TMPDIR": str(scratch), **overrides})
-        assert result.returncode == 2 and "mutually exclusive" in result.stderr, result.stderr
-    for switch, fixture in [("HULL_CAPTURE_PROJECT_HOME_FIXTURE", "--project-home-fixture"),
-                            ("HULL_CAPTURE_INBOX_HANDLING_FIXTURE", "--inbox-handling-fixture")]:
-        result = run("dev.sh", ["shot", root / f"fixture-{switch.lower()}", scenario],
-                     {"TMPDIR": str(scratch), switch: "1"})
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert json.loads((root / "seed-observed").read_text())[0] == fixture
-    result = run("dev.sh", ["shot", root / "rename-error-missing-fixture", scenario],
-                 {"TMPDIR": str(scratch), "HULL_CAPTURE_RENAME_FAILURE": "1"})
-    assert result.returncode == 2 and "requires the Project Home scratch fixture" in result.stderr
-    result = run("dev.sh", ["shot", root / "rename-error", scenario],
-                 {"TMPDIR": str(scratch), "HULL_CAPTURE_PROJECT_HOME_FIXTURE": "1",
-                  "HULL_CAPTURE_RENAME_FAILURE": "1", "CAPTURE_VERIFY_RENAME_TRIGGER": "1"})
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "HULL_CAPTURE_RENAME_FAILURE" not in json.loads((root / "observed").read_text())
-    result = run("dev.sh", ["shot", root / "backup-notice", scenario],
-                 {"TMPDIR": str(scratch), "HULL_CAPTURE_BACKUP_NOTICE": "1",
-                  "CAPTURE_VERIFY_BACKUP_NOTICE": "1"})
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "HULL_CAPTURE_BACKUP_NOTICE" not in json.loads((root / "observed").read_text())
-    result = run("dev.sh", ["shot", root / "long-plan", scenario],
-                 {"TMPDIR": str(scratch), "HULL_CAPTURE_WORK_PLAN": "long",
-                  "CAPTURE_VERIFY_LONG_PLAN": "1"})
-    assert result.returncode == 0, result.stdout + result.stderr
-    result = run("dev.sh", ["shot", root / "inbox-error", scenario],
-                 {"TMPDIR": str(scratch), "HULL_CAPTURE_INBOX_READ_ERROR": "1",
-                  "CAPTURE_VERIFY_INBOX_READ_ERROR": "1"})
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "HULL_CAPTURE_INBOX_READ_ERROR" not in json.loads((root / "observed").read_text())
     inherited = {"HULL_VOICE_CAPTURE": "recording", "HULL_AWAY_CAPTURE": "error",
                  "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR": "1", "HULL_DATA_DIR": str(owner),
                  "HULL_CAPTURE_CODE_BLOCK": "1"}

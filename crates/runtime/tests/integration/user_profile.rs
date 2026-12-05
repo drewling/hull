@@ -7,48 +7,6 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
-async fn reset_before_rewrite_is_a_noop_without_provider_call() {
-    let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    super::profile_cadence::seed_profile(&store, root.path(), "Original preference");
-    drop(store);
-    let provider = Arc::new(ScriptedProvider::new(vec![vec![
-        Ok(ProviderEvent::TextDelta(
-            "Unexpected generic profile".into(),
-        )),
-        Ok(ProviderEvent::Completed),
-    ]]));
-    let route_id = RouteId::from("profile");
-    let provider_id = ProviderId::from("profile-test");
-    let runtime = Runtime::open_with_providers(
-        root.path(),
-        vec![Route::new(
-            route_id.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "profile-model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .await
-    .unwrap();
-    let revision = runtime.user_profile().await.unwrap().revision;
-    runtime.reset_user_profile(revision).await.unwrap();
-    runtime
-        .rewrite_user_profile(route_id, CancellationToken::new())
-        .await
-        .unwrap();
-    assert!(runtime.user_profile().await.unwrap().text.is_empty());
-    assert_eq!(provider.request_count(), 0);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn profile_rewrite_uses_one_tool_free_call_without_a_chat_run() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();

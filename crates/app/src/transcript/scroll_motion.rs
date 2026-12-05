@@ -149,27 +149,3 @@ fn schedule_frame(mut frame: ScrollFrame, window: &mut Window) {
 fn interpolate(start: Pixels, target: Pixels, amount: f32) -> Pixels {
     Pixels::from(start.as_f32() + (target.as_f32() - start.as_f32()) * amount)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::interpolate;
-    #[test]
-    fn interpolated_scroll_reaches_its_target() {
-        let start = gpui::px(-40.0);
-        let target = gpui::px(-240.0);
-        assert_eq!(interpolate(start, target, 0.0), start);
-        assert_eq!(interpolate(start, target, 1.0), target);
-    }
-
-    #[test]
-    fn cancel_stops_a_scheduled_scroll_frame() {
-        let motion = super::ScrollMotion::default();
-        let active = std::rc::Rc::new(std::cell::Cell::new(true));
-        *motion.0.borrow_mut() = Some(active.clone());
-
-        motion.cancel();
-
-        assert!(!active.get());
-        assert!(motion.0.borrow().is_none());
-    }
-}

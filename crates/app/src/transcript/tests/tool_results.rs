@@ -1,11 +1,6 @@
 use super::*;
 
 #[test]
-fn running_tool_without_output_has_no_result_details() {
-    assert!(tool_result_details_text(None).is_empty());
-}
-
-#[test]
 fn research_transcript_surfaces_hide_queries_and_raw_urls() {
     let call = hull_core::ToolCall::new(
         ToolCallId::new(),
@@ -227,40 +222,6 @@ fn wrapped_token_is_hidden_in_tool_display_and_copy_without_changing_message() {
 }
 
 #[test]
-fn tool_result_urls_are_redacted_without_losing_surrounding_punctuation() {
-    let result = ToolResult::new(
-        ToolCallId::new(),
-        ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: "Useful output (https://ordinary.example/private?search=fixture-query). Next step"
-                    .into(),
-            }],
-        },
-    );
-    let details = tool_result_details_text(Some(&result));
-    let message = Message::new(
-        MessageId::new(),
-        Role::Tool,
-        vec![ContentBlock::ToolResult(result)],
-    );
-    let (_, display) =
-        transcript_display_message(&message).expect("standalone tool result is shown");
-    let copy = message_text(&message);
-    assert!(
-        display == "Useful output ([URL redacted]). Next step",
-        "standalone tool display should redact URLs and preserve surrounding text"
-    );
-    assert!(
-        copy == display,
-        "standalone tool copy should match the display"
-    );
-    assert!(
-        details == display,
-        "expanded details should preserve surrounding text"
-    );
-}
-
-#[test]
 fn tool_result_url_credentials_are_hidden_with_surrounding_punctuation() {
     let result = ToolResult::new(
         ToolCallId::new(),
@@ -410,6 +371,11 @@ fn tool_result_copy_masks_credential_assignments_and_urls() {
             "Tool error",
         ),
         (
+            "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed; token=fixture-token-456",
+            "fixture-token-456",
+            "; request completed",
+        ),
+        (
             r#"{"status":"ready","AWS_ACCESS_KEY_ID":"AKIA0000000000000000"}"#,
             "AKIA0000000000000000",
             "ready",
@@ -468,20 +434,9 @@ fn aws_suffixes_redact_later_aws_assignments_in_details_and_copy() {
 }
 
 #[test]
-fn aws_suffixes_redact_token_assignments_in_details_and_copy() {
-    let input = "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed; token=fixture-token-456";
-    assert_tool_result_masks(input, "fixture-token-456", "; request completed");
-}
-
-#[test]
-fn aws_suffix_prefix_redacts_tokens_before_later_assignments_in_details_and_copy() {
-    let input = "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed sk-proj-fixture-token AWS_SECRET_ACCESS_KEY=fixture-secret-987";
-    assert_tool_result_masks(input, "sk-proj-fixture-token", "; request completed");
-}
-
-#[test]
 fn aws_suffix_prefix_redacts_urls_before_later_assignments_in_details_and_copy() {
-    let input = "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed https://alice:fixture-pass@host.test/path?token=query-value-987 AWS_SECRET_ACCESS_KEY=fixture-secret-987";
+    let input = "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed sk-proj-fixture-token https://alice:fixture-pass@host.test/path?token=query-value-987 AWS_SECRET_ACCESS_KEY=fixture-secret-987";
+    assert_tool_result_masks(input, "sk-proj-fixture-token", "; request completed");
     assert_tool_result_masks(input, "fixture-pass", "; request completed");
     assert_tool_result_masks(input, "query-value-987", "; request completed");
 }

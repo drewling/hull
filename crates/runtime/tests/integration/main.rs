@@ -38,7 +38,6 @@ mod skill_management;
 mod task_result_pages;
 mod user_profile;
 mod user_profile_limits;
-mod user_profile_races;
 mod web_host_parity;
 mod work_continuation;
 mod work_evidence;

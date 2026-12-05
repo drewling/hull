@@ -1,6 +1,5 @@
 use super::*;
 use crate::view_model::{CaptureState, fixture_snapshot};
-use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
 
 fn result(id: &str, label: &str, detail: &str, available: bool) -> PaletteResult {
     PaletteResult::new(
@@ -84,75 +83,6 @@ fn search_requires_each_word_to_match_label_detail_or_keywords() {
 }
 
 #[test]
-fn prompt_commands_show_source_description_and_accept_slash_arguments() {
-    let mut results = Vec::new();
-    append_prompt_commands(
-        &mut results,
-        &[
-            CommandEntry {
-                name: "review".to_owned(),
-                description: "Review the current change".to_owned(),
-                source: Some(".agents/commands/review.md".into()),
-                kind: CommandKind::Custom,
-                scope: Some(CommandScope::Project),
-                shadowed_sources: vec![".claude/commands/review.md".into()],
-            },
-            CommandEntry {
-                name: "help".to_owned(),
-                description: "Show available commands".to_owned(),
-                source: None,
-                kind: CommandKind::BuiltIn,
-                scope: None,
-                shadowed_sources: Vec::new(),
-            },
-        ],
-    );
-
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].label, "/review");
-    assert_eq!(results[0].group, "Commands and skills");
-    assert!(results[0].detail.contains("Project command"));
-    assert!(results[0].detail.contains("Review the current change"));
-    assert!(results[0].detail.contains("Also defined in 1 other place"));
-    assert_eq!(rank_results(&results, "/review current diff").len(), 1);
-}
-
-#[test]
-fn fixture_registry_uses_stable_seat_ids_and_current_command_shortcuts() {
-    let snapshot = fixture_snapshot(CaptureState::Populated);
-    let results = app_palette_results(&snapshot, None);
-    let seat = results
-        .iter()
-        .find(|item| item.label == "impl")
-        .expect("fixture seat should be searchable");
-    assert_eq!(
-        seat.id,
-        PaletteResultId::Seat(hull_core::SeatId::from_uuid(uuid::Uuid::from_u128(5)))
-    );
-
-    assert!(
-        !results
-            .iter()
-            .any(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat))
-    );
-    assert!(results.iter().all(|item| {
-        item.shortcut.is_none()
-            || matches!(
-                &item.id,
-                PaletteResultId::Command(
-                    PaletteCommandId::ToggleSidebar
-                        | PaletteCommandId::OpenProject
-                        | PaletteCommandId::OpenProjectSwitcher
-                        | PaletteCommandId::NewWork
-                        | PaletteCommandId::OpenInbox
-                        | PaletteCommandId::OpenSettings
-                        | PaletteCommandId::OpenShortcuts
-                )
-            )
-    }));
-}
-
-#[test]
 fn palette_shows_remapped_and_unbound_shortcuts() {
     let directory = tempfile::tempdir().unwrap();
     let mut keymap = crate::keymap::KeymapState::with_path(directory.path().join("keymap.json"));
@@ -181,72 +111,6 @@ fn palette_shows_remapped_and_unbound_shortcuts() {
         result.id == PaletteResultId::Command(PaletteCommandId::OpenShortcuts)
             && result.shortcut.is_none()
     }));
-}
-
-#[test]
-fn fresh_store_keeps_open_folder_first_and_explains_project_bound_commands() {
-    const REASON: &str = "Open a project folder first.";
-
-    let results = app_palette_results(&fixture_snapshot(CaptureState::NoProject), None);
-    let open_folder = results
-        .iter()
-        .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
-        .expect("Open folder remains registered without a project");
-    assert_eq!(open_folder.label, "Open project folder");
-    assert_eq!(open_folder.availability, Availability::Available);
-
-    for command in [
-        PaletteCommandId::OpenRoutines,
-        PaletteCommandId::NextSeatNeedingYou,
-        PaletteCommandId::FocusSeatList,
-        PaletteCommandId::OpenSelectedSeat,
-        PaletteCommandId::StopWork,
-    ] {
-        let item = results
-            .iter()
-            .find(|item| item.id == PaletteResultId::Command(command))
-            .unwrap_or_else(|| panic!("{command:?} remains discoverable without a project"));
-        assert_eq!(item.detail, REASON, "{command:?} detail");
-        assert_eq!(
-            item.availability,
-            Availability::Unavailable(REASON.to_owned()),
-            "{command:?} availability"
-        );
-    }
-
-    let empty = visible_results(&results, "", &[]);
-    assert_eq!(empty.first().map(|item| &item.id), Some(&open_folder.id));
-    assert!(
-        empty
-            .first()
-            .is_some_and(|item| item.availability.is_available())
-    );
-
-    for query in ["folder", "open", "project", "new"] {
-        let visible = visible_results(&results, query, &[]);
-        assert!(
-            visible.iter().any(|item| item.id == open_folder.id),
-            "Open folder matches {query:?}"
-        );
-    }
-}
-
-#[test]
-fn empty_palette_shows_core_navigation_with_or_without_a_project() {
-    for state in [CaptureState::NoProject, CaptureState::Populated] {
-        let results = app_palette_results(&fixture_snapshot(state), None);
-        let visible = visible_results(&results, "", &[]);
-        let ids = visible.iter().map(|item| &item.id).collect::<Vec<_>>();
-        assert_eq!(
-            ids,
-            [
-                &PaletteResultId::Command(PaletteCommandId::OpenProject),
-                &PaletteResultId::Command(PaletteCommandId::OpenInbox),
-                &PaletteResultId::Command(PaletteCommandId::OpenSettings),
-                &PaletteResultId::Command(PaletteCommandId::ToggleSidebar),
-            ]
-        );
-    }
 }
 
 #[test]

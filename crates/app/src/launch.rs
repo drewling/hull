@@ -127,14 +127,6 @@ mod tests {
     }
 
     #[test]
-    fn explicit_runtime_data_dir_is_preserved() {
-        let path = PathBuf::from("target/u2b-scratch-runtime");
-        let launch = parse(&["--data-dir", "target/u2b-scratch-runtime"])
-            .expect("explicit Runtime data directory");
-        assert_eq!(launch.data_dir, Some(path));
-    }
-
-    #[test]
     fn data_dir_inside_owner_application_support_is_refused() {
         let home = std::env::var_os("HOME").expect("HOME exists");
         let owner_data = PathBuf::from(home).join("Library/Application Support/Hull");

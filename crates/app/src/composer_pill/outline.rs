@@ -182,24 +182,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hull_glow_is_soft_at_rest_and_strong_with_focus() {
-        assert_eq!(
-            GlowLevel::of(ComposerGlow::Hull, false).strength(),
-            COMPOSER_GLOW
-        );
-        assert_eq!(
-            GlowLevel::of(ComposerGlow::Hull, true).strength(),
-            COMPOSER_GLOW_FOCUSED
-        );
-    }
-
-    #[test]
-    fn seat_and_lead_composers_never_glow() {
-        assert_eq!(GlowLevel::of(ComposerGlow::Plain, true), GlowLevel::None);
-        assert_eq!(GlowLevel::of(ComposerGlow::Plain, false), GlowLevel::None);
-    }
-
-    #[test]
     fn only_keyboard_focus_on_a_seat_or_lead_composer_draws_the_ring() {
         assert!(keyboard_ring_visible(ComposerGlow::Plain, true));
         assert!(

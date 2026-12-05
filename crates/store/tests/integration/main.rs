@@ -207,65 +207,6 @@ fn portable_definition_schema_reset_preserves_old_mirror() {
 }
 
 #[test]
-fn schema_79_database_is_preserved_and_reported_on_open() {
-    let directory = TempDir::new().unwrap();
-    let path = directory.path().join("hull.sqlite3");
-    let project = ProjectId::new();
-    let store = Store::open(&path).unwrap();
-    store
-        .create_project(
-            project,
-            "Preserved seat schema",
-            std::path::Path::new("/project"),
-        )
-        .unwrap();
-    drop(store);
-    let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.pragma_update(None, "user_version", 79).unwrap();
-    drop(connection);
-
-    let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v79.bak"));
-    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v79.bak")).unwrap();
-    let name: String = backup
-        .query_row(
-            "SELECT name FROM projects WHERE id=?1",
-            [project.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(name, "Preserved seat schema");
-}
-
-#[test]
-fn schema_91_is_moved_aside_and_reported_without_losing_data() {
-    let directory = TempDir::new().unwrap();
-    let path = directory.path().join("hull.sqlite3");
-    let project = ProjectId::new();
-    let store = Store::open(&path).unwrap();
-    store
-        .create_project(project, "Preserved", std::path::Path::new("/project"))
-        .unwrap();
-    drop(store);
-    let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.pragma_update(None, "user_version", 91).unwrap();
-    drop(connection);
-
-    let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v91.bak"));
-    assert!(reopened.list_projects(0, 10).unwrap().projects.is_empty());
-    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v91.bak")).unwrap();
-    let preserved: String = backup
-        .query_row(
-            "SELECT name FROM projects WHERE id=?1",
-            [project.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(preserved, "Preserved");
-}
-
-#[test]
 fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");

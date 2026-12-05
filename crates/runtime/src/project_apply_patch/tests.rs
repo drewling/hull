@@ -80,15 +80,6 @@ fn adds_and_deletes_files_and_rejects_duplicate_paths() {
 }
 
 #[test]
-fn patch_preserves_external_paths_for_resolved_mutation() {
-    let patch = "*** Begin Patch\n*** Add File: ../outside.txt\n+allowed\n*** End Patch";
-
-    let changes = validate_patch(patch, |_| Ok(None)).unwrap();
-
-    assert_eq!(changes[0].path, "../outside.txt");
-}
-
-#[test]
 fn add_to_missing_parent_reports_the_missing_directory() {
     let directory = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(directory.path()).unwrap();

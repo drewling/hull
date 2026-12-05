@@ -112,7 +112,7 @@ mod tests {
     use gpui_kit::assets::IconName;
 
     #[test]
-    fn routine_metadata_icons_are_available_to_the_application() {
+    fn toolkit_icons_used_by_views_resolve_through_app_assets() {
         for icon in [
             IconName::CalendarClock,
             IconName::Timer,
@@ -120,43 +120,23 @@ mod tests {
             IconName::CircleCheck,
             IconName::CircleX,
             IconName::LoaderCircle,
+            IconName::Settings2,
+            IconName::Box,
+            IconName::ListChecks,
+            IconName::Files,
+            IconName::Target,
+            IconName::X,
+            IconName::Circle,
         ] {
-            assert!(AppAssets.load(&icon.path()).unwrap().is_some());
-        }
-    }
-
-    #[test]
-    fn model_picker_settings_icon_is_available_to_the_application() {
-        assert!(
-            AppAssets
-                .load(&IconName::Settings2.path())
-                .unwrap()
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn no_model_icon_is_available_to_the_application() {
-        let icon = AppAssets.load(&IconName::Box.path()).unwrap().unwrap();
-        assert!(!icon.is_empty());
-    }
-
-    #[test]
-    fn welcome_prompt_icons_are_available_to_the_application() {
-        for icon in [IconName::ListChecks, IconName::Files, IconName::Target] {
             let path = icon.path();
-            assert!(AppAssets.load(&path).unwrap().is_some(), "missing {path}");
+            assert!(
+                AppAssets
+                    .load(&path)
+                    .unwrap()
+                    .is_some_and(|bytes| !bytes.is_empty()),
+                "missing {path}"
+            );
         }
-    }
-
-    #[test]
-    fn failed_tool_status_icon_is_available_to_the_asset_source() {
-        let path = gpui_kit::assets::IconName::X.path();
-        let icon = AppAssets
-            .load(&path)
-            .unwrap()
-            .expect("failed tool status icon");
-        assert!(!icon.is_empty());
     }
 
     #[test]
@@ -177,21 +157,5 @@ mod tests {
                 .unwrap();
             assert_eq!(icon.as_ref(), expected);
         }
-    }
-
-    #[test]
-    fn work_plan_trigger_icon_is_available_to_the_asset_source() {
-        let icon = AppAssets
-            .load("icons/list-todo.svg")
-            .unwrap()
-            .expect("work plan icon");
-        assert!(!icon.is_empty());
-    }
-
-    #[test]
-    fn pending_work_plan_circle_is_available_to_the_asset_source() {
-        let path = gpui_kit::assets::IconName::Circle.path();
-        let icon = AppAssets.load(&path).unwrap().expect("pending status icon");
-        assert!(!icon.is_empty());
     }
 }

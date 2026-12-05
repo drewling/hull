@@ -15,14 +15,13 @@ def signed_by(candidate, requirement, signing_env):
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=signing_env,
     ).returncode:
         return False
-    expected = {"hull": "com.hull.desktop.dev", "hull-app": "com.hull.desktop.app"}.get(candidate.name)
-    if not expected:
+    if candidate.name not in ("hull", "hull-app"):
         return True
     details = subprocess.run(
         ["codesign", "-dv", str(candidate)], capture_output=True, text=True,
         env=signing_env,
     ).stderr
-    return f"Identifier={expected}\n" in details
+    return "Identifier=com.hull.desktop.app\n" in details
 
 
 def main():

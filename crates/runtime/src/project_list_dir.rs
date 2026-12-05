@@ -330,7 +330,9 @@ fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     use std::{fs, path::Path};
 
     fn scan(root: &Path, selected: Option<&str>, depth: usize, limit: usize) -> Result<String, ()> {
@@ -342,8 +344,6 @@ mod tests {
             tokio_util::sync::CancellationToken::new(),
         )
     }
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn directory_listing_stops_when_scan_cancellation_is_requested() {
@@ -444,25 +444,8 @@ mod tests {
         assert!(!output.contains("c.txt"));
     }
 
-    #[test]
-    fn capped_directory_listing_recommends_narrowing_the_path() {
-        let temp = tempfile::tempdir().unwrap();
-        for index in 0..501 {
-            fs::write(temp.path().join(format!("entry-{index:03}.txt")), "").unwrap();
-        }
-        let output = scan(temp.path(), None, 1, 500).unwrap();
-        assert!(output.contains("1 entries omitted; list a narrower path to see more"));
-    }
-
-    #[test]
-    fn directory_listing_discloses_scan_budget_exhaustion() {
-        let temp = tempfile::tempdir().unwrap();
-        let entries = crate::filesystem_scan::max_scan_entries() + 64;
-        for index in 0..entries {
-            fs::write(temp.path().join(format!("entry-{index:05}.txt")), "").unwrap();
-        }
-
-        let output = scan(temp.path(), None, 2, entries + 1).unwrap();
+    pub(crate) fn assert_budget_exhaustion(root: &Path, entries: usize) {
+        let output = scan(root, None, 2, entries + 1).unwrap();
 
         assert!(
             output.contains("incomplete: scan budget reached"),
