@@ -486,7 +486,8 @@ pub(super) struct SummaryRequest {
     pub effort: Option<ProviderEffort>,
     pub what_to_keep: Option<String>,
     pub cancellation: CancellationToken,
-    pub dispatch_context: crate::provider_dispatch::ProviderDispatchContext,
+    /// Project (None for the Hull lead) and seat whose plan and profile the call may include.
+    pub dispatch_context: (Option<hull_core::ProjectId>, hull_core::SeatId),
 }
 
 pub(super) struct SummaryFailure {

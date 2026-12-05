@@ -20,12 +20,6 @@ impl Drop for FinalizationNotification {
     }
 }
 
-pub(super) struct SeatMessageGenerationReceipts {
-    pub admission: Option<tokio::sync::oneshot::Sender<crate::RunAdmitted>>,
-    pub submission: Option<tokio::sync::oneshot::Sender<Result<(), RuntimeError>>>,
-    pub provisional_events: mpsc::Sender<crate::ProvisionalOutput>,
-}
-
 /// Runtime-owned admission, completion, and provisional output for a prepared work run.
 pub struct PreparedWorkDelivery {
     /// Sent after durable admission; closure before this receipt is not an admission signal.
@@ -261,40 +255,5 @@ impl Runtime {
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
-    }
-
-    pub(super) async fn generate_for_seat_message(
-        &self,
-        input: crate::DeliverSeatMessageInput,
-        pending_message: Option<hull_store::PendingMessage>,
-        receipts: SeatMessageGenerationReceipts,
-    ) -> Result<(), RuntimeError> {
-        let execution = input.execution;
-        // Project pending deliveries are constructed internally without a caller-supplied route.
-        // Their execution placeholder must not become a fallback when a real route shares its name.
-        let route_id = if pending_message.is_some() && execution.work.is_some() {
-            None
-        } else {
-            Some(execution.route)
-        };
-        self.generate_operation(generation_payload::GenerateInnerInput {
-            run: execution.run,
-            work: execution.work,
-            owner: input.seat,
-            route_id,
-            messages: vec![input.message],
-            max_output_tokens: execution.max_output_tokens,
-            effort: None,
-            wake_admission: None,
-            route_registry: None,
-            use_seat_model_selection: true,
-            seat_model_admission: None,
-            persist_user_turn: true,
-            pending_message,
-            admission_receipt: receipts.admission,
-            submission_receipt: receipts.submission,
-            provisional_events: Some(receipts.provisional_events),
-        })
-        .await
     }
 }

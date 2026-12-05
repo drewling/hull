@@ -69,10 +69,7 @@ impl Runtime {
                 effort: input.effort,
                 what_to_keep: input.what_to_keep,
                 cancellation: input.cancellation.clone(),
-                dispatch_context: crate::provider_dispatch::ProviderDispatchContext::Store {
-                    project: Some(input.project),
-                    owner: input.seat,
-                },
+                dispatch_context: (Some(input.project), input.seat),
             })
             .await
             .map_err(|failure| failure.error)?;

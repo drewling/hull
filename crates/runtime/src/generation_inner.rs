@@ -302,10 +302,7 @@ impl Runtime {
                                     effort: effort.clone(),
                                     what_to_keep,
                                     cancellation: cancellation.clone(),
-                                    dispatch_context: crate::provider_dispatch::ProviderDispatchContext::Store {
-                                        project,
-                                        owner,
-                                    },
+                                    dispatch_context: (project, owner),
                                 })
                                 .await;
                             let (summary, summary_usage) = match summary_result {

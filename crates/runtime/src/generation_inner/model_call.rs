@@ -52,10 +52,7 @@ pub(super) async fn run(
             input.effort,
             input.cancellation.clone(),
             true,
-            crate::provider_dispatch::ProviderDispatchContext::Store {
-                project: input.context.project(),
-                owner: input.context.owner,
-            },
+            (input.context.project(), input.context.owner),
             input.call_kind != super::turn_loop::CallKind::Landing,
             None,
         )
