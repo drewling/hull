@@ -26,7 +26,6 @@ fn first_work(
                 .unwrap(),
             content_hash: hull_core::ContentHash::sha256(b"instructions"),
             media_type: Some("application/json".into()),
-            integrity_commitment: None,
         },
         run,
         owner,

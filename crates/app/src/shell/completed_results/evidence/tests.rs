@@ -41,7 +41,6 @@ async fn completed_result_links_open_safely_and_evidence_retries_reject_stale_ou
         path: hull_core::ProjectRelativePath::new(format!("{project}/archive.zip")).unwrap(),
         content_hash: hull_core::ContentHash::sha256(b"archive"),
         media_type: Some("application/zip".into()),
-        integrity_commitment: None,
     };
     let archive_path = root.path().join("artifacts").join(archive.path.as_str());
     std::fs::create_dir_all(archive_path.parent().unwrap()).unwrap();

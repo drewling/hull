@@ -303,7 +303,6 @@ mod tests {
                     path: hull_core::ProjectRelativePath::new("work/input.json").unwrap(),
                     content_hash: hull_core::ContentHash::sha256(b"input"),
                     media_type: None,
-                    integrity_commitment: None,
                 },
             },
             recurrence,

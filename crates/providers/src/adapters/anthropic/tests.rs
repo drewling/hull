@@ -30,7 +30,6 @@ fn user_image_is_sent_with_native_base64_source() {
         path: hull_core::ProjectRelativePath::new("images/test.jpg").unwrap(),
         content_hash: hull_core::ContentHash::sha256(&bytes),
         media_type: Some("image/jpeg".into()),
-        integrity_commitment: None,
     };
     let message = Message::new(
         MessageId::new(),
@@ -66,7 +65,6 @@ fn files_use_pdf_document_only_when_bytes_are_pdf() {
             path: hull_core::ProjectRelativePath::new("attachments/file").unwrap(),
             content_hash: hull_core::ContentHash::sha256(bytes),
             media_type: Some("application/octet-stream".into()),
-            integrity_commitment: None,
         };
         let message = Message::new(
             MessageId::new(),

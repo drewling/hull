@@ -527,7 +527,6 @@ impl ContinuationConflictFixture {
                     path,
                     content_hash: ContentHash::sha256(text.as_bytes()),
                     media_type: Some("text/plain".into()),
-                    integrity_commitment: None,
                 }
             })
             .collect();

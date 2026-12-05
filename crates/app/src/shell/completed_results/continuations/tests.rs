@@ -294,7 +294,6 @@ fn revision_conflicts_discard_partial_pages_but_other_errors_preserve_them() {
         path: hull_core::ProjectRelativePath::new(format!("{project}/partial.txt")).unwrap(),
         content_hash: hull_core::ContentHash::sha256(b"partial"),
         media_type: Some("text/plain".into()),
-        integrity_commitment: None,
     };
     let mut outcome = partial_outcome(project, task, evidence.clone());
     apply_outcome_error(&mut outcome, &outcome_conflict);

@@ -60,7 +60,6 @@ fn project_work_pages_are_scoped_ordered_and_resume_without_duplicates() {
                 path: hull_core::ProjectRelativePath::new("result.txt").unwrap(),
                 content_hash: hull_core::ContentHash::sha256(b"done"),
                 media_type: None,
-                integrity_commitment: None,
             }],
         )
         .unwrap();

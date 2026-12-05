@@ -61,7 +61,6 @@ fn image_artifact_evidence_ignores_assistant_authored_refs() {
         path: ProjectRelativePath::new("outputs/diagram.png").unwrap(),
         content_hash: ContentHash::sha256(b"image"),
         media_type: Some("image/png".to_owned()),
-        integrity_commitment: None,
     };
     let assistant = Message::new(
         MessageId::new(),

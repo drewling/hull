@@ -13,9 +13,8 @@ mod tests;
 mod task_result_pages;
 pub use task_result_pages::{TaskResultCursor, TaskResultPage, TaskResultPageRequest};
 use task_result_pages::{
-    TaskResultIdentity, TaskResultScanCursor, TaskResultScope, TaskResultTextSource,
-    TaskTextStreamCursor, sign_page_cursor, task_high_water, task_result_scan_page,
-    task_result_text_page, task_transcript_row, validate_task_result_scope,
+    TaskResultIdentity, TaskResultScope, continue_task_result_text, sign_page_cursor,
+    task_high_water, task_result_scan_page, validate_task_result_scope,
 };
 
 impl Store {
@@ -314,12 +313,7 @@ impl Store {
             target_run: record.context.run,
             high_water_sequence,
         };
-        let mut cursor = TaskResultScanCursor {
-            scope,
-            next_sequence: Some(high_water_sequence),
-            candidate: None,
-        };
-        task_result_scan_page(transaction, &record, &mut cursor)
+        task_result_scan_page(transaction, &record, scope, high_water_sequence)
     }
 
     fn continue_task_result_page(
@@ -339,77 +333,15 @@ impl Store {
         validate_task_result_scope(*identity, record, scope, high_water)?;
         match cursor {
             TaskResultCursor::Scan { next_sequence, .. } => {
-                if next_sequence.is_none_or(|next| next > scope.high_water_sequence) {
+                if *next_sequence > scope.high_water_sequence {
                     return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
                 }
-                let mut scan_cursor = cursor.scan_cursor()?;
-                task_result_scan_page(transaction, record, &mut scan_cursor)
+                task_result_scan_page(transaction, record, scope, *next_sequence)
             }
             TaskResultCursor::Text { .. } => {
-                Self::continue_task_result_text_page(transaction, record, scope, cursor)
+                continue_task_result_text(transaction, record, scope, cursor)
             }
         }
-    }
-
-    fn continue_task_result_text_page(
-        transaction: &Transaction<'_>,
-        record: &RunRecord,
-        scope: TaskResultScope,
-        cursor: &TaskResultCursor,
-    ) -> Result<TaskResultPage, StoreError> {
-        let TaskResultCursor::Text {
-            sequence,
-            message,
-            row_id,
-            serialized_length,
-            text_length,
-            text_offset,
-            raw_offset,
-            string_end,
-            after_block_offset,
-            in_text_string,
-            ..
-        } = cursor
-        else {
-            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
-        };
-        if *sequence > scope.high_water_sequence
-            || *row_id <= 0
-            || *serialized_length == 0
-            || *text_length == 0
-            || *text_offset == 0
-            || *text_offset >= *text_length
-        {
-            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
-        }
-        let row = task_transcript_row(transaction, record.context.run, *sequence)?
-            .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
-        if row.row_id != *row_id
-            || row.message != *message
-            || row.serialized_length != *serialized_length
-        {
-            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
-        }
-        let stream = TaskTextStreamCursor {
-            raw_offset: *raw_offset,
-            string_end: *string_end,
-            after_block_offset: *after_block_offset,
-            in_text_string: *in_text_string,
-        };
-        if !stream.is_valid(*serialized_length) {
-            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
-        }
-        task_result_text_page(
-            transaction,
-            record,
-            &TaskResultTextSource {
-                scope,
-                row,
-                text_length: *text_length,
-            },
-            *text_offset,
-            stream,
-        )
     }
 
     /// Reads the newest run for each requested task without scanning run history into memory.

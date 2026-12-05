@@ -445,7 +445,6 @@ mod tests {
                         path: path.clone(),
                         content_hash: ContentHash::sha256(outcome.as_bytes()),
                         media_type: Some("application/json".to_owned()),
-                        integrity_commitment: None,
                     },
                 },
                 recurrence: Recurrence::OneOff {

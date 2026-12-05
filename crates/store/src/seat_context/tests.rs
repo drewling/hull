@@ -45,7 +45,6 @@ fn source_fixture_base() -> SourceFixtureBase {
             .unwrap(),
         content_hash: ContentHash::sha256(b"the authored chat prompt"),
         media_type: Some("application/json".to_owned()),
-        integrity_commitment: None,
     };
     store
         .create_task_with_input(CreateTaskWithInput {
@@ -434,7 +433,6 @@ fn completed_chat_history_projection_falls_back_for_cross_run_coverage() {
         .unwrap(),
         content_hash: ContentHash::sha256(b"next task input"),
         media_type: Some("application/json".to_owned()),
-        integrity_commitment: None,
     };
     fixture
         .store

@@ -138,7 +138,6 @@ fn manual_answer_does_not_have_to_repeat_the_request_proposal_pin() {
         path: crate::ProjectRelativePath::new("proposals/answer.md").unwrap(),
         content_hash: crate::ContentHash::sha256(b"suggested answer"),
         media_type: Some("text/markdown".to_owned()),
-        integrity_commitment: None,
     };
     request.proposal = Some(PinnedProposal {
         source_revision: SourceRevision::new(artifact.path.clone(), artifact.content_hash.clone()),
@@ -153,7 +152,6 @@ fn manual_answer_does_not_have_to_repeat_the_request_proposal_pin() {
             path: crate::ProjectRelativePath::new("proposals/other.md").unwrap(),
             content_hash: crate::ContentHash::sha256(b"other proposal"),
             media_type: Some("text/markdown".to_owned()),
-            integrity_commitment: None,
         },
         source_revision: SourceRevision::new(
             crate::ProjectRelativePath::new("proposals/other.md").unwrap(),
@@ -226,7 +224,6 @@ fn review_links_require_safe_targets_and_exact_artifact_evidence() {
         path: crate::ProjectRelativePath::new("build/report.txt").unwrap(),
         content_hash: crate::ContentHash::sha256(b"verified report"),
         media_type: Some("text/plain".to_owned()),
-        integrity_commitment: None,
     };
     request.evidence.push(artifact.clone());
     request.review_links = vec![

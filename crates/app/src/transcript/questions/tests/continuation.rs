@@ -152,7 +152,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         path,
         content_hash: ContentHash::sha256(&bytes),
         media_type: Some("application/json".into()),
-        integrity_commitment: None,
     };
     executor
         .block_on(runtime.set_work_execution_input(project, task, 0, artifact))

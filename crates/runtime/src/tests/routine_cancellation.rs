@@ -259,7 +259,6 @@ fn routine_definition(
                 path: path.clone(),
                 content_hash: ContentHash::sha256(outcome.as_bytes()),
                 media_type: Some("application/json".into()),
-                integrity_commitment: None,
             },
         },
         recurrence: Recurrence::OneOff { at },

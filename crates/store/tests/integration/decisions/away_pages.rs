@@ -160,7 +160,6 @@ fn away_briefing_pages_match_the_complete_read_when_rows_are_stable() {
                 path: ProjectRelativePath::new("proof/done.txt").unwrap(),
                 content_hash: ContentHash::sha256(b"done"),
                 media_type: None,
-                integrity_commitment: None,
             }],
         )
         .unwrap();
@@ -391,7 +390,6 @@ fn continuation_rehydrates_mutable_task_values_without_changing_order_keys() {
         path: ProjectRelativePath::new("proof/done.txt").unwrap(),
         content_hash: ContentHash::sha256(b"done"),
         media_type: None,
-        integrity_commitment: None,
     };
     for task in &tasks {
         store

@@ -36,7 +36,6 @@ fn mixed_transcript_message() -> Message {
                     path: hull_core::ProjectRelativePath::new("images/test.png").unwrap(),
                     content_hash: hull_core::ContentHash::sha256(b"image"),
                     media_type: Some("image/png".into()),
-                    integrity_commitment: None,
                 },
             },
             ContentBlock::ToolResult(hull_core::ToolResult::new(

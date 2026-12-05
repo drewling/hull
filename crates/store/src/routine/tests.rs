@@ -34,7 +34,6 @@ fn fixture() -> Fixture {
         path: ProjectRelativePath::new(".hull/work-inputs/plan.json").unwrap(),
         content_hash: ContentHash::sha256(b"authored work input"),
         media_type: Some("application/json".to_owned()),
-        integrity_commitment: None,
     };
     let scope = Scope::new(project, None, None).unwrap();
     let definition = RoutineDefinition {

@@ -405,7 +405,6 @@ fn user_image_is_sent_as_a_data_url() {
             path: hull_core::ProjectRelativePath::new("images/test").unwrap(),
             content_hash: ContentHash::sha256(&bytes),
             media_type: Some(media_type.into()),
-            integrity_commitment: None,
         };
         let message = Message::new(
             MessageId::new(),
@@ -431,7 +430,6 @@ fn user_file_keeps_name_and_bytes_in_responses_input() {
         path: hull_core::ProjectRelativePath::new("attachments/test").unwrap(),
         content_hash: ContentHash::sha256(&bytes),
         media_type: Some("application/octet-stream".into()),
-        integrity_commitment: None,
     };
     let message = Message::new(
         MessageId::new(),

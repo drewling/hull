@@ -88,7 +88,6 @@ fn transcript_text_keeps_multiline_content_and_marks_non_text_blocks() {
                         .expect("valid project-relative path"),
                     content_hash: hull_core::ContentHash::sha256(b"image"),
                     media_type: Some("image/png".to_owned()),
-                    integrity_commitment: None,
                 },
             },
         ],

@@ -1,14 +1,12 @@
-mod evidence_artifact;
 mod outcome;
 
-pub use evidence_artifact::WorkEvidenceArtifactPageAuthorization;
 pub(crate) use outcome::decode_text_page;
 
 use super::Store;
 use crate::{ProjectId, StoreError, validate_project_exists, validate_run_attempt_owner};
 use hull_core::{
-    AttemptId, RunContext, WorkEvidenceArtifactCursor, WorkEvidenceArtifactSelection,
-    WorkOutcomeCursor, WorkOutcomePage,
+    ArtifactRef, AttemptId, RunContext, WorkEvidenceArtifactSelection, WorkOutcomeCursor,
+    WorkOutcomePage,
 };
 use rusqlite::TransactionBehavior;
 
@@ -58,13 +56,12 @@ impl Store {
         })
     }
 
-    /// Authorizes one bounded artifact page for a user-selected canonical outcome reference.
-    pub fn get_work_evidence_artifact_page_for_user(
+    /// Returns the canonical evidence reference a user selected in a project they may read.
+    pub fn get_work_evidence_artifact_for_user(
         &self,
         authorized_projects: &[ProjectId],
         selection: WorkEvidenceArtifactSelection,
-        cursor: Option<WorkEvidenceArtifactCursor>,
-    ) -> Result<WorkEvidenceArtifactPageAuthorization, StoreError> {
+    ) -> Result<ArtifactRef, StoreError> {
         if !authorized_projects.contains(&selection.project) {
             return Err(StoreError::Work(crate::WorkErrorKind::NotAuthorized));
         }
@@ -73,13 +70,8 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, selection.project)?;
             let artifact = outcome::selected_evidence_artifact(&transaction, selection)?;
-            let page = evidence_artifact::authorize_evidence_artifact_page(
-                selection,
-                artifact,
-                cursor.as_ref(),
-            )?;
             transaction.commit()?;
-            Ok(page)
+            Ok(artifact)
         })
     }
 }
