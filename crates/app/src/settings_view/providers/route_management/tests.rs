@@ -1191,7 +1191,10 @@ async fn model_discovery_keeps_saved_selection_when_live_list_changes(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let (endpoint, server) = model_list_server(&[r#"{"data":[{"id":"gpt-new"}]}"#]);
+    let (endpoint, server) = model_list_server(&[
+        r#"{"data":[{"id":"gpt-new"}]}"#,
+        r#"{"data":[{"id":"gpt-after-signin"}]}"#,
+    ]);
     let routes = serde_json::json!({"default_route":"main","routes":[{
         "id":"main", "provider_id":"local-main", "provider":"chat_completions",
         "preset":"lmstudio", "endpoint":endpoint, "model":"gpt-6"
@@ -1232,6 +1235,33 @@ async fn model_discovery_keeps_saved_selection_when_live_list_changes(
                 .any(|item| item.label() == Some("GPT-6") && item.checked() == Some(true))
         );
     });
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.provider_profiles.credentials_changed(
+                &hull_runtime::RouteId::from("main"),
+                window,
+                cx,
+            );
+        });
+    });
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "new sign-in refreshes models",
+        |view| {
+            view.provider_profiles
+                .model_drafts
+                .get(&hull_runtime::RouteId::from("main"))
+                .is_some_and(|page| {
+                    !page.loading
+                        && page
+                            .models
+                            .iter()
+                            .any(|model| model.id == "gpt-after-signin")
+                })
+        },
+    )
+    .await;
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
     server.join().unwrap();
 }

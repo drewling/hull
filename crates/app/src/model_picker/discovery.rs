@@ -546,6 +546,7 @@ async fn discover_models(
                         },
                         built_in: false,
                         cached: false,
+                        authentication_required: false,
                         refused: false,
                     });
                 }
