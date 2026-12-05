@@ -22,7 +22,7 @@ fn archive_failure_toast_retries_current_intent_and_dismisses(test_cx: &mut gpui
     let launch = super::startup_tests::scratch_launch(root.path(), &script);
     let (shell, window) = super::startup_tests::mount_shell_with_toasts(test_cx, launch);
     let project = hull_core::ProjectId::new();
-    let first = window.update(|window, cx| {
+    window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.runtime_host = None;
             shell.runtime_data = None;
@@ -34,7 +34,7 @@ fn archive_failure_toast_retries_current_intent_and_dismisses(test_cx: &mut gpui
                 context_focus: None,
             };
             shell.on_sidebar_event(&sidebar, &event, window, cx);
-            shell.archive_retry.clone().unwrap()
+            assert_eq!(shell.archive_failed, Some(project));
         })
     });
     clock.advance_clock(Duration::from_secs(1));
@@ -57,11 +57,7 @@ fn archive_failure_toast_retries_current_intent_and_dismisses(test_cx: &mut gpui
     window.simulate_event(gpui::KeyUpEvent { keystroke });
     window.update(|window, cx| {
         let view = shell.read(cx);
-        let retry = view.archive_retry.as_ref().unwrap();
-        assert!(!std::rc::Rc::ptr_eq(&first, retry));
-        assert_eq!(retry.project, project);
-        assert!(retry.archived);
-        assert_eq!(retry.expected, None);
+        assert_eq!(view.archive_failed, Some(project));
         assert!(view.sidebar_toggle_focus.is_focused(window));
         assert_eq!(window.toasts(cx).len(), 1);
         window.draw(cx).clear(cx);
@@ -84,8 +80,7 @@ fn archive_failure_toast_retries_current_intent_and_dismisses(test_cx: &mut gpui
     });
     window.simulate_click(dismiss.center(), gpui::Modifiers::default());
     window.update(|_, cx| {
-        assert!(shell.read(cx).archive_retry.is_none());
-        assert!(!shell.read(cx).archive_retry_visible);
+        assert!(shell.read(cx).archive_failed.is_none());
     });
 }
 

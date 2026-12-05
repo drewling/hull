@@ -28,17 +28,6 @@ pub(crate) enum ProjectHomeSection<T> {
     Failed(ProjectLoadError),
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum ProjectRootRecoveryFeedback {
-    #[default]
-    Idle,
-    Checking,
-    StillMissing,
-    StillUnavailable,
-    CouldNotCheck,
-    CouldNotFinishRecovery,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct ProjectHomeSeat {
     pub view: SeatView,
@@ -163,7 +152,9 @@ pub(crate) struct ProjectHomeModel {
     pub mcp_failures: Vec<hull_runtime::McpServerFailure>,
     pub root_recovery_issue: Option<ProjectRecoveryIssue>,
     pub root_recovery_path: Option<PathBuf>,
-    pub root_recovery_feedback: ProjectRootRecoveryFeedback,
+    pub root_recovery_checking: bool,
+    /// The last failed check; `None` when idle or recovered.
+    pub root_recovery_result: Option<ProjectRootRecoveryOutcome>,
     pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
     pub seats_read: ProjectSelection,
@@ -222,7 +213,8 @@ impl ProjectHomeModel {
             mcp_failures: Vec::new(),
             root_recovery_issue: None,
             root_recovery_path: None,
-            root_recovery_feedback: ProjectRootRecoveryFeedback::Idle,
+            root_recovery_checking: false,
+            root_recovery_result: None,
             lead_designation: ProjectHomeSection::Loading,
             seats: ProjectHomeSection::Loading,
             seats_read: selection,
@@ -339,12 +331,11 @@ impl ProjectHomeModel {
     }
 
     pub(crate) fn begin_root_recovery(&mut self) -> bool {
-        if self.root_recovery_issue.is_none()
-            || self.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking
-        {
+        if self.root_recovery_issue.is_none() || self.root_recovery_checking {
             return false;
         }
-        self.root_recovery_feedback = ProjectRootRecoveryFeedback::Checking;
+        self.root_recovery_checking = true;
+        self.root_recovery_result = None;
         true
     }
 
@@ -353,21 +344,18 @@ impl ProjectHomeModel {
             self.root_recovery_issue = None;
             self.root_recovery_path = None;
         }
-        self.root_recovery_feedback = match outcome {
-            ProjectRootRecoveryOutcome::Recovered => ProjectRootRecoveryFeedback::Idle,
+        match outcome {
             ProjectRootRecoveryOutcome::StillMissing => {
                 self.root_recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
-                ProjectRootRecoveryFeedback::StillMissing
             }
             ProjectRootRecoveryOutcome::StillUnavailable => {
                 self.root_recovery_issue = Some(ProjectRecoveryIssue::RootUnavailable);
-                ProjectRootRecoveryFeedback::StillUnavailable
             }
-            ProjectRootRecoveryOutcome::CouldNotCheck => ProjectRootRecoveryFeedback::CouldNotCheck,
-            ProjectRootRecoveryOutcome::CouldNotFinishRecovery => {
-                ProjectRootRecoveryFeedback::CouldNotFinishRecovery
-            }
-        };
+            _ => {}
+        }
+        self.root_recovery_checking = false;
+        self.root_recovery_result =
+            (!matches!(outcome, ProjectRootRecoveryOutcome::Recovered)).then_some(outcome);
     }
 
     /// Applies independent home sections for the current selection.
