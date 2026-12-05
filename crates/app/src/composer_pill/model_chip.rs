@@ -401,6 +401,7 @@ impl Composer {
             .as_ref()
             .map(|menu| menu.focus_handle(cx));
         let popover = Popover::new(format!("{id}.popover"))
+            .offset(px(spacing::XXS))
             .notice_obstruction()
             .constrain_height(true)
             .minimum_chrome_height(px(CONTROL_HEIGHT * 2. + spacing::SM * 2.))
