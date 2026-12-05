@@ -68,13 +68,6 @@ pub(crate) enum SidebarEvent {
     ProjectLifecycleChanged(Vec<ProjectId>),
 }
 
-#[derive(Clone)]
-pub(crate) struct ArchiveRetry {
-    pub project: ProjectId,
-    pub archived: bool,
-    pub expected: Option<hull_core::Timestamp>,
-}
-
 /// The row that is highlighted as the open destination.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Active {
