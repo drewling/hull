@@ -55,7 +55,7 @@ Why: the layout lint reports zero problems but the structure lint, which nobody 
 - **C2. One component per role.** Merge duplicates (Select 2, Dropdown 2, Menu 5, Dialog 2, Input 2). Delete components with no instances unless they are a state the app really shows; delete "reference only" and "draft" components and empty rows. Turn the 101 standalone components into sets or fold them into existing ones.
 - **C3. One glass style.** 189 glass effects are not bound to the glass style and there are six parameter sets. Bind every glass layer to one effect style, add glass to the `Composer / Surface` panel, delete the Material=Opaque variants and the Toast material modes (no fallbacks in alpha), and remove stray background blurs from screens.
 - **C4. Structure.** Fix the remaining lint findings: auto layout inside components (690), spacing off the scale (158), set names (33).
-- **C5. Keep it clean.** Make the watchdog run the structure lint as well as the layout lint. Done for the workstream: both lints report zero, and every screen page still renders the same as before the cleanup (compare page exports before and after).
+- **C5. Keep it clean.** Make the watchdog run the structure lint as well as the layout lint. Done for the workstream: both lints report zero, and every screen page still looks right. Compare page exports before and after; small differences are fine when they come from more consistent components and auto layout, but anything that looks worse or loses a state needs fixing.
 
 ## D. Architecture simplification
 
