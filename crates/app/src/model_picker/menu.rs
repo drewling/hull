@@ -3,7 +3,7 @@ use hull_core::SeatModelRoute;
 use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
 
 use super::{MODEL_SELECTION_SAVED_FOR_NEXT_TURN, ModelPicker, choices, has_no_configured_model};
-use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelMenuNotice, ModelPickerChoice};
+use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelPickerChoice};
 
 const SEAT_HINT: &str = "Choose an available seat to select its model.";
 
@@ -150,39 +150,31 @@ impl ModelPicker {
         rows
     }
 
-    pub fn menu_status(&self) -> Option<ModelMenuNotice> {
+    /// The one line of status for an open model menu, and whether it is an error.
+    pub fn menu_status(&self) -> Option<(String, bool)> {
         if let Some(selection) = self
             .selection
             .as_ref()
             .filter(|selection| selection.selection.pending_failed)
         {
-            return Some(ModelMenuNotice::Error(pending_failure_message(selection)));
+            return Some((pending_failure_message(selection), true));
         }
         if self.unavailable() {
-            return Some(ModelMenuNotice::Error(
-                "Model selection unavailable".to_owned(),
-            ));
-        }
-        if self.discovery_cancellation.is_some() {
-            return Some(ModelMenuNotice::Busy(
-                if self.discovered_models.is_empty() {
-                    "Checking providers…"
-                } else {
-                    "Refreshing saved models…"
-                }
-                .to_owned(),
-            ));
+            return Some(("Model selection unavailable".to_owned(), true));
         }
         if let Some(route) = self.signed_out_model_with_alternative() {
-            return Some(ModelMenuNotice::Text(format!(
-                "{} requires sign-in. Choose another configured model.",
-                crate::model_display::name(&route.model)
-            )));
+            return Some((
+                format!(
+                    "{} requires sign-in. Choose another configured model.",
+                    crate::model_display::name(&route.model)
+                ),
+                false,
+            ));
         }
         self.discovery_problem
             .clone()
-            .map(ModelMenuNotice::Error)
-            .or_else(|| self.discovery_note.clone().map(ModelMenuNotice::Text))
+            .map(|problem| (problem, true))
+            .or_else(|| self.discovery_note.clone().map(|note| (note, false)))
     }
 
     /// Pushes fresh rows and status into the open menu.
@@ -190,8 +182,8 @@ impl ModelPicker {
         let Some(menu) = self.menu.borrow().clone().filter(|_| self.open) else {
             return;
         };
-        let (choices, status) = (self.choices(), self.menu_status());
-        menu.update(cx, |menu, cx| menu.update_contents(choices, status, cx));
+        let choices = self.choices();
+        menu.update(cx, |menu, cx| menu.update_contents(choices, cx));
     }
 }
 
