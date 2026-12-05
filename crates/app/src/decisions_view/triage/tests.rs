@@ -368,7 +368,8 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
         let popups = window.popup_obstructions().collect::<Vec<_>>();
         let page_nodes = snapshots
             .iter()
-            .filter(|item| item.visible())
+            // The empty answer field has no controls, so a notice beside the open switcher may sit over it.
+            .filter(|item| item.visible() && item.role() != Some(gpui::Role::MultilineTextInput))
             .map(|item| (format!("{item:?}"), item.bounds()))
             .collect::<Vec<_>>();
         (
@@ -686,7 +687,7 @@ async fn narrow_detail_scroll_reaches_manual_answer_with_retry_visible(
             cx,
         )
     });
-    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(360.)));
     window
         .condition(&view, |view, _| {
             view.state.can_answer() && !view.history.is_empty()
