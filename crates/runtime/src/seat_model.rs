@@ -100,7 +100,9 @@ pub struct IdentifiedRouteModelDiscovery {
     pub built_in: bool,
     /// True when this result was reused rather than fetched for this request.
     pub cached: bool,
-    /// True only when the provider explicitly refused this catalog request or its token refresh.
+    /// The OAuth provider rejected the saved sign-in and requires a new one.
+    pub authentication_required: bool,
+    /// True only when the provider explicitly refused the catalog request, not its token refresh.
     pub refused: bool,
 }
 
@@ -197,6 +199,7 @@ impl Runtime {
                 identity: None,
                 built_in: false,
                 cached: false,
+                authentication_required: false,
                 refused: false,
                 outcome: RouteModelDiscovery::Failed {
                     reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
@@ -209,6 +212,7 @@ impl Runtime {
                 identity: None,
                 built_in: false,
                 cached: false,
+                authentication_required: false,
                 refused: false,
                 outcome: RouteModelDiscovery::Failed {
                     reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
@@ -224,6 +228,7 @@ impl Runtime {
             outcome,
             built_in,
             cached: false,
+            authentication_required: false,
             refused,
         };
         let gate = {
@@ -265,19 +270,34 @@ impl Runtime {
             .list_models(route, cancellation.clone())
             .await;
         catalog_cache::log_fetch(&self.inner.artifact_root, &key, &result).await;
-        let refused = matches!(
-            &result,
-            Err(ProviderError::HttpResponse {
-                status: 401 | 403,
-                ..
-            }) | Err(ProviderError::Refused)
-        );
-        let refused = refused
-            || matches!(
+        let oauth_refresh_error = matches!(&result, Err(error) if error.is_oauth_refresh_error());
+        let refused = !oauth_refresh_error
+            && (matches!(
+                &result,
+                Err(ProviderError::HttpResponse {
+                    status: 401 | 403,
+                    ..
+                }) | Err(ProviderError::Refused)
+            ) || matches!(
                 &result,
                 Err(ProviderError::HttpResponse { status: 400..=499, source, .. })
                     if matches!(source.as_ref(), ProviderError::Authentication)
-            );
+            ));
+        let authentication_required = matches!(
+            &key,
+            CatalogKey::Host(identity)
+                if matches!(identity.auth, hull_providers::RouteAuth::OpenaiSiwc | hull_providers::RouteAuth::AnthropicSubscriptionOauth)
+        ) && (matches!(
+            &result,
+            Err(ProviderError::HttpResponse { status: 401, .. })
+        ) || matches!(
+            &result,
+            Err(ProviderError::HttpResponse { status: 400, message: Some(code), .. }) if code == "invalid_grant"
+        ) || matches!(
+            &result,
+            Err(ProviderError::HttpResponse { status: 403, .. })
+                if oauth_refresh_error
+        ));
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
@@ -332,7 +352,11 @@ impl Runtime {
                 }
                 .to_owned(),
             }),
-        }.map(|outcome| identified(outcome, refused, false))?;
+        }.map(|outcome| {
+            let mut result = identified(outcome, refused, false);
+            result.authentication_required = authentication_required;
+            result
+        })?;
         Ok(result)
     }
 

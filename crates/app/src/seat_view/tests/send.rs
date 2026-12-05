@@ -1565,9 +1565,7 @@ async fn newer_model_choice_suppresses_in_flight_effort_failure(
 }
 
 #[gpui::test]
-async fn effort_save_failure_stays_until_dismissed_and_retries_only_current_value(
-    test_cx: &mut gpui::TestAppContext,
-) {
+async fn effort_save_failure_keeps_retry_after_toast_expiry(test_cx: &mut gpui::TestAppContext) {
     crate::theme::prepare_test_app_context(test_cx);
     let clock = test_cx.executor();
     let fixture = HullChatResponseFixture::new();
@@ -1599,45 +1597,27 @@ async fn effort_save_failure_stays_until_dismissed_and_retries_only_current_valu
         .await;
     clock.advance_clock(std::time::Duration::from_secs(12));
     window.run_until_parked();
-    let dismiss = window.update(|window, cx| {
+    let retry = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            items
-                .iter()
-                .any(|item| item.label() == Some("Couldn’t save reasoning effort."))
+            !items.iter().any(|item| item.label() == Some("Dismiss")),
+            "the informational toast expires without hiding recovery"
         );
-        assert!(
-            !items
-                .iter()
-                .any(|item| item.label() == Some("Retry saving effort"))
-        );
-        items
-            .iter()
-            .find(|item| item.label() == Some("Dismiss"))
-            .unwrap()
-            .bounds()
-            .center()
-    });
-    window.simulate_click(dismiss, gpui::Modifiers::default());
-    clock.advance_clock(std::time::Duration::from_secs(1));
-    window.run_until_parked();
-    std::fs::write(&path, serde_json::to_vec(&valid_routes).unwrap()).unwrap();
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.retry_dismissed_effort(&std::rc::Rc::new(()), window, cx);
-            assert!(view.effort_task.is_none(), "stale recovery must not retry");
-        });
-    });
-    let retry = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
         assert_eq!(view.read(cx).editor.read(cx).value(), "retain draft");
-        gpui_kit::base::test_support::snapshots(window)
+        items
             .iter()
             .find(|item| item.label() == Some("Retry saving effort"))
             .unwrap()
             .bounds()
             .center()
+    });
+    std::fs::write(&path, serde_json::to_vec(&valid_routes).unwrap()).unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.retry_effort_save(&std::rc::Rc::new(()), window, cx);
+            assert!(view.effort_task.is_none(), "stale recovery must not retry");
+        });
     });
     window.simulate_click(retry, gpui::Modifiers::default());
     window

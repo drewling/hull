@@ -531,7 +531,8 @@ fn profile_action_kind(
         ProfileActionKind::RetryStatus
     } else if matches!(
         status,
-        ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession)
+        ProfileStatus::SignInRequired
+            | ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession)
     ) {
         if feedback.is_some_and(|feedback| feedback.retry_sign_in) {
             if dismissed {
@@ -575,6 +576,7 @@ pub(super) fn provider_label(provider: AuthProvider) -> &'static str {
 fn status_presentation(status: ProfileStatus) -> String {
     match status {
         ProfileStatus::Checking => "Checking saved credentials…",
+        ProfileStatus::SignInRequired => "Sign in again to load models.",
         ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession) => {
             "Not connected."
         }
@@ -600,7 +602,22 @@ fn status_presentation(status: ProfileStatus) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{LoadingPhase, loading_names};
+    use super::{
+        LoadingPhase, ProfileActionKind, ProfileStatus, loading_names, profile_action_kind,
+        status_presentation,
+    };
+
+    #[test]
+    fn rejected_oauth_signin_offers_sign_in_again() {
+        assert_eq!(
+            profile_action_kind(ProfileStatus::SignInRequired, false, None, false),
+            ProfileActionKind::SignIn
+        );
+        assert_eq!(
+            status_presentation(ProfileStatus::SignInRequired),
+            "Sign in again to load models."
+        );
+    }
 
     #[test]
     fn busy_actions_are_named_for_what_is_happening() {

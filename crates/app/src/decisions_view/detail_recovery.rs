@@ -76,7 +76,6 @@ impl DecisionsView {
             crate::toast_stack::Notice::error()
                 .id1::<Self>(key)
                 .message("Couldn’t load Inbox details.")
-                .persistent()
                 .with_dismiss("inbox-detail-dismiss")
                 .on_dismiss(move |_, cx| {
                     dismissed_view

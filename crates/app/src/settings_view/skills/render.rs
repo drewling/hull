@@ -229,6 +229,42 @@ fn empty_skills_message(query: &str, complete: bool, count: usize) -> &'static s
 fn render_agent_install_setting(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {
     let theme = cx.hull_theme();
     let switch = render_agent_install_switch(view, cx);
+    let mut description = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XXS))
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("Allow Hull and teammates to install skills"),
+        )
+        .child(
+            div()
+                .id("skill-install-setting-message")
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Only from repositories you add, to an authorised destination."),
+        );
+    if let Some(failure) = view.agent_install_error.clone() {
+        let host = view.data.clone();
+        let retry_value = view.agent_install_retry;
+        let weak = cx.weak_entity();
+        description = description.child(crate::components::error_state(
+            "skill-install-setting-retry",
+            failure.to_string(),
+            view.agent_install_busy || view.agent_install_read_task.is_some(),
+            move |_, _, cx| {
+                weak.update(cx, |view, cx| {
+                    view.retry_agent_install_setting(&failure, &host, retry_value, cx);
+                })
+                .ok();
+            },
+            cx,
+        ));
+    }
     h_flex()
         .w_full()
         .items_center()
@@ -237,27 +273,7 @@ fn render_agent_install_setting(view: &SkillsView, cx: &mut Context<SkillsView>)
         .py(px(spacing::MD))
         .border_t_1()
         .border_color(theme.border)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XXS))
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("Allow Hull and teammates to install skills"),
-                )
-                .child(
-                    div()
-                        .id("skill-install-setting-message")
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Only from repositories you add, to an authorised destination."),
-                ),
-        )
+        .child(description)
         .child(switch)
         .into_any_element()
 }

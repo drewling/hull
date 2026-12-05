@@ -77,7 +77,6 @@ impl AppShell {
                         crate::toast_stack::Notice::error()
                             .id1::<ProjectPickerToast>(("folder-picker-error", key))
                             .message("Couldn’t open folder.")
-                            .persistent()
                             .with_dismiss("folder-picker-error-dismiss")
                             .on_dismiss(move |_, cx| {
                                 dismiss

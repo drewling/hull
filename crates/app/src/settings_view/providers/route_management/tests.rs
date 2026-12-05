@@ -1191,7 +1191,10 @@ async fn model_discovery_keeps_saved_selection_when_live_list_changes(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let (endpoint, server) = model_list_server(&[r#"{"data":[{"id":"gpt-new"}]}"#]);
+    let (endpoint, server) = model_list_server(&[
+        r#"{"data":[{"id":"gpt-new"}]}"#,
+        r#"{"data":[{"id":"gpt-after-signin"}]}"#,
+    ]);
     let routes = serde_json::json!({"default_route":"main","routes":[{
         "id":"main", "provider_id":"local-main", "provider":"chat_completions",
         "preset":"lmstudio", "endpoint":endpoint, "model":"gpt-6"
@@ -1232,6 +1235,33 @@ async fn model_discovery_keeps_saved_selection_when_live_list_changes(
                 .any(|item| item.label() == Some("GPT-6") && item.checked() == Some(true))
         );
     });
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.provider_profiles.credentials_changed(
+                &hull_runtime::RouteId::from("main"),
+                window,
+                cx,
+            );
+        });
+    });
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "new sign-in refreshes models",
+        |view| {
+            view.provider_profiles
+                .model_drafts
+                .get(&hull_runtime::RouteId::from("main"))
+                .is_some_and(|page| {
+                    !page.loading
+                        && page
+                            .models
+                            .iter()
+                            .any(|model| model.id == "gpt-after-signin")
+                })
+        },
+    )
+    .await;
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
     server.join().unwrap();
 }
@@ -1314,7 +1344,7 @@ async fn reopening_model_discovery_can_recover_after_denial(test_cx: &mut TestAp
 }
 
 #[gpui::test]
-async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut TestAppContext) {
+async fn failed_model_discovery_keeps_manual_retry_after_expiry(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (root, runtime, executor, project_data) =
@@ -1356,6 +1386,9 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
         },
     )
     .await;
+    let during_toast = rendered_labels(&mut window);
+    assert!(during_toast.iter().any(|label| label == "Retry"));
+    assert!(during_toast.iter().any(|label| label == "Dismiss"));
     let (search, save) = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
@@ -1386,20 +1419,12 @@ async fn failed_model_discovery_keeps_manual_retry_after_dismissal(test_cx: &mut
     clock.advance_clock(Duration::from_millis(300));
     window.run_until_parked();
     let shown = rendered_labels(&mut window);
-    assert!(shown.iter().any(|label| label == "Retry"));
-    assert!(shown.iter().any(|label| label == "Dismiss"));
-    assert!(!shown.iter().any(|label| label == "Retry model discovery"));
-    click_label(&mut window, "Dismiss");
-    clock.advance_clock(Duration::from_secs(1));
-    window.run_until_parked();
-    let shown = rendered_labels(&mut window);
+    assert!(!shown.iter().any(|label| label == "Retry"));
+    assert!(!shown.iter().any(|label| label == "Dismiss"));
     assert!(!shown.iter().any(|label| label == "Couldn’t load models."));
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
     assert!(
-        rendered_labels(&mut window)
-            .iter()
-            .any(|label| label == "Retry model discovery")
+        shown.iter().any(|label| label == "Retry model discovery"),
+        "natural toast expiry leaves retry in the provider model page"
     );
     click_label(&mut window, "Retry model discovery");
     wait_for_route_management_state(
@@ -2922,6 +2947,44 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     std::fs::write(&route_path, original_routes).unwrap();
     let items = rendered_labels(&mut window);
     assert_eq!(items.iter().filter(|label| *label == "Retry").count(), 1);
+    let stale_retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label() == Some("Retry")
+                    && item.path().last()
+                        == Some(&gpui::ElementId::from("settings-provider-add-retry"))
+            })
+            .expect("toast Retry before expiry")
+            .bounds()
+            .center()
+    });
+    window.update(|_, cx| {
+        settings.update(cx, |view, _| {
+            let (_, _, _, identity) = view
+                .provider_profiles
+                .route_management
+                .retry_add
+                .as_mut()
+                .expect("failed add identity remains current");
+            *identity = std::rc::Rc::new(());
+        });
+    });
+    window.simulate_click(stale_retry, gpui::Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let management = &settings.read(cx).provider_profiles.route_management;
+        assert!(
+            matches!(management.operation, super::RouteOperation::Idle),
+            "a stale toast Retry cannot start a save for a replaced failure"
+        );
+        assert!(
+            !management
+                .routes()
+                .is_some_and(|routes| routes.iter().any(|route| route.model_id == "model-a"))
+        );
+    });
     let clock = test_cx.executor();
     clock.advance_clock(std::time::Duration::from_secs(8));
     window.run_until_parked();

@@ -314,7 +314,6 @@ impl VoiceInstall {
             Notice::error()
                 .id1::<Self>(key)
                 .message("Couldn’t install voice model.")
-                .persistent()
                 .with_dismiss("dismiss-voice-install-failure")
                 .on_dismiss(move |_, cx| {
                     drop(dismiss_view.update(cx, |view, cx| {

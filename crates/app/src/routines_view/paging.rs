@@ -106,7 +106,7 @@ fn page_failure_notice(
     Notice::error()
         .id1::<RoutinesView>(TOAST_ID)
         .message("Couldn’t load more routines.")
-        .persistent()
+
         .with_dismiss("dismiss-routine-page-failure")
         .on_dismiss(move |_, _| dismissal.set(true))
         .action(move |_, _| {

@@ -200,6 +200,7 @@ impl Runtime {
             },
             built_in: false,
             cached: true,
+            authentication_required: false,
             refused: false,
         }))
     }
