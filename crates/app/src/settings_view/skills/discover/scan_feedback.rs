@@ -31,7 +31,12 @@ pub(super) fn render_read_retry(
         view.loading,
         move |_, _, cx| {
             weak.update(cx, |view, cx| {
-                if !view.loading && view.is_current_read_error(&identity) {
+                // A press that outlives the page exit must not start a read.
+                let active = view
+                    .parent
+                    .read_with(cx, |parent, _| parent.active)
+                    .unwrap_or(false);
+                if active && !view.loading && view.is_current_read_error(&identity) {
                     view.refresh(cx);
                 }
             })
