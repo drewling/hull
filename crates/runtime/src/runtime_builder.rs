@@ -24,12 +24,6 @@ pub(super) struct RuntimeInner {
     pub(super) hook_config_paths: Option<hooks::HookConfigPaths>,
     pub(super) host_project: Mutex<Option<ProjectId>>,
     pub(super) route_registry: RwLock<RouteRegistry>,
-    pub(super) catalog_refusals: Mutex<
-        Vec<(
-            crate::seat_model::CatalogKey,
-            Arc<crate::seat_model::CatalogGate>,
-        )>,
-    >,
     pub(super) provider_config_writes: Mutex<()>,
     pub(super) skill_config_lock: Arc<Mutex<()>>,
     pub(super) provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
@@ -449,7 +443,6 @@ impl Runtime {
                     providers: provider_map,
                     host_settings: None,
                 }),
-                catalog_refusals: Mutex::new(Vec::new()),
                 provider_config_writes: Mutex::new(()),
                 skill_config_lock: Arc::new(Mutex::new(())),
                 provider_rate_limits: Mutex::new(HashMap::new()),

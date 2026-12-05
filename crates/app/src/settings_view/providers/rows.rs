@@ -98,48 +98,7 @@ pub(super) fn render_profile_row(
     let is_saved = has_saved_session(row.status);
     let status_line = render_profile_status_line(row, is_saved, cx);
     let action = render_profile_action(index, &row_id, row, &action_focus, cx);
-    let actions = h_flex()
-        .items_center()
-        .gap(px(spacing::XS))
-        .child(action)
-        .when_some(
-            row.feedback
-                .as_ref()
-                .filter(|feedback| {
-                    row.feedback_dismissed && feedback.retry_route_refresh && !row.busy
-                })
-                .map(|feedback| {
-                    let route = row.option.route_id.clone();
-                    let identity = row.feedback_id.clone();
-                    let focus = row.route_retry_focus.clone();
-                    let label = if feedback.retry_metadata.is_some() {
-                        "Retry saving connection"
-                    } else {
-                        "Retry refreshing provider settings"
-                    };
-                    crate::components::action_button(
-                        format!("{row_id}-retry-routes"),
-                        crate::components::ActionVariant::Outline,
-                        crate::components::ActionSize::Small,
-                    )
-                    .label("Retry")
-                    .accessibility_label(label)
-                    .track_focus(&focus)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if !view.visible || view.page != super::super::SettingsPage::Providers {
-                            return;
-                        }
-                        super::completion::retry_connection(
-                            view,
-                            &route,
-                            &identity,
-                            (ProfileAction::RetryRoutes, true),
-                            cx,
-                        );
-                    }))
-                }),
-            gpui::ParentElement::child,
-        );
+    let actions = h_flex().items_center().gap(px(spacing::XS)).child(action);
 
     let content = div()
         .w_full()
@@ -413,13 +372,7 @@ fn render_profile_action(
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if kind == ProfileActionKind::TryAgain {
-                        super::completion::retry_connection(
-                            this,
-                            &route_id,
-                            &retry_id,
-                            (ProfileAction::SignIn, true),
-                            cx,
-                        );
+                        super::completion::retry_connection(this, &route_id, &retry_id, cx);
                     } else {
                         let parent_focus = this.focus.clone();
                         let context =

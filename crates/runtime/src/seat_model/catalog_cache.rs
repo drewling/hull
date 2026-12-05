@@ -205,6 +205,35 @@ impl Runtime {
         }))
     }
 
+    /// Deletes the saved model list for one route, e.g. after signing in as a different account.
+    ///
+    /// # Errors
+    /// Returns an error if the registry or cache worker cannot be read, or the file cannot be removed.
+    pub(crate) async fn clear_cached_route_models(
+        &self,
+        route_id: &RouteId,
+    ) -> Result<(), crate::ProviderConnectionError> {
+        let Some(data_dir) = self.inner.data_dir.as_deref() else {
+            return Ok(());
+        };
+        let registry = self
+            .route_registry_snapshot()
+            .map_err(|_| crate::ProviderConnectionError::SafeUpdateUnavailable)?;
+        let Some(path) =
+            catalog_key(&registry, route_id).and_then(|key| cache_path(data_dir, &key))
+        else {
+            return Ok(());
+        };
+        tokio::task::spawn_blocking(move || match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(crate::ProviderConnectionError::CatalogCache)
+            }
+            _ => Ok(()),
+        })
+        .await
+        .map_err(|_| crate::ProviderConnectionError::RuntimeUnavailable)?
+    }
+
     /// Persists only successful live results whose route identity is still current.
     ///
     /// # Errors
@@ -275,5 +304,66 @@ mod tests {
         assert!(credentialed.is_some());
         assert_ne!(openai, anthropic);
         assert_ne!(openai, credentialed);
+    }
+
+    #[tokio::test]
+    async fn reconnecting_clears_only_that_routes_saved_models() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        crate::initialize_host_provider_routes(data_dir).unwrap();
+        let runtime = Runtime::open_local(data_dir).await.unwrap();
+        let route = RouteId::from("anthropic_subscription_oauth");
+        let other = RouteId::from("openai_siwc");
+        let receipt = crate::auth::begin_auth_receipt(data_dir, route.as_str()).unwrap();
+        crate::auth::set_credential_async(
+            data_dir,
+            crate::auth::AuthProvider::Anthropic,
+            route.as_str(),
+            &hull_providers::CredentialRef::from("synthetic-reference"),
+            &receipt,
+        )
+        .await
+        .unwrap();
+        runtime.refresh_host_provider_routes(data_dir).unwrap();
+        for (id, model) in [(&route, "old-account-model"), (&other, "other-route-model")] {
+            let key = catalog_key(&runtime.route_registry_snapshot().unwrap(), id).unwrap();
+            let discovered = IdentifiedRouteModelDiscovery {
+                identity: Some(super::super::CatalogRequestIdentity(key)),
+                outcome: RouteModelDiscovery::Complete {
+                    models: vec![hull_providers::ProviderModel {
+                        id: model.to_owned(),
+                        display_name: None,
+                        context_window_tokens: None,
+                        max_output_tokens: None,
+                        pricing: None,
+                        supported_efforts: Vec::new(),
+                    }],
+                },
+                built_in: false,
+                cached: false,
+                authentication_required: false,
+                refused: false,
+            };
+            runtime
+                .cache_route_models(id.clone(), &discovered)
+                .await
+                .unwrap();
+        }
+        assert!(
+            runtime
+                .cached_route_models(route.clone())
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        runtime
+            .finish_reconnect(data_dir, route.clone(), None)
+            .await
+            .unwrap();
+
+        assert!(runtime.cached_route_models(route).await.unwrap().is_none());
+        assert!(runtime.cached_route_models(other).await.unwrap().is_some());
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 }

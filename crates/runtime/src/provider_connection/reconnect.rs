@@ -1,277 +1,50 @@
 use super::*;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-
-/// One saved reconnect; stale or consumed receipts cannot change provider settings.
-#[derive(Clone)]
-pub struct ProviderReconnectReceipt(Arc<ReconnectReceipt>);
-
-pub(super) struct PendingReconnect {
-    data_dir: std::path::PathBuf,
-    route_id: RouteId,
-    provider: AuthProvider,
-    pub(super) initial_default: Option<RouteId>,
-    pub(super) auth: auth::AuthReceipt,
-    key: crate::seat_model::CatalogKey,
-    gate: Arc<crate::seat_model::CatalogGate>,
-}
-
-struct ReconnectReceipt {
-    data_dir: std::path::PathBuf,
-    route_id: RouteId,
-    provider: AuthProvider,
-    credential: hull_providers::CredentialRef,
-    initial_default: Option<RouteId>,
-    auth: auth::AuthReceipt,
-    key: crate::seat_model::CatalogKey,
-    gate: Arc<crate::seat_model::CatalogGate>,
-    consumed: AtomicBool,
-}
-impl PendingReconnect {
-    pub(super) fn saved(
-        self,
-        credential: hull_providers::CredentialRef,
-    ) -> ProviderReconnectReceipt {
-        ProviderReconnectReceipt(Arc::new(ReconnectReceipt {
-            data_dir: self.data_dir,
-            route_id: self.route_id,
-            provider: self.provider,
-            credential,
-            initial_default: self.initial_default,
-            auth: self.auth,
-            key: self.key,
-            gate: self.gate,
-            consumed: AtomicBool::new(false),
-        }))
-    }
-}
-
-impl std::fmt::Debug for ProviderReconnectReceipt {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ProviderReconnectReceipt([REDACTED])")
-    }
-}
-impl PartialEq for ProviderReconnectReceipt {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-impl Eq for ProviderReconnectReceipt {}
 
 impl Runtime {
-    /// Reconnects an OAuth provider and selects it only when the host default is unusable.
-    /// Re-sign-in preserves any usable existing default.
+    /// Signs in to an OAuth provider, saves the credential, and drops that route's cached model
+    /// list so the next fetch shows the new account's models. The host default changes only when
+    /// it was unusable and nothing else moved it during sign-in.
     ///
     /// # Errors
-    /// Returns a redacted login or profile error. A post-login refresh problem is returned as a
-    /// partial-success outcome because credentials may already be stored.
+    /// Returns a redacted login, profile, or settings error.
     pub async fn reconnect_provider(
         &self,
         data_dir: &Path,
         route_id: RouteId,
-    ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
+    ) -> Result<(), ProviderConnectionError> {
         let profile = find_profile(data_dir, &route_id)?;
-        let pending = self.begin_reconnect(data_dir, route_id, &profile).await?;
-        let (credential, metadata_error) = match auth::login_with_receipt(
-            data_dir,
-            profile.provider,
-            &profile.route_id,
-            &pending.auth,
-        )
-        .await
-        {
-            Ok(credential) => (credential, None),
-            Err(auth::AuthError::MetadataSave {
-                credential, source, ..
-            }) => (credential, Some(source)),
-            Err(error) => return Err(ProviderConnectionError::Authentication(error)),
-        };
-        let receipt = pending.saved(credential.clone());
-        if let Some(source) = metadata_error {
-            return Err(ProviderConnectionError::MetadataSave {
-                provider: profile.provider,
-                credential,
-                receipt,
-                source,
-            });
-        }
-        Ok(self.finish_provider_connection(data_dir, receipt).await)
-    }
-
-    pub(super) async fn begin_reconnect(
-        &self,
-        data_dir: &Path,
-        route_id: RouteId,
-        profile: &crate::OAuthRouteProfile,
-    ) -> Result<PendingReconnect, ProviderConnectionError> {
         let initial_default = load_host_provider_routes(data_dir)?
             .settings()
             .default_route;
-        let auth = auth::begin_auth_receipt(data_dir, &profile.route_id)?;
-        let registry = self
-            .route_registry_snapshot()
-            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
-        let key = crate::seat_model::catalog_key(&registry, &route_id)
-            .ok_or(ProviderConnectionError::ProfileUnavailable)?;
-        let gate = {
-            let mut gates = self
-                .inner
-                .catalog_refusals
-                .lock()
-                .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
-            if let Some((_, gate)) = gates.iter().find(|(known, _)| known == &key) {
-                gate.clone()
-            } else {
-                let gate = Arc::new(crate::seat_model::CatalogGate {
-                    admission: Arc::new(tokio::sync::Semaphore::new(1)),
-                });
-                gates.push((key.clone(), gate.clone()));
-                gate
-            }
-        };
-        Ok(PendingReconnect {
-            data_dir: data_dir.to_owned(),
-            route_id,
-            provider: profile.provider,
-            initial_default,
-            auth,
-            key,
-            gate,
-        })
+        auth::login(data_dir, profile.provider, &profile.route_id).await?;
+        self.finish_reconnect(data_dir, route_id, initial_default)
+            .await
     }
 
-    pub(super) async fn finish_provider_connection(
+    pub(crate) async fn finish_reconnect(
         &self,
         data_dir: &Path,
-        receipt: ProviderReconnectReceipt,
-    ) -> ProviderReconnectOutcome {
-        let route_id = receipt.0.route_id.clone();
-        match self.retry_saved_reconnect(data_dir, &receipt).await {
-            Ok(reset_picker) => ProviderReconnectOutcome::SignInCompleted {
-                route_id,
-                reset_picker,
-            },
-            Err(_) => ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
-                route_id,
-                receipt,
-                reason: "Provider settings could not be updated.",
-            },
-        }
-    }
-
-    /// Retries only the metadata write for a previously completed sign-in.
-    ///
-    /// # Errors
-    /// Returns an error if the profile changed, Runtime is shutting down, or the write fails.
-    pub async fn retry_provider_metadata(
-        &self,
-        data_dir: &Path,
-        route_id: &RouteId,
-        receipt: ProviderReconnectReceipt,
-    ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
-        let _operation = self
-            .begin_public_operation()
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?;
-        let profile = find_profile(data_dir, route_id)?;
-        if profile.provider != receipt.0.provider || *route_id != receipt.0.route_id {
-            return Err(ProviderConnectionError::ProfileUnavailable);
-        }
-        auth::set_credential_async(
-            data_dir,
-            profile.provider,
-            &profile.route_id,
-            &receipt.0.credential,
-            &receipt.0.auth,
-        )
-        .await?;
-        Ok(self.finish_provider_connection(data_dir, receipt).await)
-    }
-
-    /// Completes a saved reconnect without repeating sign-in or credential writes.
-    ///
-    /// # Errors
-    /// Returns an error if the receipt is stale, already consumed, or the refresh fails.
-    pub async fn retry_saved_reconnect(
-        &self,
-        data_dir: &Path,
-        receipt: &ProviderReconnectReceipt,
-    ) -> Result<bool, ProviderConnectionError> {
-        if data_dir != receipt.0.data_dir {
-            return Err(ProviderConnectionError::ProfileUnavailable);
-        }
+        route_id: RouteId,
+        initial_default: Option<RouteId>,
+    ) -> Result<(), ProviderConnectionError> {
         let operation = self
             .begin_public_operation()
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?;
-        let admission = receipt
-            .0
-            .gate
-            .admission
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
         let runtime = self.clone();
         let data_dir = data_dir.to_owned();
-        let receipt = receipt.clone();
+        let route = route_id.clone();
         tokio::task::spawn_blocking(move || {
             let _operation = operation;
-            let _admission = admission;
-            runtime.commit_saved_reconnect(&data_dir, &receipt)
+            let _guard = runtime
+                .inner
+                .provider_config_writes
+                .lock()
+                .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
+            runtime.retry_provider_routes_locked(&data_dir, &route, initial_default)
         })
         .await
-        .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
-    }
-
-    fn commit_saved_reconnect(
-        &self,
-        data_dir: &Path,
-        receipt: &ProviderReconnectReceipt,
-    ) -> Result<bool, ProviderConnectionError> {
-        let _guard = self
-            .inner
-            .provider_config_writes
-            .lock()
-            .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
-        auth::with_saved_receipt(
-            &receipt.0.auth,
-            receipt.0.provider,
-            &receipt.0.credential,
-            || {
-                let before = self.route_registry_snapshot().ok()?;
-                let key = crate::seat_model::catalog_key(&before, &receipt.0.route_id)?;
-                if key != receipt.0.key
-                    && !receipt
-                        .0
-                        .key
-                        .matches_saved_transition(&key, &receipt.0.credential)
-                {
-                    return None;
-                }
-                if receipt.0.consumed.load(Ordering::Acquire) {
-                    return None;
-                }
-                self.retry_provider_routes_locked(
-                    data_dir,
-                    &receipt.0.route_id,
-                    receipt.0.initial_default.clone(),
-                )
-                .ok()?;
-                let after = self.route_registry_snapshot().ok()?;
-                let key = crate::seat_model::catalog_key(&after, &receipt.0.route_id)?;
-                if !receipt
-                    .0
-                    .key
-                    .matches_saved_transition(&key, &receipt.0.credential)
-                {
-                    return None;
-                }
-                receipt.0.consumed.store(true, Ordering::Release);
-                Some(true)
-            },
-        )
-        .ok_or(ProviderConnectionError::SafeUpdateUnavailable)
+        .map_err(|_| ProviderConnectionError::RuntimeUnavailable)??;
+        self.clear_cached_route_models(&route_id).await
     }
 
     pub(crate) fn retry_provider_routes_locked(
