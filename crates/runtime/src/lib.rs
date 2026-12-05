@@ -152,7 +152,7 @@ pub use prompt_context::{
 };
 pub use provider_connection::{
     PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectionError, ProviderConnectionOption,
-    ProviderReconnectOutcome, ProviderReconnectReceipt, ProviderRecoveryStatus,
+    ProviderRecoveryStatus,
 };
 pub use provider_route_management::{
     ProviderRouteCredentialMode, ProviderRouteDraftHandle, ProviderRouteModelPreview,

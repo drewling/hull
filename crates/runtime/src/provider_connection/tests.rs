@@ -69,84 +69,6 @@ async fn route_retry_keeps_unrelated_provider_config_edits() {
 }
 
 #[tokio::test]
-async fn metadata_retry_saves_the_same_reference_without_sign_in() {
-    let directory = tempfile::tempdir().unwrap();
-    let data_dir = directory.path();
-    initialize_host_provider_routes(data_dir).unwrap();
-    let runtime = Runtime::open_local(data_dir).await.unwrap();
-    runtime.refresh_host_provider_routes(data_dir).unwrap();
-    let route = RouteId::from("anthropic_subscription_oauth");
-    let credential = hull_providers::CredentialRef::from("synthetic-private-reference");
-    let profile = find_profile(data_dir, &route).unwrap();
-    let receipt = runtime
-        .begin_reconnect(data_dir, route.clone(), &profile)
-        .await
-        .unwrap()
-        .saved(credential.clone());
-    let path = data_dir.join("provider-auth.json");
-    fs::write(&path, b"invalid metadata").unwrap();
-    assert!(
-        runtime
-            .retry_provider_metadata(data_dir, &route, receipt.clone())
-            .await
-            .is_err()
-    );
-    assert_eq!(fs::read(&path).unwrap(), b"invalid metadata");
-    fs::remove_file(&path).unwrap();
-    let outcome = runtime
-        .retry_provider_metadata(data_dir, &route, receipt.clone())
-        .await
-        .unwrap();
-    assert!(matches!(
-        outcome,
-        ProviderReconnectOutcome::SignInCompleted { .. }
-    ));
-    assert_eq!(
-        runtime
-            .active_host_provider_route_settings()
-            .unwrap()
-            .unwrap()
-            .default_route,
-        Some(route.clone())
-    );
-    assert_eq!(
-        auth::route_credential_reference(data_dir, AuthProvider::Anthropic, route.as_str())
-            .unwrap(),
-        Some(credential.clone())
-    );
-    let newer = hull_providers::CredentialRef::from("newer-synthetic-reference");
-    let newer_receipt = runtime
-        .begin_reconnect(data_dir, route.clone(), &profile)
-        .await
-        .unwrap()
-        .saved(newer.clone());
-    runtime
-        .retry_provider_metadata(data_dir, &route, newer_receipt)
-        .await
-        .unwrap();
-    assert!(
-        runtime
-            .retry_provider_metadata(data_dir, &route, receipt.clone())
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        auth::route_credential_reference(data_dir, AuthProvider::Anthropic, route.as_str())
-            .unwrap(),
-        Some(newer)
-    );
-    let error = ProviderConnectionError::MetadataSave {
-        provider: AuthProvider::Anthropic,
-        credential,
-        receipt,
-        source: Box::new(auth::AuthError::MetadataIo),
-    };
-    assert!(!format!("{error:?}").contains("synthetic-private-reference"));
-    assert!(!error.to_string().contains("synthetic-private-reference"));
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn keyless_catalog_http_statuses_distinguish_denials_from_missing_endpoint() {
     use std::{
         io::{Read, Write},
@@ -536,28 +458,21 @@ async fn completed_save_does_not_replace_a_newer_unavailable_default() {
     let (runtime, data_dir, _, _, _) = concurrent_fixture(directory.path()).await;
     let route = RouteId::from("anthropic");
     let profile = find_profile(&data_dir, &route).unwrap();
-    let mut pending = runtime
-        .begin_reconnect(&data_dir, route, &profile)
-        .await
-        .unwrap();
-    pending.initial_default = Some(RouteId::from("base"));
     let credential = hull_providers::CredentialRef::from("opaque-ref");
+    let receipt = auth::begin_auth_receipt(&data_dir, &profile.route_id).unwrap();
     auth::set_credential_async(
         &data_dir,
         profile.provider,
         &profile.route_id,
         &credential,
-        &pending.auth,
+        &receipt,
     )
     .await
     .unwrap();
-    let outcome = runtime
-        .finish_provider_connection(&data_dir, pending.saved(credential))
-        .await;
-    assert!(matches!(
-        outcome,
-        ProviderReconnectOutcome::SignInCompleted { .. }
-    ));
+    runtime
+        .finish_reconnect(&data_dir, route, Some(RouteId::from("base")))
+        .await
+        .unwrap();
     assert_eq!(
         runtime
             .active_host_provider_route_settings()

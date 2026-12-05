@@ -6,17 +6,8 @@ use super::{
 use crate::settings_view::{SettingsPage, SettingsView};
 use crate::toast_stack::ToastWindowExt as _;
 use gpui::{Context, Window};
-use hull_runtime::{ProviderConnectionError, ProviderReconnectOutcome, auth::AuthError};
+use hull_runtime::{ProviderConnectionError, auth::AuthError};
 use std::rc::Rc;
-
-fn reconnect_message(outcome: &ProviderReconnectOutcome) -> &'static str {
-    match outcome {
-        ProviderReconnectOutcome::SignInCompleted { .. } => "Signed in.",
-        ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. } => {
-            "Hull couldn't update provider settings."
-        }
-    }
-}
 
 pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion {
     if error.is_user_cancelled() {
@@ -34,7 +25,9 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             ProviderConnectionError::Authentication(AuthError::Provider) => {
                 "Provider sign-in failed. Check your account."
             }
-            ProviderConnectionError::MetadataSave { .. } => "Couldn’t save provider connection.",
+            ProviderConnectionError::CatalogCache => {
+                "Signed in, but Hull couldn’t clear the old model list."
+            }
             ProviderConnectionError::Authentication(
                 AuthError::InvalidMetadata
                 | AuthError::InvalidMetadataJson(_)
@@ -62,22 +55,14 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
                 "Couldn’t connect provider. Check settings."
             }
         };
-        let retry_metadata = match error {
-            ProviderConnectionError::MetadataSave { receipt, .. } => Some(receipt.clone()),
-            _ => None,
-        };
         ActionCompletion {
             feedback: Some(ProfileFeedback {
                 message,
                 is_error: true,
-                retry_sign_in: retry_metadata.is_none()
-                    && !matches!(
-                        error,
-                        ProviderConnectionError::Authentication(AuthError::Provider)
-                    ),
-                retry_route_refresh: retry_metadata.is_some(),
-                retry_saved_reconnect: None,
-                retry_metadata,
+                retry_sign_in: !matches!(
+                    error,
+                    ProviderConnectionError::Authentication(AuthError::Provider)
+                ),
             }),
             return_to_context: false,
             observe_status: true,
@@ -86,29 +71,16 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
     }
 }
 
-pub(super) fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> ActionCompletion {
-    let refresh_failed = matches!(
-        outcome,
-        ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. }
-    );
-    let retry_saved_reconnect = match outcome {
-        ProviderReconnectOutcome::SignInCompletedButRefreshFailed { receipt, .. } => {
-            Some(receipt.clone())
-        }
-        ProviderReconnectOutcome::SignInCompleted { .. } => None,
-    };
+pub(super) fn reconnect_completion() -> ActionCompletion {
     ActionCompletion {
         feedback: Some(ProfileFeedback {
-            message: reconnect_message(outcome),
-            is_error: refresh_failed,
+            message: "Signed in.",
+            is_error: false,
             retry_sign_in: false,
-            retry_route_refresh: refresh_failed,
-            retry_saved_reconnect,
-            retry_metadata: None,
         }),
-        return_to_context: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
+        return_to_context: true,
         observe_status: true,
-        credentials_changed: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
+        credentials_changed: true,
     }
 }
 
@@ -258,22 +230,9 @@ fn connection_toast(
                 })
                 .ok();
         });
-    if feedback.retry_sign_in || feedback.retry_route_refresh {
-        let action = if feedback.retry_route_refresh {
-            ProfileAction::RetryRoutes
-        } else {
-            ProfileAction::SignIn
-        };
-        let verb = match (
-            feedback.retry_metadata.is_some(),
-            feedback.retry_route_refresh,
-        ) {
-            (true, _) => "saving",
-            (_, true) => "updating",
-            _ => "connecting",
-        };
+    if feedback.retry_sign_in {
         let accessible = format!(
-            "Retry {verb} {}",
+            "Retry connecting {}",
             super::rows::provider_label(row.option.provider)
         );
         toast = toast.action(move |_, _| {
@@ -284,10 +243,8 @@ fn connection_toast(
             crate::theme::toast_retry("provider-connection-retry")
                 .accessibility_label(accessible)
                 .on_click(move |_, _, cx| {
-                    view.update(cx, |view, cx| {
-                        retry_connection(view, &route, &identity, (action, false), cx)
-                    })
-                    .ok();
+                    view.update(cx, |view, cx| retry_connection(view, &route, &identity, cx))
+                        .ok();
                 })
         });
     }
@@ -298,29 +255,20 @@ pub(super) fn retry_connection(
     view: &mut SettingsView,
     route: &hull_runtime::RouteId,
     identity: &Rc<()>,
-    (action, dismissed): (ProfileAction, bool),
     cx: &mut Context<SettingsView>,
 ) {
     if !view.visible || view.page != SettingsPage::Providers {
         return;
     }
     let Some(index) = view.provider_profiles.rows.iter().position(|row| {
-        &row.option.route_id == route
-            && Rc::ptr_eq(&row.feedback_id, identity)
-            && row.feedback_dismissed == dismissed
-            && !row.busy
+        &row.option.route_id == route && Rc::ptr_eq(&row.feedback_id, identity) && !row.busy
     }) else {
         return;
     };
-    let row = &view.provider_profiles.rows[index];
-    let focus = if dismissed && matches!(action, ProfileAction::RetryRoutes) {
-        row.route_retry_focus.clone()
-    } else {
-        row.action_focus.clone()
-    };
+    let focus = view.provider_profiles.rows[index].action_focus.clone();
     let context = provider_action_context(view, focus, view.focus.clone());
     view.provider_profiles
-        .start_action(index, action, context, cx);
+        .start_action(index, ProfileAction::SignIn, context, cx);
 }
 
 #[cfg(test)]
@@ -329,16 +277,7 @@ mod tests {
 
     #[test]
     fn only_a_completed_reconnect_releases_picker_credential_denials() {
-        let success = ProviderReconnectOutcome::SignInCompleted {
-            route_id: hull_runtime::RouteId::from("synthetic"),
-            reset_picker: true,
-        };
-        assert!(reconnect_completion(&success).credentials_changed);
-        let changed_route = ProviderReconnectOutcome::SignInCompleted {
-            route_id: hull_runtime::RouteId::from("synthetic"),
-            reset_picker: false,
-        };
-        assert!(reconnect_completion(&changed_route).credentials_changed);
+        assert!(reconnect_completion().credentials_changed);
         assert!(
             !sign_in_error_completion(&ProviderConnectionError::Authentication(
                 AuthError::Provider
@@ -352,7 +291,6 @@ mod tests {
         let error = ProviderConnectionError::Authentication(AuthError::Provider);
         let feedback = sign_in_error_completion(&error).feedback.unwrap();
         assert!(!feedback.retry_sign_in);
-        assert!(!feedback.retry_route_refresh);
     }
 
     #[test]

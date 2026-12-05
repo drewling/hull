@@ -30,25 +30,6 @@ pub(crate) enum CatalogKey {
     ),
 }
 
-impl CatalogKey {
-    pub(crate) fn matches_saved_transition(
-        &self,
-        other: &Self,
-        credential: &hull_providers::CredentialRef,
-    ) -> bool {
-        match (self, other) {
-            (Self::Host(before), Self::Host(after)) => {
-                before.provider == after.provider
-                    && before.auth == after.auth
-                    && before.endpoint == after.endpoint
-                    && before.api_key_env == after.api_key_env
-                    && after.credential.as_ref() == Some(credential)
-            }
-            _ => self == other,
-        }
-    }
-}
-
 impl PartialEq for CatalogKey {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -62,10 +43,6 @@ impl PartialEq for CatalogKey {
             _ => false,
         }
     }
-}
-
-pub(crate) struct CatalogGate {
-    pub(crate) admission: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
 pub(crate) fn catalog_key(
@@ -230,26 +207,6 @@ impl Runtime {
             cached: false,
             authentication_required: false,
             refused,
-        };
-        let gate = {
-            let mut gates = self
-                .inner
-                .catalog_refusals
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            if let Some((_, gate)) = gates.iter().find(|(known, _)| known == &key) {
-                gate.clone()
-            } else {
-                let gate = std::sync::Arc::new(CatalogGate {
-                    admission: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
-                });
-                gates.push((key.clone(), gate.clone()));
-                gate
-            }
-        };
-        let _permit = tokio::select! {
-            _ = cancellation.cancelled() => return Err(RuntimeError::Provider(ProviderError::Cancelled)),
-            permit = gate.admission.acquire() => permit.map_err(|_| RuntimeError::StoreWorkerFailed)?,
         };
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
