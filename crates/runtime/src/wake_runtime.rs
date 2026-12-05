@@ -178,7 +178,6 @@ type ProjectWakeRoute = (super::RouteRegistry, RouteId);
 
 fn chat_generation_input(
     input: WakeDispatchInput,
-    source_run: RunId,
     route: (RouteId, super::RouteRegistry),
     work: Option<(hull_core::Scope, hull_core::TaskId)>,
 ) -> Result<crate::generation_payload::GenerateInnerInput, RuntimeError> {
@@ -190,17 +189,6 @@ fn chat_generation_input(
         )))?;
     let mut messages = Vec::new();
     apply_continuation_context(&mut messages, &context);
-    let target = if work.is_some() {
-        hull_store::WakeAdmissionTarget::ProjectChat {
-            source_run,
-            context,
-        }
-    } else {
-        hull_store::WakeAdmissionTarget::Host {
-            source_run,
-            context,
-        }
-    };
     let seat = match input.wake.target {
         hull_core::WakeTarget::Host { seat, .. }
         | hull_core::WakeTarget::ProjectChat { seat, .. } => seat,
@@ -218,10 +206,7 @@ fn chat_generation_input(
         messages,
         max_output_tokens: input.max_output_tokens,
         effort: input.effort,
-        wake_admission: Some(hull_store::WakeGenerateAdmission {
-            wake: input.wake.id,
-            target,
-        }),
+        wake_admission: Some((input.wake.id, Some(context.clone()))),
         route_registry: Some(route.1),
         use_seat_model_selection: true,
         persist_user_turn: true,
@@ -407,7 +392,7 @@ impl Runtime {
                 store.work_snapshot(project, task, workflows::WORK_SNAPSHOT_LIMIT)
             })
             .await;
-        let (scope, pin, expected_source_task) = match work_snapshot {
+        let (scope, pin) = match work_snapshot {
             Ok(snapshot) => {
                 if snapshot.owner != seat || snapshot.state != TaskState::Pending {
                     return Ok(WakeDispatchExecution::Finished(
@@ -425,7 +410,7 @@ impl Runtime {
                         },
                     ));
                 };
-                (snapshot.scope, pin, Some(task))
+                (snapshot.scope, pin)
             }
             Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Work(
                 hull_store::WorkErrorKind::NotFound,
@@ -459,7 +444,7 @@ impl Runtime {
                         source,
                     ))
                 })?;
-                (scope, pin, None)
+                (scope, pin)
             }
             Err(error) => return Err(error),
         };
@@ -486,13 +471,6 @@ impl Runtime {
             apply_continuation_context(&mut messages, context);
         }
 
-        let wake_admission = hull_store::WakeGenerateAdmission {
-            wake: wake_id,
-            target: hull_store::WakeAdmissionTarget::Project {
-                input: pin.artifact,
-                expected_source_task,
-            },
-        };
         let request = crate::generation_payload::GenerateInnerInput {
             run: RunId::new(),
             work: Some((scope, task)),
@@ -501,7 +479,7 @@ impl Runtime {
             messages,
             max_output_tokens: input.max_output_tokens,
             effort: input.effort,
-            wake_admission: Some(wake_admission),
+            wake_admission: Some((wake_id, input.wake.continuation_context.clone())),
             route_registry: Some(route_registry),
             use_seat_model_selection: true,
             persist_user_turn: false,
@@ -720,7 +698,6 @@ impl Runtime {
         };
         let request = chat_generation_input(
             input,
-            source_run,
             (route, registry),
             Some((hull_core::Scope::of_project(project), task)),
         )?;
@@ -767,7 +744,7 @@ impl Runtime {
             Ok(route) => route,
             Err(reason) => return Ok(WakeDispatchExecution::Finished(unavailable(reason))),
         };
-        let request = chat_generation_input(input, source_run, (route, registry), None)?;
+        let request = chat_generation_input(input, (route, registry), None)?;
         self.generate_wake_dispatch(request, wake, wait_for_completion, operation)
             .await
     }
