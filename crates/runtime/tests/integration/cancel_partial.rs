@@ -138,7 +138,7 @@ async fn lagged_observer_reads_live_text_until_it_is_durable() {
             .is_none()
     );
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|block| block.message.role() == Role::Assistant && block.message.content().iter().any(|content| matches!(content, ContentBlock::Text { text: found } if found == &text))));
@@ -209,7 +209,7 @@ async fn coalesced_wake_retains_commit_before_next_response() {
     assert!(runtime.take_response_commit(run));
     assert!(!runtime.take_response_commit(run));
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|block| {
@@ -362,7 +362,7 @@ async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
         .expect("cancellation must finish after finalization")
         .unwrap();
     let transcript = runtime
-        .transcript_content_page(None, first, None, 100, 65536)
+        .transcript_page(None, first, None, 100, 65536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|block| block.message.role() == Role::Assistant && block.message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text == "partial answer"))));
@@ -591,7 +591,7 @@ async fn dropping_send_waiter_does_not_drop_the_active_turn() {
         RunState::Cancelled
     );
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|block| block.message.role() == Role::Assistant && block.message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text == "partial answer"))));
@@ -938,7 +938,7 @@ async fn concurrent_cancellations_publish_terminal_after_partial_transcript() {
             }
         }
         let transcript = runtime
-            .transcript_content_page(None, run, None, 100, 65536)
+            .transcript_page(None, run, None, 100, 65536)
             .await
             .unwrap();
         assert!(transcript.blocks.iter().any(|block| block.message.role() == Role::Assistant

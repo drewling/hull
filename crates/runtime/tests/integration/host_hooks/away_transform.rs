@@ -114,7 +114,7 @@ async fn transformed_host_answer_fails_closed_when_effective_input_is_not_durabl
         .await
         .unwrap();
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(

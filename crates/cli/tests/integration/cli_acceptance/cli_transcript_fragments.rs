@@ -146,7 +146,7 @@ async fn cli_transcript_preserves_recorded_hook_warning_transitions() {
     )
     .await
     .unwrap();
-    let blocks: Vec<hull_runtime::TranscriptMessageBlock> =
+    let blocks: Vec<hull_core::TranscriptMessageBlock> =
         serde_json::from_value(response["messages"].clone()).unwrap();
     let texts: Vec<_> = blocks
         .iter()

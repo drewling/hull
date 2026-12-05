@@ -112,7 +112,7 @@ async fn setup(root: &std::path::Path, result: &str) -> (Target, SeatId, SeatId,
     let mut after = None;
     let message = loop {
         let page = first
-            .transcript_content_page(Some(project), worker_run, after, 100, 1_048_576)
+            .transcript_page(Some(project), worker_run, after, 100, 1_048_576)
             .await
             .unwrap();
         if let Some(message) = page

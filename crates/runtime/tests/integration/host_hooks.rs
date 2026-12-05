@@ -94,7 +94,7 @@ async fn run(root: &std::path::Path, run: RunId) -> (RuntimeResult, Vec<hull_cor
         Err(error) => Err(error),
     };
     let page = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     let messages = page.blocks.into_iter().map(|block| block.message).collect();
@@ -278,7 +278,7 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
         .unwrap();
     assert!(task.await.unwrap().is_err());
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(!transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { .. }))));

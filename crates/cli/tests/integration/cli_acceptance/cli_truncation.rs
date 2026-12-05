@@ -82,7 +82,7 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
             .transcript_page(Some(project), run, None, 100, 64 * 1024)
             .await
             .unwrap();
-        assert!(transcript.records.is_empty());
+        assert!(transcript.blocks.is_empty());
     }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

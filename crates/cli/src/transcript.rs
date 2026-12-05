@@ -48,7 +48,7 @@ pub(super) async fn transcript(
     let scan = collect_transcript_pages(
         |cursor| async move {
             runtime
-                .transcript_content_page(
+                .transcript_page(
                     Some(project),
                     run,
                     cursor,
@@ -130,7 +130,7 @@ fn transcript_start_sequence(
 }
 
 struct TranscriptScan {
-    blocks: Vec<hull_runtime::TranscriptMessageBlock>,
+    blocks: Vec<hull_core::TranscriptMessageBlock>,
     fragments: Vec<hull_core::TranscriptJsonFragment>,
     next_cursor: Option<TranscriptCursor>,
     observed: bool,
@@ -163,7 +163,7 @@ async fn collect_transcript_pages<F, Fut>(
 ) -> Result<TranscriptScan, CliError>
 where
     F: FnMut(Option<TranscriptCursor>) -> Fut,
-    Fut: Future<Output = Result<hull_runtime::TranscriptContentPage, TranscriptPageError>>,
+    Fut: Future<Output = Result<hull_core::TranscriptPage, TranscriptPageError>>,
 {
     let mut cursor = initial_cursor;
     let mut blocks = Vec::new();
@@ -250,7 +250,7 @@ pub(super) async fn pipe_assistant_transcript(
     let scan = collect_transcript_pages(
         |cursor| async move {
             runtime
-                .transcript_content_page(
+                .transcript_page(
                     Some(project),
                     run,
                     cursor,

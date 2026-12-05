@@ -162,7 +162,7 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
         before
     );
     let history = reopened
-        .transcript_content_page(Some(project), original_run, None, 100, 1_000_000)
+        .transcript_page(Some(project), original_run, None, 100, 1_000_000)
         .await
         .unwrap();
     assert!(format!("{:?}", history.blocks).contains("First turn completed."));

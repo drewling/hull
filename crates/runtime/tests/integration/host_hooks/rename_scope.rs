@@ -109,7 +109,7 @@ async fn rejects_redirect(change_project: bool) {
         .wait_for_completion()
         .await;
     let page = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(result.is_ok(), "{result:?}");

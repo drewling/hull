@@ -45,7 +45,7 @@ async fn provider_failure_is_persisted_without_a_transcript() {
         .transcript_page(Some(project), run, None, 100, 64 * 1024)
         .await
         .unwrap();
-    assert!(transcript.records.is_empty());
+    assert!(transcript.blocks.is_empty());
 }
 
 #[tokio::test]
@@ -112,7 +112,7 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
         .transcript_page(Some(project), run, None, 100, 64 * 1024)
         .await
         .unwrap();
-    assert!(transcript.records.is_empty());
+    assert!(transcript.blocks.is_empty());
 }
 
 #[tokio::test]

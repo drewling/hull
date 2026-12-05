@@ -9,7 +9,7 @@ impl TranscriptView {
         &mut self,
         requested_run: RunId,
         requested_cursor: Option<TranscriptCursor>,
-        page: TranscriptContentPage,
+        page: TranscriptPage,
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
         if page.fragment.is_some() {
@@ -32,7 +32,7 @@ impl TranscriptView {
         &mut self,
         run: RunId,
         requested_cursor: Option<TranscriptCursor>,
-        page: TranscriptContentPage,
+        page: TranscriptPage,
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
         let has_assembly = self
@@ -56,7 +56,7 @@ impl TranscriptView {
         &mut self,
         run: RunId,
         requested_cursor: Option<TranscriptCursor>,
-        mut page: TranscriptContentPage,
+        mut page: TranscriptPage,
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
         let loaded_index = self

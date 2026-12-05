@@ -173,14 +173,23 @@ pub struct TranscriptJsonFragment {
     pub committed_at: Option<Timestamp>,
 }
 
-/// One bounded page of durable transcript messages.
+/// One durable transcript message in a bounded page.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptMessageBlock {
+    pub sequence: u64,
+    pub message: Message,
+    pub committed_at: Option<Timestamp>,
+}
+
+/// A bounded page of complete messages or an explicitly unverified JSON fragment.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptPage {
     /// None for the project-free Hull lead.
     pub project: Option<ProjectId>,
     pub run: RunId,
     pub high_water_sequence: Option<u64>,
-    pub records: Vec<crate::TranscriptRecord>,
+    pub blocks: Vec<TranscriptMessageBlock>,
+    /// Unverified serialized JSON. Assemble and validate all fragments before displaying a message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fragment: Option<TranscriptJsonFragment>,
     pub next_cursor: Option<TranscriptCursor>,

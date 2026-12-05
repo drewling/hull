@@ -284,7 +284,7 @@ fn project_names(entries: &[serde_json::Value]) -> Vec<&str> {
 
 async fn list_projects_output(runtime: &Runtime, run: RunId) -> String {
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     transcript
@@ -381,7 +381,7 @@ async fn hull_prompt_is_sent_but_not_saved_across_restart() {
             .await
             .unwrap();
         let transcript = runtime
-            .transcript_content_page(None, run, None, 100, 65536)
+            .transcript_page(None, run, None, 100, 65536)
             .await
             .unwrap();
         assert!(
@@ -484,7 +484,7 @@ async fn host_question_fixture() -> HostQuestionFixture {
         1,
         "transcript: {:?}",
         runtime
-            .transcript_content_page(None, source_run, None, 100, 1_000_000)
+            .transcript_page(None, source_run, None, 100, 1_000_000)
             .await
             .unwrap()
             .blocks
@@ -557,7 +557,7 @@ async fn assert_host_question_provenance(fixture: &mut HostQuestionFixture) {
     assert_eq!(run, source_run);
     assert_eq!(snapshot.request.id.as_uuid(), call.as_uuid());
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 1_000_000)
+        .transcript_page(None, run, None, 100, 1_000_000)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|record| record.message.id() == assistant_message && record.message.role() == Role::Assistant && record.message.content().iter().any(|block| matches!(block, ContentBlock::ToolCall(proposal) if proposal.id() == call && proposal.name() == "project.ask_user"))));
@@ -762,7 +762,7 @@ async fn project_free_question_rejects_project_file_references() {
             .is_empty()
     );
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|record| record.message.content().iter().any(|block| matches!(block,
@@ -2960,7 +2960,7 @@ async fn assert_shared_host_transcript(root: &std::path::Path, project: ProjectI
         .unwrap();
     assert_eq!(runs.len(), 2);
     let latest = runtime
-        .transcript_content_page(None, runs[0].run, None, 100, 65536)
+        .transcript_page(None, runs[0].run, None, 100, 65536)
         .await
         .unwrap();
     assert_eq!(
@@ -2988,7 +2988,7 @@ async fn assert_shared_host_transcript(root: &std::path::Path, project: ProjectI
         Some(runs[0].run)
     );
     let first = runtime
-        .transcript_content_page(None, run, None, 1, 65536)
+        .transcript_page(None, run, None, 1, 65536)
         .await
         .unwrap();
     assert_eq!(first.project, None);
@@ -3007,7 +3007,7 @@ async fn assert_shared_host_transcript(root: &std::path::Path, project: ProjectI
     let cursor = first.next_cursor.unwrap();
     assert_eq!(cursor.project(), None);
     let rest = runtime
-        .transcript_content_page(None, run, Some(cursor), 100, 65536)
+        .transcript_page(None, run, Some(cursor), 100, 65536)
         .await
         .unwrap();
     assert!(
@@ -3052,7 +3052,7 @@ async fn assert_scope_isolation(
             .is_err()
     );
     runtime
-        .transcript_content_page(Some(project), project_run, None, 100, 65536)
+        .transcript_page(Some(project), project_run, None, 100, 65536)
         .await
         .unwrap();
     for (scope, run, cursor) in [
@@ -3063,7 +3063,7 @@ async fn assert_scope_isolation(
     ] {
         assert!(
             runtime
-                .transcript_content_page(scope, run, cursor, 100, 65536)
+                .transcript_page(scope, run, cursor, 100, 65536)
                 .await
                 .is_err()
         );
@@ -3145,7 +3145,7 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     // Admission is published only after active registration, so cancellation can act immediately.
     assert!(runtime.cancel_seat_message(first).await.unwrap());
     let history = runtime
-        .transcript_content_page(None, first, None, 100, 65536)
+        .transcript_page(None, first, None, 100, 65536)
         .await
         .unwrap();
     assert!(history.blocks.iter().any(|block| {
@@ -3264,7 +3264,7 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
                 .unwrap()
                 .unwrap();
             let transcript = runtime
-                .transcript_content_page(None, hull_run, None, 100, 65_536)
+                .transcript_page(None, hull_run, None, 100, 65_536)
                 .await
                 .unwrap();
             let triage = transcript

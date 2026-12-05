@@ -1514,8 +1514,8 @@ fn bounded_reads_remain_indexed_with_fifty_thousand_matching_decision_events() {
         .transcript_page(Some(project), run, None, 20, 4096)
         .unwrap();
     let transcript_elapsed = started.elapsed();
-    assert_eq!(transcript.records.len(), 1);
-    assert_eq!(transcript.records[0].message, message);
+    assert_eq!(transcript.blocks.len(), 1);
+    assert_eq!(transcript.blocks[0].message, message);
     let started = std::time::Instant::now();
     let chat = store.completed_chat_history(project, requester).unwrap();
     let chat_elapsed = started.elapsed();
@@ -1582,7 +1582,7 @@ fn bounded_reads_remain_indexed_with_fifty_thousand_matching_decision_events() {
             let page = transcript_store
                 .transcript_page(Some(project), run, None, 20, 4096)
                 .unwrap();
-            assert_eq!(page.records.len(), 1);
+            assert_eq!(page.blocks.len(), 1);
             longest = longest.max(started.elapsed());
         }
         longest

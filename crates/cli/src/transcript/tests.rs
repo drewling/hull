@@ -1,8 +1,8 @@
 use super::*;
 use hull_core::{ContentBlock, Message, MessageId, Role};
 
-fn transcript_block(sequence: u64) -> hull_runtime::TranscriptMessageBlock {
-    hull_runtime::TranscriptMessageBlock {
+fn transcript_block(sequence: u64) -> hull_core::TranscriptMessageBlock {
+    hull_core::TranscriptMessageBlock {
         sequence,
         message: Message::new(
             MessageId::new(),
@@ -32,7 +32,7 @@ async fn malformed_fragment_is_never_accepted_as_a_pipe_message() {
         |_| {
             let fragment = fragment.clone();
             async move {
-                Ok(hull_runtime::TranscriptContentPage {
+                Ok(hull_core::TranscriptPage {
                     project: Some(project),
                     run,
                     high_water_sequence: Some(0),
@@ -70,7 +70,7 @@ async fn transcript_scan_crosses_more_than_one_hundred_bounded_pages() {
                     (index > 0).then_some(index)
                 );
                 let sequence = index + 1;
-                Ok(hull_runtime::TranscriptContentPage {
+                Ok(hull_core::TranscriptPage {
                     project: Some(project),
                     run,
                     high_water_sequence: Some(high_water),
@@ -116,7 +116,7 @@ async fn cancelled_transcript_scan_returns_the_exact_next_page_cursor() {
                     cancellation.cancel();
                     return std::future::pending().await;
                 }
-                Ok(hull_runtime::TranscriptContentPage {
+                Ok(hull_core::TranscriptPage {
                     project: Some(project),
                     run,
                     high_water_sequence: Some(2),

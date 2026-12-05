@@ -99,7 +99,7 @@ async fn recovery_limit_keeps_oldest_message_in_transcript(test_cx: &mut gpui::T
     assert_eq!(runs.len(), 9);
     let oldest = runs.last().unwrap().run;
     let page = data
-        .load_transcript_content_page(target, oldest, None)
+        .load_transcript_page(target, oldest, None)
         .await
         .unwrap();
     assert!(page.blocks.iter().any(|block| block.message.content().iter().any(|content| matches!(content, hull_core::ContentBlock::Text { text } if text == "message 0"))), "evicted action's message remains durable");

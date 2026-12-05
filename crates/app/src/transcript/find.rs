@@ -480,8 +480,8 @@ mod tests {
     use super::super::{TranscriptRow, TranscriptRowKind};
     use super::*;
     use crate::seat_view::SeatViewTarget;
+    use hull_core::TranscriptMessageBlock;
     use hull_core::{ContentBlock, Message, MessageId, Role, RunId};
-    use hull_runtime::TranscriptMessageBlock;
 
     #[test]
     fn case_insensitive_find_keeps_unicode_byte_boundaries() {
