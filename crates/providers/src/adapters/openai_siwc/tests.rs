@@ -39,11 +39,21 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TraceBuffer {
     }
 }
 
+impl FileOpenAiSiwcStore {
+    fn save_profile(
+        &self,
+        reference: &CredentialRef,
+        profile: &StoredProfile,
+    ) -> Result<(), OAuthError> {
+        self.file.save(&profile_account(reference), profile)
+    }
+}
+
 fn memory_store() -> FileOpenAiSiwcStore {
     FileOpenAiSiwcStore::new(&tempfile::tempdir().expect("scratch data dir").keep())
 }
 
-fn manager(store: FileOpenAiSiwcStore, token_endpoint: Url) -> TestSessionManager {
+fn manager(store: FileOpenAiSiwcStore, token_endpoint: Url) -> OpenAiSiwcSessionManager {
     manager_with_discovery(
         store,
         token_endpoint,
@@ -60,7 +70,7 @@ fn codex_responses_request_uses_first_party_account_scoped_headers() {
     );
     let adapter = crate::adapters::OpenAiAdapter::with_siwc_and_timeouts(
         crate::ProviderId::from("openai"),
-        Arc::new(sessions.sessions.clone()),
+        Arc::new(sessions.clone()),
         std::time::Duration::from_secs(1),
         None,
     );
@@ -131,7 +141,7 @@ fn manager_with_discovery(
     store: FileOpenAiSiwcStore,
     token_endpoint: Url,
     discovery_endpoint: Url,
-) -> TestSessionManager {
+) -> OpenAiSiwcSessionManager {
     manager_with_jwks(
         store,
         token_endpoint,
@@ -145,47 +155,6 @@ fn manager_with_jwks(
     token_endpoint: Url,
     discovery_endpoint: Url,
     jwks_endpoint: Url,
-) -> TestSessionManager {
-    let lock_root = Arc::new(
-        tempfile::Builder::new()
-            .prefix("hull-openai-siwc-test-locks-")
-            .tempdir()
-            .expect("isolated OpenAI SIWC lock root"),
-    );
-    let sessions = manager_with_jwks_at_lock_root(
-        store,
-        token_endpoint,
-        discovery_endpoint,
-        jwks_endpoint,
-        lock_root.path().to_path_buf(),
-    );
-    TestSessionManager {
-        sessions,
-        _lock_root: lock_root,
-    }
-}
-
-// Keep the lock directory alive for cloned managers while refresh tasks run.
-#[derive(Clone)]
-struct TestSessionManager {
-    sessions: OpenAiSiwcSessionManager,
-    _lock_root: Arc<tempfile::TempDir>,
-}
-
-impl std::ops::Deref for TestSessionManager {
-    type Target = OpenAiSiwcSessionManager;
-
-    fn deref(&self) -> &Self::Target {
-        &self.sessions
-    }
-}
-
-fn manager_with_jwks_at_lock_root(
-    store: FileOpenAiSiwcStore,
-    token_endpoint: Url,
-    discovery_endpoint: Url,
-    jwks_endpoint: Url,
-    lock_root: std::path::PathBuf,
 ) -> OpenAiSiwcSessionManager {
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -201,19 +170,23 @@ fn manager_with_jwks_at_lock_root(
                 jwks: jwks_endpoint,
                 discovery: discovery_endpoint,
             },
-            lock_root,
         }),
     }
 }
 
-async fn sign_in_port_lock() -> crate::adapters::oauth_file_lock::OAuthFileLock {
-    crate::adapters::oauth_file_lock::OAuthFileLock::acquire(
-        std::path::Path::new("/tmp/hull-codex-test-lock"),
-        "openai",
-        "1455",
-    )
+async fn sign_in_port_lock() -> std::fs::File {
+    tokio::task::spawn_blocking(|| {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open("/tmp/hull-codex-callback-port.lock")
+            .expect("open Codex callback port lock");
+        file.lock().expect("lock fixed Codex callback port");
+        file
+    })
     .await
-    .expect("lock fixed Codex callback port")
+    .expect("lock task")
 }
 
 fn test_signing_key() -> EncodingKey {

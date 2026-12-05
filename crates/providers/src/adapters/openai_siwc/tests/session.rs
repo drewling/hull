@@ -13,7 +13,7 @@ async fn missing_profile_is_distinct_from_invalid() {
     );
     let adapter = OpenAiAdapter::with_siwc_and_timeouts(
         ProviderId::from("openai"),
-        Arc::new(sessions.sessions.clone()),
+        Arc::new(sessions.clone()),
         std::time::Duration::from_secs(1),
         None,
     );
@@ -61,7 +61,7 @@ async fn subscription_model_discovery_requires_a_saved_session() {
     );
     let adapter = OpenAiAdapter::with_siwc_and_timeouts(
         ProviderId::from("openai"),
-        Arc::new(sessions.sessions.clone()),
+        Arc::new(sessions.clone()),
         std::time::Duration::from_secs(1),
         None,
     );
@@ -161,7 +161,7 @@ async fn subscription_catalog_preserves_refresh_denial_status_without_secrets() 
         let sessions = manager(store, endpoint);
         let adapter = OpenAiAdapter::with_siwc_and_timeouts(
             ProviderId::from("openai"),
-            Arc::new(sessions.sessions.clone()),
+            Arc::new(sessions.clone()),
             std::time::Duration::from_secs(1),
             None,
         );

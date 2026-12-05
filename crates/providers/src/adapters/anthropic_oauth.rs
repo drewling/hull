@@ -1,21 +1,18 @@
-use super::oauth_file_lock::{OAuthFileLock, ProfileLock, profile_lock as shared_profile_lock};
 use super::{
     Secret,
-    credential_file::CredentialFile,
+    credential_file::{CredentialFile, CredentialLock},
     oauth_callback::wait_for_callback,
-    oauth_common::{OAuthError, pkce_challenge, random_value, token_expiry},
+    oauth_common::{
+        OAuthError, ProfileLock, pkce_challenge, profile_lock as shared_profile_lock, random_value,
+        token_expiry,
+    },
     shared::parse_scope_tokens,
     unix_now,
 };
 use crate::CredentialRef;
 use reqwest::{Client, Response, StatusCode};
 use serde::{Deserialize, Serialize};
-use std::{
-    fmt,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{fmt, path::Path, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::OwnedMutexGuard};
 use url::Url;
 
@@ -48,12 +45,6 @@ impl fmt::Debug for StoredTokens {
     }
 }
 
-trait OAuthStore: Send + Sync {
-    fn load(&self, reference: &CredentialRef) -> Result<Option<StoredTokens>, OAuthError>;
-    fn save(&self, reference: &CredentialRef, tokens: &StoredTokens) -> Result<(), OAuthError>;
-    fn remove(&self, reference: &CredentialRef) -> Result<(), OAuthError>;
-}
-
 /// Anthropic subscription OAuth tokens in the Hull credential file.
 #[derive(Clone)]
 pub struct FileAnthropicOAuthStore {
@@ -68,18 +59,13 @@ impl FileAnthropicOAuthStore {
     }
 }
 
-impl OAuthStore for FileAnthropicOAuthStore {
+impl FileAnthropicOAuthStore {
     fn load(&self, reference: &CredentialRef) -> Result<Option<StoredTokens>, OAuthError> {
         self.file.load(reference.as_str())
     }
 
-    fn save(&self, reference: &CredentialRef, tokens: &StoredTokens) -> Result<(), OAuthError> {
-        validate_tokens(tokens)?;
-        self.file.save(reference.as_str(), tokens)
-    }
-
-    fn remove(&self, reference: &CredentialRef) -> Result<(), OAuthError> {
-        self.file.remove(reference.as_str())
+    async fn lock(&self) -> Result<CredentialLock, OAuthError> {
+        self.file.lock().await
     }
 }
 
@@ -107,9 +93,8 @@ impl Endpoints {
 #[derive(Clone)]
 pub struct AnthropicOAuthSessionManager {
     client: Client,
-    store: Arc<dyn OAuthStore>,
+    store: FileAnthropicOAuthStore,
     endpoints: Endpoints,
-    lock_root: PathBuf,
 }
 
 impl fmt::Debug for AnthropicOAuthSessionManager {
@@ -129,7 +114,7 @@ impl AnthropicOAuthSessionManager {
     /// # Errors
     /// Returns a redacted error if the HTTP client cannot be initialized.
     pub fn new(data_dir: &Path) -> Result<Self, OAuthError> {
-        let store = Arc::new(FileAnthropicOAuthStore::new(data_dir));
+        let store = FileAnthropicOAuthStore::new(data_dir);
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(HULL_USER_AGENT)
@@ -141,7 +126,6 @@ impl AnthropicOAuthSessionManager {
             client,
             store,
             endpoints: Endpoints::production()?,
-            lock_root: data_dir.join("oauth-refresh-locks"),
         })
     }
 
@@ -237,7 +221,8 @@ impl AnthropicOAuthSessionManager {
             scopes,
         };
         validate_tokens(&tokens)?;
-        self.save_locked(&attempt.reference, tokens, epoch, commit)
+        let lock = self.store.lock().await?;
+        self.save_locked(lock, &attempt.reference, tokens, epoch, commit)
             .await
     }
 
@@ -257,10 +242,7 @@ impl AnthropicOAuthSessionManager {
             return Err(OAuthError::Other);
         }
         if tokens.expires_at <= unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
-            let file_lock =
-                OAuthFileLock::acquire(&self.lock_root, "anthropic", reference.as_str())
-                    .await
-                    .map_err(OAuthError::with_source)?;
+            let file_lock = self.store.lock().await?;
             let tokens = self.load(reference).await?.ok_or(OAuthError::Other)?;
             validate_tokens(&tokens)?;
             if !tokens.scopes.iter().any(|scope| scope == "user:inference") {
@@ -304,7 +286,7 @@ impl AnthropicOAuthSessionManager {
         reference: CredentialRef,
         tokens: StoredTokens,
         guard: OwnedMutexGuard<u64>,
-        _file_lock: OAuthFileLock,
+        file_lock: CredentialLock,
     ) -> Result<Secret, OAuthError> {
         let rotated = self.refresh(&tokens.refresh_token).await?;
         if !rotated.token_type.eq_ignore_ascii_case("bearer") || rotated.expires_in == 0 {
@@ -321,7 +303,8 @@ impl AnthropicOAuthSessionManager {
         };
         validate_tokens(&refreshed)?;
         let access_token = refreshed.access_token.clone();
-        self.save_locked(&reference, refreshed, guard, None).await?;
+        self.save_locked(file_lock, &reference, refreshed, guard, None)
+            .await?;
         Ok(Secret::new(access_token))
     }
 
@@ -336,10 +319,9 @@ impl AnthropicOAuthSessionManager {
     ) -> Result<(), OAuthError> {
         let lock = profile_lock(reference);
         let epoch = Arc::clone(&lock).lock_owned().await;
-        let _file_lock = OAuthFileLock::acquire(&self.lock_root, "anthropic", reference.as_str())
+        let file_lock = self.store.lock().await?;
+        self.remove_locked(file_lock, reference, epoch, commit)
             .await
-            .map_err(OAuthError::with_source)?;
-        self.remove_locked(reference, epoch, commit).await
     }
 
     async fn exchange_code(
@@ -388,7 +370,7 @@ impl AnthropicOAuthSessionManager {
     }
 
     async fn load(&self, reference: &CredentialRef) -> Result<Option<StoredTokens>, OAuthError> {
-        let store = Arc::clone(&self.store);
+        let store = self.store.clone();
         let reference = reference.clone();
         tokio::task::spawn_blocking(move || store.load(&reference))
             .await
@@ -397,15 +379,18 @@ impl AnthropicOAuthSessionManager {
 
     async fn save_locked(
         &self,
+        lock: CredentialLock,
         reference: &CredentialRef,
         tokens: StoredTokens,
         guard: OwnedMutexGuard<u64>,
         commit: Option<super::CredentialCommit>,
     ) -> Result<(), OAuthError> {
-        let store = Arc::clone(&self.store);
         let reference = reference.clone();
         tokio::task::spawn_blocking(move || {
-            let action = Box::new(move || store.save(&reference, &tokens));
+            let action = Box::new(move || {
+                validate_tokens(&tokens)?;
+                lock.save(reference.as_str(), &tokens)
+            });
             let result = if let Some(commit) = commit {
                 commit(action)
             } else {
@@ -420,16 +405,16 @@ impl AnthropicOAuthSessionManager {
 
     async fn remove_locked(
         &self,
+        lock: CredentialLock,
         reference: &CredentialRef,
         mut guard: OwnedMutexGuard<u64>,
         commit: Option<super::CredentialCommit>,
     ) -> Result<(), OAuthError> {
-        let store = Arc::clone(&self.store);
         let reference = reference.clone();
         tokio::task::spawn_blocking(move || {
             let action: Box<dyn FnOnce() -> Result<(), OAuthError> + Send> = Box::new(move || {
                 *guard = guard.checked_add(1).ok_or(OAuthError::Other)?;
-                store.remove(&reference)
+                lock.remove(reference.as_str())
             });
             if let Some(commit) = commit {
                 commit(action)

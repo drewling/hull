@@ -2,8 +2,14 @@
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
-use std::{error::Error as StdError, fmt, sync::Arc};
+use std::{
+    collections::HashMap,
+    error::Error as StdError,
+    fmt,
+    sync::{Arc, Mutex, OnceLock},
+};
 use thiserror::Error;
+use tokio::sync::Mutex as AsyncMutex;
 
 /// Runs a credential mutation only while its owning operation remains current.
 pub type CredentialCommit = Arc<
@@ -99,4 +105,21 @@ pub(super) fn random_value(bytes: usize) -> Result<String, OAuthError> {
 
 pub(super) fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
+/// Per-credential in-process lock holding the credential's sign-in epoch.
+pub(super) type ProfileLock = AsyncMutex<u64>;
+static PROFILE_LOCKS: OnceLock<Mutex<HashMap<String, Arc<ProfileLock>>>> = OnceLock::new();
+
+/// Returns the process-wide lock for one credential key, creating it on first use.
+pub(super) fn profile_lock(key: &str) -> Arc<ProfileLock> {
+    let mut locks = PROFILE_LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    Arc::clone(
+        locks
+            .entry(key.to_owned())
+            .or_insert_with(|| Arc::new(AsyncMutex::new(0))),
+    )
 }

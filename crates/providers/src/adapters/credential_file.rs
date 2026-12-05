@@ -59,23 +59,22 @@ impl CredentialFile {
             .transpose()
     }
 
-    pub(super) fn save<T: Serialize>(&self, account: &str, record: &T) -> Result<(), OAuthError> {
-        let value = serde_json::to_value(record).map_err(OAuthError::with_source)?;
-        self.update(account, Some(value))
+    /// Takes the cross-process lock without blocking an async worker. Hold it across a token
+    /// refresh so only one process spends a rotating refresh token, and save through it.
+    pub(super) async fn lock(&self) -> Result<CredentialLock, OAuthError> {
+        let file = self.clone();
+        tokio::task::spawn_blocking(move || {
+            file.open_lock().map(|guard| CredentialLock {
+                file,
+                _guard: guard,
+            })
+        })
+        .await
+        .map_err(OAuthError::with_source)?
+        .map_err(OAuthError::with_source)
     }
 
-    /// Removing an absent account succeeds.
-    pub(super) fn remove(&self, account: &str) -> Result<(), OAuthError> {
-        self.update(account, None)
-    }
-
-    fn update(&self, account: &str, value: Option<Value>) -> Result<(), OAuthError> {
-        let key = self.key(account)?;
-        self.update_locked(&key, value)
-            .map_err(OAuthError::with_source)
-    }
-
-    fn update_locked(&self, key: &str, value: Option<Value>) -> io::Result<()> {
+    fn open_lock(&self) -> io::Result<File> {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -88,6 +87,27 @@ impl CredentialFile {
             .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
             .open(self.directory.join(LOCK_NAME))?;
         flock_exclusive(&lock)?;
+        Ok(lock)
+    }
+
+    pub(super) fn save<T: Serialize>(&self, account: &str, record: &T) -> Result<(), OAuthError> {
+        let value = serde_json::to_value(record).map_err(OAuthError::with_source)?;
+        self.update(account, Some(value))
+    }
+
+    /// Removing an absent account succeeds.
+    pub(super) fn remove(&self, account: &str) -> Result<(), OAuthError> {
+        self.update(account, None)
+    }
+
+    fn update(&self, account: &str, value: Option<Value>) -> Result<(), OAuthError> {
+        let key = self.key(account)?;
+        let _lock = self.open_lock().map_err(OAuthError::with_source)?;
+        self.write(&key, value).map_err(OAuthError::with_source)
+    }
+
+    /// Changes one entry and replaces the file. The caller holds the lock.
+    fn write(&self, key: &str, value: Option<Value>) -> io::Result<()> {
         let mut entries = self.read()?;
         match value {
             Some(value) => entries.insert(key.to_owned(), value),
@@ -99,6 +119,27 @@ impl CredentialFile {
         file.persist(self.directory.join(FILE_NAME))
             .map_err(|error| error.error)?;
         Ok(())
+    }
+}
+
+/// The held credential lock. Reads and writes through it never wait on the lock again.
+pub(super) struct CredentialLock {
+    file: CredentialFile,
+    _guard: File,
+}
+
+impl CredentialLock {
+    pub(super) fn save<T: Serialize>(&self, account: &str, record: &T) -> Result<(), OAuthError> {
+        let key = self.file.key(account)?;
+        let value = serde_json::to_value(record).map_err(OAuthError::with_source)?;
+        self.file
+            .write(&key, Some(value))
+            .map_err(OAuthError::with_source)
+    }
+
+    pub(super) fn remove(&self, account: &str) -> Result<(), OAuthError> {
+        let key = self.file.key(account)?;
+        self.file.write(&key, None).map_err(OAuthError::with_source)
     }
 }
 
