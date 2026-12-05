@@ -57,8 +57,8 @@ Why: production Rust is about 165,000 lines, with another 150,000 of tests. The 
 
 Do this once, after B and C, on the signed Dev build with scratch data.
 
-- **E1. Sweep (partly done).** Settings sidebar, select triggers, the model menu's empty state and the effort pill were fixed to match FigCraft. Voice, Tools and MCP match. Still to compare in light and dark in a real window (glass does not render offscreen): shell and navigation, project home and lifecycle, away and briefing, chat and transcript, file viewer, seat header, composer states, skills, learned, inbox, routines. Fix differences of 2 pt or more through shared components.
-- **E2. Surfaces missing from FigCraft.** Known: the About window (`about.rs`, a macOS convention with no frame) and the quit confirmation (native alert). Design About in FigCraft from existing components and match it, or delete it; finish the list from the rest of the app.
+- **E1. Sweep (mostly done).** Fixed so far: Settings sidebar, select triggers, model menu empty state, effort pill, Markdown link colour, Inbox detail spacing, fixed-height composer. Compared and within tolerance: shell, Voice, Tools, MCP, Learned, Skills, Routines. Still to check in a real window (glass does not render offscreen), in light and dark: composer states with a connected provider, effort and model menus, slash menu, project lifecycle, Routines edit form, Inbox Answered tab, 760 pt layouts. FigCraft's own frames disagree on the Away briefing card gap and the Project home title position; settle those in FigCraft (workstream C), then match the app.
+- **E2. Surfaces missing from FigCraft.** The About window (`about.rs`) has no frame: design it in FigCraft from existing components and match it, or delete it with its menu item. The quit confirmation is a native alert and needs no frame.
 
 ## Open PRs carried into this list
 
