@@ -371,7 +371,7 @@ impl ProviderProfiles {
                     }
                     let instance = cx.new(|cx| {
                         crate::composer_pill::model_menu::ModelMenu::new(
-                            (choices.clone(), None),
+                            choices.clone(),
                             true,
                             Some(handler.clone()),
                             None,
