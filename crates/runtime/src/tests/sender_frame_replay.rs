@@ -175,19 +175,8 @@ async fn create_lead(runtime: &Runtime, root: &Path, project: ProjectId) -> (Pro
         .designation
         .seat
         .unwrap();
-    let revision = runtime
-        .seat_model_selection(project, lead)
-        .await
-        .unwrap()
-        .selection
-        .revision;
     runtime
-        .request_seat_model_change(
-            project,
-            lead,
-            revision,
-            SeatModelRoute::new("lead-route").unwrap(),
-        )
+        .request_seat_model_change(project, lead, SeatModelRoute::new("lead-route").unwrap())
         .await
         .unwrap();
     (project, lead)
@@ -375,19 +364,8 @@ async fn escaped_same_project_sender_frame_matches_the_pinned_delivery() {
         .create_seat(project, sender, canonical.into(), "worker".into())
         .await
         .unwrap();
-    let revision = runtime
-        .seat_model_selection(project, sender)
-        .await
-        .unwrap()
-        .selection
-        .revision;
     runtime
-        .request_seat_model_change(
-            project,
-            sender,
-            revision,
-            SeatModelRoute::new("lead-route").unwrap(),
-        )
+        .request_seat_model_change(project, sender, SeatModelRoute::new("lead-route").unwrap())
         .await
         .unwrap();
     let task = hull_core::TaskId::new();

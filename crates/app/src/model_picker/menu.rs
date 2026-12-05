@@ -1,10 +1,9 @@
 use gpui::Context;
-use hull_runtime::{SeatModelRouteStatus, SeatModelSelectionView};
+use hull_runtime::SeatModelRouteStatus;
 
-use super::{MODEL_SELECTION_SAVED_FOR_NEXT_TURN, ModelPicker, choices, has_no_configured_model};
+use super::{ModelPicker, choices, has_no_configured_model};
 use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelPickerChoice};
 
-const PENDING_FAILED: &str = "Couldn’t apply the pending model. Current selection shown.";
 const SEAT_HINT: &str = "Choose an available seat to select its model.";
 
 impl ModelPicker {
@@ -68,24 +67,18 @@ impl ModelPicker {
             }
             .to_owned();
         };
-        if selection.selection.current.is_none() && selection.selection.pending.is_none() {
+        if selection.selection.current.is_none() {
             return super::NO_MODEL_SELECTED.to_owned();
         }
         route_label(&selection.current_route)
     }
 
-    /// The line under the composer: saving, saved for next turn, the pending model or its failure.
+    /// The line under the composer: saving, or the seat hint.
     pub fn notice(&self) -> Option<String> {
         if self.saving {
             return Some("Saving model for the next turn…".to_owned());
         }
-        if self.saved_notice_pending {
-            return Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
-        }
-        self.selection
-            .as_ref()
-            .and_then(selection_notice)
-            .or_else(|| self.seat.is_none().then(|| SEAT_HINT.to_owned()))
+        self.seat.is_none().then(|| SEAT_HINT.to_owned())
     }
 
     pub fn choices(&self) -> Vec<ModelPickerChoice> {
@@ -132,13 +125,6 @@ impl ModelPicker {
 
     /// The one line of status for an open model menu, and whether it is an error.
     pub fn menu_status(&self) -> Option<(String, bool)> {
-        if self
-            .selection
-            .as_ref()
-            .is_some_and(|selection| selection.selection.pending_failed)
-        {
-            return Some((PENDING_FAILED.to_owned(), true));
-        }
         if self.unavailable() {
             return Some(("Model selection unavailable".to_owned(), true));
         }
@@ -164,20 +150,6 @@ impl ModelPicker {
         let choices = self.choices();
         menu.update(cx, |menu, cx| menu.update_contents(choices, cx));
     }
-}
-
-pub(super) fn selection_notice(selection: &SeatModelSelectionView) -> Option<String> {
-    if selection.selection.pending_failed {
-        return Some(PENDING_FAILED.to_owned());
-    }
-    selection.selection.pending.as_ref()?;
-    Some(format!(
-        "Next: {}",
-        selection
-            .pending_route
-            .as_ref()
-            .map_or_else(|| "Model unavailable".to_owned(), route_label)
-    ))
 }
 
 fn route_label(route: &SeatModelRouteStatus) -> String {

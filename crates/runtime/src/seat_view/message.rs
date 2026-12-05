@@ -444,7 +444,6 @@ impl Runtime {
             wake_admission: None,
             route_registry: None,
             use_seat_model_selection: true,
-            seat_model_admission: None,
             persist_user_turn: true,
             pending_message,
             admission_receipt: Some(admission_sender),

@@ -427,7 +427,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
                 model: "model".to_owned(),
             },
             hull_store::GenerateAdmissionOptions {
-                selection: None,
                 wake: None,
                 initial_user_turn: Some(&initial_user_turn),
                 pending_message: None,

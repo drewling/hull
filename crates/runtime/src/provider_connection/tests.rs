@@ -501,7 +501,6 @@ async fn concurrent_catalog_and_retry_default_writes_preserve_both_changes() {
                 crate::CatalogModelRequest {
                     project: Some(project),
                     seat,
-                    expected_revision: 0,
                     source_route: RouteId::from("base"),
                     model: hull_providers::models_for_provider("openai")
                         .nth(1)

@@ -40,15 +40,10 @@ impl std::fmt::Display for InvalidSeatModelRoute {
 impl std::error::Error for InvalidSeatModelRoute {}
 
 /// Persisted per-seat model selection. `current` is saved intent, not proof that the provider is
-/// presently configured or reachable. `pending` becomes current only at a safe turn boundary or
-/// atomically with a fresh admission. An absent current value means no route is selected.
+/// presently configured or reachable. An absent value means the host default route is used.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatModelSelection {
     pub project: Option<ProjectId>,
     pub seat: SeatId,
-    pub revision: u64,
     pub current: Option<SeatModelRoute>,
-    pub pending: Option<SeatModelRoute>,
-    /// Whether the pending route was unavailable when it was last applied.
-    pub pending_failed: bool,
 }

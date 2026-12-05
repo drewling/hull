@@ -159,18 +159,9 @@ async fn reopened_model_menu_keeps_cached_rows_and_selection(test_cx: &mut gpui:
     runtime.refresh_host_provider_routes(root.path()).unwrap();
     let (data, target, seat) = project_seat_fixture(&runtime, root.path(), &executor, "Refresh");
     executor.block_on(async {
-        let selection = runtime
-            .seat_model_selection(target.project, target.seat)
-            .await
-            .unwrap();
         let route = hull_core::SeatModelRoute::new("base").unwrap();
         let saved = runtime
-            .request_seat_model_change(
-                target.project,
-                target.seat,
-                selection.selection.revision,
-                route,
-            )
+            .request_seat_model_change(target.project, target.seat, route)
             .await
             .unwrap();
         assert_eq!(
@@ -429,28 +420,13 @@ async fn explicit_host_and_project_seats_send_without_a_working_default(
     let host = runtime.hull_seat_id();
     let alternate = hull_core::SeatModelRoute::new("alternate-route").unwrap();
     executor.block_on(async {
-        let host_selection = runtime.seat_model_selection(None, host).await.unwrap();
         runtime
-            .request_seat_model_change(
-                None,
-                host,
-                host_selection.selection.revision,
-                alternate.clone(),
-            )
+            .request_seat_model_change(None, host, alternate.clone())
             .await
             .unwrap();
         let project = target.project.unwrap();
-        let selection = runtime
-            .seat_model_selection(project, target.seat)
-            .await
-            .unwrap();
         runtime
-            .request_seat_model_change(
-                project,
-                target.seat,
-                selection.selection.revision,
-                alternate.clone(),
-            )
+            .request_seat_model_change(project, target.seat, alternate.clone())
             .await
             .unwrap();
         let mut settings = runtime
@@ -530,14 +506,10 @@ async fn hull_chat_sends_selected_model_without_a_default(test_cx: &mut gpui::Te
     );
     let (runtime, data, _, _, _) = scripted_model_fixture(root.path(), &executor, provider);
     let seat = runtime.hull_seat_id();
-    let selected = executor
-        .block_on(runtime.seat_model_selection(None, seat))
-        .unwrap();
     executor
         .block_on(runtime.request_seat_model_change(
             None,
             seat,
-            selected.selection.revision,
             hull_core::SeatModelRoute::new("alternate-route").unwrap(),
         ))
         .unwrap();
@@ -1693,29 +1665,6 @@ async fn remount_after_multiple_catalog_selections_keeps_offered_models_availabl
         .unwrap();
 }
 
-async fn assert_immediate_save_does_not_claim_next_turn(
-    window: &mut gpui::VisualTestContext,
-    picker: &Entity<crate::model_picker::ModelPicker>,
-) {
-    let before_refresh = window.update(|_, cx| picker.read(cx).notice());
-    assert_ne!(
-        before_refresh.as_deref(),
-        Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
-    );
-    window.update(|_, cx| {
-        picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
-    });
-    window
-        .condition(picker, |picker, _| !picker.is_loading())
-        .await;
-    let after_refresh = window.update(|_, cx| picker.read(cx).notice());
-    assert_ne!(
-        after_refresh.as_deref(),
-        Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN),
-        "an immediate model save does not claim a next-turn change"
-    );
-}
-
 async fn wait_for_model_selection_applied(
     window: &mut gpui::VisualTestContext,
     picker: &Entity<crate::model_picker::ModelPicker>,
@@ -1728,294 +1677,6 @@ async fn wait_for_model_selection_applied(
                 && picker.label() == crate::model_display::name(model)
         })
         .await;
-}
-
-async fn generate_seat_model_test_turn(
-    runtime: Runtime,
-    target: SeatViewTarget,
-    task: hull_core::TaskId,
-    prompt: &'static str,
-) -> Result<(), hull_runtime::RuntimeError> {
-    runtime
-        .generate_with_seat_model_selection(
-            hull_core::RunId::new(),
-            task,
-            hull_core::Scope::new(target.project.expect("project seat target"), None, None)
-                .expect("valid project scope"),
-            target.seat,
-            vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: prompt.to_owned(),
-                }],
-            )],
-            Some(32),
-            None,
-        )
-        .await
-}
-
-struct PendingModelFailureFixture {
-    root: std::path::PathBuf,
-    runtime: Runtime,
-    target: SeatViewTarget,
-    task: hull_core::TaskId,
-    executor: tokio::runtime::Runtime,
-    started: Arc<Notify>,
-    release: Arc<Notify>,
-}
-
-fn pending_model_failure_fixture(
-    root: &std::path::Path,
-    executor: tokio::runtime::Runtime,
-    started: Arc<Notify>,
-    release: Arc<Notify>,
-) -> (
-    PendingModelFailureFixture,
-    RuntimeProjectData,
-    hull_core::SeatView,
-) {
-    let provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn("Hull replied")])
-            .with_gate(started.clone(), release.clone()),
-    );
-    let (runtime, data, target, _, route_id) = scripted_model_fixture(root, &executor, provider);
-    let project = target.project.expect("project seat target");
-    let task = hull_core::TaskId::new();
-    executor
-        .block_on(runtime.create_task(project, task, "Notice failure".to_owned(), target.seat))
-        .unwrap();
-    executor
-        .block_on(runtime.request_seat_model_change(
-            project,
-            target.seat,
-            0,
-            hull_core::SeatModelRoute::new(route_id.as_str()).unwrap(),
-        ))
-        .unwrap();
-    let seat = saved_catalog_seat(&runtime, &executor, target);
-    (
-        PendingModelFailureFixture {
-            root: root.to_owned(),
-            runtime,
-            target,
-            task,
-            executor,
-            started,
-            release,
-        },
-        data,
-        seat,
-    )
-}
-
-async fn assert_failed_model_change_notice(
-    window: &mut gpui::VisualTestContext,
-    picker: &Entity<crate::model_picker::ModelPicker>,
-) {
-    window
-        .condition(picker, |picker, _| !picker.is_loading())
-        .await;
-    let notice = window.update(|_, cx| picker.read(cx).notice());
-    assert!(
-        notice
-            .as_deref()
-            .is_some_and(|notice| notice.starts_with("Couldn’t apply ")),
-        "failed model change must replace the saved notice; got {notice:?}"
-    );
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|snapshot| snapshot
-                    .label()
-                    .is_some_and(|label| label.contains("Couldn’t apply ")))
-        );
-    });
-}
-
-async fn save_alternate_model_during_active_turn(
-    window: &mut gpui::VisualTestContext,
-    picker: &Entity<crate::model_picker::ModelPicker>,
-    fixture: &PendingModelFailureFixture,
-) -> tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>> {
-    let active_turn = fixture.executor.spawn(generate_seat_model_test_turn(
-        fixture.runtime.clone(),
-        fixture.target,
-        fixture.task,
-        "Hold the current route",
-    ));
-    fixture
-        .executor
-        .block_on(async {
-            tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                fixture.started.notified(),
-            )
-            .await
-        })
-        .expect("the active provider turn starts");
-    window.update(|window, cx| {
-        picker.update(cx, |picker, cx| {
-            picker.select(
-                crate::composer_pill::ModelChoiceTarget::Configured(
-                    hull_core::SeatModelRoute::new("alternate-route").unwrap(),
-                ),
-                window,
-                cx,
-            );
-        });
-    });
-    window
-        .condition(picker, |picker, _| {
-            picker.notice().as_deref()
-                == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
-        })
-        .await;
-    let project = fixture.target.project.expect("project seat target");
-    assert!(
-        fixture
-            .executor
-            .block_on(
-                fixture
-                    .runtime
-                    .seat_model_selection(project, fixture.target.seat)
-            )
-            .unwrap()
-            .selection
-            .pending
-            .is_some()
-    );
-    active_turn
-}
-
-async fn fail_pending_model_and_refresh_notice(
-    window: &mut gpui::VisualTestContext,
-    picker: &Entity<crate::model_picker::ModelPicker>,
-    fixture: &PendingModelFailureFixture,
-    active_turn: tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>>,
-) {
-    std::fs::write(fixture.root.join("provider-routes.json"), r#"{"default_route":"scripted-route","routes":[{"id":"scripted-route","provider_id":"ollama","provider":"chat_completions","preset":"ollama","model":"fixture-model"}]}"#).unwrap();
-    fixture
-        .runtime
-        .refresh_host_provider_routes(&fixture.root)
-        .unwrap();
-    fixture.release.notify_one();
-    fixture.executor.block_on(active_turn).unwrap().unwrap();
-    let failed_turn = fixture.executor.block_on(generate_seat_model_test_turn(
-        fixture.runtime.clone(),
-        fixture.target,
-        fixture.task,
-        "Reject the unavailable pending route",
-    ));
-    assert!(failed_turn.is_err());
-    let project = fixture.target.project.expect("project seat target");
-    assert!(
-        fixture
-            .executor
-            .block_on(
-                fixture
-                    .runtime
-                    .seat_model_selection(project, fixture.target.seat)
-            )
-            .unwrap()
-            .selection
-            .pending_failed
-    );
-    window.update(|_, cx| {
-        picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
-    });
-    assert_failed_model_change_notice(window, picker).await;
-}
-
-#[gpui::test]
-async fn immediate_model_save_never_claims_next_turn(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Hull replied")]));
-    let (runtime, data, target, seat_view, route_id) =
-        scripted_model_fixture(root.path(), &executor, provider.clone());
-    let (view, window) = mount_catalog_view(test_cx, data, target, seat_view);
-    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
-    window
-        .condition(&picker, |picker, _| !picker.is_loading())
-        .await;
-    let route_id = route_id.as_str().to_owned();
-    window.update(|window, cx| {
-        picker.update(cx, |picker, cx| {
-            picker.select(
-                crate::composer_pill::ModelChoiceTarget::Configured(hull_core::SeatModelRoute {
-                    route_id,
-                }),
-                window,
-                cx,
-            );
-        });
-    });
-    wait_for_model_selection_applied(window, &picker, "fixture-model").await;
-    assert_immediate_save_does_not_claim_next_turn(window, &picker).await;
-    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
-    window.simulate_input("Hello Hull");
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let send = window
-        .debug_bounds("seat-chat.send")
-        .expect("Hull composer Send control");
-    window.simulate_click(send.center(), Modifiers::default());
-    window
-        .condition(&view, |_, _| provider.request_count() == 1)
-        .await;
-    assert!(window.update(|_, cx| {
-        picker.read(cx).notice().as_deref()
-            != Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
-    }));
-    window
-        .condition(&view, |view, _| {
-            !view.composer_sending && matches!(&view.current_run, Ok(None))
-        })
-        .await;
-    assert_eq!(provider.request_count(), 1);
-    assert!(window.update(|_, cx| {
-        let picker = picker.read(cx);
-        picker.notice().as_deref() != Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
-    }));
-    executor
-        .block_on(runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
-}
-
-#[gpui::test]
-async fn failed_pending_refresh_replaces_the_saved_model_notice(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let started = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let (fixture, data, seat) =
-        pending_model_failure_fixture(root.path(), executor, started, release);
-    let (view, window) = mount_catalog_view(test_cx, data, fixture.target, seat);
-    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
-    window
-        .condition(&picker, |picker, _| !picker.is_loading())
-        .await;
-    let active_turn = save_alternate_model_during_active_turn(window, &picker, &fixture).await;
-    fail_pending_model_and_refresh_notice(window, &picker, &fixture, active_turn).await;
-    fixture
-        .executor
-        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
 }
 
 #[gpui::test]
@@ -2056,7 +1717,6 @@ async fn selecting_provider_discovered_model_saves_it_for_the_seat(
         .await;
     click_catalog_candidate(window, &picker, candidate).await;
     wait_for_model_selection_applied(window, &picker, candidate).await;
-    assert_immediate_save_does_not_claim_next_turn(window, &picker).await;
     assert_model_chip_focused(window, &view);
     assert_reopens_by_keyboard(window, &view, &picker).await;
     let selection = executor

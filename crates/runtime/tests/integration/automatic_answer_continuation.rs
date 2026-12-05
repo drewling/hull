@@ -1302,17 +1302,10 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
             ..hull_runtime::HostProviderRouteSettings::default()
         })
         .unwrap();
-    let revision = runtime
-        .seat_model_selection(project, seat)
-        .await
-        .unwrap()
-        .selection
-        .revision;
     runtime
         .request_seat_model_change(
             project,
             seat,
-            revision,
             hull_core::SeatModelRoute::new(route.as_str()).unwrap(),
         )
         .await

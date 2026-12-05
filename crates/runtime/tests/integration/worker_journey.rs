@@ -115,14 +115,8 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
         .await
         .unwrap();
     for (seat, route) in [(lead, "journey-lead"), (worker, "journey-worker")] {
-        let revision = runtime
-            .seat_model_selection(project, seat)
-            .await
-            .unwrap()
-            .selection
-            .revision;
         runtime
-            .request_seat_model_change(project, seat, revision, SeatModelRoute::new(route).unwrap())
+            .request_seat_model_change(project, seat, SeatModelRoute::new(route).unwrap())
             .await
             .unwrap();
     }

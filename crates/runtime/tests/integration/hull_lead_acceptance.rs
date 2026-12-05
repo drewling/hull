@@ -874,19 +874,8 @@ async fn garden_with_project(
         .unwrap()
         .seat
         .unwrap();
-    let revision = runtime
-        .seat_model_selection(project, lead)
-        .await
-        .unwrap()
-        .selection
-        .revision;
     runtime
-        .request_seat_model_change(
-            project,
-            lead,
-            revision,
-            SeatModelRoute::new("lead-route").unwrap(),
-        )
+        .request_seat_model_change(project, lead, SeatModelRoute::new("lead-route").unwrap())
         .await
         .unwrap();
     Garden {
@@ -1219,19 +1208,11 @@ async fn add_routed_worker(garden: &Garden, worker: SeatId) -> hull_core::TaskId
         .create_seat(garden.project, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
-    let revision = garden
-        .runtime
-        .seat_model_selection(garden.project, worker)
-        .await
-        .unwrap()
-        .selection
-        .revision;
     garden
         .runtime
         .request_seat_model_change(
             garden.project,
             worker,
-            revision,
             SeatModelRoute::new("lead-route").unwrap(),
         )
         .await
@@ -2193,21 +2174,9 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
     let lead_provider = Arc::new(ScriptedProvider::new(vec![text_turn("Watering")]));
     seed_scoped_recipients(root.path(), project, other, worker);
     let garden = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
-    let revision = garden
-        .runtime
-        .seat_model_selection(project, worker)
-        .await
-        .unwrap()
-        .selection
-        .revision;
     garden
         .runtime
-        .request_seat_model_change(
-            project,
-            worker,
-            revision,
-            SeatModelRoute::new("lead-route").unwrap(),
-        )
+        .request_seat_model_change(project, worker, SeatModelRoute::new("lead-route").unwrap())
         .await
         .unwrap();
     let Garden {
@@ -2328,14 +2297,8 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
         .await
         .unwrap();
     for (seat, route) in [(lead, "handoff-lead"), (worker, "handoff-worker")] {
-        let revision = runtime
-            .seat_model_selection(project, seat)
-            .await
-            .unwrap()
-            .selection
-            .revision;
         runtime
-            .request_seat_model_change(project, seat, revision, SeatModelRoute::new(route).unwrap())
+            .request_seat_model_change(project, seat, SeatModelRoute::new(route).unwrap())
             .await
             .unwrap();
     }

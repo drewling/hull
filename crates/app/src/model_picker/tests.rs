@@ -1,7 +1,5 @@
 use super::has_no_configured_model;
-use super::menu::selection_notice;
 use gpui::AppContext;
-use hull_core::SeatModelRoute;
 use hull_runtime::{HostProviderRouteSettings, RouteId};
 use tokio_util::sync::CancellationToken;
 
@@ -22,71 +20,6 @@ fn empty_route_snapshot_identifies_no_model_before_selection_loads() {
     };
     assert!(!has_no_configured_model(Some(&configured)));
     assert!(!has_no_configured_model(None));
-}
-
-#[test]
-fn pending_subscription_model_uses_the_model_name_not_the_route_id() {
-    let route = SeatModelRoute {
-        route_id: "anthropic-subscription".to_owned(),
-    };
-    let selection = hull_runtime::SeatModelSelectionView {
-        selection: hull_core::SeatModelSelection {
-            project: None,
-            seat: hull_core::SeatId::new(),
-            revision: 1,
-            current: Some(route.clone()),
-            pending: Some(route),
-            pending_failed: false,
-        },
-        route_settings: None,
-        current_route: hull_runtime::SeatModelRouteStatus::Unavailable {
-            reason: hull_runtime::SeatModelUnavailableReason::RouteRemoved,
-        },
-        pending_route: Some(hull_runtime::SeatModelRouteStatus::Configured {
-            route_id: RouteId::from("anthropic-subscription"),
-            provider_id: "anthropic-subscription".to_owned(),
-            provider_name: "anthropic-subscription".to_owned(),
-            model: "claude-haiku-5-5".to_owned(),
-        }),
-    };
-    assert_eq!(
-        selection_notice(&selection).as_deref(),
-        Some("Next: Claude Haiku 5.5")
-    );
-}
-
-#[test]
-fn failed_pending_model_change_is_not_presented_as_next_turn() {
-    let pending = SeatModelRoute {
-        route_id: "openai:removed".to_owned(),
-    };
-    let selection = hull_runtime::SeatModelSelectionView {
-        selection: hull_core::SeatModelSelection {
-            project: Some(hull_core::ProjectId::new()),
-            seat: hull_core::SeatId::new(),
-            revision: 2,
-            current: Some(SeatModelRoute {
-                route_id: "openai:current".to_owned(),
-            }),
-            pending: Some(pending),
-            pending_failed: true,
-        },
-        route_settings: None,
-        current_route: hull_runtime::SeatModelRouteStatus::Configured {
-            route_id: RouteId::from("openai:current"),
-            provider_id: "openai".to_owned(),
-            provider_name: "OpenAI".to_owned(),
-            model: "gpt-test".to_owned(),
-        },
-        pending_route: Some(hull_runtime::SeatModelRouteStatus::Unavailable {
-            reason: hull_runtime::SeatModelUnavailableReason::RouteRemoved,
-        }),
-    };
-
-    assert_eq!(
-        selection_notice(&selection).as_deref(),
-        Some("Couldn’t apply the pending model. Current selection shown.")
-    );
 }
 
 #[gpui::test]

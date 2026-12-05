@@ -99,18 +99,16 @@ pub enum SeatModelUnavailableReason {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SeatModelSelectionView {
     pub selection: SeatModelSelection,
-    /// The exact route-settings snapshot used to resolve `current_route` and `pending_route`.
+    /// The exact route-settings snapshot used to resolve `current_route`.
     pub route_settings: Option<HostProviderRouteSettings>,
     pub current_route: SeatModelRouteStatus,
-    pub pending_route: Option<SeatModelRouteStatus>,
 }
 
-/// A catalog candidate and the seat revision on which it was offered.
+/// A catalog candidate offered for a seat.
 #[derive(Clone, Debug)]
 pub struct CatalogModelRequest {
     pub project: Option<ProjectId>,
     pub seat: SeatId,
-    pub expected_revision: u64,
     pub source_route: RouteId,
     pub model: String,
 }
@@ -320,7 +318,6 @@ impl Runtime {
         self.request_seat_model_change_admitted(
             request.project,
             request.seat,
-            request.expected_revision,
             SeatModelRoute {
                 route_id: route.as_str().to_owned(),
             },
@@ -328,18 +325,24 @@ impl Runtime {
         .await
     }
 
-    pub(crate) async fn fail_unavailable_pending_selection(
+    /// Resolves the route a seat's next turn uses. A seat with no saved route is saved to the
+    /// host default here, so a later default change does not switch it.
+    pub(crate) async fn resolve_seat_route(
         &self,
-        project: impl Into<Option<ProjectId>>,
+        registry: &RouteRegistry,
+        project: Option<ProjectId>,
         seat: SeatId,
-        expected_revision: u64,
-    ) -> Result<(), RuntimeError> {
-        let project = project.into();
-        self.store_change(project, None, move |store| {
-            store.fail_pending_seat_model_change(project, seat, expected_revision)
-        })
-        .await
-        .map(|_| ())
+    ) -> Result<SeatModelRoute, RuntimeError> {
+        let selection = self.load_seat_model(project, seat).await?;
+        let route = resolve_target_route(registry, selection.current.as_ref())?;
+        if selection.current.is_none() {
+            let saved = route.clone();
+            self.store_change(project, None, move |store| {
+                store.set_seat_model(project, seat, saved)
+            })
+            .await?;
+        }
+        Ok(route)
     }
 
     /// Reads durable seat route intent and resolves it against one current host-registry snapshot.
@@ -357,33 +360,27 @@ impl Runtime {
         let selection = self.load_seat_model(project, seat).await?;
         let route_settings = registry.host_settings.clone();
         let current_route = resolve_target_status(&registry, selection.current.as_ref());
-        let pending_route = selection
-            .pending
-            .as_ref()
-            .map(|target| resolve_target_status(&registry, Some(target)));
         Ok(SeatModelSelectionView {
             selection,
             route_settings,
             current_route,
-            pending_route,
         })
     }
 
     /// Saves a configured route using last-request-wins semantics.
     ///
     /// # Errors
-    /// Returns an error if authorization fails, the expected revision is stale, the target is
+    /// Returns an error if authorization fails, the target is
     /// invalid, or persistence fails.
     pub async fn request_seat_model_change(
         &self,
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
-        expected_revision: u64,
         target: SeatModelRoute,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let _public_operation = self.begin_public_operation()?;
         let project = project.into();
-        self.request_seat_model_change_admitted(project, seat, expected_revision, target)
+        self.request_seat_model_change_admitted(project, seat, target)
             .await
     }
 
@@ -391,7 +388,6 @@ impl Runtime {
         &self,
         project: Option<ProjectId>,
         seat: SeatId,
-        expected_revision: u64,
         target: SeatModelRoute,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
@@ -403,36 +399,18 @@ impl Runtime {
                     Some(project_id),
                     None,
                     ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
-                    move |store| {
-                        store.request_seat_model_change(
-                            Some(project_id),
-                            seat,
-                            expected_revision,
-                            target,
-                        )
-                    },
+                    move |store| store.set_seat_model(Some(project_id), seat, target),
                 )
                 .await
             }
             None => {
                 self.store_change(None, None, move |store| {
-                    store.request_seat_model_change(None, seat, expected_revision, target)
+                    store.set_seat_model(None, seat, target)
                 })
                 .await
             }
         }
     }
-}
-
-pub(crate) fn admission_target(selection: &SeatModelSelection) -> (Option<&SeatModelRoute>, bool) {
-    let pending = selection
-        .pending
-        .as_ref()
-        .filter(|_| !selection.pending_failed);
-    (
-        pending.or(selection.current.as_ref()),
-        pending.is_some() || selection.current.is_none(),
-    )
 }
 
 pub(crate) fn resolve_target_route(

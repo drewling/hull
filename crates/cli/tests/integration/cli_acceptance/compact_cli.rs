@@ -225,18 +225,12 @@ async fn compact_uses_the_saved_route_and_does_not_fall_back_if_it_disappears() 
         selection.selection.current,
         Some(hull_core::SeatModelRoute::new("cli-default-route").unwrap())
     );
-    let pending_target = hull_core::SeatModelRoute::new("cli-seat-route").unwrap();
-    let pending = runtime
-        .request_seat_model_change(
-            project,
-            seat,
-            selection.selection.revision,
-            pending_target.clone(),
-        )
+    let target = hull_core::SeatModelRoute::new("cli-seat-route").unwrap();
+    let changed = runtime
+        .request_seat_model_change(project, seat, target.clone())
         .await
         .unwrap();
-    assert_eq!(pending.current, selection.selection.current);
-    assert_eq!(pending.pending, Some(pending_target.clone()));
+    assert_eq!(changed.current, Some(target.clone()));
     release.notify_one();
     active.await.unwrap().unwrap();
     assert_eq!(default_provider.request_count(), 1);
@@ -260,9 +254,9 @@ async fn compact_uses_the_saved_route_and_does_not_fall_back_if_it_disappears() 
             .await
             .unwrap()
             .selection
-            .pending,
-        Some(pending_target.clone()),
-        "compaction does not consume a pending next-turn selection"
+            .current,
+        Some(target),
+        "compaction leaves the saved selection alone"
     );
     let override_runtime = runtime.clone();
     let override_data_dir = data_dir.clone();

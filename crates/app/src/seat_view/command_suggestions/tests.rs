@@ -698,19 +698,10 @@ async fn arrow_selection_inserts_a_skill_without_sending_or_changing_the_saved_m
     cx.update(crate::theme::init_test_app);
     let host = ScriptedHost::new();
     let seat = host.data.hull_seat_id();
-    let before = host
-        .executor
-        .block_on(host.runtime.seat_model_selection(None, seat))
-        .unwrap();
     let chosen = hull_core::SeatModelRoute::new("host-wake-test").unwrap();
     let saved = host
         .executor
-        .block_on(host.runtime.request_seat_model_change(
-            None,
-            seat,
-            before.selection.revision,
-            chosen,
-        ))
+        .block_on(host.runtime.request_seat_model_change(None, seat, chosen))
         .unwrap();
     assert!(saved.current.is_some());
     let mut admitted = hull_runtime::testing::run_starts(&host.runtime);

@@ -212,16 +212,10 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         .wakes;
     assert_eq!(wakes.len(), 1);
     let seat = runtime.hull_seat_id();
-    let current = runtime
-        .seat_model_selection(None, seat)
-        .await
-        .unwrap()
-        .selection;
     runtime
         .request_seat_model_change(
             None,
             seat,
-            current.revision,
             hull_core::SeatModelRoute::new("host-away-alternate").unwrap(),
         )
         .await

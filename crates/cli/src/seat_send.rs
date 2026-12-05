@@ -93,12 +93,7 @@ pub(super) async fn send(
                 .and_then(|settings| settings.default_route.as_ref())
                 .is_none()
                 && selection.selection.current.is_none();
-            let route_status =
-                if selection.selection.pending.is_some() && !selection.selection.pending_failed {
-                    selection.pending_route.as_ref()
-                } else {
-                    Some(&selection.current_route)
-                };
+            let route_status = Some(&selection.current_route);
             let selected_route = match route_status {
                 Some(hull_runtime::SeatModelRouteStatus::Configured { route_id, .. }) => {
                     Some(route_id.as_str().to_owned())
@@ -166,14 +161,9 @@ pub(super) async fn send(
             }
         } else {
             let selection = runtime.seat_model_selection(project, seat_id).await?;
-            let selected_status = if selection.selection.pending.is_some() {
-                selection.pending_route.as_ref()
-            } else {
-                Some(&selection.current_route)
-            };
             if !matches!(
-                selected_status,
-                Some(hull_runtime::SeatModelRouteStatus::Configured { .. })
+                selection.current_route,
+                hull_runtime::SeatModelRouteStatus::Configured { .. }
             ) {
                 return Err(CliError(
                     "the seat's selected route is unavailable; no task was created".into(),
@@ -287,7 +277,6 @@ async fn select_model(
     }
 
     let seat = parse_id::<SeatId>(seat_id, "seat")?;
-    let selection = runtime.seat_model_selection(project, seat).await?;
     let target = SeatModelRoute::new(route_id).map_err(|error| {
         CliError(format!(
             "invalid configured route ID: {error}; no model change was made"
@@ -295,12 +284,7 @@ async fn select_model(
     })?;
 
     let updated_selection = runtime
-        .request_seat_model_change(
-            project,
-            seat,
-            selection.selection.revision,
-            target,
-        )
+        .request_seat_model_change(project, seat, target)
         .await
         .map_err(|error| match error {
             hull_runtime::RuntimeError::SeatModelRouteUnavailable => CliError(format!(

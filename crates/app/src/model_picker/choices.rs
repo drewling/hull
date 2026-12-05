@@ -41,12 +41,7 @@ pub(super) fn choices(
     discovered: &[DiscoveredModel],
 ) -> Vec<ModelPickerChoice> {
     let saved = selection.map(|view| &view.selection);
-    let failed = saved.is_some_and(|saved| saved.pending_failed);
-    let pending = saved
-        .and_then(|saved| saved.pending.as_ref())
-        .filter(|_| !failed);
-    let current = saved.and_then(|saved| saved.current.as_ref());
-    let selected = pending.or(current);
+    let selected = saved.and_then(|saved| saved.current.as_ref());
     let summaries = &settings.route_summaries;
     let is_route = |target: Option<&SeatModelRoute>, route: &ConfiguredRouteSummary| {
         target.is_some_and(|target| target.route_id == route.id.as_str())
@@ -104,12 +99,9 @@ pub(super) fn choices(
     seen.extend(selected_identity);
     for route in summaries {
         let is_selected = is_route(selected, route);
-        let is_current = is_route(current, route);
         let key = identity(route, &route.model);
         let listed = if is_selected {
             !selected_listed
-        } else if is_current {
-            true
         } else {
             route.enabled && !signed_out(route) && seen.insert(key)
         };
