@@ -4,15 +4,17 @@ use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
-    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, SURFACE_RADIUS, spacing,
+    CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::{ElementExt as _, IconName};
 
 const INBOX_QUESTION_SIZE: f32 = 20.0;
+const INBOX_QUESTION_LINE_HEIGHT: f32 = 24.0;
+const INBOX_HEADING_LINE_HEIGHT: f32 = 15.0;
 const INBOX_DETAIL_WIDTH: f32 = 647.0;
 const INBOX_DETAIL_RADIUS: f32 = 10.0;
-const INBOX_CHOICE_HEIGHT: f32 = 52.0;
+const INBOX_CHOICE_HEIGHT: f32 = 48.0;
 /// FigCraft Inbox answer error action width; height and radius use the shared control tokens.
 const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
 const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;
@@ -159,7 +161,7 @@ impl DecisionsView {
             })
             .flex()
             .flex_col()
-            .gap(px(spacing::XS))
+            .gap(px(spacing::SM))
             .when_some(detail_hint, |content, message| {
                 content.flex_1().min_h_0().justify_center().child(
                     div()
@@ -333,12 +335,14 @@ impl DecisionsView {
                     .role(gpui::Role::Label)
                     .aria_label(request.question.clone())
                     .w_full()
-                    .when(!self.inline, |question| question.mt(px(spacing::XXS)))
                     .text_size(px(if self.inline {
                         TITLE_SIZE
                     } else {
                         INBOX_QUESTION_SIZE
                     }))
+                    .when(!self.inline, |question| {
+                        question.line_height(px(INBOX_QUESTION_LINE_HEIGHT))
+                    })
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(join_question_punctuation(request.question.clone())),
             )
@@ -351,6 +355,7 @@ impl DecisionsView {
                     })
                     .w_full()
                     .text_size(px(META_SIZE))
+                    .line_height(px(crate::theme::META_LINE_HEIGHT))
                     .text_color(theme.text_muted)
                     .child(if self.inline {
                         format!("{requester} · {project} · {blocking}")
@@ -553,8 +558,8 @@ impl DecisionsView {
             content = content.child(
                 div()
                     .w_full()
-                    .mt(px(spacing::LG))
-                    .mb(px(spacing::XS))
+                    .mt(px(spacing::XS))
+                    .line_height(px(INBOX_HEADING_LINE_HEIGHT))
                     .text_size(px(META_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text)
@@ -672,9 +677,8 @@ impl DecisionsView {
             .child(
                 div()
                     .w_full()
-                    .mt(px(spacing::LG))
-                    .mb(px(spacing::XS))
                     .text_size(px(META_SIZE))
+                    .line_height(px(INBOX_HEADING_LINE_HEIGHT))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text)
                     .child("Choose an answer"),
@@ -749,7 +753,7 @@ impl DecisionsView {
             .accessibility_label(accessibility_label)
             .min_h(px(INBOX_CHOICE_HEIGHT))
             .px(px(spacing::MD))
-            .py(px(spacing::MD + spacing::XXXS))
+            .py(px(spacing::MD))
             .bg(if checked {
                 cx.hull_theme().selected
             } else {
@@ -821,8 +825,8 @@ impl DecisionsView {
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
             .mx_auto()
-            .when(self.inline, |footer| footer.px(px(spacing::LG)))
-            .py_2()
+            .when(self.inline, |footer| footer.px(px(spacing::LG)).py_2())
+            .when(!self.inline, |footer| footer.pt(px(spacing::XS)))
             .flex()
             .items_center()
             .justify_end()
@@ -832,12 +836,12 @@ impl DecisionsView {
                     action_button(
                         "answer-decision-footer",
                         ActionVariant::Primary,
-                        ActionSize::Default,
+                        ActionSize::Small,
                     )
                     .debug_selector(|| "answer-decision-footer".to_owned())
                     .label("Answer")
                     .w(px(INBOX_RETRY_BUTTON_WIDTH))
-                    .h(px(CONTROL_HEIGHT))
+                    .h(px(CONTROL_HEIGHT_SM))
                     .rounded(px(CONTROL_RADIUS))
                     .disabled(answer_disabled)
                     .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),

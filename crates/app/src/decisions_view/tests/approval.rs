@@ -49,8 +49,8 @@ fn long_answer_choice_grows_without_changing_short_choice_height(
         let height = |label| {
             items.iter().find(|item| item.label() == Some(label)).unwrap().bounds().size.height
         };
-        assert_eq!(height("Wait for the final cost estimate and ask the team to review the rollout impact before merging the release."), gpui::px(68.));
-        assert_eq!(height("Short"), gpui::px(52.));
+        assert_eq!(height("Wait for the final cost estimate and ask the team to review the rollout impact before merging the release."), gpui::px(64.));
+        assert_eq!(height("Short"), gpui::px(48.));
         assert!(view.read(cx).choice_selection.is_none());
     });
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
