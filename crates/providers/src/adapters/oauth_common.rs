@@ -36,6 +36,12 @@ pub enum OAuthError {
     /// The user explicitly declined the provider's OAuth consent screen.
     #[error("sign-in was cancelled")]
     UserCancelled,
+    /// The returned or pasted state does not belong to this sign-in attempt.
+    #[error("sign-in state did not match")]
+    StateMismatch,
+    /// The pasted text is not a sign-in code.
+    #[error("sign-in code was not recognized")]
+    InvalidPastedCode,
     /// An operation failure with its original diagnostic retained as a source.
     #[error("sign-in failed")]
     OtherCause(#[source] Arc<dyn StdError + Send + Sync>),
@@ -52,6 +58,24 @@ impl OAuthError {
     #[must_use]
     pub const fn is_user_cancelled(&self) -> bool {
         matches!(self, Self::UserCancelled)
+    }
+
+    /// Whether the returned or pasted state belongs to a different attempt.
+    #[must_use]
+    pub const fn is_state_mismatch(&self) -> bool {
+        matches!(self, Self::StateMismatch)
+    }
+
+    /// Whether the pasted text could not be read as a sign-in code.
+    #[must_use]
+    pub const fn is_invalid_pasted_code(&self) -> bool {
+        matches!(self, Self::InvalidPastedCode)
+    }
+
+    /// Whether the provider's token endpoint refused the authorization code.
+    #[must_use]
+    pub const fn is_exchange_refused(&self) -> bool {
+        matches!(self, Self::Refused { .. })
     }
 
     /// Whether the fixed loopback callback port was already taken.

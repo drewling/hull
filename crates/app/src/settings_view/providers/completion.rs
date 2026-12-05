@@ -12,68 +12,71 @@ use std::rc::Rc;
 const CALLBACK_PORT_IN_USE: &str =
     "Port 1455 is in use. Quit the other ChatGPT or Codex sign-in, then try again.";
 
+const SIGN_IN_DENIED: &str = "Sign-in was denied on the provider page. Try again to approve it.";
+const SIGN_IN_STATE_MISMATCH: &str =
+    "That code belongs to a different sign-in. Try again and use the new code.";
+const SIGN_IN_CODE_INVALID: &str =
+    "That isn’t a sign-in code. Paste the code or the full address from the browser.";
+const SIGN_IN_EXCHANGE_REFUSED: &str =
+    "The provider refused the sign-in code. It may have expired. Try again.";
+
 pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion {
-    if error.is_user_cancelled() {
-        ActionCompletion {
-            feedback: None,
-            return_to_context: false,
-            observe_status: false,
-            credentials_changed: false,
+    let message = match error {
+        ProviderConnectionError::Authentication(AuthError::SignInDenied) => SIGN_IN_DENIED,
+        ProviderConnectionError::Authentication(AuthError::SignInStateMismatch) => {
+            SIGN_IN_STATE_MISMATCH
         }
-    } else {
-        let message = match error {
-            ProviderConnectionError::Authentication(
-                AuthError::Browser | AuthError::BrowserWorker(_),
-            ) => "Couldn’t open the browser.",
-            ProviderConnectionError::Authentication(AuthError::Provider) => {
-                "Provider sign-in failed. Check your account."
-            }
-            ProviderConnectionError::Authentication(AuthError::CallbackPortInUse) => {
-                CALLBACK_PORT_IN_USE
-            }
-            ProviderConnectionError::CatalogCache => {
-                "Signed in, but Hull couldn’t clear the old model list."
-            }
-            ProviderConnectionError::Authentication(
-                AuthError::InvalidMetadata
-                | AuthError::InvalidMetadataJson(_)
-                | AuthError::SerializeMetadata(_),
-            ) => "Provider connection metadata is invalid.",
-            ProviderConnectionError::Authentication(
-                AuthError::MetadataIo
-                | AuthError::MetadataIoCause(_)
-                | AuthError::MetadataWorker(_),
-            ) => "Couldn’t save provider connection.",
-            ProviderConnectionError::Authentication(AuthError::ProfileNotConfigured)
-            | ProviderConnectionError::ProfileUnavailable => {
-                "Provider profile is no longer configured."
-            }
-            ProviderConnectionError::Configuration(_) => {
-                "Provider settings are invalid or unavailable."
-            }
-            ProviderConnectionError::SafeUpdateUnavailable => {
-                "Couldn’t safely update provider settings."
-            }
-            ProviderConnectionError::RuntimeUnavailable => {
-                "Hull is unavailable. Reopen the project."
-            }
-            ProviderConnectionError::Authentication(_) => {
-                "Couldn’t connect provider. Check settings."
-            }
-        };
-        ActionCompletion {
-            feedback: Some(ProfileFeedback {
-                message,
-                is_error: true,
-                retry_sign_in: !matches!(
-                    error,
-                    ProviderConnectionError::Authentication(AuthError::Provider)
-                ),
-            }),
-            return_to_context: false,
-            observe_status: true,
-            credentials_changed: false,
+        ProviderConnectionError::Authentication(AuthError::SignInCodeInvalid) => {
+            SIGN_IN_CODE_INVALID
         }
+        ProviderConnectionError::Authentication(AuthError::SignInExchangeRefused) => {
+            SIGN_IN_EXCHANGE_REFUSED
+        }
+        ProviderConnectionError::Authentication(
+            AuthError::Browser | AuthError::BrowserWorker(_),
+        ) => "Couldn’t open the browser.",
+        ProviderConnectionError::Authentication(AuthError::Provider) => {
+            "Provider sign-in failed. Check your account."
+        }
+        ProviderConnectionError::Authentication(AuthError::CallbackPortInUse) => {
+            CALLBACK_PORT_IN_USE
+        }
+        ProviderConnectionError::CatalogCache => {
+            "Signed in, but Hull couldn’t clear the old model list."
+        }
+        ProviderConnectionError::Authentication(
+            AuthError::InvalidMetadata
+            | AuthError::InvalidMetadataJson(_)
+            | AuthError::SerializeMetadata(_),
+        ) => "Provider connection metadata is invalid.",
+        ProviderConnectionError::Authentication(
+            AuthError::MetadataIo | AuthError::MetadataIoCause(_) | AuthError::MetadataWorker(_),
+        ) => "Couldn’t save provider connection.",
+        ProviderConnectionError::Authentication(AuthError::ProfileNotConfigured)
+        | ProviderConnectionError::ProfileUnavailable => {
+            "Provider profile is no longer configured."
+        }
+        ProviderConnectionError::Configuration(_) => {
+            "Provider settings are invalid or unavailable."
+        }
+        ProviderConnectionError::SafeUpdateUnavailable => {
+            "Couldn’t safely update provider settings."
+        }
+        ProviderConnectionError::RuntimeUnavailable => "Hull is unavailable. Reopen the project.",
+        ProviderConnectionError::Authentication(_) => "Couldn’t connect provider. Check settings.",
+    };
+    ActionCompletion {
+        feedback: Some(ProfileFeedback {
+            message,
+            is_error: true,
+            retry_sign_in: !matches!(
+                error,
+                ProviderConnectionError::Authentication(AuthError::Provider)
+            ),
+        }),
+        return_to_context: false,
+        observe_status: true,
+        credentials_changed: false,
     }
 }
 
@@ -306,8 +309,22 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_sign_in_has_no_failure_feedback() {
-        let error = ProviderConnectionError::Authentication(AuthError::SignInCancelled);
-        assert!(sign_in_error_completion(&error).feedback.is_none());
+    fn denied_mismatched_invalid_and_refused_sign_ins_each_have_their_own_message() {
+        let cases = [
+            (AuthError::SignInDenied, SIGN_IN_DENIED),
+            (AuthError::SignInStateMismatch, SIGN_IN_STATE_MISMATCH),
+            (AuthError::SignInCodeInvalid, SIGN_IN_CODE_INVALID),
+            (AuthError::SignInExchangeRefused, SIGN_IN_EXCHANGE_REFUSED),
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for (error, expected) in cases {
+            let feedback =
+                sign_in_error_completion(&ProviderConnectionError::Authentication(error))
+                    .feedback
+                    .unwrap();
+            assert_eq!(feedback.message, expected);
+            assert!(feedback.is_error && feedback.retry_sign_in);
+            assert!(seen.insert(feedback.message));
+        }
     }
 }

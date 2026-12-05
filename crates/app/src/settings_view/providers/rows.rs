@@ -172,13 +172,80 @@ pub(super) fn render_profile_row(
             )
         });
 
+    let waiting_for_code =
+        row.busy && row.option.provider == AuthProvider::Anthropic && row.code_input.is_some();
     let content = div()
         .id(row_id.clone())
         .w_full()
         .flex()
         .flex_col()
-        .child(content);
+        .child(content)
+        .when(waiting_for_code, |column| {
+            column.child(render_code_paste(index, &row_id, row, cx))
+        });
     content.rounded_none().into_any_element()
+}
+
+/// Fallback for a blocked callback: paste the code or redirect address shown by the browser.
+fn render_code_paste(
+    index: usize,
+    row_id: &str,
+    row: &ProviderProfileRow,
+    cx: &mut Context<SettingsView>,
+) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
+    let Some(input) = row.code_input.clone() else {
+        return div().into_any_element();
+    };
+    let empty = input.read(cx).value().trim().is_empty();
+    div()
+        .w_full()
+        .pl(px(ROW_PAD_X))
+        .pr(px(spacing::SM))
+        .pb(px(spacing::SM))
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
+                .text_color(theme.text_muted)
+                .child("Didn’t return to Hull? Paste the code or the address from the browser."),
+        )
+        .child(
+            h_flex()
+                .gap(px(spacing::XS))
+                .child(
+                    div()
+                        .id(format!("{row_id}-code"))
+                        .role(gpui::Role::Group)
+                        .aria_label("Sign-in code")
+                        .min_w_0()
+                        .flex_1()
+                        .child(crate::components::text_input_state(
+                            gpui_component::input::Input::new(&input).w_full(),
+                            false,
+                            false,
+                            cx,
+                        )),
+                )
+                .child(
+                    crate::components::action_button(
+                        format!("{row_id}-code-submit"),
+                        crate::components::ActionVariant::Default,
+                        crate::components::ActionSize::Small,
+                    )
+                    .label("Submit")
+                    .accessibility_label("Submit sign-in code")
+                    .disabled(empty)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.provider_profiles
+                            .submit_sign_in_code(index, window, cx);
+                    })),
+                ),
+        )
+        .into_any_element()
 }
 
 pub(super) fn render_saved_route_row(

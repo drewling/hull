@@ -12,8 +12,16 @@ use super::{
 use crate::CredentialRef;
 use reqwest::{Client, Response, StatusCode};
 use serde::{Deserialize, Serialize};
-use std::{fmt, path::Path, sync::Arc, time::Duration};
-use tokio::{net::TcpListener, sync::OwnedMutexGuard};
+use std::{
+    fmt,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    net::TcpListener,
+    sync::{OwnedMutexGuard, oneshot},
+};
 use url::Url;
 
 const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -30,6 +38,7 @@ const CALLBACK_PATH: &str = "/callback";
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
 const EARLY_REFRESH: Duration = Duration::from_secs(60);
 const MAX_TOKEN_RESPONSE_BYTES: usize = 32 * 1024;
+const MAX_PASTED_CODE_CHARS: usize = 4096;
 
 fn log_session_lifetime(expires_at: u64, refresh_attempted: bool) {
     let seconds_remaining = i128::from(expires_at) - i128::from(unix_now());
@@ -158,6 +167,7 @@ impl AnthropicOAuthSessionManager {
         let redirect_uri = format!("http://localhost:{}{CALLBACK_PATH}", address.port());
         let state = random_value(32)?;
         let verifier = random_value(64)?;
+        let (pasted_sender, pasted_code) = oneshot::channel();
         let challenge = pkce_challenge(&verifier);
         let mut authorization_url = self.endpoints.authorization.clone();
         authorization_url
@@ -178,6 +188,8 @@ impl AnthropicOAuthSessionManager {
             state,
             verifier,
             epoch,
+            pasted_code,
+            pasted_sender: PastedCodeSender(Arc::new(Mutex::new(Some(pasted_sender)))),
         })
     }
 
@@ -191,31 +203,30 @@ impl AnthropicOAuthSessionManager {
         attempt: AnthropicOAuthSignInAttempt,
         commit: Option<super::CredentialCommit>,
     ) -> Result<(), OAuthError> {
-        let callback = wait_for_callback(attempt.listener, &attempt.redirect_uri)
-            .await
-            .ok_or(OAuthError::Other)?;
-        if callback.state != attempt.state {
-            return Err(OAuthError::Other);
-        }
-        if callback.error.as_deref() == Some("access_denied") {
-            return Err(OAuthError::UserCancelled);
-        }
-        if callback.error.is_some() {
-            return Err(OAuthError::Other);
-        }
-        let code = callback.code.ok_or(OAuthError::Other)?;
-        let lock = profile_lock(&attempt.reference);
+        let AnthropicOAuthSignInAttempt {
+            listener,
+            reference,
+            redirect_uri,
+            state,
+            verifier,
+            epoch: attempt_epoch,
+            pasted_code,
+            ..
+        } = attempt;
+        // The callback listener and a pasted code race; the loser is dropped with this scope.
+        let code = tokio::select! {
+            callback = wait_for_callback(listener, &redirect_uri) => {
+                callback_code(callback.ok_or(OAuthError::Other)?, &state)?
+            }
+            pasted = pasted_code_text(pasted_code) => pasted_authorization_code(&pasted, &state)?,
+        };
+        let lock = profile_lock(&reference);
         let epoch = Arc::clone(&lock).lock_owned().await;
-        if *epoch != attempt.epoch {
+        if *epoch != attempt_epoch {
             return Err(OAuthError::Other);
         }
         let response = self
-            .exchange_code(
-                &code,
-                &attempt.verifier,
-                &attempt.redirect_uri,
-                &attempt.state,
-            )
+            .exchange_code(&code, &verifier, &redirect_uri, &state)
             .await?;
         let scopes = parse_scope_tokens(&response.scope);
         if !response.token_type.eq_ignore_ascii_case("bearer")
@@ -232,7 +243,7 @@ impl AnthropicOAuthSessionManager {
         };
         validate_tokens(&tokens)?;
         let lock = self.store.lock().await?;
-        self.save_locked(lock, &attempt.reference, tokens, epoch, commit)
+        self.save_locked(lock, &reference, tokens, epoch, commit)
             .await
     }
 
@@ -449,6 +460,8 @@ pub struct AnthropicOAuthSignInAttempt {
     state: String,
     verifier: String,
     epoch: u64,
+    pasted_code: oneshot::Receiver<String>,
+    pasted_sender: PastedCodeSender,
 }
 
 impl AnthropicOAuthSignInAttempt {
@@ -457,6 +470,96 @@ impl AnthropicOAuthSignInAttempt {
     pub fn authorization_url(&self) -> &Url {
         &self.authorization_url
     }
+
+    /// Handle for finishing this attempt with a code pasted from the browser.
+    #[must_use]
+    pub fn code_sender(&self) -> PastedCodeSender {
+        self.pasted_sender.clone()
+    }
+}
+
+/// Delivers one pasted code to its sign-in attempt. Only the first submission is used.
+#[derive(Clone)]
+pub struct PastedCodeSender(Arc<Mutex<Option<oneshot::Sender<String>>>>);
+
+impl PastedCodeSender {
+    /// Hands the pasted text to the waiting attempt. Returns false when it already received a
+    /// code or has finished.
+    pub fn submit(&self, text: String) -> bool {
+        let sender = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        sender.is_some_and(|sender| sender.send(text).is_ok())
+    }
+}
+
+impl fmt::Debug for PastedCodeSender {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("PastedCodeSender([REDACTED])")
+    }
+}
+
+async fn pasted_code_text(receiver: oneshot::Receiver<String>) -> String {
+    match receiver.await {
+        Ok(text) => text,
+        // Every sender is gone, so no code can arrive; leave the callback to finish the attempt.
+        Err(_) => std::future::pending().await,
+    }
+}
+
+fn callback_code(
+    callback: super::oauth_callback::Callback,
+    state: &str,
+) -> Result<String, OAuthError> {
+    if callback.state != state {
+        return Err(OAuthError::StateMismatch);
+    }
+    if callback.error.as_deref() == Some("access_denied") {
+        return Err(OAuthError::UserCancelled);
+    }
+    if callback.error.is_some() {
+        return Err(OAuthError::Other);
+    }
+    callback.code.ok_or(OAuthError::Other)
+}
+
+/// Reads the authorization code from the full address of the redirect page or from the
+/// `code#state` text the console shows, and checks its state against this attempt.
+fn pasted_authorization_code(text: &str, state: &str) -> Result<String, OAuthError> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > MAX_PASTED_CODE_CHARS {
+        return Err(OAuthError::InvalidPastedCode);
+    }
+    let (code, pasted_state) = if text.contains("://") {
+        let url = Url::parse(text).map_err(|_| OAuthError::InvalidPastedCode)?;
+        let (mut code, mut state, mut error) = (None, None, None);
+        for (key, value) in url.query_pairs() {
+            match key.as_ref() {
+                "code" => code = Some(value.into_owned()),
+                "state" => state = Some(value.into_owned()),
+                "error" => error = Some(value.into_owned()),
+                _ => {}
+            }
+        }
+        if error.as_deref() == Some("access_denied") {
+            return Err(OAuthError::UserCancelled);
+        }
+        (code, state)
+    } else {
+        text.split_once('#').map_or((None, None), |(code, state)| {
+            (Some(code.to_owned()), Some(state.to_owned()))
+        })
+    };
+    let present = |value: Option<String>| value.filter(|value| !value.trim().is_empty());
+    let (Some(code), Some(pasted_state)) = (present(code), present(pasted_state)) else {
+        return Err(OAuthError::InvalidPastedCode);
+    };
+    if pasted_state != state {
+        return Err(OAuthError::StateMismatch);
+    }
+    Ok(code)
 }
 
 impl fmt::Debug for AnthropicOAuthSignInAttempt {

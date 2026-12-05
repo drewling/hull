@@ -10,6 +10,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use gpui_component::button::Button;
+use gpui_component::input::InputState;
 use gpui_component::{Disableable, ElementExt as _, h_flex, popover::Popover};
 
 mod completion;
@@ -52,6 +53,8 @@ pub(super) struct ProviderProfiles {
     model_page: Option<hull_runtime::RouteId>,
     model_drafts: HashMap<hull_runtime::RouteId, model_page::ModelPage>,
     feedback_toasts: HashSet<String>,
+    /// Shared field for the code pasted while a Claude sign-in waits for the browser.
+    pub(super) code_input: Option<gpui::Entity<InputState>>,
 }
 
 struct ProviderProfileRow {
@@ -64,6 +67,7 @@ struct ProviderProfileRow {
     feedback_id: Rc<()>,
     feedback_dismissed: bool,
     observation_task: Option<Task<()>>,
+    code_input: Option<gpui::Entity<InputState>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -195,6 +199,7 @@ impl ProviderProfiles {
                 feedback_id: previous.map_or_else(|| Rc::new(()), |row| row.feedback_id.clone()),
                 feedback_dismissed: previous.is_some_and(|row| row.feedback_dismissed),
                 observation_task: None,
+                code_input: self.code_input.clone(),
             });
         }
 
@@ -686,6 +691,35 @@ impl ProviderProfiles {
             Err(_) => ProfileStatus::Unavailable,
         };
         cx.notify();
+    }
+
+    /// Hands the pasted code to the Claude sign-in waiting on this row and empties the field.
+    /// The sign-in's own result then reports success or the specific failure.
+    pub(super) fn submit_sign_in_code(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
+        let Some(row) = self.rows.get(index).filter(|row| row.busy) else {
+            return;
+        };
+        let Some(input) = row.code_input.clone() else {
+            return;
+        };
+        let text = input.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        input.update(cx, |input, cx| input.set_value("", window, cx));
+        hull_runtime::auth::submit_sign_in_code(row.option.route_id.as_str(), text);
+    }
+
+    /// The row whose Claude sign-in is waiting for the browser, for the shared field's Enter key.
+    pub(super) fn waiting_claude_row(&self) -> Option<usize> {
+        self.rows.iter().position(|row| {
+            row.busy && row.option.provider == hull_runtime::auth::AuthProvider::Anthropic
+        })
     }
 
     fn start_action(

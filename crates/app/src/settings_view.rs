@@ -141,6 +141,18 @@ impl SettingsView {
             }
         })
         .detach();
+        let code_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Paste the code or address from the browser")
+        });
+        cx.subscribe_in(&code_input, window, |this, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. })
+                && let Some(index) = this.provider_profiles.waiting_claude_row()
+            {
+                this.provider_profiles
+                    .submit_sign_in_code(index, window, cx);
+            }
+        })
+        .detach();
         let focus = cx.focus_handle();
         let chip_focus = keymap::ACTION_BINDINGS
             .iter()
@@ -154,6 +166,7 @@ impl SettingsView {
         let scroll = gpui::ScrollHandle::new();
         let mut provider_profiles = providers::ProviderProfiles::default();
         provider_profiles.scroll = scroll.clone();
+        provider_profiles.code_input = Some(code_input);
         let nav_focus = SettingsPage::ALL
             .iter()
             .map(|_| cx.focus_handle().tab_stop(true))
