@@ -12,8 +12,6 @@ use hull_runtime::{
 use crate::runtime_data::RuntimeHostData;
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
-struct ProviderRecoveryToast;
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Action {
     ConnectNoRoute,
@@ -62,7 +60,7 @@ impl super::SeatView {
             view.provider_toast = next.clone();
             let key = ("provider-recovery", cx.entity_id());
             let Some((feedback, busy)) = next else {
-                window.remove_toast1::<ProviderRecoveryToast>(key, cx);
+                window.remove_toast1::<Notice>(key, cx);
                 return;
             };
             let mut notice = if feedback.blocks_send && !busy {
@@ -70,7 +68,7 @@ impl super::SeatView {
             } else {
                 Notice::default()
             }
-            .id1::<ProviderRecoveryToast>(key)
+            .id1::<Notice>(key)
             .message(feedback.message.clone());
             if busy || !feedback.actions.is_empty() {
                 let weak = cx.weak_entity();
@@ -113,7 +111,7 @@ impl super::SeatView {
         cx: &Context<Self>,
     ) -> Option<crate::composer_pill::ComposerRecoveryNotice> {
         let (feedback, busy) = self.provider_toast_feedback(cx)?;
-        if window.has_toast1::<ProviderRecoveryToast>(("provider-recovery", cx.entity_id()), cx)
+        if window.has_toast1::<Notice>(("provider-recovery", cx.entity_id()), cx)
             || self.provider_toast.as_ref() != Some(&(feedback.clone(), busy))
             || busy
             || feedback.actions.is_empty()
@@ -163,7 +161,7 @@ impl super::SeatView {
             }
             // The window may close before the seat is deactivated.
             drop(window.update(cx, |_, window, cx| {
-                window.remove_toast1::<ProviderRecoveryToast>(key, cx);
+                window.remove_toast1::<Notice>(key, cx);
             }));
         });
     }
