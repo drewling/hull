@@ -1300,11 +1300,7 @@ impl PopupMenu {
         const EDGE_PADDING: Pixels = px(4.);
         let is_submenu = matches!(item, PopupMenuItem::Submenu { .. });
 
-        let item_height = if cx.theme().popup_menu_radius.is_some() {
-            px(28.)
-        } else {
-            px(30.)
-        };
+        let item_height = px(28.);
 
         let this = MenuItemElement::new(ix)
             .flex_shrink_0()
@@ -1607,11 +1603,8 @@ impl Render for PopupMenu {
             .child(
                 v_flex()
                     .id("items")
+                    .debug_selector(|| "popup-menu-items".into())
                     .menu_content_style(cx)
-                    .gap_y_1()
-                    .when(cx.theme().popup_menu_radius.is_some(), |this| {
-                        this.gap_y(px(0.))
-                    })
                     .min_w(rems(8.).to_pixels(window.rem_size()).min(max_width))
                     .when(cx.theme().popup_menu_radius.is_some(), |this| {
                         this.min_w(px(160.).min(max_width))
@@ -1699,6 +1692,38 @@ mod tests {
             panic!("expected the original mouse click");
         };
         assert_eq!(event.up.click_count, 2);
+    }
+
+    #[gpui::test]
+    fn popup_menu_rows_have_four_point_gap_and_inset(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::init(cx);
+            let mut theme = crate::theme::Theme::default();
+            theme.popup_menu_radius = Some(px(12.));
+            cx.set_global(theme);
+        });
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            PopupMenu::new(cx)
+                .item(PopupMenuItem::element(|_, _| {
+                    div()
+                        .debug_selector(|| "first-menu-row".into())
+                        .w_full()
+                        .h(px(28.))
+                }))
+                .item(PopupMenuItem::element(|_, _| {
+                    div()
+                        .debug_selector(|| "second-menu-row".into())
+                        .w_full()
+                        .h(px(28.))
+                }))
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let list = cx.debug_bounds("popup-menu-items").unwrap();
+        let first = cx.debug_bounds("first-menu-row").unwrap();
+        let second = cx.debug_bounds("second-menu-row").unwrap();
+        assert_eq!(first.origin.y - list.origin.y, px(4.));
+        assert_eq!(second.origin.y - first.origin.y, px(32.));
     }
 
     #[gpui::test]

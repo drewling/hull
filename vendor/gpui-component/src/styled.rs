@@ -156,7 +156,7 @@ pub trait ThemeStyled: Styled + Sized {
 
     /// Apply the shared menu surface and row geometry.
     fn menu_surface_style(self, cx: &App) -> Self;
-    /// Apply the shared menu content inset.
+    /// Apply the shared menu content inset and item gap.
     fn menu_content_style(self, cx: &App) -> Self;
     /// Apply the shared menu row radius and horizontal inset.
     fn menu_row_style(self, cx: &App) -> Self;
@@ -198,11 +198,12 @@ impl<T: Styled + Sized> ThemeStyled for T {
     }
 
     fn menu_content_style(self, cx: &App) -> Self {
-        if cx.theme().popup_menu_radius.is_some() {
+        let content = if cx.theme().popup_menu_radius.is_some() {
             self.p(px(4.))
         } else {
             self.p_1()
-        }
+        };
+        content.gap_y_1()
     }
 
     fn menu_row_style(self, cx: &App) -> Self {
