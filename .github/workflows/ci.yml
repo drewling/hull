@@ -93,15 +93,7 @@ jobs:
       - *checkout
       - *rust
       - name: Run tests
-        run: |
-          binaries="$RUNNER_TEMP/hull-test-binaries.json"
-          cargo nextest list --locked --workspace --list-type binaries-only --message-format json > "$binaries"
-          scripts/sign-dev-run "$CARGO_TARGET_DIR/debug/hull" --help > /dev/null
-          # Discovery runs each harness through sign-dev-run. This job owns its target
-          # directory and reuses those exact signed binaries without another build.
-          cargo nextest list --binaries-metadata "$binaries" > /dev/null
-          CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER=/usr/bin/env cargo nextest run \
-            --binaries-metadata "$binaries" --profile ci --partition count:${{ matrix.shard }}/2
+        run: scripts/test --profile ci --partition count:${{ matrix.shard }}/2
 
   rust:
     name: fmt, clippy, test

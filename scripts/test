@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Run signed workspace tests with nextest run filters and options."""
+import fcntl
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+os.chdir(Path(__file__).resolve().parent.parent)
+home = Path.home()
+target = home / ".hull-targets.noindex" / "signed-tests"
+if os.environ.get("GITHUB_ACTIONS") == "true":
+    target = Path(os.environ["CARGO_TARGET_DIR"])
+target = target.absolute()
+target.mkdir(parents=True, exist_ok=True)
+env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+
+# Local worktrees share this target. Keep its binaries unchanged from signing through execution.
+with (target / ".hull-test.lock").open("a") as lock, tempfile.TemporaryDirectory() as directory:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+
+    def run(*command, stdout=None, pass_fds=()):
+        result = subprocess.run(command, env=env, stdout=stdout, pass_fds=pass_fds)
+        if result.returncode:
+            sys.exit(result.returncode)
+
+    scratch = Path(directory).resolve()
+    binaries = scratch / "binaries.json"
+    with binaries.open("w") as output:
+        run("cargo", "nextest", "list", "--locked", "--workspace", "--list-type", "binaries-only",
+            "--message-format", "json", stdout=output)
+
+    env.setdefault("CARGO_HOME", str(home / ".cargo"))
+    env.setdefault("RUSTUP_HOME", str(home / ".rustup"))
+    for name in ("home", "tmp"):
+        (scratch / name).mkdir()
+    env.update(HOME=str(scratch / "home"), TMPDIR=str(scratch / "tmp"))
+    signer = Path("scripts/sign-dev-run").resolve()
+    run(signer, target / "debug/hull", "--help", stdout=subprocess.DEVNULL)
+    env["CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER"] = str(signer)
+    run("cargo", "nextest", "list", "--binaries-metadata", binaries, stdout=subprocess.DEVNULL)
+    env["CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER"] = "/usr/bin/env"
+    run("cargo", "nextest", "run", "--binaries-metadata", binaries, *sys.argv[1:],
+        pass_fds=(lock.fileno(),))
