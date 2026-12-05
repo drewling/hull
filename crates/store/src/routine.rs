@@ -279,7 +279,7 @@ impl Store {
     /// Pauses or resumes future scheduling without changing the immutable definition revision.
     ///
     /// # Errors
-    /// Returns an error if the routine is missing, the revision is stale, or persistence fails.
+    /// Returns an error if the routine is missing, or persistence fails.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "Pause changes are submitted as one owned Store command."
@@ -292,11 +292,6 @@ impl Store {
             let mut record = load_routine(&transaction, project, input.routine)?;
             if record.deleted_at.is_some() {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
-            }
-            if record.definition.revision != input.expected_revision {
-                return Err(StoreError::Command(
-                    crate::CommandErrorKind::RevisionConflict,
-                ));
             }
             if record.definition.enabled != input.paused {
                 transaction.commit()?;
@@ -362,11 +357,6 @@ impl Store {
                 transaction.commit()?;
                 return Ok(());
             }
-            if record.definition.revision != input.expected_revision {
-                return Err(StoreError::Command(
-                    crate::CommandErrorKind::RevisionConflict,
-                ));
-            }
             transaction.execute(
                 "UPDATE routines SET deleted_at=?2,updated_at=?2
                  WHERE routine_id=?1",
@@ -400,11 +390,6 @@ impl Store {
             if record.deleted_at.is_some() {
                 transaction.commit()?;
                 return Ok(());
-            }
-            if record.definition.revision != input.expected_revision {
-                return Err(StoreError::Command(
-                    crate::CommandErrorKind::RevisionConflict,
-                ));
             }
             let deleted_at = Timestamp::now();
             transaction.execute(

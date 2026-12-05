@@ -422,7 +422,6 @@ async fn initially_paused_routine_does_not_catch_up_on_resume()
     runtime
         .set_routine_paused(hull_core::SetRoutinePausedInput {
             routine,
-            expected_revision: RoutineRevision::FIRST,
             paused_at: resumed,
             paused: false,
         })
@@ -485,7 +484,6 @@ async fn initially_paused_routine_does_not_catch_up_on_resume()
     runtime
         .set_routine_paused(hull_core::SetRoutinePausedInput {
             routine: daily,
-            expected_revision: RoutineRevision::FIRST,
             paused_at: resumed,
             paused: false,
         })
