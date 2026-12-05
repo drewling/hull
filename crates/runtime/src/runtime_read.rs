@@ -1,9 +1,9 @@
 //! Runtime read projections.
 
 use super::{
-    Actor, DecisionHistoryPage, DecisionId, DecisionInboxFilter, DecisionInboxPage,
-    DecisionReadContext, ProjectId, ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId,
-    Runtime, RuntimeError, SeatId, StoreError, TaskId,
+    DecisionHistoryPage, DecisionId, DecisionInboxFilter, DecisionInboxPage, DecisionReadContext,
+    ProjectId, ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId, Runtime,
+    RuntimeError, SeatId, StoreError, TaskId,
 };
 impl Runtime {
     /// Resolves a link for user confirmation without opening or inspecting the target file.
@@ -332,14 +332,7 @@ impl Runtime {
         let projects = context.authorized_projects.clone();
         let include_host = context.include_host;
         self.store_call(move |store| {
-            store.decision_inbox_page(
-                Actor::User,
-                &projects,
-                include_host,
-                filter,
-                after_id,
-                limit,
-            )
+            store.decision_inbox_page(&projects, include_host, filter, after_id, limit)
         })
         .await
     }
@@ -365,53 +358,16 @@ impl Runtime {
         &self,
         context: &DecisionReadContext,
     ) -> Result<usize, RuntimeError> {
-        let (count, _) = self
-            .decision_inbox_summary(context, DecisionInboxFilter::WaitingOnYou, 0)
-            .await?;
-        Ok(count)
-    }
-
-    /// Refreshes the In Progress inbox, preserving the loaded depth and counting all matches.
-    ///
-    /// # Errors
-    /// Returns an error if any inbox page cannot be read.
-    pub async fn decision_handling_inbox(
-        &self,
-        context: &DecisionReadContext,
-        previously_loaded: usize,
-    ) -> Result<(usize, DecisionInboxPage), RuntimeError> {
-        self.decision_inbox_summary(
-            context,
-            DecisionInboxFilter::InProgressElsewhere,
-            previously_loaded.max(1),
-        )
-        .await
-    }
-
-    async fn decision_inbox_summary(
-        &self,
-        context: &DecisionReadContext,
-        filter: DecisionInboxFilter,
-        retain_limit: usize,
-    ) -> Result<(usize, DecisionInboxPage), RuntimeError> {
         let mut after_id = None;
         let mut count = 0usize;
-        let mut retained = DecisionInboxPage {
-            decisions: Vec::new(),
-            next_after_id: None,
-        };
         loop {
             let page = self
-                .decision_inbox_feed_page(context, filter, after_id)
+                .decision_inbox_feed_page(context, DecisionInboxFilter::WaitingOnYou, after_id)
                 .await?;
             count = count.saturating_add(page.decisions.len());
             after_id = page.next_after_id;
-            if retained.decisions.len() < retain_limit {
-                retained.next_after_id = after_id;
-                retained.decisions.extend(page.decisions);
-            }
             if after_id.is_none() {
-                return Ok((count, retained));
+                return Ok(count);
             }
         }
     }

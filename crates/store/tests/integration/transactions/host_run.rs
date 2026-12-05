@@ -24,12 +24,6 @@ fn host_decision_request(
             task: None,
             requester: owner,
         },
-        route: vec![hull_core::DecisionRouteHop {
-            holder: hull_core::Actor::User,
-            entered_at: now,
-            state: hull_core::DecisionHopState::Current,
-        }],
-        current_hop: Some(0),
         state: hull_core::DecisionState::Open,
         urgency: hull_core::DecisionUrgency::Normal,
         blocked: hull_core::BlockedWorkContext {
@@ -161,7 +155,6 @@ fn host_decisions_are_readable_with_no_project_authorization() {
     let decision = create_host_tool_decision(&store);
     let inbox = store
         .decision_inbox_page(
-            hull_core::Actor::User,
             &[],
             true,
             hull_core::DecisionInboxFilter::WaitingOnYou,
@@ -202,7 +195,6 @@ fn host_inbox_cursor_requires_host_authorization() {
     let second = create_host_tool_decision(&store);
     let page = store
         .decision_inbox_page(
-            hull_core::Actor::User,
             &[],
             true,
             hull_core::DecisionInboxFilter::WaitingOnYou,
@@ -213,7 +205,6 @@ fn host_inbox_cursor_requires_host_authorization() {
     let cursor = page.next_after_id.unwrap();
     let remaining = store
         .decision_inbox_page(
-            hull_core::Actor::User,
             &[],
             true,
             hull_core::DecisionInboxFilter::WaitingOnYou,
@@ -232,7 +223,6 @@ fn host_inbox_cursor_requires_host_authorization() {
     let project = create_project(&store, directory.path());
     assert!(matches!(
         store.decision_inbox_page(
-            hull_core::Actor::User,
             &[project],
             false,
             hull_core::DecisionInboxFilter::WaitingOnYou,

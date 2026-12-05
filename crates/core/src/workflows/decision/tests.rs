@@ -1,6 +1,6 @@
 use super::*;
 
-fn request(holder: Actor, constraints: Vec<DecisionConstraint>) -> DecisionRequest {
+fn request(constraints: Vec<DecisionConstraint>) -> DecisionRequest {
     let project = crate::ProjectId::new();
     let scope = Scope::new(project, None, None).unwrap();
     DecisionRequest {
@@ -12,12 +12,6 @@ fn request(holder: Actor, constraints: Vec<DecisionConstraint>) -> DecisionReque
             task: None,
             requester: crate::SeatId::new(),
         },
-        route: vec![DecisionRouteHop {
-            holder,
-            entered_at: Timestamp::now(),
-            state: DecisionHopState::Current,
-        }],
-        current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
@@ -55,7 +49,7 @@ fn answer(request: &DecisionRequest, actor: Actor, origin: AnswerOrigin) -> Deci
 
 #[test]
 fn host_decision_rejects_project_bound_work_and_file_references() {
-    let mut decision = request(Actor::User, Vec::new());
+    let mut decision = request(Vec::new());
     decision.scope = DecisionScope::Host;
     assert!(decision.validate().is_ok());
 
@@ -78,62 +72,38 @@ fn host_decision_rejects_project_bound_work_and_file_references() {
 
 #[test]
 fn answer_requires_a_payload_matching_the_selected_option() {
-    let holder = Actor::Seat(crate::SeatId::new());
-    let request = request(holder, Vec::new());
-    let mut answer = answer(&request, holder, AnswerOrigin::Manual);
+    let request = request(Vec::new());
+    let mut answer = answer(&request, Actor::User, AnswerOrigin::Manual);
     answer.payload = DecisionResponsePayload::Approve;
 
     assert_eq!(
-        answer.validate_for(&request, holder),
+        answer.validate_for(&request),
         Err(DecisionError::ResponseKindMismatch)
     );
 }
 
 #[test]
-fn answer_checks_typed_constraints_and_current_holder() {
-    let holder = Actor::Seat(crate::SeatId::new());
-    let request = request(
-        holder,
-        vec![DecisionConstraint::AllowedValues(vec![
-            DecisionValue::Text("stop".to_owned()),
-        ])],
-    );
-    let answer = answer(&request, holder, AnswerOrigin::Manual);
+fn answer_checks_typed_constraints_and_actor() {
+    let request = request(vec![DecisionConstraint::AllowedValues(vec![
+        DecisionValue::Text("stop".to_owned()),
+    ])]);
+    let user_answer = answer(&request, Actor::User, AnswerOrigin::Manual);
     assert_eq!(
-        answer.validate_for(&request, holder),
+        user_answer.validate_for(&request),
         Err(DecisionError::ResponseConstraintViolation)
     );
 
     let other = Actor::Seat(crate::SeatId::new());
+    let other_answer = answer(&request, other, AnswerOrigin::Manual);
     assert_eq!(
-        answer.validate_for(&request, other),
-        Err(DecisionError::NotCurrentHolder)
-    );
-}
-
-#[test]
-fn local_user_can_answer_a_host_question_held_by_another_seat() {
-    let holder = Actor::Seat(crate::SeatId::new());
-    let mut request = request(holder, Vec::new());
-    let user_answer = answer(&request, Actor::User, AnswerOrigin::Manual);
-    assert_eq!(
-        user_answer.validate_for(&request, holder),
-        Err(DecisionError::NotCurrentHolder)
-    );
-    request.scope = DecisionScope::Host;
-    assert!(user_answer.validate_for(&request, holder).is_ok());
-    let other = Actor::Seat(crate::SeatId::new());
-    let answer = answer(&request, other, AnswerOrigin::Manual);
-    assert_eq!(
-        answer.validate_for(&request, holder),
+        other_answer.validate_for(&request),
         Err(DecisionError::NotCurrentHolder)
     );
 }
 
 #[test]
 fn manual_answer_does_not_have_to_repeat_the_request_proposal_pin() {
-    let holder = Actor::Seat(crate::SeatId::new());
-    let mut request = request(holder, Vec::new());
+    let mut request = request(Vec::new());
     let artifact = ArtifactRef {
         path: crate::ProjectRelativePath::new("proposals/answer.md").unwrap(),
         content_hash: crate::ContentHash::sha256(b"suggested answer"),
@@ -144,8 +114,8 @@ fn manual_answer_does_not_have_to_repeat_the_request_proposal_pin() {
         artifact,
     });
 
-    let mut answer = answer(&request, holder, AnswerOrigin::Manual);
-    assert!(answer.validate_for(&request, holder).is_ok());
+    let mut answer = answer(&request, Actor::User, AnswerOrigin::Manual);
+    assert!(answer.validate_for(&request).is_ok());
 
     answer.proposal = Some(PinnedProposal {
         artifact: ArtifactRef {
@@ -159,15 +129,14 @@ fn manual_answer_does_not_have_to_repeat_the_request_proposal_pin() {
         ),
     });
     assert_eq!(
-        answer.validate_for(&request, holder),
+        answer.validate_for(&request),
         Err(DecisionError::ProposalRevisionMismatch)
     );
 }
 
 #[test]
 fn request_response_options_match_question_kind() {
-    let holder = Actor::Seat(crate::SeatId::new());
-    let mut request = request(holder, Vec::new());
+    let mut request = request(Vec::new());
     request.question_kind = DecisionQuestionKind::ApproveAction;
     request.response_options[0].response = DecisionResponseKind::Approve;
     assert!(request.validate().is_ok());
@@ -180,34 +149,28 @@ fn request_response_options_match_question_kind() {
 }
 
 #[test]
-fn automatic_answer_accepts_user_delegation_for_seat_holder() {
-    let holder = Actor::Seat(crate::SeatId::new());
-    let request = request(holder, Vec::new());
+fn automatic_answer_accepts_user_delegation_for_the_user() {
+    let request = request(Vec::new());
     let mut answer = answer(
         &request,
         Actor::System,
         AnswerOrigin::Automatic {
-            delegating_authority: holder,
+            delegating_authority: Actor::User,
         },
     );
-    assert!(answer.validate_for(&request, holder).is_ok());
-    answer.origin = AnswerOrigin::Automatic {
-        delegating_authority: Actor::User,
-    };
-    assert!(answer.validate_for(&request, holder).is_ok());
+    assert!(answer.validate_for(&request).is_ok());
     answer.origin = AnswerOrigin::Automatic {
         delegating_authority: Actor::System,
     };
     assert_eq!(
-        answer.validate_for(&request, holder),
+        answer.validate_for(&request),
         Err(DecisionError::ActorNotAuthorized)
     );
 }
 
 #[test]
 fn invalid_request_error_does_not_echo_question_text() {
-    let holder = Actor::Seat(crate::SeatId::new());
-    let mut request = request(holder, Vec::new());
+    let mut request = request(Vec::new());
     request.question = "secret-value-should-not-appear".to_owned();
     request.response_options.clear();
 
@@ -218,8 +181,7 @@ fn invalid_request_error_does_not_echo_question_text() {
 
 #[test]
 fn review_links_require_safe_targets_and_exact_artifact_evidence() {
-    let holder = Actor::Seat(crate::SeatId::new());
-    let mut request = request(holder, Vec::new());
+    let mut request = request(Vec::new());
     let artifact = ArtifactRef {
         path: crate::ProjectRelativePath::new("build/report.txt").unwrap(),
         content_hash: crate::ContentHash::sha256(b"verified report"),
@@ -291,7 +253,7 @@ fn review_links_require_safe_targets_and_exact_artifact_evidence() {
 
 #[test]
 fn review_links_reject_duplicates_credentials_and_unbounded_values() {
-    let mut request = request(Actor::User, Vec::new());
+    let mut request = request(Vec::new());
     let issue = ReviewLink::Url {
         label: "Issue".to_owned(),
         target: "https://example.com/issues/42".to_owned(),
@@ -329,7 +291,7 @@ fn review_links_reject_duplicates_credentials_and_unbounded_values() {
 
 #[test]
 fn review_links_are_required_in_serialized_decision_requests() {
-    let request = request(Actor::User, Vec::new());
+    let request = request(Vec::new());
     let encoded = serde_json::to_value(&request).unwrap();
     assert_eq!(encoded["review_links"], serde_json::json!([]));
 

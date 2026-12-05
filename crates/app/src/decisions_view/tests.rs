@@ -71,7 +71,6 @@ fn scoped_inbox_queries_use_only_the_authorized_project() {
 mod actions;
 mod approval;
 mod correction;
-mod handling;
 mod inline;
 mod keyboard_overrides;
 mod keys;

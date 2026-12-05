@@ -1,8 +1,8 @@
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, MissionId, ProjectId, ProjectMission, ProjectMissionSnapshot, ProjectSlice, SliceId,
+    MissionId, ProjectId, ProjectMission, ProjectMissionSnapshot, ProjectSlice, SliceId,
 };
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::TransactionBehavior;
 use std::collections::HashMap;
 
 impl Store {
@@ -114,13 +114,12 @@ fn load_needs_you_counts(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
 ) -> Result<NeedsYouCounts, StoreError> {
-    let holder = serde_json::to_string(&Actor::User)?;
     let mut statement = transaction.prepare(
         "SELECT mission_id,slice_id,COUNT(*) FROM decisions
-         WHERE project_id=?1 AND state='open' AND current_holder_json=?2 AND mission_id IS NOT NULL
+         WHERE project_id=?1 AND state='open' AND mission_id IS NOT NULL
          GROUP BY mission_id,slice_id",
     )?;
-    let mut rows = statement.query(params![project.to_string(), holder])?;
+    let mut rows = statement.query([project.to_string()])?;
     let mut counts = NeedsYouCounts::default();
     while let Some(row) = rows.next()? {
         let mission = crate::parse_id(&row.get::<_, String>(0)?)?;

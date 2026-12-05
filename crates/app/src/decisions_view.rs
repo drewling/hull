@@ -225,7 +225,6 @@ pub(crate) struct DecisionsView {
     window_handle: gpui::AnyWindowHandle,
     load_task: Option<Task<()>>,
     failed_load: Option<(CommandId, bool)>,
-    handling_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
     _clock: Option<Task<()>>,
 }
@@ -256,7 +255,6 @@ impl DecisionsView {
         self.scope_reload_after_answer_pending |= self.state.answer_in_flight;
         self.clear_correction(cx);
         self.recorded_answer = None;
-        self.handling_task = None;
         self.project_scope = project_scope;
         self.focus_first_row_pending = true;
         self.close_detail(window, cx);
@@ -488,7 +486,6 @@ impl DecisionsView {
             window_handle: window.window_handle(),
             load_task: None,
             failed_load: None,
-            handling_task: None,
             answer_task: None,
             _clock: None,
         };
@@ -531,15 +528,6 @@ impl DecisionsView {
 
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_pending_focus();
-        self.state.handling_expanded = false;
-        if self
-            .state
-            .handling_rows
-            .iter()
-            .any(|row| Some(row.request.id) == self.state.selected)
-        {
-            self.state.select(None);
-        }
         self.focus_first_row_pending = true;
         self.focus_handle.focus(window, cx);
         if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {

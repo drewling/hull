@@ -710,8 +710,8 @@ fn approval_request(
     kind: hull_core::DecisionResponseKind,
 ) -> hull_core::DecisionRequest {
     use hull_core::{
-        BlockedWorkContext, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
-        DecisionRequest, DecisionRevision, DecisionRouteHop, DecisionScope, DecisionUrgency,
+        BlockedWorkContext, DecisionOption, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+        DecisionRevision, DecisionScope, DecisionUrgency,
     };
     let now = Timestamp::now();
     DecisionRequest {
@@ -723,12 +723,6 @@ fn approval_request(
             task: None,
             requester: seat,
         },
-        route: vec![DecisionRouteHop {
-            holder: Actor::User,
-            entered_at: now,
-            state: DecisionHopState::Current,
-        }],
-        current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {

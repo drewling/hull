@@ -2,7 +2,7 @@ use crate::{
     Store, StoreError,
     pending_messages::{pending_matches_triage_claim, read_hull_pending},
 };
-use hull_core::{Actor, AwayTriage, DecisionSnapshot, PresenceMode, SeatId};
+use hull_core::{AwayTriage, DecisionSnapshot, PresenceMode, SeatId};
 use rusqlite::{Transaction, TransactionBehavior};
 
 impl Store {
@@ -36,15 +36,14 @@ impl Store {
                 transaction.commit()?;
                 return Ok(None);
             }
-            let holder = serde_json::to_string(&Actor::User)?;
             let snapshot = {
                 let mut statement = transaction.prepare(
                     "SELECT d.* FROM decisions d LEFT JOIN projects p ON p.id=d.project_id
-                     WHERE d.state='open' AND d.current_holder_json=?1
+                     WHERE d.state='open'
                        AND (d.project_id IS NULL OR (p.id IS NOT NULL AND p.archived_at IS NULL))
                      ORDER BY CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id",
                 )?;
-                let mut rows = statement.query([holder])?;
+                let mut rows = statement.query([])?;
                 let mut selected = None;
                 while let Some(row) = rows.next()? {
                     let snapshot = super::read_decision_snapshot(row)?;

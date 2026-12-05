@@ -15,12 +15,6 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
                 task: None,
                 requester: SeatId::new(),
             },
-            route: vec![DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: now,
-                state: DecisionHopState::Current,
-            }],
-            current_hop: Some(0),
             state: DecisionState::Open,
             urgency: DecisionUrgency::Normal,
             blocked: BlockedWorkContext {

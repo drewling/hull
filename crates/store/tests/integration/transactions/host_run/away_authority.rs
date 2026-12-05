@@ -306,7 +306,6 @@ fn project_automatic_answer_binds_recorded_call_to_decision_project() {
     };
     let mut request = host_decision_request(decision.id, owner, decision.option);
     request.scope = hull_core::DecisionScope::Project(hull_core::Scope::of_project(project));
-    request.route[0].holder = Actor::Seat(owner);
     store
         .create_decision(hull_store::CreateDecisionInput {
             actor: Actor::Seat(owner),
@@ -474,7 +473,6 @@ fn project_seat_answers_seat_held_host_question_once_while_away() {
         owner: SeatId::HULL_LEAD,
     };
     let mut request = host_decision_request(decision.id, decision.owner, decision.option);
-    request.route[0].holder = Actor::Seat(owner);
     store
         .create_decision(hull_store::CreateDecisionInput {
             actor: Actor::Seat(decision.owner),

@@ -23,11 +23,6 @@ fn make_ready(store: &Store, project: ProjectId, requester: SeatId, task: TaskId
         })
         .unwrap();
     let mut question = request(project, requester, task, TaskId::new());
-    question.route = vec![DecisionRouteHop {
-        holder: Actor::User,
-        entered_at: Timestamp::now(),
-        state: DecisionHopState::Current,
-    }];
     let decision = question.id;
     let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
     let assistant = MessageId::new();
@@ -208,11 +203,6 @@ fn stopped_run_stays_manual_until_hull_repair_is_demonstrated() {
         .unwrap();
     let mut question = request(project, requester, task, item);
     question.origin.task = None;
-    question.route = vec![DecisionRouteHop {
-        holder: Actor::User,
-        entered_at: Timestamp::now(),
-        state: DecisionHopState::Current,
-    }];
     let decision = question.id;
     store
         .stop_run_with_decision(hull_store::StopRunWithDecisionInput {

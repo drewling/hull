@@ -1,8 +1,8 @@
 use super::{AnswerDecisionInput, insert_snapshot};
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision, DecisionScope,
-    DecisionSnapshot, DecisionSource, DecisionState, RunState, Scope,
+    Actor, AnswerOrigin, DecisionQuestionKind, DecisionRevision, DecisionScope, DecisionSnapshot,
+    DecisionSource, DecisionState, RunState, Scope,
 };
 use rusqlite::{TransactionBehavior, params};
 
@@ -39,11 +39,6 @@ impl Store {
             let request = &input.decision;
             if request.state != DecisionState::Open
                 || request.revision != DecisionRevision::FIRST
-                || request.current_hop != Some(0)
-                || request.route.len() != 1
-                || request.route.first().is_none_or(|hop| {
-                    hop.state != DecisionHopState::Current || hop.holder != Actor::User
-                })
                 || request.question_kind != DecisionQuestionKind::Choose
                 || request.origin.task.is_some()
                 || request.origin.requester != input.owner
@@ -156,7 +151,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let decision = answer.decision.to_string();
-            let (mut snapshot, stored_answer) = {
+            let (snapshot, stored_answer) = {
                 let mut statement = transaction.prepare("SELECT * FROM decisions WHERE decision_id=?1")?;
                 let mut rows = statement.query([&decision])?;
                 let row = rows.next()?.ok_or(StoreError::Decision(crate::DecisionErrorKind::NotFound))?;
@@ -174,7 +169,6 @@ impl Store {
                 }
                 (_, _, None) => {}
             }
-            let verified_run = source_run.is_some();
             if snapshot.request.state != DecisionState::Open {
                 return acknowledge_answer_retry(stored_answer.as_deref(), &input);
             }
@@ -187,27 +181,11 @@ impl Store {
                 }
                 AnswerOrigin::Manual => {}
             }
-            let current_holder = snapshot
-                .request
-                .current_holder()
-                .ok_or(StoreError::Decision(crate::DecisionErrorKind::InvalidPayload))?;
-            match (answer.actor, input.owner) {
-                (Actor::Seat(seat), Some(owner)) if current_holder == Actor::Seat(seat) && owner == seat => {
-                    super::validate_decision_seat(&transaction, snapshot.request.scope, seat)?;
-                }
-                (Actor::User, None) if snapshot.request.scope == DecisionScope::Host => {}
-                (Actor::User | Actor::System, None) if current_holder == Actor::User => {}
-                (Actor::System, None) if verified_run && matches!(current_holder, Actor::Seat(_)) => {}
-                (Actor::System, Some(owner))
-                    if current_holder == Actor::Seat(owner)
-                        && matches!(answer.origin, AnswerOrigin::Automatic { delegating_authority } if delegating_authority == current_holder) =>
-                {
-                    super::validate_decision_seat(&transaction, snapshot.request.scope, owner)?;
-                }
-                _ => return Err(StoreError::Decision(crate::DecisionErrorKind::NotAuthorized)),
+            if !matches!(answer.actor, Actor::User | Actor::System) || input.owner.is_some() {
+                return Err(StoreError::Decision(crate::DecisionErrorKind::NotAuthorized));
             }
             answer
-                .validate_for(&snapshot.request, current_holder)
+                .validate_for(&snapshot.request)
                 .map_err(|source| StoreError::caused(StoreError::Decision(crate::DecisionErrorKind::InvalidPayload), source))?;
             let resolves_block = snapshot.blocker_pin.is_some();
             let resumes_source_run = matches!(snapshot.source, Some(DecisionSource::ToolCall { .. }));
@@ -235,24 +213,15 @@ impl Store {
                     &transaction, self.hull_seat_id(), message, message_fingerprint,
                 )?;
             }
-            for hop in &mut snapshot.request.route {
-                if hop.state == DecisionHopState::Current {
-                    hop.state = DecisionHopState::Answered;
-                } else if hop.state == DecisionHopState::Waiting {
-                    hop.state = DecisionHopState::Superseded;
-                }
-            }
             let scope = snapshot.request.scope;
             let option = snapshot.request.response_options.iter()
                 .find(|option| option.id == answer.selected_option)
                 .ok_or(StoreError::Decision(crate::DecisionErrorKind::InvalidPayload))?;
             transaction.execute(
-                "UPDATE decisions SET state='answered', current_hop=NULL, current_holder_json='null',
-                 revision=?2, route_json=?3, answer_command_json=?4 WHERE decision_id=?1",
+                "UPDATE decisions SET state='answered', revision=?2, answer_command_json=?3 WHERE decision_id=?1",
                 params![
                     decision,
                     i64::try_from(next_revision.get()).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
-                    serde_json::to_string(&snapshot.request.route)?,
                     serde_json::to_string(&input)?,
                 ],
             )?;

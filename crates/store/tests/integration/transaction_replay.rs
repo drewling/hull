@@ -4,11 +4,11 @@ mod task_result;
 
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, BlockedWorkContext, CommandId, ContentHash, DecisionHopState,
-    DecisionId, DecisionInboxFilter, DecisionOption, DecisionOptionId, DecisionOrigin,
-    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, MissionId, ProjectId, ProjectRelativePath,
-    RunId, RunState, Scope, SeatId, TaskId, Timestamp, WakeId,
+    Actor, ArtifactRef, AttemptId, BlockedWorkContext, CommandId, ContentHash, DecisionId,
+    DecisionInboxFilter, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
+    DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionState, DecisionUrgency,
+    MissionId, ProjectId, ProjectRelativePath, RunId, RunState, Scope, SeatId, TaskId, Timestamp,
+    WakeId,
 };
 use hull_store::{
     CreateDecisionForRunInput, CreateTaskWithInput, StopRunWithDecisionInput, Store, StoreError,
@@ -131,12 +131,6 @@ fn run_decision_request(project: ProjectId, owner: SeatId, task: TaskId) -> Deci
             task: Some(task),
             requester: owner,
         },
-        route: vec![DecisionRouteHop {
-            holder: Actor::User,
-            entered_at: now,
-            state: DecisionHopState::Current,
-        }],
-        current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
@@ -270,12 +264,6 @@ fn max_turns_stop_input(
                 task: None,
                 requester: owner,
             },
-            route: vec![DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: now,
-                state: DecisionHopState::Current,
-            }],
-            current_hop: Some(0),
             state: DecisionState::Open,
             urgency: DecisionUrgency::Urgent,
             blocked: BlockedWorkContext {
@@ -305,18 +293,6 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     let owner = SeatId::new();
     let (run, attempt) = start_attempt(&store, project, owner);
     let input = max_turns_stop_input(project, owner, run, attempt);
-
-    let mut extra_route = input.clone();
-    extra_route
-        .decision
-        .route
-        .push(extra_route.decision.route[0]);
-    assert!(matches!(
-        store.stop_run_with_decision(extra_route),
-        Err(StoreError::Decision(
-            hull_store::DecisionErrorKind::InvalidState
-        ))
-    ));
 
     let mut mismatched_scope = input.clone();
     mismatched_scope.decision.scope = hull_core::DecisionScope::Project(
@@ -359,7 +335,6 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     assert_eq!(record.attempt, attempt);
     let inbox = store
         .decision_inbox_page(
-            Actor::User,
             &[project],
             false,
             DecisionInboxFilter::WaitingOnYou,

@@ -5,9 +5,8 @@ use std::collections::HashMap;
 use tokio::sync::oneshot;
 
 use super::{
-    CommandId, Context, DecisionId, DecisionsView, InboxStatus, InboxTab, ProjectId,
-    ProjectLoadError, inbox_query_project_ids, load_project_seat_names, load_workspace_projects,
-    read_error,
+    CommandId, Context, DecisionId, DecisionsView, InboxStatus, ProjectId, ProjectLoadError,
+    inbox_query_project_ids, load_project_seat_names, load_workspace_projects, read_error,
 };
 
 impl DecisionsView {
@@ -29,7 +28,7 @@ impl DecisionsView {
         (!self.inline
             && self.state.status == InboxStatus::Failed
             && self.state.error.as_deref() != Some(super::INBOX_DISCONNECTED)
-            && (!self.state.rows.is_empty() || !self.state.handling_rows.is_empty()))
+            && !self.state.rows.is_empty())
         .then_some(request)
     }
 
@@ -107,81 +106,6 @@ impl DecisionsView {
         }
     }
 
-    pub(super) fn load_more_handling(&mut self, cx: &mut Context<Self>) {
-        let Some(cursor) = self.state.handling_next else {
-            return;
-        };
-        if self.state.handling_load.loading {
-            return;
-        }
-        let projects = inbox_query_project_ids(&self.state.authorized_projects, self.project_scope);
-        let data = self.data.clone();
-        let scope = self.project_scope;
-        let window_handle = self.window_handle;
-        let query = crate::runtime_data::InboxQuery {
-            projects,
-            include_host: scope.is_none(),
-        };
-        self.state.handling_load.loading = true;
-        self.handling_task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .load_inbox(
-                    CommandId::new(),
-                    query,
-                    hull_runtime::DecisionInboxFilter::InProgressElsewhere,
-                    Some(cursor),
-                )
-                .await
-                .result;
-            let failed = result.is_err();
-            let seat_names = load_project_seat_names(
-                &data,
-                result
-                    .iter()
-                    .flat_map(|page| &page.decisions)
-                    .filter_map(|row| row.request.scope.project()),
-            )
-            .await;
-            let applied = this.update(cx, |this, cx| {
-                if this.project_scope != scope || this.state.handling_next != Some(cursor) {
-                    return false;
-                }
-                this.state.handling_load.loading = false;
-                match result {
-                    Ok(page) => {
-                        this.state.handling_rows.extend(page.decisions);
-                        this.state.seat_names.extend(seat_names);
-                        this.state.handling_next = page.next_after_id;
-                        this.state.handling_load.error = false;
-                    }
-                    Err(_) => this.state.handling_load.error = true,
-                }
-                cx.notify();
-                true
-            });
-            if failed && matches!(applied, Ok(true)) {
-                cx.update_window(window_handle, |_, window, cx| {
-                    super::retry_toast(
-                        window,
-                        cx,
-                        this.clone(),
-                        "Couldn’t load more questions.",
-                        move |view, _, cx| {
-                            if view.project_scope == scope
-                                && view.state.handling_next == Some(cursor)
-                                && view.state.handling_load.error
-                            {
-                                view.load_more_handling(cx);
-                            }
-                        },
-                    );
-                })
-                .ok();
-            }
-        }));
-        cx.notify();
-    }
-
     pub(super) fn reload(&mut self, append: bool, cx: &mut Context<Self>) {
         self.reload_with_completion(append, None, cx);
     }
@@ -200,9 +124,7 @@ impl DecisionsView {
         completion: Option<oneshot::Sender<bool>>,
         cx: &mut Context<Self>,
     ) {
-        self.handling_task = None;
         self.failed_load = None;
-        self.state.handling_load.loading = false;
         let cursor = if append { self.state.next } else { None };
         let ready_page = append && self.state.status == InboxStatus::Ready && cursor.is_some();
         #[cfg(feature = "offscreen-capture")]
@@ -229,7 +151,6 @@ impl DecisionsView {
         let data = self.data.clone();
         let window_handle = self.window_handle;
         let existing_projects = self.state.authorized_projects.clone();
-        let previously_loaded = self.state.handling_rows.len();
         let load_count = !append && (project_scope.is_some() || self.workspace_count.is_none());
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let mut completion = completion;
@@ -269,23 +190,12 @@ impl DecisionsView {
             } else {
                 result
             };
-            let handling = if !append && filter == InboxTab::NeedsYou {
-                Some(data.load_handling_inbox(query(), previously_loaded).await)
-            } else {
-                None
-            };
             let seat_names = load_project_seat_names(
                 &data,
                 result
                     .result
                     .iter()
                     .flat_map(|page| &page.decisions)
-                    .chain(
-                        handling
-                            .iter()
-                            .filter_map(|result| result.as_ref().ok())
-                            .flat_map(|(_, page)| &page.decisions),
-                    )
                     .filter_map(|decision| decision.request.scope.project()),
             )
             .await;
@@ -296,7 +206,6 @@ impl DecisionsView {
             };
             let page_busy = ready_page && matches!(&result.result, Err(ProjectLoadError::Busy));
             let load_succeeded = result.result.is_ok() && count.as_ref().is_none_or(Result::is_ok);
-            let handling_failed = handling.as_ref().is_some_and(Result::is_err);
             let applied = cx.update_window(window_handle, |_, window, app| {
                 let applied = this.update(app, |this, cx| {
                     if this.project_scope != project_scope || this.state.filter != filter {
@@ -317,17 +226,6 @@ impl DecisionsView {
                     if this.state.selected != selected_before_load {
                         this.sync_answer_editor(window, cx);
                     }
-                    if let Some(handling) = handling {
-                        match handling {
-                            Ok((count, page)) => {
-                                this.state.handling_count = Some(count);
-                                this.state.handling_rows = page.decisions;
-                                this.state.handling_next = page.next_after_id;
-                                this.state.handling_load.error = false;
-                            }
-                            Err(_) => this.state.handling_load.error = true,
-                        }
-                    }
                     if this.state.selected.is_some()
                         && this.state.direct_detail_id() != this.state.selected
                         && this.state.selected().is_none()
@@ -335,7 +233,7 @@ impl DecisionsView {
                         this.state.select(None);
                         this.sync_answer_editor(window, cx);
                     }
-                    let seat_names = if !load_succeeded || handling_failed {
+                    let seat_names = if !load_succeeded {
                         let mut retained = this.state.seat_names.clone();
                         retained.extend(seat_names);
                         retained
@@ -355,8 +253,7 @@ impl DecisionsView {
                         }),
                         append,
                     );
-                    this.failed_load =
-                        (!load_succeeded || handling_failed).then_some((result.request, append));
+                    this.failed_load = (!load_succeeded).then_some((result.request, append));
                     this.notices.disconnected = disconnected;
                     if disconnected {
                         this.state.status = InboxStatus::Disconnected;
@@ -366,12 +263,12 @@ impl DecisionsView {
                     cx.notify();
                     Some((load_succeeded, this.retained_load_failure().is_some()))
                 });
-                if matches!(&applied, Ok(Some((true, _)))) && !handling_failed {
+                if matches!(&applied, Ok(Some((true, _)))) {
                     use crate::toast_stack::ToastWindowExt as _;
                     window.remove_toast1::<Self>("Couldn’t refresh the Inbox.", app);
                 }
                 if let Ok(Some((success, retained))) = &applied
-                    && (!success || handling_failed)
+                    && !success
                 {
                     super::retry_toast(
                         window,

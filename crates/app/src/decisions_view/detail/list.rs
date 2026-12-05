@@ -1,5 +1,4 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button};
 
 const INBOX_ROW_MIN_HEIGHT: f32 = 64.0;
 const INBOX_ROW_QUESTION_LINE_HEIGHT: f32 = 15.0;
@@ -13,23 +12,13 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let theme = cx.hull_theme();
-        let snapshot = self
-            .state
-            .rows
-            .iter()
-            .chain(&self.state.handling_rows)
-            .find(|row| row.request.id == id)?;
+        let snapshot = self.state.rows.iter().find(|row| row.request.id == id)?;
         let request = &snapshot.request;
         let requester = seat_name(
             request.scope.project(),
             request.origin.requester,
             &self.state.seat_names,
         );
-        let handling = self
-            .state
-            .handling_rows
-            .iter()
-            .any(|row| row.request.id == id);
         let project = request.scope.project().map_or("Hull", |project| {
             self.state
                 .project_names
@@ -45,13 +34,8 @@ impl DecisionsView {
         let answered = self.state.filter == InboxTab::Answered;
         let age = crate::format::relative_age_since(request.created_at);
         let selected = self.state.selected == Some(id);
-        let row_kind = if handling {
-            "handling-decision"
-        } else {
-            "decision"
-        };
         let row = crate::components::outlined_surface(
-            HullRow::new((row_kind, index)).selected(selected),
+            HullRow::new(("decision", index)).selected(selected),
             theme,
         );
         let mut row = row
@@ -121,16 +105,7 @@ impl DecisionsView {
                         theme.text
                     })
                     .child(question),
-            )
-            .when(handling, |row| {
-                row.child(
-                    div()
-                        .pl(px(ICON_SIZE + spacing::XS))
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Hull is handling this"),
-                )
-            });
+            );
         if selected {
             row = row.track_focus(&self.row_focus_handle).focusable();
         }
@@ -145,14 +120,7 @@ impl DecisionsView {
                 .w_full()
                 .px(px(spacing::MD))
                 .py(px(spacing::XXS))
-                .debug_selector(move || {
-                    if handling {
-                        "inbox-handling-row"
-                    } else {
-                        "inbox-waiting-row"
-                    }
-                    .to_owned()
-                })
+                .debug_selector(|| "inbox-waiting-row".to_owned())
                 .on_prepaint(move |bounds, window, _| {
                     if !selected || !reveal.replace(false) {
                         return;
@@ -188,21 +156,12 @@ impl DecisionsView {
             .state
             .next
             .filter(|_| self.failed_load.is_none() && self.state.status == InboxStatus::Ready);
-        let handling = self.state.handling_next.filter(|_| {
-            self.state.status == InboxStatus::Ready
-                && self.state.filter == InboxTab::NeedsYou
-                && self.state.handling_expanded
-                && !self.state.handling_load.error
-                && !self.state.handling_load.loading
-        });
         let scope = self.project_scope;
         let filter = self.state.filter;
         let view = cx.weak_entity();
         let mut list = div()
             .on_children_prepainted(move |_, window, _| {
-                if (next.is_some() || handling.is_some())
-                    && scroll.max_offset().y + scroll.offset().y <= px(64.)
-                {
+                if next.is_some() && scroll.max_offset().y + scroll.offset().y <= px(64.) {
                     let view = view.clone();
                     let scroll = scroll.clone();
                     window.on_next_frame(move |_, cx| {
@@ -213,22 +172,12 @@ impl DecisionsView {
                             {
                                 return;
                             }
-                            if let Some(cursor) = next {
-                                if view.state.next == Some(cursor)
-                                    && view.state.status == InboxStatus::Ready
-                                    && view.failed_load.is_none()
-                                {
-                                    view.reload(true, cx);
-                                }
-                            } else if let Some(cursor) = handling
+                            if let Some(cursor) = next
+                                && view.state.next == Some(cursor)
                                 && view.state.status == InboxStatus::Ready
-                                && view.state.filter == InboxTab::NeedsYou
-                                && view.state.handling_expanded
-                                && view.state.handling_next == Some(cursor)
-                                && !view.state.handling_load.error
-                                && !view.state.handling_load.loading
+                                && view.failed_load.is_none()
                             {
-                                view.load_more_handling(cx);
+                                view.reload(true, cx);
                             }
                         })
                         .ok();
@@ -240,9 +189,7 @@ impl DecisionsView {
             .h_full()
             .flex()
             .flex_col();
-        let has_loaded_items = !self.state.rows.is_empty()
-            || (self.state.filter == InboxTab::NeedsYou
-                && self.state.handling_count.is_some_and(|count| count > 0));
+        let has_loaded_items = !self.state.rows.is_empty();
         let retained_failure = self.retained_load_failure();
         if self.state.status == InboxStatus::Loading && !has_loaded_items {
             let status = div()
@@ -277,10 +224,7 @@ impl DecisionsView {
                     self.state.empty_message(),
                     guidance,
                     cx,
-                )))
-                .when_some(self.render_handling_group(window, cx), |list, group| {
-                    list.child(group)
-                });
+                )));
             list = list.child(scroll_list);
         } else {
             let rows = self
@@ -297,10 +241,7 @@ impl DecisionsView {
                 .overflow_y_scroll()
                 .track_scroll(&self.list_scroll)
                 .pt(px(spacing::SM))
-                .children(rows)
-                .when_some(self.render_handling_group(window, cx), |list, group| {
-                    list.child(group)
-                });
+                .children(rows);
             list = list.child(scroll_list);
         }
         use crate::toast_stack::ToastWindowExt as _;
@@ -325,101 +266,5 @@ impl DecisionsView {
             ));
         }
         list
-    }
-
-    fn render_handling_group(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        if self.state.filter != InboxTab::NeedsYou {
-            return None;
-        }
-        let count = self.state.handling_count?;
-        if count == 0 {
-            return None;
-        }
-        let expanded = self.state.handling_expanded;
-        let mut group = div().w_full().flex().flex_col().pt_2().child(
-            div().w_full().flex().justify_start().child(
-                action_button(
-                    "handling-inbox-toggle",
-                    ActionVariant::Quiet,
-                    ActionSize::Small,
-                )
-                .label(format!("Hull is handling {count}"))
-                .icon(if expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .accessibility_label(format!(
-                    "Hull is handling {count}, {}",
-                    if expanded { "expanded" } else { "collapsed" }
-                ))
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_handling(window, cx))),
-            ),
-        );
-        if expanded {
-            group = group.children(self.render_handling_rows(window, cx));
-        }
-        Some(group.into_any_element())
-    }
-
-    fn toggle_handling(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.handling_expanded = !self.state.handling_expanded;
-        if !self.state.handling_expanded
-            && self
-                .state
-                .handling_rows
-                .iter()
-                .any(|row| Some(row.request.id) == self.state.selected)
-        {
-            self.state.select(None);
-            self.close_detail(window, cx);
-        }
-        cx.notify();
-    }
-
-    fn render_handling_rows(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<gpui::AnyElement> {
-        let mut rows: Vec<_> = self
-            .state
-            .handling_rows
-            .iter()
-            .enumerate()
-            .filter_map(|(index, row)| {
-                self.render_decision_row(row.request.id, self.state.rows.len() + index, cx)
-            })
-            .collect();
-        use crate::toast_stack::ToastWindowExt as _;
-        let scope = self.project_scope;
-        let cursor = self.state.handling_next;
-        if self.state.handling_load.error
-            && !window.has_toast1::<DecisionsView>("Couldn’t load more questions.", cx)
-        {
-            rows.push(
-                crate::components::error_state(
-                    "retry-more-handling",
-                    "Couldn’t load more questions.",
-                    self.state.handling_load.loading,
-                    cx.listener(move |this, _, _, cx| {
-                        if this.project_scope == scope
-                            && this.state.handling_expanded
-                            && this.state.handling_next == cursor
-                            && this.state.handling_load.error
-                        {
-                            this.load_more_handling(cx);
-                        }
-                    }),
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
-        rows
     }
 }
