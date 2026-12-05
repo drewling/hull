@@ -336,10 +336,7 @@ impl Composer {
         let return_focus = self.focus.model.clone();
         let menu = cx.new(|cx| {
             model_menu::ModelMenu::new(
-                (
-                    self.status.model_choices.clone(),
-                    self.status.model_menu_status.clone(),
-                ),
+                self.status.model_choices.clone(),
                 false,
                 Some(handler),
                 Some(return_focus.clone()),

@@ -681,7 +681,7 @@ async fn hull_chat_offers_model_choice_when_saved_default_requires_sign_in(
         view.update(cx, |view, cx| {
             let picker = picker.read(cx);
             assert_eq!(picker.label(), "Model unavailable");
-            assert!(matches!(picker.menu_status(), Some(crate::composer_pill::ModelMenuNotice::Text(text)) if text.ends_with(" requires sign-in. Choose another configured model.")));
+            assert!(matches!(picker.menu_status(), Some((text, false)) if text.ends_with(" requires sign-in. Choose another configured model.")));
             assert!(picker.choices().iter().any(|choice| !choice.disabled && matches!(&choice.target, Some(crate::composer_pill::ModelChoiceTarget::Configured(route)) if route.route_id == "alternate-route")));
             assert!(!view.provider_feedback_visible(cx));
             assert!(matches!(
@@ -1410,7 +1410,7 @@ async fn assert_reopens_by_keyboard(
 }
 
 #[gpui::test]
-async fn dismissing_model_menu_during_selection_load_does_not_leave_a_discovery_notice(
+async fn dismissing_model_menu_during_selection_load_does_not_leave_a_status(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -1487,13 +1487,9 @@ async fn dismissing_model_menu_during_selection_load_does_not_leave_a_discovery_
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let picker = picker.read(cx);
-        let checking = "Checking providers…";
-        assert_ne!(picker.notice().as_deref(), Some(checking));
         assert!(
-            !gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|snapshot| snapshot.label().is_some_and(|label| label == checking)),
-            "dismissed model discovery must not leave its checking notice in the composer"
+            picker.menu_status().is_none(),
+            "dismissed model discovery must not leave a status behind"
         );
     });
     executor
@@ -1582,10 +1578,7 @@ fn assert_model_load_error(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         assert!(
-            matches!(
-                picker.read(cx).menu_status(),
-                Some(crate::composer_pill::ModelMenuNotice::Error(_))
-            ),
+            matches!(picker.read(cx).menu_status(), Some((_, true))),
             "a selection read failure shows an error with a retry row"
         );
         assert!(
@@ -1639,12 +1632,7 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
     window.simulate_click(chip.center(), Modifiers::default());
     window
         .condition(&picker, |picker, _| {
-            picker.open
-                && matches!(
-                    picker.menu_status(),
-                    Some(crate::composer_pill::ModelMenuNotice::Error(_))
-                )
-                && !picker.is_loading()
+            picker.open && matches!(picker.menu_status(), Some((_, true))) && !picker.is_loading()
         })
         .await;
     assert_model_load_error(window, &picker);
@@ -1654,12 +1642,7 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
     window.simulate_click(retry.center(), Modifiers::default());
     window
         .condition(&picker, |picker, _| {
-            picker.open
-                && matches!(
-                    picker.menu_status(),
-                    Some(crate::composer_pill::ModelMenuNotice::Error(_))
-                )
-                && !picker.is_loading()
+            picker.open && matches!(picker.menu_status(), Some((_, true))) && !picker.is_loading()
         })
         .await;
 }

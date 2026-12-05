@@ -13,6 +13,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 - **2026-12-01 Resize dividers.** Use the shared neutral grab handle everywhere, not a full-length accent highlight. This supersedes the direction in #4998.
 - **2026-10-22 Icons.** Lucide (ISC; some icons also carry Feather's MIT notice). Full notices ship in `crates/app/assets/seat/LICENSE` and the release's `THIRD_PARTY_NOTICES.txt`. Status marks are Hull's own SVGs.
 - **2026-10-22 Defaults.** Choose the current maintained open-source default when clear. Raise direction-changing choices with the owner; do not wait on anything else.
+- **2026-12-05 Notices.** Transient messages go through the one toast `Notice`. The composer's inline recovery row stays: it keeps a failed send's recovery reachable by keyboard after its toast expires. The data-reset notice says "Previous data saved as backup." and does not name the file.
 
 ## Providers and auth
 
