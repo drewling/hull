@@ -214,7 +214,9 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     let round = matches!(spec.suffix, "voice-record" | "voice-stop" | "voice-cancel");
     let mut control = crate::components::action_button(
         id.clone(),
-        if round {
+        if spec.suffix == "voice-record" {
+            crate::components::ActionVariant::Selector
+        } else if round {
             crate::components::ActionVariant::Icon
         } else {
             crate::components::ActionVariant::QuietIcon
@@ -229,6 +231,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         ButtonContent::Element(child) => button.child(child).p_0(),
     })
     .size(px(CONTROL_HEIGHT))
+    .when(spec.suffix == "voice-record", |button| button.p_0())
     .border_1()
     .disabled(props.interactions_disabled)
     .tab_stop(spec.focus.is_none())

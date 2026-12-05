@@ -696,6 +696,11 @@ where
                     this.child(
                         deferred(render_popup_shell(
                             ("combobox-popup", cx.entity_id()),
+                            crate::menu::menu_glass(
+                                window,
+                                format!("combobox-menu-glass-{:?}", cx.entity_id()),
+                                cx,
+                            ),
                             &self.state.list,
                             self.state.menu_width,
                             self.state.search_placeholder.clone(),
@@ -1032,6 +1037,7 @@ fn render_trigger_container(
 #[allow(clippy::too_many_arguments)]
 fn render_popup_shell<D: SearchableListDelegate + 'static>(
     id: impl Into<ElementId>,
+    glass: Option<AnyElement>,
     list: &Entity<ListState<SearchableListAdapter<D>>>,
     menu_width: Length,
     search_placeholder: Option<SharedString>,
@@ -1054,6 +1060,8 @@ fn render_popup_shell<D: SearchableListDelegate + 'static>(
                 Length::Definite(w) => this.w(w),
             })
             .popover_style(cx)
+            .when(glass.is_some(), |this| this.bg(gpui::transparent_black()))
+            .children(glass)
             .child(
                 List::new(list)
                     .when_some(search_placeholder, |this, placeholder| {

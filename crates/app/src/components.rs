@@ -440,7 +440,12 @@ pub(crate) fn composer_menu_row_focus<T: gpui::Styled>(row: T, cx: &gpui::App) -
     )])
 }
 
-pub(crate) fn composer_menu_shell(id: &'static str, cx: &gpui::App) -> gpui::Stateful<gpui::Div> {
+pub(crate) fn composer_menu_shell(
+    id: &'static str,
+    window: &gpui::Window,
+    cx: &gpui::App,
+) -> gpui::Stateful<gpui::Div> {
+    let glass = gpui_component::menu::menu_glass(window, format!("{id}-glass"), cx);
     div()
         .id(id)
         .min_h_0()
@@ -448,6 +453,9 @@ pub(crate) fn composer_menu_shell(id: &'static str, cx: &gpui::App) -> gpui::Sta
         .flex()
         .flex_col()
         .menu_surface_style(cx)
+        .relative()
+        .when(glass.is_some(), |shell| shell.bg(gpui::transparent_black()))
+        .children(glass)
 }
 
 pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
