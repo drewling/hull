@@ -98,7 +98,6 @@ pub(crate) struct Notice {
     pill_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     dismiss_id: Option<&'static str>,
     on_dismiss: Option<Builder<()>>,
-    persistent: bool,
     standalone: bool,
     action_focus: Option<FocusHandle>,
     action_was_focused: Rc<Cell<bool>>,
@@ -169,14 +168,8 @@ impl Notice {
         self
     }
 
-    pub(crate) fn persistent(mut self) -> Self {
-        self.persistent = true;
-        self
-    }
-
     pub(crate) fn standalone(mut self) -> Self {
         self.standalone = true;
-        self.persistent = true;
         self
     }
 
@@ -304,7 +297,6 @@ impl Render for Notice {
                 .child(buttons)
                 .into_any_element()
         });
-        let persistent = self.persistent;
         #[cfg(target_os = "macos")]
         let glass_tint = theme.bg;
         let measured_message = self.message.clone().map(|message| {
@@ -327,7 +319,7 @@ impl Render for Notice {
                         if visible == bounds
                             && bounds.size.width > px(0.)
                             && bounds.size.height > px(0.)
-                            && lines <= 2
+                            && lines <= 1
                             && layout.text() == message.as_ref()
                         {
                             callback(window, cx);
@@ -351,7 +343,7 @@ impl Render for Notice {
                 if visible.size.width <= px(0.) || visible.size.height <= px(0.) {
                     return;
                 }
-                if !persistent && let Some(layer) = ToastLayer::get(window, cx) {
+                if let Some(layer) = ToastLayer::get(window, cx) {
                     layer.update(cx, |layer, cx| {
                         let notices = &mut layer.top.notices;
                         if notices
@@ -408,13 +400,27 @@ impl Render for Notice {
                     .text_size(px(BODY_SIZE))
                     .line_height(px(18.))
                     .text_center()
+                    .when(true, |card| {
+                        #[cfg(target_os = "macos")]
+                        let card = card.when_some(glass_id, |card, id| {
+                            card.bg(gpui::transparent_black()).child(
+                                crate::composer_pill::control_glass::underlay(
+                                    id,
+                                    TOAST_RADIUS,
+                                    glass_tint.into(),
+                                    1.,
+                                ),
+                            )
+                        });
+                        card
+                    })
                     .child(
                         div()
                             .debug_selector(|| "hull-toast-message".to_owned())
                             .min_w_0()
-                            .max_h(px(36.))
+                            .max_h(px(18.))
                             .whitespace_normal()
-                            .line_clamp(2)
+                            .line_clamp(1)
                             .text_ellipsis()
                             .children(measured_message.map(|(text, witness)| {
                                 div().relative().child(text).children(witness)
@@ -453,24 +459,7 @@ impl Render for Notice {
                     .with_animation(
                         ElementId::NamedInteger("toast-fade".into(), u64::from(closing)),
                         fade,
-                        move |card, delta| {
-                            let opacity = if closing { 1. - delta } else { delta };
-                            let card = card.opacity(opacity);
-                            #[cfg(target_os = "macos")]
-                            let card = if let Some(id) = &glass_id {
-                                card.bg(gpui::transparent_black()).child(
-                                    crate::composer_pill::control_glass::underlay(
-                                        id.clone(),
-                                        TOAST_RADIUS,
-                                        glass_tint.into(),
-                                        opacity,
-                                    ),
-                                )
-                            } else {
-                                card
-                            };
-                            card
-                        },
+                        move |card, delta| card.opacity(if closing { 1. - delta } else { delta }),
                     ),
             )
     }
@@ -567,7 +556,6 @@ impl Lane {
 
 pub(crate) struct ToastLayer {
     top: Lane,
-    reserving_flow: Cell<bool>,
     advancing: bool,
 }
 
@@ -577,7 +565,6 @@ impl ToastLayer {
     pub(crate) fn register(cx: &mut App) {
         Root::register_plugin(cx, |_, cx| Self {
             top: Lane::new(cx),
-            reserving_flow: Cell::new(false),
             advancing: false,
         });
     }
@@ -612,9 +599,7 @@ impl ToastLayer {
                         cx.notify();
                         cx.refresh_windows();
                     }
-                    layer.advancing = layer.top.notices.iter().any(|(_, notice, status)| {
-                        status != ToastTransitionStatus::Present || !notice.read(cx).persistent
-                    });
+                    layer.advancing = !layer.top.notices.is_empty();
                     layer.advancing
                 });
                 if !matches!(active, Ok(true)) {

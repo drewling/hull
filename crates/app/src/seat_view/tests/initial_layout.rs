@@ -40,8 +40,7 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         window.push_toast(
             Notice::default()
                 .message("Saved notice")
-                .with_dismiss("compact-model-test-dismiss")
-                .persistent(),
+                .with_dismiss("compact-model-test-dismiss"),
             cx,
         );
         window.draw(cx).clear(cx);

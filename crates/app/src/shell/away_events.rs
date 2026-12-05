@@ -61,7 +61,6 @@ impl AppShell {
                     crate::toast_stack::Notice::error()
                         .id::<crate::away::AwayPageNotice>()
                         .message("Couldn’t load more items.")
-                        .persistent()
                         .with_dismiss("dismiss-away-page-failure")
                         .on_dismiss(move |_, cx| {
                             // The briefing may have closed before dismissal.

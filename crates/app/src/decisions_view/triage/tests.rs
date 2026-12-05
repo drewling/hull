@@ -168,12 +168,7 @@ async fn unrelated_toast_keeps_question_header_and_triage_action_clear(
             view.state.select(Some(view.state.rows[0].request.id));
             cx.notify();
         });
-        window.push_toast(
-            Notice::error()
-                .message("Couldn’t load Inbox details.")
-                .persistent(),
-            cx,
-        );
+        window.push_toast(Notice::error().message("Couldn’t load Inbox details."), cx);
         for _ in 0..4 {
             window.draw(cx).clear(cx);
         }
@@ -260,8 +255,7 @@ async fn switcher_and_notice_keep_inbox_actions_clear(cx: &mut gpui::TestAppCont
         window.push_toast(
             Notice::error()
                 .message("Couldn’t load Inbox details.")
-                .with_dismiss("switcher-notice-dismiss")
-                .persistent(),
+                .with_dismiss("switcher-notice-dismiss"),
             cx,
         );
         for _ in 0..4 {

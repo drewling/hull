@@ -71,7 +71,6 @@ impl SeatTodoView {
                     "Couldn’t load the work plan."
                 })
                 .scoped(scope.clone())
-                .persistent()
                 .with_dismiss("work-plan-toast-dismiss")
                 .on_dismiss(move |window, cx| {
                     let focused = dismiss_scope.focus().contains_focused(window, cx);

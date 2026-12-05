@@ -618,7 +618,6 @@ impl AppShell {
             crate::toast_stack::Notice::error()
                 .id1::<Self>(key)
                 .message("Couldn’t load mission usage.")
-                .persistent()
                 .action(move |_, _| {
                     let weak = weak.clone();
                     let failure = failure.clone();

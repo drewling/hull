@@ -108,13 +108,7 @@ pub(super) fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> Action
         }),
         return_to_context: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
         observe_status: true,
-        credentials_changed: matches!(
-            outcome,
-            ProviderReconnectOutcome::SignInCompleted {
-                reset_picker: true,
-                ..
-            }
-        ),
+        credentials_changed: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
     }
 }
 
@@ -159,7 +153,6 @@ impl ProviderProfiles {
                 crate::toast_stack::Notice::error()
                     .id1::<SettingsView>(key.clone())
                     .message("Couldn’t load provider profiles.")
-                    .persistent()
                     .with_dismiss("provider-profiles-dismiss")
                     .on_dismiss(move |_, cx| {
                         dismiss
@@ -248,7 +241,6 @@ fn connection_toast(
     let (dismissed_route, dismissed_id, dismissed_view) =
         (route.clone(), identity.clone(), view.clone());
     toast = toast
-        .persistent()
         .with_dismiss("provider-connection-dismiss")
         .on_dismiss(move |_, cx| {
             dismissed_view
@@ -342,6 +334,11 @@ mod tests {
             reset_picker: true,
         };
         assert!(reconnect_completion(&success).credentials_changed);
+        let changed_route = ProviderReconnectOutcome::SignInCompleted {
+            route_id: hull_runtime::RouteId::from("synthetic"),
+            reset_picker: false,
+        };
+        assert!(reconnect_completion(&changed_route).credentials_changed);
         assert!(
             !sign_in_error_completion(&ProviderConnectionError::Authentication(
                 AuthError::Provider

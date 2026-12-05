@@ -412,13 +412,7 @@ impl AppShell {
         if crate::composer_pill::control_glass::enabled(window) {
             main_panel = main_panel.child(crate::composer_pill::control_glass::backdrop(theme.bg));
         }
-        let mut content_panel = div()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .pt(crate::toast_stack::ToastLayer::reserved_height(window, cx))
-            .flex()
-            .flex_col();
+        let mut content_panel = div().flex_1().min_h_0().min_w_0().flex().flex_col();
         for (id, failure) in [
             ("last-screen-read-error", &self.destination_read_error),
             ("last-screen-restore-error", &self.destination_restore_error),
@@ -995,7 +989,6 @@ impl AppShell {
                 Notice::error()
                     .id::<RuntimeStartupToast>()
                     .message("Couldn’t start agents.")
-                    .persistent()
                     .action(move |_, _| {
                         let weak = retry_view.clone();
                         let failure = retry_failure.clone();
@@ -1112,6 +1105,11 @@ impl AppShell {
             .runtime_startup_toast_dismissed
             .as_ref()
             .is_some_and(|failure| Rc::ptr_eq(failure, &error));
+        let expired = self
+            .runtime_startup_toast_failure
+            .as_ref()
+            .is_some_and(|failure| Rc::ptr_eq(failure, &error))
+            && !window.has_toast::<RuntimeStartupToast>(cx);
         div()
             .px(px(spacing::LG))
             .flex()
@@ -1119,7 +1117,7 @@ impl AppShell {
             .gap(px(spacing::XS))
             .flex_shrink_0()
             .when(
-                dismissed && !window.has_toast::<RuntimeStartupToast>(cx),
+                (dismissed || expired) && !window.has_toast::<RuntimeStartupToast>(cx),
                 |content| {
                     content
                         .child(
@@ -1157,15 +1155,18 @@ impl AppShell {
                                                 shell.runtime_startup_error.as_ref(),
                                                 Some(&failure),
                                             )
-                                            && same_startup_failure(
+                                            && (same_startup_failure(
                                                 shell.runtime_startup_toast_dismissed.as_ref(),
                                                 Some(&failure),
-                                            )
+                                            ) || same_startup_failure(
+                                                shell.runtime_startup_toast_failure.as_ref(),
+                                                Some(&failure),
+                                            ))
                                             && !window.has_toast::<RuntimeStartupToast>(cx)
                                     })
                                 }
                             },
-                            None,
+                            expired.then(|| cx.weak_entity()),
                         ))
                 },
             )
