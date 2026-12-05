@@ -66,7 +66,7 @@ impl Render for GlassStateHarness {
             .child(
                 action_button(
                     "glass-icon-enabled",
-                    ActionVariant::Ghost,
+                    ActionVariant::Outline,
                     ActionSize::Small,
                 )
                 .debug_selector(|| "shared-button-small".to_owned())
@@ -75,7 +75,7 @@ impl Render for GlassStateHarness {
             .child(
                 action_button(
                     "glass-icon-disabled",
-                    ActionVariant::Ghost,
+                    ActionVariant::Outline,
                     ActionSize::Default,
                 )
                 .debug_selector(|| "shared-button-medium".to_owned())
@@ -124,11 +124,12 @@ fn shared_glass_buttons_preserve_material_and_size_roles(cx: &mut gpui::TestAppC
     GLASS_RADII.with_borrow_mut(Vec::clear);
     let ink = Rc::new(RefCell::new(Vec::new()));
     let (_, window) = cx.add_window_view(|_, _| GlassStateHarness { ink: ink.clone() });
-    let (foreground, primary_disabled) = window.update(|window, cx| {
+    let (foreground, muted, primary_disabled) = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let theme = gpui_component::Theme::global(cx);
         (
             theme.colors.foreground,
+            theme.colors.muted_foreground,
             theme.disabled_primary_foreground.unwrap(),
         )
     });
@@ -168,8 +169,8 @@ fn shared_glass_buttons_preserve_material_and_size_roles(cx: &mut gpui::TestAppC
     );
     assert_eq!(
         disabled_ink,
-        foreground.opacity(0.5),
-        "disabled glass icon uses half-opacity primary ink"
+        muted.opacity(0.5),
+        "disabled glass icon uses half-opacity muted ink"
     );
     GLASS_TINTS.with_borrow(|tints| {
         let tint = |name: &str| tints.iter().find(|(id, _)| id.contains(name)).unwrap().1;

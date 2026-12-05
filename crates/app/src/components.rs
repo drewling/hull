@@ -298,13 +298,12 @@ pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> 
     let theme = cx.hull_theme();
     style_action_button(
         button.dropdown_caret(true),
-        ActionVariant::Outline,
+        ActionVariant::Quiet,
         ActionSize::Default,
     )
     .focus_ring(false)
     .when(!disabled, |button| {
         button
-            .bg(theme.bg)
             .pointer_border(
                 theme.border_strong,
                 theme.text_muted,
@@ -323,6 +322,8 @@ pub(crate) enum ActionVariant {
     Secondary,
     Outline,
     Destructive,
+    Quiet,
+    QuietIcon,
     Ghost,
     Icon,
     IconSquare,
@@ -336,11 +337,15 @@ pub(crate) enum ActionSize {
 
 pub(crate) fn apply_action_variant(button: Button, variant: ActionVariant) -> Button {
     match variant {
-        ActionVariant::Primary => button.primary(),
-        ActionVariant::Secondary => button.secondary(),
-        ActionVariant::Outline => button.outline(),
-        ActionVariant::Destructive => button.danger(),
-        ActionVariant::Ghost | ActionVariant::Icon | ActionVariant::IconSquare => button.ghost(),
+        ActionVariant::Primary => button.primary().glass(),
+        ActionVariant::Secondary => button.secondary().glass(),
+        ActionVariant::Outline => button.outline().glass(),
+        ActionVariant::Destructive => button.danger().glass(),
+        ActionVariant::Quiet
+        | ActionVariant::QuietIcon
+        | ActionVariant::Ghost
+        | ActionVariant::Icon
+        | ActionVariant::IconSquare => button.ghost(),
     }
 }
 
@@ -365,10 +370,13 @@ pub(crate) fn style_action_button(
         ActionSize::Small => button.small(),
         ActionSize::Default => button.with_size(gpui_component::Size::Medium),
     };
-    let button = apply_action_variant(button, variant).glass();
+    let button = apply_action_variant(button, variant);
     if matches!(variant, ActionVariant::Icon) {
         button.size(px(height)).rounded_full()
-    } else if matches!(variant, ActionVariant::IconSquare) {
+    } else if matches!(
+        variant,
+        ActionVariant::QuietIcon | ActionVariant::IconSquare
+    ) {
         button
             .xsmall()
             .w(px(height))
