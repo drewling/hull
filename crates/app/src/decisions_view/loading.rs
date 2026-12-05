@@ -692,7 +692,6 @@ fn format_history_activity(
 ) -> String {
     let label = match activity.kind {
         hull_core::DecisionActivityKind::Opened => "Question opened".to_owned(),
-        hull_core::DecisionActivityKind::Routed => "Question passed along".to_owned(),
         hull_core::DecisionActivityKind::Answered => format!(
             "{} · {}",
             if automatic {

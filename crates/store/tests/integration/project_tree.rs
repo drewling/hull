@@ -212,11 +212,13 @@ fn create_slice_decisions(
             request,
         })
         .unwrap();
+    let mut second = decision_request(scope, seat, task, item);
+    second.route[0].holder = Actor::Seat(seat);
     store
         .create_decision(CreateDecisionInput {
             actor: Actor::Seat(seat),
             owner: seat,
-            request: decision_request(scope, seat, task, item),
+            request: second,
         })
         .unwrap();
     (decision, option)

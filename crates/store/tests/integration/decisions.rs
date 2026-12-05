@@ -312,13 +312,19 @@ fn seat_held(mut request: DecisionRequest, seat: SeatId) -> DecisionRequest {
     request
 }
 
-fn two_decisions_with_first_answered() -> (TempDir, Store, ProjectId, DecisionId, DecisionId) {
+fn two_open_decisions_with_option() -> (
+    TempDir,
+    Store,
+    ProjectId,
+    DecisionId,
+    DecisionId,
+    hull_core::DecisionOptionId,
+) {
     let (directory, store, project, requester, task, item, owner) = setup();
     let first = request(project, requester, task, item);
     let second = request(project, requester, task, item);
-    let first_id = first.id;
+    let (first_id, second_id) = (first.id, second.id);
     let option = first.response_options[0].id;
-    let second_id = second.id;
     for request in [first, second] {
         store
             .create_decision(CreateDecisionInput {
@@ -328,6 +334,16 @@ fn two_decisions_with_first_answered() -> (TempDir, Store, ProjectId, DecisionId
             })
             .unwrap();
     }
+    (directory, store, project, first_id, second_id, option)
+}
+
+fn two_open_decisions() -> (TempDir, Store, ProjectId, DecisionId, DecisionId) {
+    let (directory, store, project, first, second, _) = two_open_decisions_with_option();
+    (directory, store, project, first, second)
+}
+
+fn two_decisions_with_first_answered() -> (TempDir, Store, ProjectId, DecisionId, DecisionId) {
+    let (directory, store, project, first_id, second_id, option) = two_open_decisions_with_option();
     store
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
@@ -1024,7 +1040,7 @@ fn bounded_reads_remain_indexed_with_fifty_thousand_matching_decision_events() {
         .execute(
             "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<50000)
          INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json)
-         SELECT ?1,?2,?3,'decision_routed',?4,'{}' FROM n",
+         SELECT ?1,?2,?3,'decision_answered',?4,'{}' FROM n",
             rusqlite::params![
                 Timestamp::now().to_string(),
                 project.to_string(),
@@ -1057,7 +1073,7 @@ fn bounded_reads_remain_indexed_with_fifty_thousand_matching_decision_events() {
     ).unwrap().map(|row| u64::try_from(row.unwrap()).unwrap()).collect();
     expected_deep.reverse();
     connection.execute(
-        "INSERT INTO activity(id,at,project_id,seat_id,kind,ref_id,summary_json) VALUES(?1,?2,?3,?4,'decision_routed',?5,'{}')",
+        "INSERT INTO activity(id,at,project_id,seat_id,kind,ref_id,summary_json) VALUES(?1,?2,?3,?4,'decision_answered',?5,'{}')",
         rusqlite::params![i64::MAX, Timestamp::now().to_string(), project.to_string(), requester.to_string(), decision.to_string()],
     ).unwrap();
     let query = format!(

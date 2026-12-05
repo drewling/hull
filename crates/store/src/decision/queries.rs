@@ -254,7 +254,6 @@ impl Store {
                 let kind = row.get::<_, String>(2)?;
                 let kind = match kind.as_str() {
                     "decision_opened" => DecisionActivityKind::Opened,
-                    "decision_routed" => DecisionActivityKind::Routed,
                     "decision_answered" => DecisionActivityKind::Answered,
                     "decision_cancelled" => DecisionActivityKind::Cancelled,
                     _ => return Err(StoreError::Persistence(crate::PersistenceError::MalformedRecord)),

@@ -210,7 +210,7 @@ pub(super) fn decision_activity_item(
         return Ok(None);
     }
     let (kind, detail, reason) = match activity.kind.as_str() {
-        "decision_opened" | "decision_routed" => (
+        "decision_opened" => (
             BriefingKind::Waiting,
             None,
             (!snapshot.request.blocked.summary.trim().is_empty())

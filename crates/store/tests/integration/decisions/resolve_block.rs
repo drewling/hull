@@ -7,12 +7,13 @@ fn blocked_decision(
     requester: SeatId,
     task: TaskId,
     item: TaskId,
+    holder: Actor,
 ) -> (DecisionId, DecisionOptionId) {
     store
         .set_task_blocked(task, requester, Some("Needs a decision".into()))
         .unwrap();
     let mut request = request(project, requester, task, item);
-    request.route[0].holder = Actor::Seat(requester);
+    request.route[0].holder = holder;
     request.question_kind = DecisionQuestionKind::ResolveBlock;
     request.blocked = BlockedWorkContext {
         items: vec![BlockedWorkItem {
@@ -76,7 +77,14 @@ fn history(store: &Store, project: ProjectId, decision: DecisionId) -> DecisionH
 #[test]
 fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
     let (_directory, store, project, requester, task, item, owner) = setup();
-    let (decision, option) = blocked_decision(&store, project, requester, task, item);
+    let (decision, option) = blocked_decision(
+        &store,
+        project,
+        requester,
+        task,
+        item,
+        Actor::Seat(requester),
+    );
     let record = store
         .get_decision(
             hull_store::DecisionReadScope::new(&[project], false, Some(project)),
@@ -117,7 +125,7 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
 #[test]
 fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     let (_directory, store, project, requester, task, item, owner) = setup();
-    let (decision, option) = blocked_decision(&store, project, requester, task, item);
+    let (decision, option) = blocked_decision(&store, project, requester, task, item, Actor::User);
     store.set_task_blocked(task, owner, None).unwrap();
     let before = store.work_snapshot(project, task, 10).unwrap();
     let profile_before = store.user_profile().unwrap();
@@ -165,11 +173,25 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
 fn duplicate_wake_rolls_back_unblock_and_answer() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     let wake = WakeId::new();
-    let (decision, option) = blocked_decision(&store, project, requester, task, item);
+    let (decision, option) = blocked_decision(
+        &store,
+        project,
+        requester,
+        task,
+        item,
+        Actor::Seat(requester),
+    );
     store
         .answer_decision(answer(decision, option, owner, wake))
         .unwrap();
-    let (decision, option) = blocked_decision(&store, project, requester, task, item);
+    let (decision, option) = blocked_decision(
+        &store,
+        project,
+        requester,
+        task,
+        item,
+        Actor::Seat(requester),
+    );
     let before = store.work_snapshot(project, task, 10).unwrap();
     assert!(
         store
