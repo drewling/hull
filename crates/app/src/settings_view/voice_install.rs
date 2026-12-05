@@ -452,8 +452,8 @@ impl Render for VoiceInstall {
                 use crate::theme::WIDE_RETRY_WIDTH;
                 let (variant, size) = match (failed, active) {
                     (true, _) => (ActionVariant::Primary, ActionSize::Default),
-                    (false, true) => (ActionVariant::Outline, ActionSize::Default),
-                    (false, false) => (ActionVariant::Outline, ActionSize::Small),
+                    (false, true) => (ActionVariant::Default, ActionSize::Default),
+                    (false, false) => (ActionVariant::Default, ActionSize::Small),
                 };
                 row.child(
                     crate::components::action_button(ACTION_ID, variant, size)

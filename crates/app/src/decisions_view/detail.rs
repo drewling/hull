@@ -300,7 +300,7 @@ impl DecisionsView {
                     .child(
                         action_button(
                             "open-requesting-seat",
-                            ActionVariant::Ghost,
+                            ActionVariant::Quiet,
                             ActionSize::Small,
                         )
                         .accessibility_label(format!("Open {requester}"))
@@ -422,7 +422,7 @@ impl DecisionsView {
                 .child(
                     action_button(
                         "open-requesting-seat",
-                        ActionVariant::Outline,
+                        ActionVariant::Default,
                         ActionSize::Small,
                     )
                     .label(if project_id.is_some() {
@@ -929,7 +929,7 @@ impl DecisionsView {
             content = content.child(
                 action_button(
                     "retry-detail-read",
-                    ActionVariant::Outline,
+                    ActionVariant::Default,
                     ActionSize::Small,
                 )
                 .label("Retry loading")
@@ -950,7 +950,7 @@ impl DecisionsView {
                 "Retry",
             );
             content = content.child(
-                action_button("retry-inbox", ActionVariant::Outline, ActionSize::Small)
+                action_button("retry-inbox", ActionVariant::Default, ActionSize::Small)
                     .label("Retry")
                     .tooltip(tooltip)
                     .disabled(self.state.answer_in_flight)

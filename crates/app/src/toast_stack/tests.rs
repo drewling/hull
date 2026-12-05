@@ -14,7 +14,7 @@ impl Render for ToastTypeProbe {
                     .child(
                         crate::components::action_button(
                             format!("probe-{size}"),
-                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Default,
                         )
                         .label("Details")
@@ -67,7 +67,7 @@ impl Render for ScopedPopoverHarness {
                     .trigger(
                         crate::components::action_button(
                             "scope-trigger",
-                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Default,
                         )
                         .label("Open")
@@ -112,7 +112,7 @@ fn scoped_toast_retry_and_escape_remain_in_popover_scope(cx: &mut gpui::TestAppC
                         let clicks = clicks.clone();
                         crate::components::action_button(
                             "scope-retry",
-                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Default,
                         )
                         .label("Retry")
@@ -327,7 +327,7 @@ impl Render for CrowdedActionableHost {
                     .child(
                         crate::components::action_button(
                             format!("crowded-action-{top}"),
-                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Default,
                         )
                         .label("Action"),
@@ -423,7 +423,7 @@ impl Render for NoticeObstructionHost {
                         .trigger(
                             crate::components::action_button(
                                 "open-notice-obstruction",
-                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionVariant::Default,
                                 crate::components::ActionSize::Default,
                             )
                             .label("Open menu"),
@@ -512,7 +512,7 @@ impl Render for OverlappingPopover {
                     .trigger(
                         crate::components::action_button(
                             "overlap-trigger",
-                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Default,
                         )
                         .label("Open"),

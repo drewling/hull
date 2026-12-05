@@ -94,7 +94,7 @@ impl SkillsView {
                     .child(
                         action_button(
                             "discover-skills",
-                            ActionVariant::Outline,
+                            ActionVariant::Default,
                             ActionSize::Default,
                         )
                         .label("Discover skills")
@@ -414,7 +414,7 @@ fn render_skill_primary(
         .child(
             Button::new(format!("open-skill-{}-{}", definition.source_id.0, name))
                 .accessibility_label(format!("View {name} skill details"))
-                .map(|button| apply_action_variant(button, ActionVariant::Ghost))
+                .map(|button| apply_action_variant(button, ActionVariant::Quiet))
                 .w_full()
                 .px_0()
                 .child(

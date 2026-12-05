@@ -198,7 +198,7 @@ impl RoutinesView {
                     .child(
                         action_button(
                             "routine-delete-cancel",
-                            ActionVariant::Outline,
+                            ActionVariant::Default,
                             ActionSize::Default,
                         )
                         .label("Cancel")
@@ -744,7 +744,7 @@ impl RoutinesView {
             .child(
                 action_button(
                     "routine-editor-cancel",
-                    ActionVariant::Outline,
+                    ActionVariant::Default,
                     ActionSize::Default,
                 )
                 .label("Cancel")

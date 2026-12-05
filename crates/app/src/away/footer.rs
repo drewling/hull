@@ -117,7 +117,7 @@ pub(crate) fn render(
             footer.child(
                 action_button(
                     "away-briefing-reopen",
-                    ActionVariant::Ghost,
+                    ActionVariant::Quiet,
                     ActionSize::Small,
                 )
                 .w_full()

@@ -82,7 +82,7 @@ impl ProviderProfiles {
         Some(
             crate::components::action_button(
                 "provider-model-content-retry",
-                crate::components::ActionVariant::Outline,
+                crate::components::ActionVariant::Default,
                 crate::components::ActionSize::Small,
             )
             .label("Retry model discovery")

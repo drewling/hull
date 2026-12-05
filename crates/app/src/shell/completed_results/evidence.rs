@@ -258,7 +258,7 @@ impl CompletedResults {
         let task_item = item.clone();
         let weak = cx.weak_entity();
         let button = Button::new(format!("completed-result-evidence-{}-{index}", item.task));
-        let row = apply_action_variant(button, ActionVariant::Outline)
+        let row = apply_action_variant(button, ActionVariant::Default)
             .debug_selector(|| "completed-result-evidence-action".to_owned())
             .accessibility_label(name.clone())
             .w(px(RESULT_EVIDENCE_WIDTH))
@@ -411,7 +411,7 @@ impl CompletedResults {
                 content = content.pb(px(crate::theme::spacing::XS)).child(
                     crate::components::action_button(
                         format!("evidence-more-{}-{index}-{:p}", item.task, preview.as_ptr()),
-                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionVariant::Default,
                         crate::components::ActionSize::Default,
                     )
                     .accessibility_label("Show more text")

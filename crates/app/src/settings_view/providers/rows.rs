@@ -152,7 +152,7 @@ pub(super) fn render_profile_row(
             content.child(
                 crate::components::action_button(
                     format!("{row_id}-models"),
-                    crate::components::ActionVariant::IconSquare,
+                    crate::components::ActionVariant::QuietIcon,
                     crate::components::ActionSize::Small,
                 )
                 .icon(if expanded {
@@ -236,7 +236,7 @@ pub(super) fn render_saved_route_row(
             let route_id = route.route_id.clone();
             crate::components::action_button(
                 format!("{row_id}-models"),
-                crate::components::ActionVariant::IconSquare,
+                crate::components::ActionVariant::QuietIcon,
                 crate::components::ActionSize::Small,
             )
             .icon(if expanded {
@@ -305,7 +305,7 @@ fn render_profile_action(
     let (loading_label, loading_accessible) = loading_names(phase, provider);
     let button = crate::components::action_button(
         format!("{row_id}-action"),
-        crate::components::ActionVariant::Outline,
+        crate::components::ActionVariant::Default,
         crate::components::ActionSize::Small,
     );
     match action_kind {
@@ -358,7 +358,6 @@ fn render_profile_action(
             let restore_focus = action_focus.clone();
             let retry_id = row.feedback_id.clone();
             button
-                .glass()
                 .label(if kind == ProfileActionKind::TryAgain {
                     "Try again"
                 } else {
@@ -387,7 +386,6 @@ fn render_profile_action(
                 }))
         }
         ProfileActionKind::Disabled => button
-            .glass()
             .label("Sign in")
             .accessibility_label(format!("Sign in to {provider}"))
             .disabled(true)
