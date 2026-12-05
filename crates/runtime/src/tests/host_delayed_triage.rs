@@ -11,7 +11,7 @@ use hull_core::{
     MessageId, PresenceMode, ProjectId, Role, RunId, Scope, SeatId, SetPresenceInput, Timestamp,
 };
 use hull_providers::{ProviderId, Route, RouteId};
-use hull_store::{AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, Store};
+use hull_store::{AnswerDecisionInput, CreateDecisionInput, Store};
 use std::sync::Arc;
 
 mod route_recovery;
@@ -142,18 +142,11 @@ fn create_question(store: &Store, project: ProjectId, seat: SeatId) -> AnswerDec
             task: None,
             requester: seat,
         },
-        route: vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(seat),
-                entered_at: now,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: now,
-                state: DecisionHopState::Waiting,
-            },
-        ],
+        route: vec![DecisionRouteHop {
+            holder: Actor::User,
+            entered_at: now,
+            state: DecisionHopState::Current,
+        }],
         current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
@@ -178,15 +171,6 @@ fn create_question(store: &Store, project: ProjectId, seat: SeatId) -> AnswerDec
             actor: Actor::Seat(seat),
             owner: seat,
             request,
-        })
-        .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(seat),
-            owner: Some(seat),
-            user_override_reason: None,
         })
         .unwrap();
     AnswerDecisionInput {
@@ -269,7 +253,7 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
         expected: hull_core::AwayTriageExpectation::Unattributed,
     };
     let stale = hull_core::AwayTriageRetry {
-        expected_revision: hull_core::DecisionRevision::FIRST,
+        expected_revision: revision.next().unwrap(),
         ..retry
     };
     assert_ne!(revision, stale.expected_revision);

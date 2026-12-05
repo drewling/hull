@@ -6,9 +6,7 @@ use hull_core::{
     DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, ProjectId,
     ProjectRelativePath, ReviewLink, Scope, SeatId, TaskId, Timestamp,
 };
-use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, Store, StoreError,
-};
+use hull_store::{AnswerDecisionInput, CreateDecisionInput, Store, StoreError};
 use tempfile::TempDir;
 
 mod away_pages;
@@ -27,15 +25,6 @@ fn manual_answer_evidence_commits_once_with_the_validated_decision() {
             actor: Actor::Seat(requester),
             owner,
             request: question,
-        })
-        .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(requester),
-            owner: Some(owner),
-            user_override_reason: None,
         })
         .unwrap();
     let input = AnswerDecisionInput {
@@ -82,200 +71,6 @@ fn manual_answer_evidence_commits_once_with_the_validated_decision() {
 }
 
 #[test]
-fn user_override_records_reason_only_when_learning_is_enabled() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
-    let question = request(project, requester, task, item);
-    let decision = question.id;
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner,
-            request: question,
-        })
-        .unwrap();
-    let route = AdvanceDecisionRouteInput {
-        decision,
-        expected_revision: DecisionRevision::FIRST,
-        actor: Actor::User,
-        owner: None,
-        user_override_reason: Some("Avoid an irreversible change".into()),
-    };
-    store.advance_decision_route(route.clone()).unwrap();
-    let profile = store.user_profile().unwrap();
-    assert_eq!(profile.evidence.len(), 1);
-    assert_eq!(
-        profile.evidence[0].source,
-        hull_core::ProfileEvidenceSource::Override(decision)
-    );
-    assert!(
-        profile.evidence[0]
-            .text
-            .contains("Avoid an irreversible change")
-    );
-    assert!(matches!(
-        store.advance_decision_route(route),
-        Err(StoreError::Command(
-            hull_store::CommandErrorKind::RevisionConflict
-        ))
-    ));
-    assert_eq!(store.user_profile().unwrap(), profile);
-
-    let forgotten_id = profile.evidence[0].id;
-    let second = request(project, requester, task, item);
-    let second_id = second.id;
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner,
-            request: second,
-        })
-        .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision: second_id,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::User,
-            owner: None,
-            user_override_reason: Some("Keep it concise".into()),
-        })
-        .unwrap();
-    let profile = store.user_profile().unwrap();
-    store.set_profile_learning(profile.revision, false).unwrap();
-    let another = request(project, requester, task, item);
-    let another_id = another.id;
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner,
-            request: another,
-        })
-        .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision: another_id,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::User,
-            owner: None,
-            user_override_reason: Some("No learning while paused".into()),
-        })
-        .unwrap();
-    let paused = store.user_profile().unwrap();
-    assert!(!paused.learning_enabled);
-    assert_eq!(paused.evidence, profile.evidence);
-    assert_eq!(paused.new_evidence_count, 2);
-    store
-        .forget_profile_evidence(paused.revision, forgotten_id)
-        .unwrap();
-    let forgotten = store.user_profile().unwrap();
-    assert!(forgotten.text.is_empty());
-    assert!(forgotten.previous_text.is_none());
-    assert!(forgotten.rewrite_required);
-    assert!(forgotten.forget_rebuild_required);
-    assert_eq!(forgotten.new_evidence_count, 0);
-    assert_eq!(forgotten.evidence.len(), 1);
-    store
-        .set_profile_learning(forgotten.revision, true)
-        .unwrap();
-    let question = request(project, requester, task, item);
-    let next = question.id;
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner,
-            request: question,
-        })
-        .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision: next,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::User,
-            owner: None,
-            user_override_reason: Some("Another choice".into()),
-        })
-        .unwrap();
-    let pending = store.user_profile().unwrap();
-    assert!(pending.forget_rebuild_required);
-    assert_eq!(pending.new_evidence_count, 1);
-    store
-        .commit_profile_rewrite(pending.revision, "Rebuilt")
-        .unwrap();
-    assert!(!store.user_profile().unwrap().forget_rebuild_required);
-}
-
-#[test]
-fn evidence_capacity_retains_recent_user_overrides() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
-    let mut last = None;
-    for index in 0..65 {
-        let question = request(project, requester, task, item);
-        let decision = question.id;
-        store
-            .create_decision(CreateDecisionInput {
-                actor: Actor::Seat(requester),
-                owner,
-                request: question,
-            })
-            .unwrap();
-        store
-            .advance_decision_route(AdvanceDecisionRouteInput {
-                decision,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::User,
-                owner: None,
-                user_override_reason: Some(format!("Reason {index}")),
-            })
-            .unwrap();
-        last = Some(decision);
-    }
-    let profile = store.user_profile().unwrap();
-    assert_eq!(profile.evidence.len(), hull_core::USER_PROFILE_MAX_EVIDENCE);
-    assert_eq!(profile.new_evidence_count, 65);
-    assert!(serde_json::to_vec(&profile).unwrap().len() <= hull_core::USER_PROFILE_MAX_BYTES);
-    assert!(profile.evidence.iter().any(
-        |row| Some(row.source.clone()) == last.map(hull_core::ProfileEvidenceSource::Override)
-    ));
-}
-
-#[test]
-fn large_overrides_stay_bounded_without_blocking_decision_routes() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
-    let mut last = None;
-    for _ in 0..24 {
-        let question = request(project, requester, task, item);
-        let decision = question.id;
-        store
-            .create_decision(CreateDecisionInput {
-                actor: Actor::Seat(requester),
-                owner,
-                request: question,
-            })
-            .unwrap();
-        store
-            .advance_decision_route(AdvanceDecisionRouteInput {
-                decision,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::User,
-                owner: None,
-                user_override_reason: Some("é".repeat(4000)),
-            })
-            .unwrap();
-        last = Some(decision);
-    }
-    let record = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            last.unwrap(),
-        )
-        .unwrap();
-    assert_eq!(record.overrides[0].reason, "é".repeat(4000));
-    let profile = store.user_profile().unwrap();
-    assert!(!profile.evidence.is_empty());
-    assert!(profile.evidence.len() < 24);
-    assert!(serde_json::to_vec(&profile).unwrap().len() <= hull_core::USER_PROFILE_MAX_BYTES);
-}
-
-#[test]
 fn historical_briefing_keeps_question_open_after_later_answer() {
     use hull_core::{
         AwayBriefingInput, AwayIntervalId, AwayPolicyRevision, BriefingKind, PresenceMode,
@@ -315,15 +110,6 @@ fn historical_briefing_keeps_question_open_after_later_answer() {
             .iter()
             .any(|item| item.decision == Some(decision) && item.kind == BriefingKind::Waiting)
     );
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(requester),
-            owner: Some(owner),
-            user_override_reason: None,
-        })
-        .unwrap();
     store
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
@@ -369,15 +155,6 @@ fn briefing_shows_answer_not_waiting_when_question_is_answered_while_away() {
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Away,
             interval: Some(interval),
-        })
-        .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(requester),
-            owner: Some(owner),
-            user_override_reason: None,
         })
         .unwrap();
     store
@@ -459,7 +236,6 @@ fn assert_answered_history(store: &Store, project: ProjectId, decision: Decision
             .collect::<Vec<_>>(),
         vec![
             hull_core::DecisionActivityKind::Opened,
-            hull_core::DecisionActivityKind::Routed,
             hull_core::DecisionActivityKind::Answered
         ]
     );
@@ -505,18 +281,11 @@ fn request(project: ProjectId, requester: SeatId, task: TaskId, _item: TaskId) -
             task: Some(task),
             requester,
         },
-        route: vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(requester),
-                entered_at: now,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: now,
-                state: DecisionHopState::Waiting,
-            },
-        ],
+        route: vec![DecisionRouteHop {
+            holder: Actor::User,
+            entered_at: now,
+            state: DecisionHopState::Current,
+        }],
         current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
@@ -538,11 +307,17 @@ fn request(project: ProjectId, requester: SeatId, task: TaskId, _item: TaskId) -
     }
 }
 
-fn two_decisions_with_first_routed() -> (TempDir, Store, ProjectId, DecisionId, DecisionId) {
+fn seat_held(mut request: DecisionRequest, seat: SeatId) -> DecisionRequest {
+    request.route[0].holder = Actor::Seat(seat);
+    request
+}
+
+fn two_decisions_with_first_answered() -> (TempDir, Store, ProjectId, DecisionId, DecisionId) {
     let (directory, store, project, requester, task, item, owner) = setup();
     let first = request(project, requester, task, item);
     let second = request(project, requester, task, item);
     let first_id = first.id;
+    let option = first.response_options[0].id;
     let second_id = second.id;
     for request in [first, second] {
         store
@@ -554,12 +329,21 @@ fn two_decisions_with_first_routed() -> (TempDir, Store, ProjectId, DecisionId, 
             .unwrap();
     }
     store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision: first_id,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::User,
+        .answer_decision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: first_id,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: hull_core::AnswerOrigin::Manual,
+                selected_option: option,
+                payload: DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("keep".into()),
+                },
+                proposal: None,
+                note: None,
+            },
             owner: None,
-            user_override_reason: Some("Owner unavailable".to_owned()),
+            continuation_wake: None,
         })
         .unwrap();
     (directory, store, project, first_id, second_id)
@@ -567,7 +351,7 @@ fn two_decisions_with_first_routed() -> (TempDir, Store, ProjectId, DecisionId, 
 
 #[test]
 fn decision_history_paginates_without_accepting_another_decisions_cursor() {
-    let (_directory, store, project, first_id, second_id) = two_decisions_with_first_routed();
+    let (_directory, store, project, first_id, second_id) = two_decisions_with_first_answered();
     let first_page = store
         .decision_history_page(&[project], false, Some(project), first_id, None, 1)
         .unwrap();
@@ -577,7 +361,7 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
     assert_eq!(second_history.items.len(), 1);
     assert_eq!(
         first_page.items[0].kind,
-        hull_core::DecisionActivityKind::Routed
+        hull_core::DecisionActivityKind::Answered
     );
     assert!(matches!(
         store.decision_history_page(
@@ -594,13 +378,13 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
 
 #[test]
 fn decision_history_paginates_to_the_opened_event() {
-    let (_directory, store, project, first_id, _) = two_decisions_with_first_routed();
+    let (_directory, store, project, first_id, _) = two_decisions_with_first_answered();
     let first_page = store
         .decision_history_page(&[project], false, Some(project), first_id, None, 1)
         .unwrap();
     assert_eq!(
         first_page.items[0].kind,
-        hull_core::DecisionActivityKind::Routed
+        hull_core::DecisionActivityKind::Answered
     );
     let next = store
         .decision_history_page(
@@ -663,14 +447,6 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         )
         .unwrap();
 
-    let route = AdvanceDecisionRouteInput {
-        decision,
-        expected_revision: DecisionRevision::FIRST,
-        actor: Actor::Seat(requester),
-        owner: Some(owner),
-        user_override_reason: None,
-    };
-    store.advance_decision_route(route).unwrap();
     let waiting = store
         .decision_inbox_page(
             Actor::User,
@@ -683,17 +459,9 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         .unwrap();
     assert_eq!(waiting.decisions.len(), 1);
     assert_eq!(waiting.decisions[0].request.id, decision);
-    let mut routed = waiting.decisions[0].clone();
+    let routed = waiting.decisions[0].clone();
     assert_eq!(routed.request.current_holder(), Some(Actor::User));
-    assert_eq!(routed.request.current_hop, Some(1));
-    assert_eq!(
-        routed.request.revision,
-        DecisionRevision::FIRST.next().unwrap()
-    );
     let before = &created_record.snapshot;
-    routed.request.current_hop = before.request.current_hop;
-    routed.request.revision = before.request.revision;
-    routed.request.route.clone_from(&before.request.route);
     assert_eq!(&routed, before);
 
     let answer = AnswerDecisionInput {
@@ -745,7 +513,6 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
     request.state = DecisionState::Answered;
     request.current_hop = None;
     request.route[0].state = DecisionHopState::Answered;
-    request.route[1].state = DecisionHopState::Answered;
     let id = request.id;
     let before = store.work_snapshot(project, task, 10).unwrap();
     let result = store.create_decision(CreateDecisionInput {
@@ -814,51 +581,6 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
 }
 
 #[test]
-fn decision_creation_can_start_with_a_lead_as_current_holder() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
-    let mut request = request(project, requester, task, item);
-    request.route[0].holder = Actor::User;
-    request.route[1].holder = Actor::Seat(requester);
-
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner,
-            request: request.clone(),
-        })
-        .unwrap();
-    assert!(matches!(
-        store.get_decision(
-            hull_store::DecisionReadScope::new(&[], true, Some(project)),
-            request.id,
-        ),
-        Err(StoreError::Decision(
-            hull_store::DecisionErrorKind::NotFound
-        ))
-    ));
-
-    let record = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            request.id,
-        )
-        .unwrap();
-    assert_eq!(record.snapshot.request.current_holder(), Some(Actor::User));
-    let inbox = store
-        .decision_inbox_page(
-            Actor::User,
-            &[project],
-            false,
-            DecisionInboxFilter::WaitingOnYou,
-            None,
-            10,
-        )
-        .unwrap();
-    assert_eq!(inbox.decisions.len(), 1);
-    assert_eq!(inbox.decisions[0].request.id, request.id);
-}
-
-#[test]
 fn duplicate_decision_id_cannot_reset_an_answered_decision() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     let request = request(project, requester, task, item);
@@ -869,15 +591,6 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
             actor: Actor::Seat(requester),
             owner,
             request: request.clone(),
-        })
-        .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(requester),
-            owner: Some(owner),
-            user_override_reason: None,
         })
         .unwrap();
     store
@@ -949,7 +662,7 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
         .create_seat(foreign_project, foreign_seat, "Foreign holder", "worker")
         .unwrap();
     let mut request = request(project, requester, task, item);
-    request.route[1].holder = Actor::Seat(foreign_seat);
+    request.route[0].holder = Actor::Seat(foreign_seat);
     let before = store.work_snapshot(project, task, 10).unwrap();
     let result = store.create_decision(CreateDecisionInput {
         actor: Actor::Seat(requester),
@@ -973,132 +686,10 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
 }
 
 #[test]
-fn route_override_reason_is_preserved_in_event_history() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
-    let request = request(project, requester, task, item);
-    let decision = request.id;
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner,
-            request,
-        })
-        .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::User,
-            owner: None,
-            user_override_reason: Some("Urgent owner unavailable".to_owned()),
-        })
-        .unwrap();
-    let latest = store
-        .decision_history_page(&[project], false, Some(project), decision, None, 1)
-        .unwrap();
-    assert_eq!(latest.items.len(), 1);
-    let older = store
-        .decision_history_page(
-            &[project],
-            false,
-            Some(project),
-            decision,
-            latest.next_before_id,
-            1,
-        )
-        .unwrap();
-    assert!(latest.next_before_id.is_some());
-    assert_eq!(older.items.len(), 1);
-    assert!(older.next_before_id.is_none());
-    let history_items: Vec<_> = latest.items.into_iter().chain(older.items).collect();
-    assert!(
-        history_items
-            .iter()
-            .any(|item| item.kind == hull_core::DecisionActivityKind::Routed
-                && item.reason.as_deref() == Some("Urgent owner unavailable"))
-    );
-}
-
-#[test]
-fn answered_decision_retains_full_override_reason_after_reopen() {
-    let (directory, store, project, requester, task, item, owner) = setup();
-    let request = request(project, requester, task, item);
-    let decision = request.id;
-    let option = request.response_options[0].id;
-    let reason = format!("Before: {} end", "é".repeat(4_000));
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner,
-            request,
-        })
-        .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::User,
-            owner: None,
-            user_override_reason: Some(reason.clone()),
-        })
-        .unwrap();
-    let answer = DecisionAnswer {
-        decision,
-        command: CommandId::new(),
-        actor: Actor::User,
-        origin: hull_core::AnswerOrigin::Manual,
-        selected_option: option,
-        payload: DecisionResponsePayload::Choose {
-            value: DecisionValue::Text("keep".into()),
-        },
-        proposal: None,
-        note: Some("Keep this answer".into()),
-    };
-    store
-        .answer_decision(AnswerDecisionInput {
-            answer: answer.clone(),
-            owner: None,
-            continuation_wake: None,
-        })
-        .unwrap();
-    drop(store);
-    let reopened = Store::open(directory.path().join("decision.sqlite3")).unwrap();
-    let record = reopened
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            decision,
-        )
-        .unwrap();
-    assert_eq!(record.answer, Some(answer));
-    assert!(record.overrides.iter().any(|entry| entry.reason == reason));
-    let first = reopened
-        .decision_history_page(&[project], false, Some(project), decision, None, 1)
-        .unwrap();
-    let second = reopened
-        .decision_history_page(
-            &[project],
-            false,
-            Some(project),
-            decision,
-            first.next_before_id,
-            1,
-        )
-        .unwrap();
-    let preview: String = reason.chars().take(512).collect();
-    assert!(
-        first
-            .items
-            .iter()
-            .chain(second.items.iter())
-            .any(|entry| entry.reason.as_deref() == Some(preview.as_str()))
-    );
-}
-
-#[test]
 fn inbox_pages_continue_after_the_last_decision_id() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     for _ in 0..2 {
-        let request = request(project, requester, task, item);
+        let request = seat_held(request(project, requester, task, item), requester);
         store
             .create_decision(CreateDecisionInput {
                 actor: Actor::Seat(requester),
@@ -1119,7 +710,7 @@ fn inbox_pages_continue_after_the_last_decision_id() {
         .unwrap();
     assert_eq!(first.decisions.len(), 1);
     let after_id = first.next_after_id.unwrap();
-    let after_page = request(project, requester, task, item);
+    let after_page = seat_held(request(project, requester, task, item), requester);
     let after_page_id = after_page.id;
     store
         .create_decision(CreateDecisionInput {
@@ -1195,7 +786,7 @@ fn inbox_cursor_keeps_urgency_order_after_its_holder_changes() {
         DecisionUrgency::Urgent,
         DecisionUrgency::Normal,
     ] {
-        let mut question = request(project, requester, task, item);
+        let mut question = seat_held(request(project, requester, task, item), requester);
         question.created_at = timestamp;
         question.urgency = urgency;
         if urgency == DecisionUrgency::Urgent {
@@ -1227,15 +818,6 @@ fn inbox_cursor_keeps_urgency_order_after_its_holder_changes() {
     let first = page(None, 1);
     assert_eq!(first.decisions[0].request.id, urgent[0]);
     let cursor = first.next_after_id.unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision: cursor,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(requester),
-            owner: Some(owner),
-            user_override_reason: None,
-        })
-        .unwrap();
     let remaining = page(Some(cursor), 10);
     assert_eq!(
         remaining
@@ -1271,7 +853,7 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
     for index in 0..105 {
         let (project, requester, task, item, owner) =
             decision_scopes[index % decision_scopes.len()];
-        let mut decision = request(project, requester, task, item);
+        let mut decision = seat_held(request(project, requester, task, item), requester);
         decision.urgency = if index % 2 == 0 {
             DecisionUrgency::Urgent
         } else {

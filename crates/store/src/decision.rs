@@ -1,8 +1,7 @@
 use hull_core::{
-    Actor, AdvanceDecisionRouteInput, AnswerDecisionInput, AttemptId, CreateDecisionInput,
-    DecisionBlockerPin, DecisionId, DecisionInboxFilter, DecisionInboxPage, DecisionRequest,
-    DecisionScope, DecisionSnapshot, DecisionSource, DecisionState, DecisionUrgency, ProjectId,
-    RunId, SeatId, TaskId,
+    Actor, AnswerDecisionInput, AttemptId, CreateDecisionInput, DecisionBlockerPin, DecisionId,
+    DecisionInboxFilter, DecisionInboxPage, DecisionRequest, DecisionScope, DecisionSnapshot,
+    DecisionSource, DecisionState, DecisionUrgency, ProjectId, RunId, SeatId, TaskId,
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -184,9 +183,6 @@ fn load_blocker_pin(
 #[derive(Clone, Copy)]
 enum DecisionActivity<'a> {
     Opened,
-    Routed {
-        reason: Option<&'a str>,
-    },
     Answered {
         label: &'a str,
         reason: Option<&'a str>,
@@ -205,7 +201,6 @@ fn append_decision_activity(
     };
     let (kind, label, reason) = match action {
         DecisionActivity::Opened => ("decision_opened", None, None),
-        DecisionActivity::Routed { reason } => ("decision_routed", None, reason),
         DecisionActivity::Answered { label, reason } => ("decision_answered", Some(label), reason),
     };
     let label = label.map(|text| text.chars().take(512).collect::<String>());
@@ -460,7 +455,6 @@ fn load_decision_record(
         .next()?
         .ok_or(StoreError::Decision(crate::DecisionErrorKind::NotFound))?;
     let answer: Option<String> = row.get("answer_command_json")?;
-    let overrides: String = row.get("override_reasons_json")?;
     let continuation_stop: Option<String> = row.get("stop_reason")?;
     let record = DecisionRecord {
         snapshot: read_decision_snapshot(row)?,
@@ -469,7 +463,6 @@ fn load_decision_record(
                 serde_json::from_str::<AnswerDecisionInput>(&json).map(|input| input.answer)
             })
             .transpose()?,
-        overrides: serde_json::from_str(&overrides)?,
         continuation_stop: continuation_stop
             .as_deref()
             .map(crate::parse_wake_stop_reason)

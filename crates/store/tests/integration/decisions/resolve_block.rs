@@ -12,6 +12,7 @@ fn blocked_decision(
         .set_task_blocked(task, requester, Some("Needs a decision".into()))
         .unwrap();
     let mut request = request(project, requester, task, item);
+    request.route[0].holder = Actor::Seat(requester);
     request.question_kind = DecisionQuestionKind::ResolveBlock;
     request.blocked = BlockedWorkContext {
         items: vec![BlockedWorkItem {
@@ -117,15 +118,6 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
 fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     let (decision, option) = blocked_decision(&store, project, requester, task, item);
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(requester),
-            owner: Some(owner),
-            user_override_reason: None,
-        })
-        .unwrap();
     store.set_task_blocked(task, owner, None).unwrap();
     let before = store.work_snapshot(project, task, 10).unwrap();
     let profile_before = store.user_profile().unwrap();

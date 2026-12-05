@@ -102,7 +102,7 @@ fn seed_open_decisions(
                  revision,mission_id,slice_id,origin_task_id,route_json,current_hop,blocked_json,
                  question_kind,question,response_options_json,evidence_json,proposal_json,
                  review_links_json,blocker_task_id,blocker_owner_id,away_triage_json,
-                 ambiguous_triage_json,answer_command_json,override_reasons_json
+                 ambiguous_triage_json,answer_command_json
              )
              SELECT template.project_id,
                     printf('a0000000-0000-4000-8000-%012x',n.x),
@@ -112,7 +112,7 @@ fn seed_open_decisions(
                     template.blocked_json,template.question_kind,template.question,
                     template.response_options_json,template.evidence_json,template.proposal_json,
                     template.review_links_json,template.blocker_task_id,template.blocker_owner_id,
-                    template.away_triage_json,template.ambiguous_triage_json,NULL,'[]'
+                    template.away_triage_json,template.ambiguous_triage_json,NULL
              FROM decisions AS template CROSS JOIN n
              WHERE template.decision_id=?1",
             rusqlite::params![template_id.to_string()],

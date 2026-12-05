@@ -6,7 +6,7 @@ use hull_core::{
     Scope, SeatId, TaskId, Timestamp,
 };
 use hull_runtime::{DecisionReadContext, Runtime, RuntimeError};
-use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, Store};
+use hull_store::{CreateDecisionInput, Store};
 use tempfile::TempDir;
 
 fn create_project_and_seat_at_root(
@@ -119,20 +119,14 @@ async fn create_and_route_to_user_with_review_links(
         })
         .collect();
     request.review_links = review_links;
+    request.route.remove(0);
+    request.route[0].state = DecisionHopState::Current;
+    request.current_hop = Some(0);
     store
         .create_decision(CreateDecisionInput {
             actor: Actor::Seat(requester),
             owner,
             request: request.clone(),
-        })
-        .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            decision: request.id,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(requester),
-            owner: Some(owner),
-            user_override_reason: None,
         })
         .unwrap();
     (request, owner)
