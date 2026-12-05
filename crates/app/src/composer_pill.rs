@@ -46,35 +46,6 @@ pub(crate) enum ModelChoiceTarget {
     },
 }
 
-/// What a model row can honestly say about itself, from real state only.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ModelTag {
-    /// The route this seat is running on now.
-    Active,
-    /// Chosen, applies from the next turn.
-    Pending,
-    /// The saved model's provider cannot be used right now.
-    Offline,
-}
-
-impl ModelTag {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Active => "Active",
-            Self::Pending => "Pending",
-            Self::Offline => "Offline",
-        }
-    }
-
-    /// What assistive technology hears; Pending also says when it takes effect.
-    pub(crate) fn spoken(self) -> &'static str {
-        match self {
-            Self::Pending => "Pending, applies next turn",
-            other => other.label(),
-        }
-    }
-}
-
 #[derive(Clone, Default, Eq, PartialEq)]
 pub(crate) struct ModelPickerChoice {
     pub heading: Option<String>,
@@ -84,9 +55,6 @@ pub(crate) struct ModelPickerChoice {
     pub target: Option<ModelChoiceTarget>,
     pub selected: bool,
     pub disabled: bool,
-    /// Why the row cannot be chosen; shown under its label.
-    pub disabled_reason: Option<String>,
-    pub tags: Vec<ModelTag>,
 }
 
 impl ModelPickerChoice {

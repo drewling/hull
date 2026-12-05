@@ -1,4 +1,0 @@
-# HULL_CAPTURE_MODEL_SAVED_NEXT_TURN=1 previews the saved note in marked scratch; no turn is sent.
-click:23,133
-wait-for-visible Saved for the next turn
-shot model-saved-next-turn

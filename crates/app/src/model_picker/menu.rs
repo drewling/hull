@@ -1,10 +1,10 @@
 use gpui::Context;
-use hull_core::SeatModelRoute;
-use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
+use hull_runtime::{SeatModelRouteStatus, SeatModelSelectionView};
 
 use super::{MODEL_SELECTION_SAVED_FOR_NEXT_TURN, ModelPicker, choices, has_no_configured_model};
 use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelPickerChoice};
 
+const PENDING_FAILED: &str = "Couldn’t apply the pending model. Current selection shown.";
 const SEAT_HINT: &str = "Choose an available seat to select its model.";
 
 impl ModelPicker {
@@ -71,31 +71,11 @@ impl ModelPicker {
         if selection.selection.current.is_none() && selection.selection.pending.is_none() {
             return super::NO_MODEL_SELECTED.to_owned();
         }
-        if matches!(
-            selection.current_route,
-            SeatModelRouteStatus::Unavailable { .. }
-        ) && let Some(label) = selection
-            .selection
-            .current
-            .as_ref()
-            .and_then(|route| unavailable_saved_model_label(route, self.settings.as_ref()))
-        {
-            return label;
-        }
         route_label(&selection.current_route)
     }
 
     /// The line under the composer: saving, saved for next turn, the pending model or its failure.
     pub fn notice(&self) -> Option<String> {
-        #[cfg(feature = "offscreen-capture")]
-        if std::env::var("HULL_CAPTURE_MODEL_SAVED_NEXT_TURN").as_deref() == Ok("1")
-            && self
-                .data
-                .data_dir()
-                .is_some_and(crate::offscreen_capture::is_marked_scratch)
-        {
-            return Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
-        }
         if self.saving {
             return Some("Saving model for the next turn…".to_owned());
         }
@@ -152,12 +132,12 @@ impl ModelPicker {
 
     /// The one line of status for an open model menu, and whether it is an error.
     pub fn menu_status(&self) -> Option<(String, bool)> {
-        if let Some(selection) = self
+        if self
             .selection
             .as_ref()
-            .filter(|selection| selection.selection.pending_failed)
+            .is_some_and(|selection| selection.selection.pending_failed)
         {
-            return Some((pending_failure_message(selection), true));
+            return Some((PENDING_FAILED.to_owned(), true));
         }
         if self.unavailable() {
             return Some(("Model selection unavailable".to_owned(), true));
@@ -174,7 +154,6 @@ impl ModelPicker {
         self.discovery_problem
             .clone()
             .map(|problem| (problem, true))
-            .or_else(|| self.discovery_note.clone().map(|note| (note, false)))
     }
 
     /// Pushes fresh rows and status into the open menu.
@@ -189,7 +168,7 @@ impl ModelPicker {
 
 pub(super) fn selection_notice(selection: &SeatModelSelectionView) -> Option<String> {
     if selection.selection.pending_failed {
-        return Some(pending_failure_message(selection));
+        return Some(PENDING_FAILED.to_owned());
     }
     selection.selection.pending.as_ref()?;
     Some(format!(
@@ -201,60 +180,9 @@ pub(super) fn selection_notice(selection: &SeatModelSelectionView) -> Option<Str
     ))
 }
 
-pub(super) fn pending_failure_message(selection: &SeatModelSelectionView) -> String {
-    let label = pending_failure_label(selection).unwrap_or_else(|| "the pending model".to_owned());
-    format!("Couldn’t apply {label}. Current selection shown.")
-}
-
-fn pending_failure_label(selection: &SeatModelSelectionView) -> Option<String> {
-    let target = selection.selection.pending.as_ref()?;
-    let settings = selection.route_settings.as_ref()?;
-    let route_id = target.route_id.as_str();
-    let summary = settings
-        .route_summaries
-        .iter()
-        .find(|summary| summary.id.as_str() == route_id)?;
-    let model = match &selection.pending_route {
-        Some(SeatModelRouteStatus::Configured {
-            route_id: resolved_route_id,
-            model,
-            ..
-        }) if resolved_route_id.as_str() == route_id && !model.trim().is_empty() => model,
-        _ if !summary.model.trim().is_empty() => &summary.model,
-        _ => return None,
-    };
-    let duplicate = settings
-        .route_summaries
-        .iter()
-        .filter(|route| route.model.as_str() == model.as_str())
-        .count()
-        > 1;
-    let model = crate::model_display::name(model);
-    let label = if duplicate {
-        format!(
-            "{model} · {}",
-            choices::route_display_names(settings).get(route_id)?
-        )
-    } else {
-        model
-    };
-    (label.chars().count() <= 26).then_some(label)
-}
-
 fn route_label(route: &SeatModelRouteStatus) -> String {
     match route {
         SeatModelRouteStatus::Unavailable { .. } => "Model unavailable".to_owned(),
         SeatModelRouteStatus::Configured { model, .. } => crate::model_display::name(model),
     }
-}
-
-pub(super) fn unavailable_saved_model_label(
-    target: &SeatModelRoute,
-    settings: Option<&HostProviderRouteSettings>,
-) -> Option<String> {
-    let route = settings?
-        .route_summaries
-        .iter()
-        .find(|summary| summary.id.as_str() == target.route_id)?;
-    (!route.model.trim().is_empty()).then(|| crate::model_display::name(&route.model))
 }

@@ -167,9 +167,8 @@ pub(super) fn render_profile_row(
                     provider_label(row.option.provider)
                 ))
                 .tooltip("Manage models")
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.provider_profiles
-                        .open_models(route.clone(), window, cx)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.provider_profiles.open_models(route.clone(), cx)
                 })),
             )
         });
@@ -315,9 +314,8 @@ pub(super) fn render_saved_route_row(
             })
             .accessibility_label(format!("Manage {} models", route.display_name))
             .tooltip("Manage models")
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.provider_profiles
-                    .open_models(route_id.clone(), window, cx)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.provider_profiles.open_models(route_id.clone(), cx)
             }))
         });
     let label = if route.is_default {
@@ -740,7 +738,7 @@ fn render_provider_card(
         .flex_col()
         .child(header)
         .when_some(page.filter(|_| expanded), |card, page| {
-            card.child(page.render(&profiles.scroll, cx))
+            card.child(page.render(cx))
         })
         .into_any_element()
 }

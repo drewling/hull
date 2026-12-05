@@ -1,30 +1,23 @@
-//! The one model menu: provider-grouped rows, a status line, search and keyboard selection.
-//! Actions (refresh, manage providers) are ordinary rows; the picker decides what to offer.
-use crate::theme::{
-    ActiveHullTheme as _, CONTROL_HEIGHT, ICON_SIZE, LABEL_SIZE, META_SIZE, spacing,
-};
+//! The one model menu: provider-grouped rows, search and keyboard selection. Actions (refresh,
+//! manage providers) are ordinary rows; the picker decides what to offer.
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, ICON_SIZE, LABEL_SIZE, spacing};
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
     ScrollHandle, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::{ManagedTooltipExt as _, Tooltip};
-use gpui_component::{ElementExt as _, Icon, IconName, Sizable, ThemeStyled as _};
+use gpui_component::{Icon, IconName, Sizable, ThemeStyled as _};
 use gpui_kit::TestSupportExt;
 
-use super::{ModelChoiceListener, ModelChoiceTarget, ModelPickerChoice, ModelTag};
+use super::{ModelChoiceListener, ModelChoiceTarget, ModelPickerChoice};
 
 pub(super) const MODEL_MENU_MAX_WIDTH: f32 = 280.0;
-const MODEL_ROW_GAP: f32 = 2.0;
 const MODEL_HEADING_INSET: f32 = 10.0;
 const MODEL_HEADING_HEIGHT: f32 = 30.0;
-const MODEL_TAG_HEIGHT: f32 = 18.0;
-const MODEL_TAG_PADDING: f32 = 6.0;
 const MODEL_ICON_SIZE: f32 = 16.0;
 // Model labels align with the provider headings: heading icon, gap and inset.
 const MODEL_LABEL_INDENT: f32 = 24.0;
-
-type FallbackScroll = (ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>);
 
 pub(crate) struct ModelMenu {
     choices: Vec<ModelPickerChoice>,
@@ -32,21 +25,14 @@ pub(crate) struct ModelMenu {
     search: Entity<InputState>,
     menu_focus: FocusHandle,
     return_focus: Option<FocusHandle>,
-    /// Dropped from a Select: a check marks the chosen row, and the list scrolls to it once laid out.
-    as_select: bool,
     /// Index of the highlighted choice; `choices.len()` means none.
     selected: usize,
     scroll: ScrollHandle,
-    pub(crate) fallback_scroll: FallbackScroll,
-    fallback_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
-    was_fallback: bool,
-    initial_reveal_pending: bool,
 }
 
 impl ModelMenu {
     pub(crate) fn new(
         choices: Vec<ModelPickerChoice>,
-        as_select: bool,
         handler: Option<ModelChoiceListener>,
         return_focus: Option<FocusHandle>,
         window: &mut Window,
@@ -56,9 +42,6 @@ impl ModelMenu {
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.select_visible(cx);
-                if this.fallback_scroll.1.get() {
-                    this.fallback_reveal_pending.set(true);
-                }
                 this.reveal_selected(cx);
                 cx.notify();
             }
@@ -66,20 +49,22 @@ impl ModelMenu {
         .detach();
         let mut menu = Self {
             selected: choices.len(),
-            as_select,
             choices,
             handler,
             search,
             menu_focus: cx.focus_handle().tab_stop(false),
             return_focus,
             scroll: ScrollHandle::new(),
-            fallback_scroll: Default::default(),
-            fallback_reveal_pending: Default::default(),
-            was_fallback: false,
-            initial_reveal_pending: as_select,
         };
         menu.selected = menu.default_selection(None);
         menu.reveal_selected(cx);
+        // The list is laid out one frame later, so reveal the saved model again then.
+        cx.on_next_frame(window, |menu, _, cx| {
+            if menu.scroll.offset().y == px(0.) {
+                menu.reveal_selected(cx);
+                cx.notify();
+            }
+        });
         // Take focus on the next frame unless the opener already moved it somewhere else.
         let (menu_focus, starting_focus) = (cx.entity().downgrade(), window.focused(cx));
         window.on_next_frame(move |window, cx| {
@@ -89,21 +74,7 @@ impl ModelMenu {
                 menu.focus_handle(cx).focus(window, cx);
             }
         });
-        if as_select {
-            cx.on_next_frame(window, |menu, _, cx| {
-                if std::mem::take(&mut menu.initial_reveal_pending) {
-                    menu.reveal_selected(cx);
-                    cx.notify();
-                }
-            });
-        }
         menu
-    }
-
-    pub(crate) fn enter_inline(&mut self) {
-        if self.fallback_scroll.1.replace(false) {
-            self.scroll.set_offset(self.fallback_scroll.0.offset());
-        }
     }
 
     /// Replaces the contents, keeping the highlighted target when it is still selectable.
@@ -113,7 +84,6 @@ impl ModelMenu {
         cx: &mut Context<Self>,
     ) {
         let changed = self.choices != choices;
-        let previous = self.selected;
         let kept = self
             .choices
             .get(self.selected)
@@ -123,9 +93,6 @@ impl ModelMenu {
         self.selected = self.default_selection(kept.as_ref());
         self.select_visible(cx);
         if changed {
-            if self.fallback_scroll.1.get() && self.selected != previous {
-                self.fallback_reveal_pending.set(true);
-            }
             self.reveal_selected(cx);
         }
         cx.notify();
@@ -204,14 +171,13 @@ impl ModelMenu {
         let current = indices.iter().position(|index| *index == self.selected);
         if let Some(next) = crate::list_nav::step_wrapping(current, indices.len(), forward) {
             self.selected = indices[next];
-            self.fallback_reveal_pending.set(true);
             self.reveal_selected(cx);
             cx.notify();
         }
     }
 
     fn reveal_selected(&self, cx: &App) {
-        if self.fallback_scroll.1.get() || self.footer() == Some(self.selected) {
+        if self.footer() == Some(self.selected) {
             return;
         }
         let query = self.query(cx);
@@ -222,8 +188,8 @@ impl ModelMenu {
         let Some(row) = scrolled.iter().position(|&i| i == self.selected) else {
             return;
         };
-        let prefix = usize::from(self.shows_no_matches(&query));
-        self.scroll.scroll_to_item(prefix + row);
+        self.scroll
+            .scroll_to_item(usize::from(self.shows_no_matches(&query)) + row);
     }
 
     fn dismiss_to_return_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -278,31 +244,16 @@ impl ModelMenu {
     }
 
     fn accessible_label(&self, choice: &ModelPickerChoice) -> String {
-        let mut label = if choice.selected && !enabled(choice) {
-            format!("{} · Saved", choice.label)
-        } else {
-            choice.label.clone()
-        };
-        for tag in &choice.tags {
-            label.push_str(", ");
-            label.push_str(tag.spoken());
+        match self.route_suffix(choice) {
+            Some(route) => format!("{}, {}", choice.label, route.trim_start_matches(" · ")),
+            None => choice.label.clone(),
         }
-        if let Some(route) = self.route_suffix(choice) {
-            label.push_str(", ");
-            label.push_str(route.trim_start_matches(" · "));
-        }
-        if let Some(reason) = &choice.disabled_reason {
-            label.push_str(", ");
-            label.push_str(reason);
-        }
-        label
     }
 
     fn row(&self, index: usize, keyboard: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
         let choice = &self.choices[index];
         let theme = cx.hull_theme();
         let model = choice.is_model();
-        let settings = choice.target == Some(ModelChoiceTarget::OpenSettings);
         let highlighted = self.selected == index;
         let label = self.accessible_label(choice);
         let tooltip = label.clone();
@@ -311,23 +262,9 @@ impl ModelMenu {
             .when(choice.target == Some(ModelChoiceTarget::Refresh), |row| {
                 row.debug_selector(|| "model-selection-retry".to_owned())
             })
-            .h_auto()
-            .min_h(px(CONTROL_HEIGHT))
             .gap(px(spacing::XS))
-            .when(choice.selected && !self.as_select, |row| {
-                row.bg(theme.selected)
-            })
-            .when(
-                highlighted && !keyboard && !(choice.selected && !self.as_select),
-                |row| row.bg(theme.hover),
-            )
-            .hover(|row| {
-                row.bg(if choice.selected && !self.as_select {
-                    theme.selected
-                } else {
-                    theme.hover
-                })
-            })
+            .when(highlighted && !keyboard, |row| row.bg(theme.hover))
+            .hover(|row| row.bg(theme.hover))
             .when(self.footer() == Some(index), |row| {
                 row.child(
                     Icon::new(gpui_kit::assets::IconName::Settings2)
@@ -341,23 +278,10 @@ impl ModelMenu {
                     .when(model, |label| label.ml(px(MODEL_LABEL_INDENT)))
                     .flex_1()
                     .min_w_0()
-                    .py(px(spacing::XXS))
-                    .child(
-                        div()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(choice.label.clone()),
-                    )
-                    .when_some(choice.disabled_reason.clone(), |col, reason| {
-                        col.child(
-                            div()
-                                .whitespace_normal()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_faint)
-                                .child(reason),
-                        )
-                    })
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(choice.label.clone())
                     .managed_tooltip(move |window, cx| {
                         Tooltip::new(tooltip.clone()).build(window, cx)
                     }),
@@ -365,45 +289,33 @@ impl ModelMenu {
             .when_some(self.route_suffix(choice), |row, suffix| {
                 row.child(div().flex_none().text_color(theme.text_muted).child(suffix))
             })
-            .children(choice.tags.iter().map(|tag| model_tag(*tag, cx)))
-            .when(choice.selected && self.as_select, |row| {
-                row.child(
-                    Icon::new(IconName::Check)
-                        .size(px(ICON_SIZE))
-                        .text_color(theme.text)
-                        .flex_shrink_0(),
-                )
-            })
-            .when(settings, |row| {
-                row.child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(ICON_SIZE))
-                        .text_color(theme.text_muted)
-                        .flex_shrink_0(),
-                )
-            });
-        gpui_kit::base::Button::new(("model-choice-action", index))
-            .role(if model {
-                gpui::Role::MenuItemRadio
-            } else {
-                gpui::Role::MenuItem
-            })
-            .when(model, |item| item.aria_toggled(choice.selected.into()))
-            .accessibility_label(label)
-            .disabled(!enabled(choice))
-            .focusable(false)
-            .tab_stop(false)
-            .w_full()
-            .on_click(cx.listener(move |this, _, window, cx| {
-                // Activate the row as currently displayed, never a stale index.
-                let query = this.query(cx);
-                if let Some(index) = this.choices.iter().position(|choice| {
-                    enabled(choice) && choice.target == target && Self::visible(choice, &query)
-                }) {
-                    this.activate(index, window, cx);
-                }
-            }))
-            .child(content)
+            .when(
+                choice.target == Some(ModelChoiceTarget::OpenSettings),
+                |row| {
+                    row.child(
+                        Icon::new(IconName::ChevronRight)
+                            .size(px(ICON_SIZE))
+                            .text_color(theme.text_muted)
+                            .flex_shrink_0(),
+                    )
+                },
+            );
+        crate::components::menu_row_button(
+            ("model-choice-action", index),
+            model.then_some(choice.selected),
+            label,
+        )
+        .disabled(!enabled(choice))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            // Activate the row as currently displayed, never a stale index.
+            let query = this.query(cx);
+            if let Some(index) = this.choices.iter().position(|choice| {
+                enabled(choice) && choice.target == target && Self::visible(choice, &query)
+            }) {
+                this.activate(index, window, cx);
+            }
+        }))
+        .child(content)
     }
 
     fn keyboard_key(
@@ -453,24 +365,6 @@ impl Focusable for ModelMenu {
 }
 impl EventEmitter<DismissEvent> for ModelMenu {}
 
-fn model_tag(tag: ModelTag, cx: &App) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    div()
-        .h(px(MODEL_TAG_HEIGHT))
-        .flex_none()
-        .px(px(MODEL_TAG_PADDING))
-        .flex()
-        .items_center()
-        .when(tag == ModelTag::Pending, |badge| badge.bg(theme.surface))
-        .when(tag != ModelTag::Pending, |badge| {
-            badge.border_1().border_color(theme.border)
-        })
-        .rounded(px(spacing::XXS))
-        .text_size(px(LABEL_SIZE))
-        .text_color(theme.text_muted)
-        .child(tag.label())
-}
-
 /// Approved FigCraft provider marks, shipped unmodified. Each mark is drawn in its exported fill colour.
 pub(in crate::composer_pill) fn provider_mark(
     provider: &str,
@@ -498,11 +392,6 @@ impl Render for ModelMenu {
         );
         let keyboard = window.last_input_was_keyboard();
         let searchable = self.has_models();
-        let fallback = self.fallback_scroll.1.get();
-        if fallback && !self.was_fallback {
-            self.fallback_reveal_pending.set(true);
-        }
-        self.was_fallback = fallback;
         let query = self.query(cx);
         let footer = self.footer();
         let mut pending_heading = None;
@@ -519,7 +408,6 @@ impl Render for ModelMenu {
         let no_matches = self.shows_no_matches(&query);
         let theme = cx.hull_theme();
         crate::components::composer_menu_shell("model-menu", window, cx)
-            .map(|menu| crate::components::popup_fallback_scroll(menu, &self.fallback_scroll))
             .when(!searchable, |menu| {
                 menu.track_focus(&self.menu_focus).focusable()
             })
@@ -528,20 +416,6 @@ impl Render for ModelMenu {
             .w(px(MODEL_MENU_MAX_WIDTH))
             .max_w_full()
             .min_w_0()
-            .on_scroll_wheel(
-                cx.listener(|this, event: &gpui::ScrollWheelEvent, window, _| {
-                    if this.initial_reveal_pending
-                        && crate::components::wheel_moved_scroll(
-                            &this.scroll,
-                            &this.fallback_scroll,
-                            event,
-                            window,
-                        )
-                    {
-                        this.initial_reveal_pending = false;
-                    }
-                }),
-            )
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
                     this.dismiss_to_return_focus(window, cx);
@@ -581,13 +455,10 @@ impl Render for ModelMenu {
                     .flex()
                     .flex_col()
                     .min_h_0()
-                    .when(fallback, |list| list.flex_none())
-                    .when(!fallback, |list| {
-                        list.overflow_y_scroll().track_scroll(&self.scroll)
-                    })
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .when(no_matches, |list| list.child(self.no_matches(cx)))
                     .children(rows.into_iter().map(|(index, heading)| {
-                        let (scroll, active) = self.fallback_scroll.clone();
                         div()
                             .flex()
                             .flex_col()
@@ -595,21 +466,10 @@ impl Render for ModelMenu {
                             .when_some(heading, |group, heading| {
                                 group.child(provider_heading(heading, cx))
                             })
-                            .child(
-                                div()
-                                    .id(("model-reveal", index))
-                                    .on_prepaint(crate::components::reveal_keyboard_highlight(
-                                        scroll,
-                                        active,
-                                        self.selected == index,
-                                        self.fallback_reveal_pending.clone(),
-                                    ))
-                                    .child(self.row(index, keyboard, cx)),
-                            )
+                            .child(self.row(index, keyboard, cx))
                     })),
             )
             .when_some(footer, |menu, index| {
-                let (scroll, active) = self.fallback_scroll.clone();
                 menu.child(
                     div()
                         .id("model-menu-divider")
@@ -621,12 +481,6 @@ impl Render for ModelMenu {
                 .child(
                     div()
                         .id("model-settings")
-                        .on_prepaint(crate::components::reveal_keyboard_highlight(
-                            scroll,
-                            active,
-                            self.selected == index,
-                            self.fallback_reveal_pending.clone(),
-                        ))
                         .flex_shrink_0()
                         .child(self.row(index, keyboard, cx)),
                 )
@@ -644,7 +498,6 @@ impl ModelMenu {
             .aria_label(message.clone())
             .flex()
             .flex_col()
-            .gap(px(MODEL_ROW_GAP))
             .text_size(px(crate::theme::BODY_SIZE))
             .child(
                 div()
@@ -680,7 +533,7 @@ fn provider_heading(heading: String, cx: &App) -> impl IntoElement {
         .h(px(MODEL_HEADING_HEIGHT))
         .flex()
         .items_end()
-        .gap(px(MODEL_TAG_PADDING))
+        .gap(px(6.))
         .pb(px(spacing::XXS))
         .pl(px(MODEL_HEADING_INSET))
         .child(div().size(px(MODEL_ICON_SIZE)).flex_shrink_0().children(

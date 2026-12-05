@@ -1324,9 +1324,7 @@ async fn click_catalog_candidate(
         .condition(picker, |picker, _| {
             picker.open
                 && picker.choices().iter().any(|choice| {
-                    choice.label == crate::model_display::name(candidate)
-                        && !choice.disabled
-                        && choice.disabled_reason.is_none()
+                    choice.label == crate::model_display::name(candidate) && !choice.disabled
                 })
         })
         .await;
@@ -1363,29 +1361,6 @@ fn assert_model_chip_focused(window: &mut gpui::VisualTestContext, view: &Entity
                 .is_focused(window),
             view.read(cx).model_picker.as_ref().unwrap().read(cx).open,
         );
-    });
-}
-
-fn assert_removed_model_menu(window: &mut gpui::VisualTestContext) {
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(|snapshot| {
-            snapshot.role() == Some(gpui::Role::MenuItem)
-                && snapshot.label()
-                    == Some("Removed model · Saved, Choose another configured model")
-        }));
-        assert!(snapshots.iter().any(|snapshot| {
-            snapshot.role() == Some(gpui::Role::MenuItem)
-                && snapshot.label() == Some("Manage providers…")
-        }));
-        assert!(snapshots.iter().all(|snapshot| {
-            snapshot.label().is_none_or(|label| {
-                label != "Not connected" && label != "Connect OpenAI to choose a model"
-            })
-        }));
     });
 }
 
@@ -1492,78 +1467,6 @@ async fn dismissing_model_menu_during_selection_load_does_not_leave_a_status(
             "dismissed model discovery must not leave a status behind"
         );
     });
-    executor
-        .block_on(runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
-}
-
-#[gpui::test]
-async fn removed_model_menu_stays_truthful_when_routes_disappear_and_restores_chip_focus(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let base = hull_runtime::catalog_models("openai").first().unwrap().id;
-    let (runtime, data, target, seat_view) = catalog_fixture(root.path(), &executor, base);
-    let selection = executor
-        .block_on(runtime.seat_model_selection(target.project, target.seat))
-        .unwrap();
-    executor
-        .block_on(runtime.request_seat_model_change(
-            target.project,
-            target.seat,
-            selection.selection.revision,
-            hull_core::SeatModelRoute::new("base").unwrap(),
-        ))
-        .unwrap();
-    std::fs::remove_file(root.path().join("provider-routes.json")).unwrap();
-    runtime.refresh_host_provider_routes(root.path()).unwrap();
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = SeatView::new(
-            data.host_data(),
-            target,
-            Some((data, seat_view)),
-            window,
-            cx,
-        )
-        .unwrap();
-        SeatViewFocusHarness { view }
-    });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-    });
-    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
-    window
-        .condition(&picker, |picker, _| {
-            !picker.is_loading()
-                && picker
-                    .choices()
-                    .iter()
-                    .any(|choice| choice.label == "Removed model")
-        })
-        .await;
-    let chip = window
-        .debug_bounds("model-menu-trigger-button")
-        .expect("model chip");
-    window.simulate_click(chip.center(), Modifiers::default());
-    window
-        .condition(&picker, |picker, _| picker.open && !picker.is_loading())
-        .await;
-    assert_removed_model_menu(window);
-    window.simulate_keystrokes("escape");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert_model_chip_focused(window, &view);
-    assert_reopens_by_keyboard(window, &view, &picker).await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
