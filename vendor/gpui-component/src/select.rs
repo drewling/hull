@@ -633,14 +633,11 @@ where
                         ),
                 )
                 .when(self.state.open, |this| {
-                    let glass = cx.try_global::<crate::menu::MenuSurfaceGlass>().and_then(|surface| {
-                        (surface.0)(
-                            window,
-                            format!("select-menu-glass-{:?}", cx.entity_id()),
-                            cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius),
-                            cx.theme().popover,
-                        )
-                    });
+                    let glass = crate::menu::menu_glass(
+                        window,
+                        format!("select-menu-glass-{:?}", cx.entity_id()),
+                        cx,
+                    );
                     this.child(
                         deferred(crate::popover::dropdown_popup(
                             ("select-popup", cx.entity_id()),

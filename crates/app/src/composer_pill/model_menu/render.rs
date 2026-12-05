@@ -53,7 +53,7 @@ impl Render for ModelMenu {
                 .any(|(index, _)| self.choices.get(*index).is_some_and(is_model)),
             &query,
         );
-        crate::components::composer_menu_shell("model-menu", cx)
+        crate::components::composer_menu_shell("model-menu", window, cx)
             .map(|menu| crate::components::popup_fallback_scroll(menu, &self.fallback_scroll))
             .when(no_search, |menu| {
                 menu.track_focus(&self.menu_focus).focusable()

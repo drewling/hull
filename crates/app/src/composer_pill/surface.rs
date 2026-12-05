@@ -197,15 +197,6 @@ impl Composer {
         )
         .child(label)
         .child(remove);
-        #[cfg(target_os = "macos")]
-        let chip = chip
-            .bg(theme.raised.opacity(0.))
-            .child(super::control_glass::underlay(
-                format!("{}.attachment-glass", self.config.id_prefix),
-                CONTROL_RADIUS,
-                theme.raised.opacity(0.).into(),
-                1.,
-            ));
         chip.test_support().into_any_element()
     }
 
@@ -258,7 +249,10 @@ impl Composer {
                 outline::GlowLevel::of(self.status.glow, editor_focused),
                 // The neutral edge would paint over the inner pixel of the focus ring.
                 (!keyboard_ring).then_some(theme.border),
-                theme.raised,
+                (
+                    format!("{}.surface-glass", self.config.id_prefix),
+                    theme.raised,
+                ),
             ))
             .children(status_messages)
             .child(

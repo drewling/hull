@@ -96,7 +96,7 @@ impl EffortMenu {
 impl Render for EffortMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        crate::components::composer_menu_shell("effort-menu", cx)
+        crate::components::composer_menu_shell("effort-menu", window, cx)
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .w(px(EFFORT_MENU_WIDTH))

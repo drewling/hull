@@ -1570,14 +1570,7 @@ impl Render for PopupMenu {
             check_side: self.check_side,
         };
 
-        let glass = cx.try_global::<super::MenuSurfaceGlass>().and_then(|surface| {
-            (surface.0)(
-                window,
-                format!("popup-menu-glass-{:?}", cx.entity_id()),
-                cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius),
-                cx.theme().popover,
-            )
-        });
+        let glass = super::menu_glass(window, format!("popup-menu-glass-{:?}", cx.entity_id()), cx);
 
         v_flex()
             .id("popup-menu")
