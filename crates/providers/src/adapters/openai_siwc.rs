@@ -1,11 +1,13 @@
 mod begin_diagnostics;
 
-use super::oauth_file_lock::{OAuthFileLock, ProfileLock, profile_lock as shared_profile_lock};
 use super::{
     Secret,
-    credential_file::CredentialFile,
+    credential_file::{CredentialFile, CredentialLock},
     oauth_callback::wait_for_callback,
-    oauth_common::{OAuthError, pkce_challenge, random_value, token_expiry},
+    oauth_common::{
+        OAuthError, ProfileLock, pkce_challenge, profile_lock as shared_profile_lock, random_value,
+        token_expiry,
+    },
     unix_now,
 };
 use crate::CredentialRef;
@@ -13,12 +15,7 @@ use begin_diagnostics::{BeginFailureStep, record_begin_failure};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{
-    fmt,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{fmt, path::Path, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 use url::Url;
 
@@ -62,12 +59,8 @@ impl FileOpenAiSiwcStore {
         self.file.load(&profile_account(reference))
     }
 
-    fn save_profile(
-        &self,
-        reference: &CredentialRef,
-        profile: &StoredProfile,
-    ) -> Result<(), OAuthError> {
-        self.file.save(&profile_account(reference), profile)
+    async fn lock(&self) -> Result<CredentialLock, OAuthError> {
+        self.file.lock().await
     }
 }
 
@@ -91,7 +84,6 @@ struct ManagerInner {
     client: Client,
     store: FileOpenAiSiwcStore,
     endpoints: Endpoints,
-    lock_root: PathBuf,
 }
 
 fn profile_lock(reference: &CredentialRef) -> Arc<ProfileLock> {
@@ -135,7 +127,6 @@ impl OpenAiSiwcSessionManager {
                 client,
                 store,
                 endpoints: Endpoints::production()?,
-                lock_root: data_dir.join("oauth-refresh-locks"),
             }),
         })
     }
@@ -297,7 +288,8 @@ impl OpenAiSiwcSessionManager {
         if attempt.saved.is_some() && *guard != attempt.epoch {
             return Err(OAuthError::Other);
         }
-        self.save_profile_locked(reference.clone(), profile, guard, commit, true)
+        let lock = self.inner.store.lock().await?;
+        self.save_profile_locked(lock, reference.clone(), profile, guard, commit, true)
             .await?;
         Ok(reference)
     }
@@ -326,9 +318,7 @@ impl OpenAiSiwcSessionManager {
             );
             return Ok(Some(profile.into_access_token()));
         }
-        let file_lock = OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
-            .await
-            .map_err(OAuthError::with_source)?;
+        let file_lock = self.inner.store.lock().await?;
         let Some(profile) = self.load_profile(reference).await? else {
             return Ok(None);
         };
@@ -389,7 +379,7 @@ impl OpenAiSiwcSessionManager {
         reference: CredentialRef,
         mut profile: StoredProfile,
         guard: tokio::sync::OwnedMutexGuard<u64>,
-        _file_lock: OAuthFileLock,
+        file_lock: CredentialLock,
     ) -> Result<(Secret, Option<String>), OAuthError> {
         let response: RefreshResponse = self
             .token_request(&[
@@ -412,7 +402,7 @@ impl OpenAiSiwcSessionManager {
         let token = Secret::new(profile.access_token.clone());
         let account = super::model_list::codex_account_id(&profile.id_token)
             .or_else(|| super::model_list::codex_account_id(&profile.access_token));
-        self.save_profile_locked(reference, profile, guard, None, false)
+        self.save_profile_locked(file_lock, reference, profile, guard, None, false)
             .await?;
         Ok((token, account))
     }
@@ -429,10 +419,7 @@ impl OpenAiSiwcSessionManager {
     ) -> Result<RevocationOutcome, OAuthError> {
         let lock = profile_lock(reference);
         let guard = lock.lock_owned().await;
-        let _file_lock =
-            OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
-                .await
-                .map_err(OAuthError::with_source)?;
+        let file_lock = self.inner.store.lock().await?;
         let Some(mut profile) = self.load_profile(reference).await? else {
             return Ok(RevocationOutcome::Confirmed);
         };
@@ -440,7 +427,7 @@ impl OpenAiSiwcSessionManager {
         let client_id = profile.client_id.clone();
         profile.access_token.clear();
         profile.id_token.clear();
-        self.save_profile_locked(reference.clone(), profile, guard, commit, true)
+        self.save_profile_locked(file_lock, reference.clone(), profile, guard, commit, true)
             .await?;
         let endpoint = self.revocation_endpoint().await.ok();
         let revoked = if let Some(endpoint) = endpoint {
@@ -570,19 +557,19 @@ impl OpenAiSiwcSessionManager {
 
     async fn save_profile_locked(
         &self,
+        lock: CredentialLock,
         reference: CredentialRef,
         profile: StoredProfile,
         mut guard: tokio::sync::OwnedMutexGuard<u64>,
         commit: Option<super::CredentialCommit>,
         advance: bool,
     ) -> Result<(), OAuthError> {
-        let store = self.inner.store.clone();
         tokio::task::spawn_blocking(move || {
             let action: Box<dyn FnOnce() -> Result<(), OAuthError> + Send> = Box::new(move || {
                 if advance {
                     *guard = guard.saturating_add(1);
                 }
-                store.save_profile(&reference, &profile)
+                lock.save(&profile_account(&reference), &profile)
             });
             if let Some(commit) = commit {
                 commit(action)

@@ -8,7 +8,6 @@ mod credentials;
 mod model_list;
 mod oauth_callback;
 mod oauth_common;
-mod oauth_file_lock;
 mod openai;
 mod openai_siwc;
 mod shared;
