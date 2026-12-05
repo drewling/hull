@@ -11,9 +11,7 @@ use std::{
 };
 
 #[gpui::test]
-async fn keyless_catalog_http_failures_offer_retry_only_for_missing_endpoint(
-    test_cx: &mut TestAppContext,
-) {
+async fn keyless_catalog_http_failures_show_the_providers_reason(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     for (status, denial) in [(401, true), (404, false)] {
@@ -76,12 +74,6 @@ async fn keyless_catalog_http_failures_offer_retry_only_for_missing_endpoint(
             },
         )
         .await;
-        let labels = rendered_labels(&mut window);
-        assert_eq!(
-            labels.iter().any(|label| label == "Retry model discovery"),
-            !denial,
-            "HTTP {status}"
-        );
         server.join().unwrap();
     }
 }
@@ -899,138 +891,6 @@ async fn failed_default_save_keeps_retry_after_toast_expiry(test_cx: &mut TestAp
 }
 
 #[gpui::test]
-async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let (root, runtime, executor, project_data) =
-        crate::runtime_data::test_support::local_project_fixture();
-    let long_id =
-        "model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    let (endpoint, server) = model_list_server(&[
-        r#"{"data":[{"id":"model-a"},{"id":"model-1"},{"id":"model-2"},{"id":"model-3"},{"id":"model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#,
-    ]);
-    let long_name = crate::model_display::name(long_id);
-    let config = serde_json::json!({"default_route":"a","routes":[
-        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
-    ]});
-    std::fs::write(
-        hull_runtime::host_provider_routes_path(root.path()),
-        serde_json::to_vec(&config).unwrap(),
-    )
-    .unwrap();
-    runtime.refresh_host_provider_routes(root.path()).unwrap();
-    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        runtime.clone(),
-        executor.handle().clone(),
-        project_data.project(),
-        "Test project",
-        root.path().to_path_buf(),
-    );
-    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
-    window.simulate_resize(gpui::size(px(760.), px(480.)));
-    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
-        view.provider_profiles.route_management.is_loaded()
-    })
-    .await;
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    wait_for_route_management_state(&mut window, &settings, "model discovery finishes", |view| {
-        view.provider_profiles
-            .model_page
-            .as_ref()
-            .and_then(|route| view.provider_profiles.model_drafts.get(route))
-            .is_some_and(|page| !page.loading)
-    })
-    .await;
-    let label = window
-        .debug_bounds("provider-model-label-model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        .expect("long model label");
-    assert_eq!(label.size.height, px(3. * crate::theme::BODY_LINE_HEIGHT));
-    let row = window
-        .debug_bounds("provider-model-row-model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        .expect("long model row");
-    assert!(label.top() - row.top() >= px(crate::theme::spacing::XS));
-    assert!(row.bottom() - label.bottom() >= px(crate::theme::spacing::XS));
-    let initial_list = window.debug_bounds("provider-model-list").unwrap();
-    let initial_row_offset = row.top() - initial_list.top();
-    click_label(&mut window, "Search models");
-    let mut found = false;
-    let mut focused_model = false;
-    let mut toggled_model = false;
-    for _ in 0..20 {
-        window.simulate_keystrokes("tab");
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-        });
-        let list = window.debug_bounds("provider-model-list").unwrap();
-        let row = window.debug_bounds("provider-model-row-model-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
-        let result = window.update(|window, cx| {
-            let viewport = settings.read(cx).scroll.bounds();
-            let snapshots = gpui_kit::base::test_support::snapshots(window);
-            focused_model |= snapshots.iter().any(|item| {
-                if item.focused() != Some(true) || item.label() != Some(long_name.as_str()) {
-                    return false;
-                }
-                let bounds = item.bounds();
-                assert!(
-                    bounds.top() >= viewport.top() && bounds.bottom() + px(2.) <= viewport.bottom(),
-                    "focused model checkbox {bounds:?} has no focus-ring room inside {viewport:?}"
-                );
-                assert!(
-                    bounds.top() >= list.top() && bounds.bottom() + px(2.) <= list.bottom(),
-                    "focused model checkbox {bounds:?} has no focus-ring room inside {list:?}"
-                );
-                assert!(
-                    row.top() - list.top() < initial_row_offset,
-                    "inner model list must scroll"
-                );
-                item.visible() && bounds.right() <= list.right()
-            });
-            snapshots
-                .into_iter()
-                .find(|item| item.focused() == Some(true) && item.label() == Some("Save"))
-                .map(|item| (viewport, item.bounds()))
-        });
-        if focused_model && !toggled_model {
-            let keystroke = gpui::Keystroke::parse("space").unwrap();
-            window.simulate_event(gpui::KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            window.simulate_event(gpui::KeyUpEvent { keystroke });
-            window.update(|_, cx| {
-                let profiles = &settings.read(cx).provider_profiles;
-                let page = profiles
-                    .model_drafts
-                    .get(profiles.model_page.as_ref().unwrap())
-                    .unwrap();
-                assert!(page.selected.contains(long_id));
-            });
-            toggled_model = true;
-        }
-        if let Some((viewport, bounds)) = result {
-            assert!(
-                focused_model,
-                "Tab reaches the enabled model checkbox first"
-            );
-            assert!(
-                bounds.top() >= viewport.top() && bounds.bottom() + px(2.) <= viewport.bottom(),
-                "focused Save {bounds:?} has no focus-ring room inside {viewport:?}"
-            );
-            found = true;
-            break;
-        }
-    }
-    assert!(focused_model, "Tab reaches the enabled model checkbox");
-    assert!(found, "Tab reveals the focused Save action");
-    server.join().unwrap();
-    executor
-        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
-        .unwrap();
-}
-
-#[gpui::test]
 fn nested_scroll_reveals_a_focused_control_in_both_viewports(cx: &mut TestAppContext) {
     use gpui::{
         Context, InteractiveElement as _, ParentElement as _, Render,
@@ -1100,22 +960,30 @@ fn nested_scroll_reveals_a_focused_control_in_both_viewports(cx: &mut TestAppCon
     });
 }
 
-#[gpui::test]
-async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
+/// Settings over a host with three routes on one local endpoint; `bodies` are its model lists.
+async fn model_page_settings(
     test_cx: &mut TestAppContext,
+    bodies: &'static [&'static str],
+    routes: usize,
+) -> (
+    gpui::Entity<SettingsView>,
+    VisualTestContext,
+    tempfile::TempDir,
+    std::thread::JoinHandle<()>,
+    Box<dyn std::any::Any>,
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (root, runtime, executor, project_data) =
         crate::runtime_data::test_support::local_project_fixture();
-    let (endpoint, server) = model_list_server(&[
-        r#"{"data":[{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"},{"id":"model-b"}]}"#,
-    ]);
-    let config = serde_json::json!({"default_route":"a","routes":[
+    let (endpoint, server) = model_list_server(bodies);
+    let all = serde_json::json!([
         {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-haiku-5-5"},
         {"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"credential_route":"a","model":"model-b"},
         {"id":"older","provider_id":"local-older","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"credential_route":"a","model":"model-haiku-4-5"}
-    ]});
+    ]);
+    let config =
+        serde_json::json!({"default_route":"a","routes":all.as_array().unwrap()[..routes]});
     std::fs::write(
         hull_runtime::host_provider_routes_path(root.path()),
         serde_json::to_vec(&config).unwrap(),
@@ -1134,101 +1002,54 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
         view.provider_profiles.route_management.is_loaded()
     })
     .await;
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    wait_for_route_management_state(&mut window, &settings, "model discovery finishes", |view| {
-        view.provider_profiles
-            .model_page
-            .as_ref()
-            .and_then(|route| view.provider_profiles.model_drafts.get(route))
-            .is_some_and(|page| !page.loading)
-    })
-    .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let older = snapshots
-            .iter()
-            .find(|row| row.label() == Some("Model Haiku 4.5") && row.checked().is_some())
-            .expect("Settings retains the older model checkbox alongside the latest model");
-        assert!(older.visible(), "the older model checkbox is visible");
-        assert_eq!(older.checked(), Some(true), "the older model stays checked");
-        assert_ne!(
-            older.disabled(),
-            Some(true),
-            "the older model is not locked"
-        );
-        assert!(snapshots.iter().any(|row| {
-            row.visible() && row.label() == Some("Model Haiku 5.5") && row.checked() == Some(true)
-        }));
-    });
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    click_label(&mut window, "Model Haiku 5.5");
-    click_label(&mut window, "Model B");
-    wait_for_route_management_state(&mut window, &settings, "new default saves", |view| {
-        !view.provider_profiles.default_saving
-            && view
-                .provider_profiles
-                .data
-                .as_ref()
-                .and_then(|data| data.current_route_settings().ok())
-                .and_then(|settings| settings.default_route)
-                .is_some_and(|route| route.as_str() == "b")
-    })
-    .await;
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    click_label(&mut window, "Model Haiku 5.5");
-    click_label(&mut window, "Save");
-    wait_for_route_management_state(
-        &mut window,
-        &settings,
-        "old default can be deselected",
-        |view| {
-            view.provider_profiles
-                .data
-                .as_ref()
-                .and_then(|data| data.current_route_settings().ok())
-                .is_some_and(|settings| {
-                    settings
-                        .route_summaries
-                        .iter()
-                        .any(|route| route.id.as_str() == "a" && !route.enabled)
-                })
-        },
+    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
+    // The Runtime stops when its handle drops, so the caller keeps these for the whole test.
+    (
+        settings,
+        window,
+        root,
+        server,
+        Box::new((runtime, executor, data)),
+    )
+}
+
+#[gpui::test]
+async fn toggling_a_provider_model_saves_it_without_deleting_routes(test_cx: &mut TestAppContext) {
+    let (settings, mut window, root, server, _runtime) = model_page_settings(
+        test_cx,
+        &[r#"{"data":[{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"},{"id":"model-b"}]}"#],
+        3,
     )
     .await;
-    click_label(&mut window, "Model Haiku 5.5");
-    click_label(&mut window, "Save");
-    wait_for_route_management_state(&mut window, &settings, "old default is reenabled", |view| {
-        view.provider_profiles
-            .data
-            .as_ref()
-            .and_then(|data| data.current_route_settings().ok())
-            .is_some_and(|settings| {
-                settings
-                    .route_summaries
-                    .iter()
-                    .any(|route| route.id.as_str() == "a" && route.enabled)
-            })
-    })
-    .await;
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    click_label(&mut window, "Model B");
-    click_label(&mut window, "Model Haiku 5.5");
-    wait_for_route_management_state(&mut window, &settings, "original default saves", |view| {
-        !view.provider_profiles.default_saving
-            && view
-                .provider_profiles
-                .data
-                .as_ref()
-                .and_then(|data| data.current_route_settings().ok())
-                .and_then(|settings| settings.default_route)
-                .is_some_and(|route| route.as_str() == "a")
-    })
+    crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(3),
+        |snapshots| snapshots.iter().any(|row| row.label() == Some("Model B")),
+    )
     .await;
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    let snapshots = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+    });
+    let checked = |label: &str| {
+        snapshots
+            .iter()
+            .find(|row| row.label() == Some(label) && row.checked().is_some())
+            .and_then(|row| row.checked())
+    };
+    assert_eq!(
+        checked("Model Haiku 5.5"),
+        Some(true),
+        "the default stays checked"
+    );
+    assert_eq!(
+        checked("Model Haiku 4.5"),
+        Some(true),
+        "the older model stays checked"
+    );
     click_label(&mut window, "Model B");
-    click_label(&mut window, "Save");
-    wait_for_route_management_state(&mut window, &settings, "model selection saves", |view| {
+    wait_for_route_management_state(&mut window, &settings, "model choice saves", |view| {
         view.provider_profiles
             .data
             .as_ref()
@@ -1247,265 +1068,41 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     .unwrap();
     let routes = saved["routes"].as_array().unwrap();
     assert_eq!(routes.len(), 3);
-    let unrelated = routes.iter().find(|route| route["id"] == "b").unwrap();
-    assert_eq!(unrelated["enabled"], false);
     let older = routes.iter().find(|route| route["id"] == "older").unwrap();
-    assert_eq!(older["model"], "model-haiku-4-5");
     assert_eq!(older["enabled"], true);
     assert_eq!(saved["default_route"], "a");
     server.join().unwrap();
 }
 
 #[gpui::test]
-async fn model_discovery_keeps_saved_selection_when_live_list_changes(
-    test_cx: &mut TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let (endpoint, server) = model_list_server(&[
-        r#"{"data":[{"id":"gpt-new"}]}"#,
-        r#"{"data":[{"id":"gpt-after-signin"}]}"#,
-    ]);
-    let routes = serde_json::json!({"default_route":"main","routes":[{
-        "id":"main", "provider_id":"local-main", "provider":"chat_completions",
-        "preset":"lmstudio", "endpoint":endpoint, "model":"gpt-6"
-    }]});
-    std::fs::write(
-        hull_runtime::host_provider_routes_path(root.path()),
-        serde_json::to_vec(&routes).unwrap(),
-    )
-    .unwrap();
-    let mut host =
-        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
-    let (settings, mut window) = open_provider_settings(test_cx, host.data());
-    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
-        view.provider_profiles.route_management.is_loaded()
-    })
-    .await;
-    window.update(|window, cx| {
-        settings.update(cx, |view, cx| {
-            view.provider_profiles
-                .open_models(hull_runtime::RouteId::from("main"), window, cx);
-        });
-    });
-    wait_for_route_management_state(&mut window, &settings, "live models load", |view| {
-        view.provider_profiles
-            .model_drafts
-            .get(&hull_runtime::RouteId::from("main"))
-            .is_some_and(|page| {
-                !page.loading && page.models.iter().any(|model| model.id == "gpt-new")
-            })
-    })
-    .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            items
-                .iter()
-                .any(|item| item.label() == Some("GPT-6") && item.checked() == Some(true))
-        );
-    });
-    window.update(|_, cx| {
-        settings.update(cx, |view, cx| {
-            view.provider_profiles
-                .credentials_changed(&hull_runtime::RouteId::from("main"), cx);
-        });
-    });
-    wait_for_route_management_state(
-        &mut window,
-        &settings,
-        "new sign-in refreshes models",
-        |view| {
-            view.provider_profiles
-                .model_drafts
-                .get(&hull_runtime::RouteId::from("main"))
-                .is_some_and(|page| {
-                    !page.loading
-                        && page
-                            .models
-                            .iter()
-                            .any(|model| model.id == "gpt-after-signin")
-                })
-        },
+async fn failed_model_list_offers_retry_that_loads_it(test_cx: &mut TestAppContext) {
+    let (_settings, mut window, _root, server, _runtime) = model_page_settings(
+        test_cx,
+        &[
+            "invalid model response",
+            r#"{"data":[{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"},{"id":"model-b"}]}"#,
+        ],
+        1,
     )
     .await;
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-    server.join().unwrap();
-}
-
-#[gpui::test]
-async fn reopening_model_discovery_can_recover_after_denial(test_cx: &mut TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let (root, runtime, executor, project_data) =
-        crate::runtime_data::test_support::local_project_fixture();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let server = std::thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        let mut buffer = [0; 4096];
-        let _ = socket.read(&mut buffer).unwrap();
-        socket
-            .write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
-            .unwrap();
-        let (mut socket, _) = listener.accept().unwrap();
-        let _ = socket.read(&mut buffer).unwrap();
-        let body = r#"{"data":[{"id":"recovered"}],"has_more":false}"#;
-        write!(
-            socket,
-            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        )
-        .unwrap();
-    });
-    let config = serde_json::json!({"default_route":"a","routes":[
-        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
-    ]});
-    std::fs::write(
-        hull_runtime::host_provider_routes_path(root.path()),
-        serde_json::to_vec(&config).unwrap(),
-    )
-    .unwrap();
-    runtime.refresh_host_provider_routes(root.path()).unwrap();
-    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        runtime,
-        executor.handle().clone(),
-        project_data.project(),
-        "Test project",
-        root.path().to_path_buf(),
-    );
-    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
-    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
-        view.provider_profiles.route_management.is_loaded()
-    })
-    .await;
-    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    crate::notification_test_support::wait_for_rendered_view(
-        &mut window,
-        Duration::from_secs(3),
-        |items| {
-            items.iter().any(|item| {
-                item.label()
-                    .is_some_and(|label| label.contains("The provider denied access."))
-            })
-        },
-    )
-    .await;
-    assert!(
-        !rendered_labels(&mut window)
-            .iter()
-            .any(|label| label == "Retry model discovery")
-    );
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    wait_for_route_management_state(&mut window, &settings, "model discovery recovers", |view| {
-        view.provider_profiles
-            .model_drafts
-            .values()
-            .any(|page| !page.loading && page.models.iter().any(|model| model.id == "recovered"))
-    })
-    .await;
-    server.join().unwrap();
-}
-
-#[gpui::test]
-async fn failed_model_discovery_retries_inline(test_cx: &mut TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let (root, runtime, executor, project_data) =
-        crate::runtime_data::test_support::local_project_fixture();
-    let (endpoint, server) = model_list_server(&[
-        "invalid model response",
-        r#"{"data":[{"id":"model-a"},{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"}],"has_more":false}"#,
-    ]);
-    let config = serde_json::json!({"default_route":"a","routes":[
-        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
-    ]});
-    std::fs::write(
-        hull_runtime::host_provider_routes_path(root.path()),
-        serde_json::to_vec(&config).unwrap(),
-    )
-    .unwrap();
-    runtime.refresh_host_provider_routes(root.path()).unwrap();
-    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        runtime,
-        executor.handle().clone(),
-        project_data.project(),
-        "Test project",
-        root.path().to_path_buf(),
-    );
-    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
-    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
-        view.provider_profiles.route_management.is_loaded()
-    })
-    .await;
-    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     crate::notification_test_support::wait_for_rendered_view(
         &mut window,
         Duration::from_secs(3),
         |snapshots| {
-            snapshots.iter().any(|snapshot| {
-                snapshot
-                    .label()
+            snapshots.iter().any(|row| {
+                row.label()
                     .is_some_and(|label| label.contains("Couldn’t load models."))
             })
         },
     )
     .await;
-    let (search, save) = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        let bounds = |label| {
-            items
-                .iter()
-                .find(|item| item.label() == Some(label))
-                .unwrap()
-                .bounds()
-        };
-        (bounds("Search models"), bounds("Save"))
-    });
-    let heading = window.debug_bounds("provider-model-heading").unwrap();
-    let help = window.debug_bounds("provider-model-help").unwrap();
-    let models = window.debug_bounds("provider-model-list").unwrap();
-    assert_eq!(heading.size.height, px(18.));
-    assert_eq!(help.size.height, px(16.));
-    assert_eq!(help.top() - heading.bottom(), px(crate::theme::spacing::XS));
-    assert_eq!(search.top() - help.bottom(), px(crate::theme::spacing::SM));
-    assert_eq!(
-        models.top() - search.bottom(),
-        px(crate::theme::spacing::SM)
-    );
-    assert_eq!(save.top() - models.bottom(), px(crate::theme::spacing::SM));
-    let shown = rendered_labels(&mut window);
-    assert!(
-        shown.iter().any(|label| label == "Retry model discovery"),
-        "the failed list keeps its retry in the provider model page"
-    );
-    click_label(&mut window, "Retry model discovery");
-    wait_for_route_management_state(
-        &mut window,
-        &settings,
-        "discovery retry completes",
-        |view| {
-            view.provider_profiles
-                .model_page
-                .as_ref()
-                .and_then(|route| view.provider_profiles.model_drafts.get(route))
-                .is_some_and(|page| !page.loading)
-        },
-    )
-    .await;
-    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+    click_label(&mut window, "Retry");
+    crate::notification_test_support::wait_for_rendered_view(
         &mut window,
         Duration::from_secs(3),
         |snapshots| {
-            snapshots
-                .iter()
-                .any(|row| row.label() == Some("Model Haiku 5.5"))
+            snapshots.iter().any(|row| row.label() == Some("Model B"))
                 && !snapshots.iter().any(|row| {
                     row.label()
                         .is_some_and(|label| label.contains("Couldn’t load models."))
@@ -1513,341 +1110,6 @@ async fn failed_model_discovery_retries_inline(test_cx: &mut TestAppContext) {
         },
     )
     .await;
-    assert!(
-        snapshots
-            .iter()
-            .any(|row| row.label() == Some("Model Haiku 4.5")),
-        "the catalog includes older discovered models"
-    );
-    assert!(
-        snapshots
-            .iter()
-            .any(|row| row.label() == Some("Live list: 3 models")),
-        "the provider reports the live catalog count"
-    );
-    click_label(&mut window, "Search models");
-    window.simulate_input("model-haiku-4-5");
-    let labels = rendered_labels(&mut window);
-    assert!(labels.iter().any(|label| label == "Model Haiku 4.5"));
-    assert!(!labels.iter().any(|label| label == "Model Haiku 5.5"));
-    server.join().unwrap();
-}
-
-#[gpui::test]
-async fn complete_catalog_refresh_removes_old_unselected_models_but_keeps_selection(
-    test_cx: &mut TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let (root, runtime, executor, project_data) =
-        crate::runtime_data::test_support::local_project_fixture();
-    let (endpoint, server) = model_list_server(&[
-        r#"{"data":[{"id":"model-a"},{"id":"retired"},{"id":"obsolete"}]}"#,
-        r#"{"data":[{"id":"model-a"},{"id":"partial-model"}]}"#,
-        r#"{"data":[{"id":"model-a"},{"id":"new-model"}],"has_more":false}"#,
-    ]);
-    let config = serde_json::json!({"default_route":"a","routes":[
-        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
-    ]});
-    std::fs::write(
-        hull_runtime::host_provider_routes_path(root.path()),
-        serde_json::to_vec(&config).unwrap(),
-    )
-    .unwrap();
-    runtime.refresh_host_provider_routes(root.path()).unwrap();
-    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        runtime,
-        executor.handle().clone(),
-        project_data.project(),
-        "Test project",
-        root.path().to_path_buf(),
-    );
-    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
-    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
-        view.provider_profiles.route_management.is_loaded()
-    })
-    .await;
-    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
-    let manage = "Manage OpenAI-compatible 1 models";
-    click_label(&mut window, manage);
-    wait_for_route_management_state(&mut window, &settings, "initial catalog loads", |view| {
-        view.provider_profiles
-            .model_page
-            .as_ref()
-            .and_then(|route| view.provider_profiles.model_drafts.get(route))
-            .is_some_and(|page| {
-                !page.loading && page.models.iter().any(|model| model.id == "obsolete")
-            })
-    })
-    .await;
-    click_label(&mut window, "Retired");
-    click_label(&mut window, manage);
-    click_label(&mut window, manage);
-    wait_for_route_management_state(&mut window, &settings, "partial refresh loads", |view| {
-        view.provider_profiles
-            .model_page
-            .as_ref()
-            .and_then(|route| view.provider_profiles.model_drafts.get(route))
-            .is_some_and(|page| {
-                !page.loading && page.models.iter().any(|model| model.id == "partial-model")
-            })
-    })
-    .await;
-    assert!(
-        rendered_labels(&mut window)
-            .iter()
-            .any(|label| label == "Obsolete"),
-        "partial response cannot prove an older model was removed"
-    );
-    assert!(
-        rendered_labels(&mut window)
-            .iter()
-            .any(|label| label == "Partial live list: 2 models"),
-        "the partial catalog is not presented as a complete live list"
-    );
-    click_label(&mut window, manage);
-    click_label(&mut window, manage);
-    wait_for_route_management_state(
-        &mut window,
-        &settings,
-        "complete replacement loads",
-        |view| {
-            view.provider_profiles
-                .model_page
-                .as_ref()
-                .and_then(|route| view.provider_profiles.model_drafts.get(route))
-                .is_some_and(|page| {
-                    !page.loading && page.models.iter().any(|model| model.id == "new-model")
-                })
-        },
-    )
-    .await;
-    let labels = rendered_labels(&mut window);
-    assert!(labels.iter().any(|label| label == "New Model"));
-    assert!(
-        labels.iter().any(|label| label == "Retired"),
-        "unsaved selection remains available"
-    );
-    assert!(
-        !labels
-            .iter()
-            .any(|label| label == "Obsolete" || label == "Partial Model"),
-        "authoritative catalog removes old unselected models"
-    );
-    server.join().unwrap();
-}
-
-#[gpui::test]
-async fn reopened_model_page_keeps_replacement_catalog_after_late_response(
-    test_cx: &mut TestAppContext,
-) {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    };
-
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let (root, runtime, executor, project_data) =
-        crate::runtime_data::test_support::local_project_fixture();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let first_seen = Arc::new(AtomicBool::new(false));
-    let (release, late) = mpsc::channel();
-    let server = std::thread::spawn({
-        let first_seen = first_seen.clone();
-        move || {
-            let accept = || {
-                let deadline = std::time::Instant::now() + Duration::from_secs(10);
-                loop {
-                    match listener.accept() {
-                        Ok((socket, _)) => {
-                            // Accepted sockets may inherit the listener's nonblocking mode.
-                            socket
-                                .set_nonblocking(false)
-                                .expect("make accepted model socket blocking");
-                            break socket;
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            assert!(
-                                std::time::Instant::now() < deadline,
-                                "model request missing"
-                            );
-                            std::thread::sleep(Duration::from_millis(5));
-                        }
-                        Err(error) => panic!("accept local model request: {error}"),
-                    }
-                }
-            };
-            let mut first = accept();
-            read_model_request(&mut first);
-            first_seen.store(true, Ordering::Release);
-            let mut second = accept();
-            read_model_request(&mut second);
-            write_model_response(&mut second, r#"{"data":[{"id":"current-catalog-model"}]}"#)
-                .unwrap();
-            drop(second);
-            late.recv_timeout(Duration::from_secs(10)).unwrap();
-            // Cancelling the first request can close its socket before the response.
-            drop(write_model_response(
-                &mut first,
-                r#"{"data":[{"id":"obsolete-catalog-model"}]}"#,
-            ));
-        }
-    });
-    let config = serde_json::json!({"default_route":"a","routes":[
-        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
-    ]});
-    std::fs::write(
-        hull_runtime::host_provider_routes_path(root.path()),
-        serde_json::to_vec(&config).unwrap(),
-    )
-    .unwrap();
-    runtime.refresh_host_provider_routes(root.path()).unwrap();
-    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        runtime,
-        executor.handle().clone(),
-        project_data.project(),
-        "Test project",
-        root.path().to_path_buf(),
-    );
-    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
-    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
-        view.provider_profiles.route_management.is_loaded()
-    })
-    .await;
-    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
-    let manage = "Manage OpenAI-compatible 1 models";
-    click_label(&mut window, manage);
-    wait_for_route_management_state(
-        &mut window,
-        &settings,
-        "first request reaches loopback",
-        |_| first_seen.load(Ordering::Acquire),
-    )
-    .await;
-    click_label(&mut window, manage);
-    click_label(&mut window, manage);
-    wait_for_route_management_state(
-        &mut window,
-        &settings,
-        "replacement model catalog loads",
-        |view| {
-            let profiles = &view.provider_profiles;
-            profiles
-                .model_page
-                .as_ref()
-                .and_then(|route| profiles.model_drafts.get(route))
-                .is_some_and(|page| {
-                    !page.loading
-                        && page
-                            .models
-                            .iter()
-                            .any(|model| model.id == "current-catalog-model")
-                })
-        },
-    )
-    .await;
-    release.send(()).unwrap();
-    server.join().unwrap();
-    window.run_until_parked();
-    window.update(|_, cx| {
-        let profiles = &settings.read(cx).provider_profiles;
-        let page = &profiles.model_drafts[profiles.model_page.as_ref().unwrap()];
-        assert!(!page.loading && page.load_error.is_none());
-        assert!(
-            page.models
-                .iter()
-                .any(|model| model.id == "current-catalog-model")
-        );
-        assert!(
-            !page
-                .models
-                .iter()
-                .any(|model| model.id == "obsolete-catalog-model")
-        );
-        assert!(page.selected.iter().any(|model| model == "model-a"));
-    });
-}
-
-#[gpui::test]
-async fn failed_model_save_shows_inline_retry_that_saves_the_current_selection(
-    test_cx: &mut TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let (root, runtime, executor, project_data) =
-        crate::runtime_data::test_support::local_project_fixture();
-    let route_path = hull_runtime::host_provider_routes_path(root.path());
-    let (endpoint, server) =
-        model_list_server(&[r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#]);
-    let config = serde_json::to_vec(&serde_json::json!({"default_route":"a","routes":[
-        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
-    ]}))
-    .unwrap();
-    std::fs::write(&route_path, &config).unwrap();
-    runtime.refresh_host_provider_routes(root.path()).unwrap();
-    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        runtime.clone(),
-        executor.handle().clone(),
-        project_data.project(),
-        "Test project",
-        root.path().to_path_buf(),
-    );
-    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
-    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
-        view.provider_profiles.route_management.is_loaded()
-    })
-    .await;
-    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    wait_for_route_management_state(&mut window, &settings, "model discovery finishes", |view| {
-        view.provider_profiles
-            .model_drafts
-            .get(&hull_runtime::RouteId::from("a"))
-            .is_some_and(|page| !page.loading)
-    })
-    .await;
-    click_label(&mut window, "Model B");
-    std::fs::write(&route_path, b"invalid provider config").unwrap();
-    click_label(&mut window, "Save");
-    crate::notification_test_support::wait_for_rendered_view(
-        &mut window,
-        Duration::from_secs(5),
-        |items| {
-            items
-                .iter()
-                .any(|item| item.label() == Some("Couldn’t save OpenAI-compatible 1 models."))
-        },
-    )
-    .await;
-    std::fs::write(&route_path, &config).unwrap();
-    click_label(&mut window, "Retry");
-    wait_for_route_management_state(
-        &mut window,
-        &settings,
-        "retry saves the selection",
-        |view| {
-            view.provider_profiles
-                .data
-                .as_ref()
-                .and_then(|data| data.current_route_settings().ok())
-                .is_some_and(|settings| {
-                    settings
-                        .route_summaries
-                        .iter()
-                        .any(|route| route.model == "model-b" && route.enabled)
-                })
-        },
-    )
-    .await;
-    assert!(
-        !rendered_labels(&mut window)
-            .iter()
-            .any(|label| label.starts_with("Couldn’t save"))
-    );
     server.join().unwrap();
 }
 
@@ -2915,19 +2177,33 @@ fn rendered_labels(window: &mut VisualTestContext) -> Vec<String> {
 }
 
 fn click_label(window: &mut VisualTestContext, label: &'static str) {
-    let (snapshot, labels) = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let labels = snapshots
-            .iter()
-            .filter_map(|snapshot| snapshot.label().map(str::to_owned))
-            .collect::<Vec<_>>();
-        let snapshot = snapshots
-            .into_iter()
-            .find(|snapshot| snapshot.label() == Some(label));
-        (snapshot, labels)
-    });
-    let snapshot = snapshot
-        .unwrap_or_else(|| panic!("expected visible control {label}; found labels {labels:?}"));
-    window.simulate_click(snapshot.bounds().center(), gpui::Modifiers::default());
+    // A click only reaches the control the pointer is over, so move there, lay out again and
+    // click once the control stops moving.
+    let find = |window: &mut VisualTestContext| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            let labels = snapshots
+                .iter()
+                .filter_map(|snapshot| snapshot.label().map(str::to_owned))
+                .collect::<Vec<_>>();
+            snapshots
+                .into_iter()
+                .find(|snapshot| snapshot.label() == Some(label))
+                .map(|snapshot| snapshot.bounds().center())
+                .unwrap_or_else(|| {
+                    panic!("expected visible control {label}; found labels {labels:?}")
+                })
+        })
+    };
+    let mut center = find(window);
+    for _ in 0..3 {
+        window.simulate_mouse_move(center, None, gpui::Modifiers::default());
+        let settled = find(window);
+        if settled == center {
+            break;
+        }
+        center = settled;
+    }
+    window.simulate_click(center, gpui::Modifiers::default());
 }

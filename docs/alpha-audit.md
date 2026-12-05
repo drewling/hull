@@ -27,6 +27,8 @@ To work in FigCraft, join the live file as a guest with `figcraft-cli mcp` and `
 
 Done: sign-in, model catalog and model menu landed (see Git history). Model code in the app is still large because it is keyboard, focus and accessibility plumbing that `AGENTS.md` requires; shrink it only with the shared-component work in B and D.
 
+A4 (open): app model code is 2,355 lines (`model_picker.rs` 413, `choices.rs` 146, `menu.rs` 188, `discovery.rs` 142, `model_catalog.rs` 40, `composer_pill/model_menu.rs` 554, `model_chip.rs` 529, `settings_view/providers/model_page.rs` 343), against a target under 700. The settings model page, the picker's discovery and catalog types and the menu rows are already minimal; what remains is: the chip's focus-restore and keyboard wrapper, inactive and status chip variants (`model_chip.rs`), the picker's save retry, pending/failed state and send blockers that `seat_view/provider_recovery.rs`, `welcome.rs` and `send.rs` read, and a hand-rolled searchable menu (the vendored `Select` has no search). Reaching the target needs one searchable popover in `components.rs` shared by the model menu, the effort menu and the default-model select, plus moving the send and recovery checks off the picker (D).
+
 ## B. Glass and shared surfaces
 
 Why: FigCraft specifies one glass system: one native underlay (`control_glass.rs`, `NSGlassEffectView`) and a separate desktop blur for the sidebar. The owner has ruled out fallbacks in alpha: no opaque fallback surface; the system material handles the accessibility settings itself. The app has the one mechanism, but glass is an opt-in flag at each call site with three different hand-rolled opaque fallbacks, so some controls are glass that FigCraft draws solid.

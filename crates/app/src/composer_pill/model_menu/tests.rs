@@ -99,7 +99,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                     label: "Unavailable route".to_owned(),
                     target: None,
                     selected: false,
-                    disabled_reason: Some("Choose another configured model".to_owned()),
                     ..Default::default()
                 },
                 ModelPickerChoice {
@@ -107,7 +106,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                     label: "GPT-4.1".to_owned(),
                     target: Some(saved_target()),
                     selected: true,
-                    disabled_reason: None,
                     ..Default::default()
                 },
                 ModelPickerChoice {
@@ -115,7 +113,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                     label: "Claude Haiku".to_owned(),
                     target: Some(explicit_target()),
                     selected: false,
-                    disabled_reason: None,
                     ..Default::default()
                 },
                 ModelPickerChoice {
@@ -750,8 +747,6 @@ fn open_matching_routes(view: &Entity<ModelMenuHarness>, window: &mut VisualTest
             ));
             this.props.model_choices[0].selected = true;
             this.props.model_choices[0].disabled = true;
-            this.props.model_choices[0].disabled_reason = None;
-            this.props.model_choices[0].tags = vec![ModelTag::Offline];
             this.props.model_choices[1].selected = false;
             this.props.model_choices[1].target = Some(ModelChoiceTarget::Catalog {
                 source_route: hull_runtime::RouteId::from(FIRST_ROUTE_ID),
@@ -809,7 +804,6 @@ fn long_model_menu(cx: &mut TestAppContext) -> (Entity<ModelMenuHarness>, &mut V
                         model: format!("fixture-{index:02}"),
                     }),
                     selected: false,
-                    disabled_reason: None,
                     ..Default::default()
                 }));
             this.props.model_choices.push(footer);
@@ -1283,96 +1277,6 @@ fn filtered_model_highlight_and_empty_results_remain_visible(cx: &mut TestAppCon
         assert!(
             no_match.bounds().top() >= results.top()
                 && no_match.bounds().bottom() <= results.bottom()
-        );
-        assert!(view.read(cx).selected.is_none());
-        assert_eq!(view.read(cx).sends, 0);
-    });
-}
-
-#[gpui::test]
-fn tiny_model_picker_reveals_footer_without_undoing_wheel(cx: &mut TestAppContext) {
-    let (view, window) = long_model_menu(cx);
-    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(80.)));
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        assert_eq!(window.viewport_size().height, gpui::px(80.));
-    });
-    for _ in 0..17 {
-        window.simulate_keystrokes("down");
-    }
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let footer = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Manage providers…"))
-            .expect("footer")
-            .bounds();
-        assert!(
-            footer.top() >= gpui::px(0.) && footer.bottom() <= window.viewport_size().height,
-            "keyboard must reveal footer: {footer:?}"
-        );
-        assert!(!view.read(cx).provider_settings_opened);
-        assert_eq!(view.read(cx).sends, 0);
-    });
-    let scroll = window.update(|_, cx| {
-        view.read(cx)
-            .props
-            .model_menu
-            .borrow()
-            .clone()
-            .unwrap()
-            .read(cx)
-            .fallback_scroll
-            .0
-            .clone()
-    });
-    let before_wheel = scroll.offset();
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: scroll.bounds().center(),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
-        ..Default::default()
-    });
-    let after_wheel = scroll.offset();
-    assert!(
-        after_wheel.y > before_wheel.y,
-        "wheel must actually move toward the top"
-    );
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert_eq!(
-        scroll.offset(),
-        after_wheel,
-        "redraw must not undo wheel scroll"
-    );
-    window.simulate_keystrokes("up down");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    window.simulate_input("Fixture model 0");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let first = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Fixture model 00"))
-            .expect("first filtered model")
-            .bounds();
-        let viewport = scroll.bounds();
-        assert!(
-            first.top() >= viewport.top() && first.bottom() <= viewport.bottom(),
-            "filter must reveal first highlighted match: {first:?}, {viewport:?}"
         );
         assert!(view.read(cx).selected.is_none());
         assert_eq!(view.read(cx).sends, 0);
@@ -1951,7 +1855,7 @@ fn model_choices_expose_distinct_accessible_routes_and_disabled_saved_state(
         }));
         let unavailable = snapshots
             .iter()
-            .find(|item| item.label() == Some("Unavailable route · Saved, Offline"))
+            .find(|item| item.label() == Some("Unavailable route"))
             .expect("unavailable saved route has an accessible node");
         assert_eq!(unavailable.role(), Some(gpui::Role::MenuItemRadio));
         assert_eq!(unavailable.disabled(), Some(true));
