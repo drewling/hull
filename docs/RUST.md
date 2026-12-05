@@ -1,17 +1,17 @@
 # Rust and GPUI rules
 
-Build the simplest thing through existing seams. Ratchets in `scripts/check` only go down; workspace deny lints fail CI.
+Build the simplest thing through existing seams. Workspace deny lints fail CI; `scripts/check` counts are a report, not a gate.
 
 ## Shape
 
-- Production files: at most 600 lines; functions: at most 60 lines, 5 arguments and 1 bool parameter; structs: at most 2 bool fields. Move inline test modules over 150 lines to `<module>/tests.rs`. Test-only files use `tests.rs`, `tests/*.rs` or `test_support.rs`. Split large files by feature, not technical layer; crate READMEs are at most 15 lines.
+- Keep files and functions small enough to read in one sitting, but never split one to meet a number: a one-use helper or an extra file is worse than a long function. Prefer few arguments and enums over bool flags. Test-only files use `tests.rs`, `tests/*.rs` or `test_support.rs`. Split large files by feature, not technical layer; crate READMEs are at most 15 lines.
 - Use `name.rs` plus `name/`, no new `mod.rs` or `#[path]`. Prefer existing files, default to `pub(crate)`, and require another production caller for a `pub fn`.
 - Full-word names say what a thing is; no `hull_` module prefixes, process codes, `legacy` paths or `serde(default)` on persisted-only types while alpha has no migrations.
 - Borrow unless storing; clone an `Arc`, not its data. Restructure rather than clone in loops. No `Rc<RefCell<..>>` in props. Shared mutable state is `Arc<Mutex<T>>` owned by one subsystem, not a god struct field.
 
 ## Errors and async
 
-- Libraries have one `thiserror` enum per crate boundary, at most 15 variants, all constructed in production; callers match `kind()`, not dozens of variants. `anyhow` is for binaries only. No `Result<_, String>` across crate boundaries. Errors identify the failing provider, server or path and reach the UI; scrub secrets and truncate provider errors to 300 characters, not an allowlist summary.
+- Libraries have one `thiserror` enum per crate boundary with every variant constructed in production; callers match `kind()`, not dozens of variants. `anyhow` is for binaries only. No `Result<_, String>` across crate boundaries. Errors identify the failing provider, server or path and reach the UI; scrub secrets and truncate provider errors to 300 characters, not an allowlist summary.
 - No production `unwrap`, `expect`, `panic!` or indexing that can panic. Never ignore a `Result` or future: log it, or explain `.ok()` for an update on a released gpui entity. Best-effort process kills ignore ESRCH and warn otherwise. Suppress lints only with `#[expect(lint, reason = "...")]`.
 - One Tokio host per surface binary; libraries receive a `Handle`, never construct runtimes. Store is synchronous, one `Mutex<Connection>`; Runtime uses `spawn_blocking`, with read-modify-write in one transaction. Never hold a lock or `RefCell` guard across `.await`, or block the UI thread with sync Store/file IO or `block_on`.
 - Cancel through a run's `CancellationToken`, shutdown `TaskTracker` or owning gpui `Task`. No generation counters, redundant admission semaphores or operation counters.
@@ -22,7 +22,7 @@ Build the simplest thing through existing seams. Ratchets in `scripts/check` onl
 
 Dependencies flow `core <- store/providers/mcp/voice <- runtime <- app/cli`; `voice` is also used directly by app behind its feature and by CLI for model install. `scripts/check-deps` enforces edges. gpui, tracing-subscriber, dotenvy, clap and anyhow are surface-only.
 
-- Core owns domain records and pure validation; no IO, UI formatting, audio or provider code. Store owns tables/queries, with project filesystem IO only in `persistence.rs`. Queried/constrained data is a column, not `json_extract`; each table names its GOAL item and the table count only falls.
+- Core owns domain records and pure validation; no IO, UI formatting, audio or provider code. Store owns tables/queries, with project filesystem IO only in `persistence.rs`. Queried/constrained data is a column, not `json_extract`; each table names its GOAL item.
 - Runtime is the app/CLI API: intent methods and DTOs, run IDs assigned there, no store type re-exports. App owns views/entity models, not orchestration, wake dispatch or retry policy. CLI uses Runtime, plus voice for model installation.
 - Tools use one `RuntimeTool` implementation and registration, not a closed enum or per-tool dispatch chain. One fake provider is re-exported as `hull_runtime::testing`; one integration binary per crate. No `*_for_test` methods or test-only production fields. Tests protect user behavior or costly silent failures, not wiring. `#[cfg(test)]` is for `mod` and `use` items.
 - Transcript records use typed entry kinds, not records the prompt builder must later filter out.
