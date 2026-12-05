@@ -819,6 +819,8 @@ async fn discover_keeps_partial_refresh_error_after_prior_success(cx: &mut gpui:
     executor
         .block_on(runtime.add_github_skill_repository("example-org/skills".into()))
         .unwrap();
+    let sources_path = root.path().join("skill-sources.json");
+    let sources = std::fs::read(&sources_path).unwrap();
     let data = RuntimeHostData::for_test(
         runtime.clone(),
         executor.handle().clone(),
@@ -860,7 +862,7 @@ async fn discover_keeps_partial_refresh_error_after_prior_success(cx: &mut gpui:
         )
         .await;
 
-    std::fs::write(root.path().join("skill-sources.json"), b"{").unwrap();
+    std::fs::write(&sources_path, b"{").unwrap();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.set_context(Some(data.clone()), None, cx)
@@ -884,6 +886,21 @@ async fn discover_keeps_partial_refresh_error_after_prior_success(cx: &mut gpui:
         assert!(view.destinations.iter().any(|item| item.id == source.id));
         assert!(view.read_error.is_some());
     });
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .map(|item| item.bounds().center())
+            .expect("skill discovery retry is visible in the page");
+    });
+    std::fs::write(&sources_path, sources).unwrap();
+    window.simulate_click(retry, gpui::Modifiers::default());
+    window
+        .real_condition(&view, "Skill discovery retry", |view, _| {
+            !view.loading && view.read_error.is_none()
+        })
+        .await;
     runtime
         .shutdown(ShutdownMode::Drain)
         .await
