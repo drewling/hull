@@ -294,10 +294,14 @@ pub(crate) fn settings_search_input(input: Input, cx: &gpui::App) -> Input {
     gpui::Styled::h(search_input(input, cx), px(crate::theme::CONTROL_HEIGHT))
 }
 
-pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> Button {
+pub(crate) fn select_trigger(
+    id: impl Into<gpui::ElementId>,
+    disabled: bool,
+    cx: &gpui::App,
+) -> Button {
     let theme = cx.hull_theme();
     style_action_button(
-        button.dropdown_caret(true),
+        Button::new(id).dropdown_caret(true),
         ActionVariant::Quiet,
         ActionSize::Default,
     )
@@ -340,7 +344,12 @@ pub(crate) enum ActionSize {
     Default,
 }
 
-pub(crate) fn apply_action_variant(button: Button, variant: ActionVariant) -> Button {
+/// A button of this tone whose size and shape the caller sets itself.
+pub(crate) fn variant_button(id: impl Into<gpui::ElementId>, variant: ActionVariant) -> Button {
+    apply_action_variant(Button::new(id), variant)
+}
+
+fn apply_action_variant(button: Button, variant: ActionVariant) -> Button {
     match variant {
         ActionVariant::Primary => button.primary().glass(),
         ActionVariant::Default => button.outline().glass(),
@@ -431,6 +440,26 @@ pub(crate) fn composer_menu_row(keyboard_highlight: bool, cx: &gpui::App) -> gpu
         .text_size(px(crate::theme::BODY_SIZE))
         .text_color(cx.hull_theme().text)
         .when(keyboard_highlight, |row| composer_menu_row_focus(row, cx))
+}
+
+/// The clickable, non-focusable wrapper every menu row sits in. `checked` is
+/// `Some` for radio rows and `None` for plain items.
+pub(crate) fn menu_row_button(
+    id: impl Into<gpui::ElementId>,
+    checked: Option<bool>,
+    label: impl Into<gpui::SharedString>,
+) -> gpui_kit::base::Button {
+    gpui_kit::base::Button::new(id)
+        .role(if checked.is_some() {
+            gpui::Role::MenuItemRadio
+        } else {
+            gpui::Role::MenuItem
+        })
+        .when_some(checked, |row, on| row.aria_toggled(on.into()))
+        .accessibility_label(label)
+        .focusable(false)
+        .tab_stop(false)
+        .w_full()
 }
 
 pub(crate) fn composer_menu_row_focus<T: gpui::Styled>(row: T, cx: &gpui::App) -> T {

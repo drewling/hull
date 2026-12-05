@@ -28,37 +28,26 @@ impl ModelMenu {
     ) -> gpui_kit::base::Button {
         let model_choice = is_model(choice);
         let target = choice.target.clone();
-        gpui_kit::base::Button::new(("model-choice-action", index))
-            .role(if model_choice {
-                gpui::Role::MenuItemRadio
-            } else {
-                gpui::Role::MenuItem
-            })
-            .when(model_choice, |item| {
-                item.aria_toggled(choice.selected.into())
-            })
-            .accessibility_label(choice_accessible_label(
-                choice,
-                self.route_suffix(index).as_deref(),
-            ))
-            .disabled(!enabled(choice))
-            .focusable(false)
-            .tab_stop(false)
-            .w_full()
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let Some(target) = target.as_ref() else {
-                    return;
-                };
-                let query = this.search.read(cx).value().to_lowercase();
-                let Some(index) = this.choices.iter().position(|choice| {
-                    enabled(choice)
-                        && choice.target.as_ref() == Some(target)
-                        && Self::visible(choice, &query)
-                }) else {
-                    return;
-                };
-                this.activate(index, window, cx);
-            }))
+        crate::components::menu_row_button(
+            ("model-choice-action", index),
+            model_choice.then_some(choice.selected),
+            choice_accessible_label(choice, self.route_suffix(index).as_deref()),
+        )
+        .disabled(!enabled(choice))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            let Some(target) = target.as_ref() else {
+                return;
+            };
+            let query = this.search.read(cx).value().to_lowercase();
+            let Some(index) = this.choices.iter().position(|choice| {
+                enabled(choice)
+                    && choice.target.as_ref() == Some(target)
+                    && Self::visible(choice, &query)
+            }) else {
+                return;
+            };
+            this.activate(index, window, cx);
+        }))
     }
 
     /// Shows the safe provider-and-ordinal label when another listed model has the same name.

@@ -2,8 +2,7 @@ use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, LABEL_SIZE, META_SIZE, 
 use gpui::{Context, DismissEvent, Render, Window, div, prelude::*, px};
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
-    ElementExt as _, Icon, Sizable, ThemeStyled as _, button::Button, input::Input,
-    tooltip::Tooltip,
+    ElementExt as _, Icon, Sizable, ThemeStyled as _, input::Input, tooltip::Tooltip,
 };
 use gpui_kit::TestSupportExt;
 
@@ -229,14 +228,14 @@ impl Render for ModelMenu {
                                         .child(div().min_w_0().truncate().child(message)),
                                 )
                                 .child(
-                                    crate::components::apply_action_variant(
-                                        Button::new("model-search-clear")
-                                            .accessibility_label("Clear search")
-                                            .w_full()
-                                            .h(px(CONTROL_HEIGHT))
-                                            .menu_row_style(cx),
+                                    crate::components::variant_button(
+                                        "model-search-clear",
                                         crate::components::ActionVariant::Quiet,
                                     )
+                                    .accessibility_label("Clear search")
+                                    .w_full()
+                                    .h(px(CONTROL_HEIGHT))
+                                    .menu_row_style(cx)
                                     .child(
                                         div()
                                             .w_full()

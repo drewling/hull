@@ -9,7 +9,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, WeakEntity, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable, WindowExt,
+    Disableable, Icon, IconName, WindowExt,
     button::Button,
     dialog::{DialogAction, DialogContent, DialogFooter},
     menu::{DropdownMenu, PopupMenuItem},
@@ -454,26 +454,21 @@ fn render_install_footer(
         && !display.sources.is_empty();
     footer.child(
         DialogAction::new().child(
-            Button::new(format!("confirm-add-github-skill-{candidate_key}"))
-                .label(action_label)
-                .map(|button| {
-                    if matches!(display.status, InstallDialogStatus::Ready) {
-                        crate::components::style_action_button(
-                            button,
-                            crate::components::ActionVariant::Primary,
-                            crate::components::ActionSize::Default,
-                        )
-                        .w(px(READY_INSTALL_ACTION_WIDTH))
-                    } else {
-                        crate::components::style_action_button(
-                            button,
-                            crate::components::ActionVariant::Default,
-                            crate::components::ActionSize::Default,
-                        )
-                        .with_size(gpui_component::Size::Medium)
-                    }
-                })
-                .disabled(!action_enabled),
+            crate::components::action_button(
+                format!("confirm-add-github-skill-{candidate_key}"),
+                if matches!(display.status, InstallDialogStatus::Ready) {
+                    crate::components::ActionVariant::Primary
+                } else {
+                    crate::components::ActionVariant::Default
+                },
+                crate::components::ActionSize::Default,
+            )
+            .label(action_label)
+            .when(
+                matches!(display.status, InstallDialogStatus::Ready),
+                |button| button.w(px(READY_INSTALL_ACTION_WIDTH)),
+            )
+            .disabled(!action_enabled),
         ),
     )
 }
@@ -496,7 +491,7 @@ fn render_destination_picker(
     let label = selected.map_or_else(|| "No destination".to_owned(), destination_label);
     let selected_id = selected_id.cloned();
     let disabled = sources.is_empty() || busy;
-    crate::components::select_trigger(Button::new("github-skill-destination"), disabled, cx)
+    crate::components::select_trigger("github-skill-destination", disabled, cx)
         .label(label)
         .w_full()
         .disabled(disabled)

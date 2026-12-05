@@ -113,41 +113,37 @@ impl Render for EffortMenu {
                     .enumerate()
                     .map(|(index, (choice, label))| {
                         let checked = self.effort.as_deref() == choice;
-                        gpui_kit::base::Button::new(("effort-choice", index))
-                            .role(gpui::Role::MenuItemRadio)
-                            .aria_toggled(checked.into())
-                            .accessibility_label(label)
-                            .focusable(false)
-                            .tab_stop(false)
-                            .w_full()
-                            .menu_row_style(cx)
-                            .px_0()
-                            .hover(|row| row.bg(theme.hover))
-                            .active(|row| row.bg(theme.selected))
-                            .child(
-                                crate::components::composer_menu_row(
-                                    self.highlighted == Some(index)
-                                        && window.last_input_was_keyboard(),
-                                    cx,
-                                )
-                                .justify_between()
-                                .when(
-                                    self.highlighted == Some(index)
-                                        && window.last_input_was_keyboard(),
-                                    |row| row.bg(theme.hover),
-                                )
-                                .child(label)
-                                .when(checked, |row| {
-                                    row.child(
-                                        Icon::new(IconName::Check)
-                                            .with_size(px(INLINE_ICON_SIZE))
-                                            .text_color(theme.text),
-                                    )
-                                }),
+                        crate::components::menu_row_button(
+                            ("effort-choice", index),
+                            Some(checked),
+                            label,
+                        )
+                        .menu_row_style(cx)
+                        .px_0()
+                        .hover(|row| row.bg(theme.hover))
+                        .active(|row| row.bg(theme.selected))
+                        .child(
+                            crate::components::composer_menu_row(
+                                self.highlighted == Some(index) && window.last_input_was_keyboard(),
+                                cx,
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.choose(choice.map(str::to_owned), cx);
-                            }))
+                            .justify_between()
+                            .when(
+                                self.highlighted == Some(index) && window.last_input_was_keyboard(),
+                                |row| row.bg(theme.hover),
+                            )
+                            .child(label)
+                            .when(checked, |row| {
+                                row.child(
+                                    Icon::new(IconName::Check)
+                                        .with_size(px(INLINE_ICON_SIZE))
+                                        .text_color(theme.text),
+                                )
+                            }),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.choose(choice.map(str::to_owned), cx);
+                        }))
                     }),
             )
     }
