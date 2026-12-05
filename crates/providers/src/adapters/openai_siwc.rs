@@ -158,10 +158,12 @@ impl OpenAiSiwcSessionManager {
         let listener = TcpListener::bind(("127.0.0.1", 1455))
             .await
             .map_err(|error| {
-                record_begin_failure(
-                    BeginFailureStep::LoopbackBind,
-                    OAuthError::with_source(error),
-                )
+                let cause = if error.kind() == std::io::ErrorKind::AddrInUse {
+                    OAuthError::CallbackPortInUse
+                } else {
+                    OAuthError::with_source(error)
+                };
+                record_begin_failure(BeginFailureStep::LoopbackBind, cause)
             })?;
         let address = listener.local_addr().map_err(|error| {
             record_begin_failure(
