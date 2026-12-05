@@ -47,7 +47,6 @@ pub(super) async fn seed_instruction(
     runtime
         .set_routine_paused(hull_core::SetRoutinePausedInput {
             routine,
-            expected_revision: RoutineRevision::FIRST,
             paused_at: Timestamp::now(),
             paused: true,
         })
