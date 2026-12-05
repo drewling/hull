@@ -15,7 +15,7 @@ fn catalog_models(models: impl IntoIterator<Item = (RouteId, String)>) -> Vec<Di
                 max_output_tokens: None,
                 pricing: None,
             },
-            source: ModelCatalogSource::Live,
+            source: ModelSource::Live,
         })
         .collect()
 }

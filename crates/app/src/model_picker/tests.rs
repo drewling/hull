@@ -347,7 +347,6 @@ async fn dismissing_picker_cancels_provider_model_discovery(test_cx: &mut gpui::
     let (_root, runtime, executor, data) =
         crate::runtime_data::test_support::local_project_fixture();
     let cancellation = CancellationToken::new();
-    let request_cancellation = cancellation.child_token();
     struct Harness;
     impl gpui::Render for Harness {
         fn render(
@@ -359,7 +358,7 @@ async fn dismissing_picker_cancels_provider_model_discovery(test_cx: &mut gpui::
         }
     }
     let (_, window) = test_cx.add_window_view(|_, _| Harness);
-    window.update(|window, cx| {
+    window.update(|_, cx| {
         let picker = cx.new(|_| {
             let model_data =
                 crate::runtime_data::RuntimeModelData::new(data.host_data(), Some(data.project()));
@@ -368,10 +367,9 @@ async fn dismissing_picker_cancels_provider_model_discovery(test_cx: &mut gpui::
             picker.discovery_cancellation = Some(cancellation.clone());
             picker
         });
-        picker.update(cx, |picker, cx| picker.set_open(false, window, cx));
+        picker.update(cx, |picker, cx| picker.set_open(false, cx));
     });
     assert!(cancellation.is_cancelled());
-    assert!(request_cancellation.is_cancelled());
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();

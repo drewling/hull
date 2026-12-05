@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt as _;
 
-use super::{CatalogKey, IdentifiedRouteModelDiscovery, RouteModelDiscovery, catalog_key};
+use super::{CatalogKey, RouteModelDiscovery, RouteModels, catalog_key};
 use crate::{Runtime, RuntimeError};
 use hull_providers::{
     ProviderError, ProviderKind, ProviderModelList as ModelList, RouteAuth, RouteId,
@@ -165,7 +165,7 @@ impl Runtime {
     pub async fn cached_route_models(
         &self,
         route_id: RouteId,
-    ) -> Result<Option<IdentifiedRouteModelDiscovery>, RuntimeError> {
+    ) -> Result<Option<RouteModels>, RuntimeError> {
         let Some(data_dir) = self.inner.data_dir.as_deref() else {
             return Ok(None);
         };
@@ -193,12 +193,10 @@ impl Runtime {
         if catalog_key(&self.route_registry_snapshot()?, &route_id).as_ref() != Some(&key) {
             return Ok(None);
         }
-        Ok(cached.map(|cached| IdentifiedRouteModelDiscovery {
-            identity: Some(super::CatalogRequestIdentity(key)),
+        Ok(cached.map(|cached| RouteModels {
             outcome: RouteModelDiscovery::Complete {
                 models: cached.models,
             },
-            built_in: false,
             cached: true,
             authentication_required: false,
             refused: false,
@@ -234,27 +232,21 @@ impl Runtime {
         .map_err(|_| crate::ProviderConnectionError::RuntimeUnavailable)?
     }
 
-    /// Persists only successful live results whose route identity is still current.
+    /// Persists only complete live results for the route's current configuration.
     ///
     /// # Errors
     /// Returns an error if the registry or cache write fails.
-    pub async fn cache_route_models(
+    pub(super) async fn store_route_models(
         &self,
-        route_id: RouteId,
-        discovered: &IdentifiedRouteModelDiscovery,
+        route_id: &RouteId,
+        discovered: &RouteModels,
     ) -> Result<(), RuntimeError> {
         let Some(data_dir) = self.inner.data_dir.as_deref() else {
             return Ok(());
         };
-        if discovered.built_in || discovered.refused {
-            return Ok(());
-        }
-        let Some(key) = catalog_key(&self.route_registry_snapshot()?, &route_id) else {
+        let Some(key) = catalog_key(&self.route_registry_snapshot()?, route_id) else {
             return Ok(());
         };
-        if discovered.identity.as_ref().map(|identity| &identity.0) != Some(&key) {
-            return Ok(());
-        }
         let Some(path) = cache_path(data_dir, &key) else {
             return Ok(());
         };
@@ -326,9 +318,7 @@ mod tests {
         .unwrap();
         runtime.refresh_host_provider_routes(data_dir).unwrap();
         for (id, model) in [(&route, "old-account-model"), (&other, "other-route-model")] {
-            let key = catalog_key(&runtime.route_registry_snapshot().unwrap(), id).unwrap();
-            let discovered = IdentifiedRouteModelDiscovery {
-                identity: Some(super::super::CatalogRequestIdentity(key)),
+            let discovered = RouteModels {
                 outcome: RouteModelDiscovery::Complete {
                     models: vec![hull_providers::ProviderModel {
                         id: model.to_owned(),
@@ -339,15 +329,11 @@ mod tests {
                         supported_efforts: Vec::new(),
                     }],
                 },
-                built_in: false,
                 cached: false,
                 authentication_required: false,
                 refused: false,
             };
-            runtime
-                .cache_route_models(id.clone(), &discovered)
-                .await
-                .unwrap();
+            runtime.store_route_models(id, &discovered).await.unwrap();
         }
         assert!(
             runtime

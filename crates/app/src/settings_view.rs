@@ -81,7 +81,7 @@ const SETTINGS_PAGE_TOP: f32 = 46.0;
 pub(crate) enum SettingsEvent {
     RetryRuntime,
     ProviderChanged,
-    ProviderCredentialsChanged(hull_runtime::RouteId),
+    ProviderCredentialsChanged,
     ReturnToContext,
     PageSelected,
     AppearanceChanged(Option<gpui::WindowAppearance>),

@@ -244,7 +244,8 @@ async fn reopened_model_menu_keeps_cached_rows_and_selection(test_cx: &mut gpui:
     window.update(|_, cx| {
         assert!(
             picker.read(cx).status.is_none(),
-            "reopening cached rows does not report a failed live refresh"
+            "reopening cached rows does not report a failed live refresh: {:?}",
+            picker.read(cx).status
         );
     });
     stop_server.send(()).unwrap();
@@ -256,6 +257,75 @@ async fn reopened_model_menu_keeps_cached_rows_and_selection(test_cx: &mut gpui:
     );
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn a_credentials_change_replaces_the_picker_models_with_the_new_accounts(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let server_requests = requests.clone();
+    let server = std::thread::spawn(move || {
+        for body in [
+            r#"{"data":[{"id":"old-account-model"}],"has_more":false}"#,
+            r#"{"data":[{"id":"new-account-model"}],"has_more":false}"#,
+        ] {
+            let (mut socket, _) = listener.accept().unwrap();
+            server_requests.fetch_add(1, Ordering::SeqCst);
+            let mut request = [0; 4096];
+            let _ = socket.read(&mut request).unwrap();
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let config = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"local","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"base-model"}]});
+    std::fs::write(root.path().join("provider-routes.json"), config.to_string()).unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let (data, target, seat) = project_seat_fixture(&runtime, root.path(), &executor, "Account");
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    let offers = |label: &'static str| {
+        move |picker: &mut crate::model_picker::ModelPicker, _: &mut gpui::Context<_>| {
+            picker
+                .choices()
+                .iter()
+                .any(|choice| choice.label == crate::model_display::name(label))
+        }
+    };
+    window.condition(&picker, offers("old-account-model")).await;
+
+    window.update(|_, cx| picker.update(cx, |picker, cx| picker.provider_credentials_changed(cx)));
+
+    window.condition(&picker, offers("new-account-model")).await;
+    window.update(|_, cx| {
+        assert!(
+            !picker
+                .read(cx)
+                .choices()
+                .iter()
+                .any(|choice| choice.label == crate::model_display::name("old-account-model")),
+            "the previous account's models are gone"
+        );
+    });
+    server.join().unwrap();
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
 }
 
@@ -1015,7 +1085,7 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
     window
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
-    window.update(|window, cx| picker.update(cx, |picker, cx| picker.set_open(true, window, cx)));
+    window.update(|_, cx| picker.update(cx, |picker, cx| picker.set_open(true, cx)));
     let mut started = false;
     for _ in 0..250 {
         if first_started.try_recv().is_ok() {
@@ -1037,7 +1107,7 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
     window
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
-    window.update(|window, cx| picker.update(cx, |picker, cx| picker.set_open(true, window, cx)));
+    window.update(|_, cx| picker.update(cx, |picker, cx| picker.set_open(true, cx)));
     window
         .condition(&picker, |picker, _| {
             picker
@@ -1413,7 +1483,7 @@ async fn dismissing_model_menu_during_selection_load_does_not_leave_a_discovery_
             }),
         )
     });
-    window.update(|window, cx| picker.update(cx, |picker, cx| picker.set_open(false, window, cx)));
+    window.update(|_, cx| picker.update(cx, |picker, cx| picker.set_open(false, cx)));
     window.condition(&picker, |picker, _| !picker.open).await;
     assert!(window.update(|_, cx| picker.read(cx).is_loading()));
 

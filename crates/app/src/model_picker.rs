@@ -14,11 +14,11 @@ use std::rc::Rc;
 #[cfg(test)]
 pub(crate) const LOADING_MODEL_STATUS: &str = "Checking providers…";
 pub(crate) const MODEL_SELECTION_SAVED_FOR_NEXT_TURN: &str = "Saved for the next turn";
-pub(crate) const MODEL_DISCOVERY_FAILED: &str = "Couldn’t load models.";
 pub(crate) const NO_MODEL_SELECTED: &str = "No model selected";
 use tokio_util::sync::CancellationToken;
 
 use crate::composer_pill::{ModelChoiceTarget, ModelMenuNotice, ModelMenuState};
+use crate::model_catalog::ModelSource;
 use crate::runtime_data::RuntimeModelData;
 
 mod choices;
@@ -27,18 +27,11 @@ mod discovery;
 mod menu;
 pub(super) use menu::pending_failure_message;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ModelCatalogSource {
-    Live,
-    BuiltIn,
-    LastRecorded,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct DiscoveredModel {
     pub route_id: hull_runtime::RouteId,
     pub model: hull_runtime::ProviderModel,
-    pub source: ModelCatalogSource,
+    pub source: ModelSource,
 }
 
 fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool {
@@ -61,13 +54,11 @@ pub(crate) struct ModelPicker {
     selection: Option<SeatModelSelectionView>,
     settings: Option<HostProviderRouteSettings>,
     discovered_models: Vec<DiscoveredModel>,
-    discovered_model_identities: Vec<(hull_runtime::RouteId, hull_runtime::CatalogRequestIdentity)>,
-    discovery_reopen_routes: Vec<hull_runtime::RouteId>,
     discovery_cancellation: Option<CancellationToken>,
-    discovery_route_cancellations: Vec<(hull_runtime::RouteId, CancellationToken)>,
-    discovery_error: Option<CancellationToken>,
-    discovery_retry_routes: Vec<hull_runtime::RouteId>,
-    discovery_denied_routes: Vec<(hull_runtime::RouteId, hull_runtime::CatalogRequestIdentity)>,
+    /// First provider message from the last model load; the menu offers a refresh while set.
+    discovery_problem: Option<String>,
+    /// Shown once after a load whose list the endpoint did not confirm as complete.
+    discovery_note: Option<String>,
     reload_task: Option<Task<()>>,
     pub open: bool,
     pub menu: ModelMenuState,
@@ -89,13 +80,9 @@ impl ModelPicker {
             selection: None,
             settings: None,
             discovered_models: Vec::new(),
-            discovered_model_identities: Vec::new(),
-            discovery_reopen_routes: Vec::new(),
             discovery_cancellation: None,
-            discovery_route_cancellations: Vec::new(),
-            discovery_error: None,
-            discovery_retry_routes: Vec::new(),
-            discovery_denied_routes: Vec::new(),
+            discovery_problem: None,
+            discovery_note: None,
             reload_task: None,
             open: false,
             menu: std::rc::Rc::default(),
@@ -125,20 +112,14 @@ impl ModelPicker {
         if self.retry_choice.is_some() {
             window.remove_toast::<Self>(cx);
         }
-        self.discovery_error = None;
+        self.discovery_problem = None;
         self.save_cancellation.cancel();
         self.save_cancellation = CancellationToken::new();
-        if !self.data.same_host(&data) {
-            self.discovery_denied_routes.clear();
-        }
         self.data = data;
         self.seat = seat;
         self.selection = None;
         self.settings = None;
         self.discovered_models.clear();
-        self.discovered_model_identities.clear();
-        self.discovery_reopen_routes.clear();
-        self.discovery_retry_routes.clear();
         self.open = false;
         self.saving = false;
         self.saved_notice_pending = false;
@@ -147,36 +128,20 @@ impl ModelPicker {
         self.reload(cx);
     }
 
-    pub fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.open == open {
             return;
         }
         self.open = open;
-        if open {
-            self.discovery_denied_routes.retain(|(route, identity)| {
-                let changed = self
-                    .data
-                    .catalog_request_identity(route)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|current| current != *identity);
-                if changed && !self.discovery_reopen_routes.contains(route) {
-                    self.discovery_reopen_routes.push(route.clone());
-                }
-                !changed
-            });
-        }
         if !open {
             self.cancel_discovery();
             *self.menu.borrow_mut() = None;
-        }
-        if open && !self.saving && self.discovery_cancellation.is_none() {
-            if self.discovery_error.is_none() {
-                self.reload_selection(true, None, Some(window.window_handle()), cx);
-            } else if !self.discovery_reopen_routes.is_empty() {
-                let routes = self.discovery_reopen_routes.clone();
-                self.reload_selection(true, Some(routes), Some(window.window_handle()), cx);
-            }
+        } else if !self.saving
+            && self.discovery_cancellation.is_none()
+            && self.discovery_problem.is_none()
+        {
+            // A failed load waits for "Refresh models" or a sign-in change instead of repeating.
+            self.reload_selection(true, cx);
         }
         cx.notify();
     }
@@ -208,78 +173,20 @@ impl ModelPicker {
         }
     }
 
-    pub(crate) fn provider_credentials_changed(
-        &mut self,
-        base_route: &hull_runtime::RouteId,
-        cx: &mut Context<Self>,
-    ) {
-        let settings = self.data.current_route_settings().ok();
-        let settings = settings.as_ref().or(self.settings.as_ref());
-        let matches_route = |route: &hull_runtime::RouteId| {
-            route == base_route
-                || settings.is_some_and(|settings| {
-                    settings.route_summaries.iter().any(|summary| {
-                        &summary.id == route
-                            && summary.credential_route.as_ref() == Some(base_route)
-                    })
-                })
-        };
-        for (route, cancellation) in &self.discovery_route_cancellations {
-            if matches_route(route) {
-                cancellation.cancel();
-            }
+    /// A sign-in or sign-out changed what a provider will list, so ask again.
+    pub(crate) fn provider_credentials_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.saving {
+            self.discovered_models.clear();
+            self.reload_selection(true, cx);
         }
-        let mut cleared = Vec::new();
-        self.discovery_denied_routes.retain(|(route, _)| {
-            let matches = matches_route(route);
-            if matches {
-                cleared.push(route.clone());
-            }
-            !matches
-        });
-        if self.discovery_error.is_some() {
-            for route in cleared {
-                if !self.discovery_retry_routes.contains(&route) {
-                    self.discovery_retry_routes.push(route);
-                }
-            }
-        }
-        self.sync_open_menu(cx);
-        cx.notify();
     }
 
-    fn can_retry_discovery(&self, failure: &CancellationToken) -> bool {
-        !self.discovery_retry_routes.is_empty()
-            && !self.saving
-            && !self.loading
-            && self.discovery_cancellation.is_none()
-            && self
-                .discovery_error
-                .as_ref()
-                .is_some_and(|token| token == failure)
-    }
-
-    pub(crate) fn deactivate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn deactivate(&mut self, cx: &mut Context<Self>) {
         if self.open {
-            self.set_open(false, window, cx);
+            self.set_open(false, cx);
         } else {
             self.cancel_discovery();
         }
-    }
-
-    pub(crate) fn retry_discovery(
-        &mut self,
-        failure: &CancellationToken,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.open || !self.can_retry_discovery(failure) {
-            return;
-        }
-        self.discovery_error = None;
-        let routes = std::mem::take(&mut self.discovery_retry_routes);
-        self.set_open(false, window, cx);
-        self.reload_selection(true, Some(routes), Some(window.window_handle()), cx);
     }
 
     pub fn set_include_catalog(&mut self, include: bool) {
@@ -293,7 +200,7 @@ impl ModelPicker {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.reload_selection(false, None, None, cx);
+        self.reload_selection(false, cx);
     }
 
     pub fn select(
@@ -305,12 +212,16 @@ impl ModelPicker {
         let target = match target {
             ModelChoiceTarget::RefreshSelection => {
                 if !self.loading && !self.saving {
-                    self.reload_selection(false, None, None, cx);
+                    self.reload_selection(false, cx);
                 }
                 return;
             }
-            ModelChoiceTarget::RetryDiscovery(failure) => {
-                self.retry_discovery(&failure, window, cx);
+            ModelChoiceTarget::RetryDiscovery => {
+                if !self.loading && !self.saving {
+                    self.set_open(false, cx);
+                    self.discovered_models.clear();
+                    self.reload_selection(true, cx);
+                }
                 return;
             }
             target => target,
@@ -554,7 +465,7 @@ async fn save_model_choice(
         }
         ModelChoiceTarget::OpenSettings
         | ModelChoiceTarget::RefreshSelection
-        | ModelChoiceTarget::RetryDiscovery(_) => {
+        | ModelChoiceTarget::RetryDiscovery => {
             return Err(());
         }
     };

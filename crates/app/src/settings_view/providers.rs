@@ -741,7 +741,6 @@ impl ProviderProfiles {
                     && !page.discovery_retryable
                 {
                     page.load_error = None;
-                    page.discovery_dismissed = false;
                 }
                 let Some(index) = profiles
                     .rows
@@ -771,9 +770,7 @@ impl ProviderProfiles {
                     this.update(cx, |view, cx| {
                         view.provider_profiles
                             .credentials_changed(&route_id, window, cx);
-                        cx.emit(super::SettingsEvent::ProviderCredentialsChanged(
-                            route_id.clone(),
-                        ));
+                        cx.emit(super::SettingsEvent::ProviderCredentialsChanged);
                     })
                     .ok();
                 })

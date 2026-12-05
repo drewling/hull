@@ -18,6 +18,7 @@ mod interaction_motion;
 mod keymap;
 mod launch;
 mod list_nav;
+mod model_catalog;
 mod model_display;
 mod model_picker;
 mod notices;

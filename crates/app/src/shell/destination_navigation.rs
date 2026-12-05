@@ -406,12 +406,12 @@ impl AppShell {
                     view.update(cx, |view, cx| view.provider_settings_changed(cx));
                 }
             }
-            crate::settings_view::SettingsEvent::ProviderCredentialsChanged(route) => {
+            crate::settings_view::SettingsEvent::ProviderCredentialsChanged => {
                 for view in [self.hull_conversation.as_ref(), self.seat_view.as_ref()]
                     .into_iter()
                     .flatten()
                 {
-                    view.update(cx, |view, cx| view.provider_credentials_changed(route, cx));
+                    view.update(cx, |view, cx| view.provider_credentials_changed(cx));
                 }
             }
             crate::settings_view::SettingsEvent::ReturnToContext => {
