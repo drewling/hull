@@ -806,45 +806,7 @@ async fn failed_model_save_toast_retries_without_changing_the_selected_model(
         .executor()
         .advance_clock(std::time::Duration::from_secs(9));
     window.run_until_parked();
-    let dismiss = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        use crate::toast_stack::ToastWindowExt as _;
-        assert!(window.has_toast::<crate::model_picker::ModelPicker>(cx));
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !snapshots
-                .iter()
-                .any(|item| item.visible() && item.label() == Some("Retry changing model"))
-        );
-        snapshots
-            .into_iter()
-            .find(|item| item.visible() && item.label() == Some("Dismiss"))
-            .unwrap()
-            .bounds()
-            .center()
-    });
-    window.simulate_click(dismiss, gpui::Modifiers::default());
-    let fading_retry = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.visible() && item.label() == Some("Retry"))
-            .unwrap()
-            .bounds()
-            .center()
-    });
-    window.simulate_click(fading_retry, gpui::Modifiers::default());
-    window.update(|_, cx| {
-        assert!(
-            picker.read(cx).submission_blocker().is_none(),
-            "dismissed toast Retry must not start a save"
-        );
-    });
-    window
-        .executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    window.run_until_parked();
-    crate::notification_test_support::wait_for_rendered_view(
+    let retry = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(3),
         |snapshots| {
@@ -853,16 +815,28 @@ async fn failed_model_save_toast_retries_without_changing_the_selected_model(
                 .any(|item| item.visible() && item.label() == Some("Retry changing model"))
         },
     )
-    .await;
+    .await
+    .into_iter()
+    .find(|item| item.visible() && item.label() == Some("Retry changing model"))
+    .unwrap()
+    .bounds()
+    .center();
     window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
         window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !snapshots
-                .iter()
-                .any(|item| item.visible() && item.label() == Some("Couldn’t change model."))
-        );
+        assert!(!window.has_toast::<crate::model_picker::ModelPicker>(cx));
     });
+    window.simulate_click(retry, gpui::Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |snapshots| {
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t change model."))
+        },
+    )
+    .await;
     assert_eq!(
         executor
             .block_on(runtime.seat_model_selection(target.project, target.seat))

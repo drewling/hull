@@ -103,7 +103,6 @@ impl SeatView {
             crate::toast_stack::Notice::error()
                 .id1::<Self>(key)
                 .message("Couldn’t load commands.")
-                .persistent()
                 .with_dismiss("command-discovery-dismiss")
                 .on_dismiss(move |_, cx| {
                     dismiss

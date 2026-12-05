@@ -383,7 +383,6 @@ impl ModelPicker {
                 window.push_toast(
                     crate::toast_stack::Notice::error()
                         .id::<Self>()
-                        .persistent()
                         .with_dismiss("model-picker-save-dismiss")
                         .on_dismiss(move |_, cx| {
                             dismiss_active.set(false);

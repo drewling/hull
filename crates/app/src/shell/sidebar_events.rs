@@ -164,7 +164,6 @@ impl AppShell {
             Notice::error()
                 .id::<ArchiveFailureToast>()
                 .message("Could not save project changes.")
-                .persistent()
                 .with_dismiss("dismiss-archive-project-error")
                 .on_dismiss(move |_, cx| {
                     drop(dismiss_shell.update(cx, |shell, cx| {

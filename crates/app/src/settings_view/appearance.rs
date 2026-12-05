@@ -38,7 +38,6 @@ impl SettingsView {
             crate::toast_stack::Notice::error()
                 .id::<AppearanceSaveToast>()
                 .message("Couldn’t save appearance.")
-                .persistent()
                 .with_dismiss("dismiss-appearance-save")
                 .on_dismiss(move |_, cx| {
                     drop(dismiss_view.update(cx, |view, cx| {

@@ -236,7 +236,6 @@ fn notice_reports_only_fully_visible_message(cx: &mut gpui::TestAppContext) {
         window.push_toast(
             Notice::default()
                 .message("Installing /tmp/skill")
-                .persistent()
                 .on_full_message(move |_, _| observed.set(true)),
             cx,
         );
@@ -257,7 +256,6 @@ fn notice_reports_only_fully_visible_message(cx: &mut gpui::TestAppContext) {
         window.push_toast(
             Notice::default()
                 .message(format!("Installing /tmp/{}", "long-path/".repeat(100)))
-                .persistent()
                 .on_full_message(move |_, _| observed.set(true)),
             cx,
         );
@@ -274,7 +272,7 @@ fn notice_reports_only_fully_visible_message(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn top_notice_clears_heading_without_moving_it(cx: &mut gpui::TestAppContext) {
+fn top_notice_uses_free_band_without_moving_heading(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (_, window) = cx.add_window_view(|window, cx| {
         let content = cx.new(|_| HeadingHost);
@@ -288,10 +286,7 @@ fn top_notice_clears_heading_without_moving_it(cx: &mut gpui::TestAppContext) {
     });
     let before = window.debug_bounds("notice-test-heading").unwrap();
     window.update(|window, cx| {
-        window.push_toast(
-            Notice::error().message("Couldn’t load items.").persistent(),
-            cx,
-        );
+        window.push_toast(Notice::error().message("Couldn’t load items."), cx);
         for _ in 0..4 {
             window.draw(cx).clear(cx);
         }
@@ -300,8 +295,109 @@ fn top_notice_clears_heading_without_moving_it(cx: &mut gpui::TestAppContext) {
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     assert_eq!(heading, before);
     assert!(
-        shelf.top() >= heading.bottom() + px(12.),
-        "{heading:?} {shelf:?}"
+        !shelf.intersects(&heading),
+        "the shelf uses an available band before covering the heading"
+    );
+}
+
+struct CrowdedActionableHost;
+
+impl Render for CrowdedActionableHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::base::{ElementExt as _, Root};
+        div()
+            .relative()
+            .size_full()
+            .on_prepaint(|bounds, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| {
+                        root.set_content_bounds(bounds, cx);
+                        root.begin_content_obstruction();
+                    });
+                }
+            })
+            .children([0., 80., 160., 240., 320., 400.].map(|top| {
+                div()
+                    .absolute()
+                    .top(px(top))
+                    .left_0()
+                    .w_full()
+                    .h(px(80.))
+                    .on_prepaint(Root::observe_actionable_bounds)
+                    .child(
+                        crate::components::action_button(
+                            format!("crowded-action-{top}"),
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Default,
+                        )
+                        .label("Action"),
+                    )
+            }))
+            .on_prepaint(|_, window, cx| {
+                if let Some(root) = window.root::<Root>().flatten() {
+                    root.update(cx, |root, cx| root.finish_content_obstruction(cx));
+                }
+            })
+            .children(super::ToastLayer::overlay(window, cx))
+    }
+}
+
+#[gpui::test]
+fn crowded_actionables_keep_toast_visible_without_moving_content(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let content = cx.new(|_| CrowdedActionableHost);
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let (content_before, actionables_before) = window.update(|window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let root = root.read(cx);
+        (
+            root.content_bounds().unwrap(),
+            root.actionable_bounds().to_vec(),
+        )
+    });
+    assert!(actionables_before.len() >= 6);
+    assert!(
+        actionables_before
+            .iter()
+            .any(|bounds| bounds.top() == content_before.top())
+    );
+    assert!(
+        actionables_before
+            .iter()
+            .any(|bounds| bounds.bottom() == content_before.bottom())
+    );
+    window.update(|window, cx| {
+        window.push_toast(Notice::error().message("Couldn’t load models."), cx);
+        for _ in 0..4 {
+            window.draw(cx).clear(cx);
+        }
+    });
+    let shelf = window
+        .debug_bounds("hull-toasts-flow-scroll")
+        .expect("crowded content still presents feedback");
+    let (content_after, actionables_after) = window.update(|window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let root = root.read(cx);
+        (
+            root.content_bounds().unwrap(),
+            root.actionable_bounds().to_vec(),
+        )
+    });
+    assert_eq!(content_after, content_before);
+    assert_eq!(actionables_after, actionables_before);
+    assert!(
+        shelf.top() >= content_after.top() && shelf.bottom() <= content_after.bottom(),
+        "fallback remains within the window: {shelf:?}"
+    );
+    assert!(
+        actionables_after
+            .iter()
+            .any(|bounds| shelf.intersects(bounds)),
+        "fallback overlaps controls only because no action-free band exists"
     );
 }
 
@@ -372,12 +468,7 @@ fn notice_shelf_avoids_an_opted_in_popup_without_moving_it(cx: &mut gpui::TestAp
     });
     let popup = window.update(|window, _| window.popup_obstructions().next().unwrap());
     window.update(|window, cx| {
-        window.push_toast(
-            Notice::error()
-                .message("Couldn’t load models.")
-                .persistent(),
-            cx,
-        );
+        window.push_toast(Notice::error().message("Couldn’t load models."), cx);
         for _ in 0..4 {
             window.draw(cx).clear(cx);
         }
@@ -460,18 +551,14 @@ fn owned_toast_action_receives_pointer_over_its_popover(cx: &mut gpui::TestAppCo
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
         window.push_toast(
-            Notice::error()
-                .message("Failed")
-                .persistent()
-                .scoped(scope)
-                .action({
+            Notice::error().message("Failed").scoped(scope).action({
+                let calls = calls.clone();
+                move |_, _| {
                     let calls = calls.clone();
-                    move |_, _| {
-                        let calls = calls.clone();
-                        crate::theme::toast_retry("overlap-retry")
-                            .on_click(move |_, _, _| calls.set(calls.get() + 1))
-                    }
-                }),
+                    crate::theme::toast_retry("overlap-retry")
+                        .on_click(move |_, _, _| calls.set(calls.get() + 1))
+                }
+            }),
             cx,
         );
         window.draw(cx).clear(cx);
@@ -720,7 +807,7 @@ fn notices_keep_one_line_and_fixed_action_insets(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
-fn long_notice_wraps_actions_and_clears_root_content(cx: &mut gpui::TestAppContext) {
+fn long_notice_stays_one_line_with_accessible_actions(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (_, window) = cx.add_window_view(|window, cx| {
         gpui_kit::base::Root::new(cx.new(|_| HeadingHost), window, cx)
@@ -732,8 +819,7 @@ fn long_notice_wraps_actions_and_clears_root_content(cx: &mut gpui::TestAppConte
             Notice::error()
                 .message(message)
                 .action(|_, _| crate::theme::toast_retry("long-notice-retry"))
-                .with_dismiss("long-notice-dismiss")
-                .persistent(),
+                .with_dismiss("long-notice-dismiss"),
             cx,
         );
         for _ in 0..4 {
@@ -743,18 +829,25 @@ fn long_notice_wraps_actions_and_clears_root_content(cx: &mut gpui::TestAppConte
     let pill = window.debug_bounds("hull-toast-pill").unwrap();
     let message_bounds = window.debug_bounds("hull-toast-message").unwrap();
     let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    let heading = window.debug_bounds("notice-test-heading").unwrap();
     let (retry, dismiss, full_message_visible) = window.update(|window, _| {
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         (
             snapshots
                 .iter()
-                .find(|item| item.visible() && item.label() == Some("Retry"))
+                .find(|item| {
+                    item.visible()
+                        && item.label() == Some("Retry")
+                        && pill.contains(&item.bounds().center())
+                })
                 .unwrap()
                 .bounds(),
             snapshots
                 .iter()
-                .find(|item| item.visible() && item.label() == Some("Dismiss"))
+                .find(|item| {
+                    item.visible()
+                        && item.label() == Some("Dismiss")
+                        && pill.contains(&item.bounds().center())
+                })
                 .unwrap()
                 .bounds(),
             snapshots
@@ -762,82 +855,19 @@ fn long_notice_wraps_actions_and_clears_root_content(cx: &mut gpui::TestAppConte
                 .any(|item| item.visible() && item.label() == Some(message)),
         )
     });
-    assert_eq!(message_bounds.size.height, px(36.));
-    assert_eq!(pill.size.height, px(56.));
-    assert!(
-        shelf.size.height >= pill.size.height && shelf.top() >= heading.bottom() + px(12.),
-        "{heading:?} {shelf:?}"
-    );
+    assert_eq!(message_bounds.size.height, px(18.));
+    assert!(shelf.size.height >= pill.size.height);
     assert!(
         full_message_visible,
         "the accessible recovery message stays complete"
     );
     for button in [&retry, &dismiss] {
         assert!(button.left() >= pill.left() && button.right() <= pill.right());
-        assert!(button.top() >= pill.top() && button.bottom() <= pill.bottom());
-    }
-}
-
-#[gpui::test]
-fn persistent_recovery_keeps_retry_and_dismiss_after_plain_notice_expires(
-    cx: &mut gpui::TestAppContext,
-) {
-    use std::{cell::Cell, rc::Rc, time::Duration};
-    let clock = cx.executor();
-    clock.allow_parking();
-    cx.update(crate::theme::init_test_app);
-    let (_, window) = cx.add_window_view(|window, cx| {
-        let content = cx.new(|_| Empty);
-        gpui_kit::base::Root::new(content, window, cx)
-    });
-    let called = Rc::new(Cell::new(false));
-    let dismissed = Rc::new(Cell::new(false));
-    window.update(|window, cx| {
-        window.push_toast(Notice::default().message("Plain"), cx);
-        let called = called.clone();
-        let dismissed = dismissed.clone();
-        window.push_toast(
-            Notice::error()
-                .message("Recovery")
-                .action(move |_, _| {
-                    let called = called.clone();
-                    crate::theme::toast_retry("persistent-retry")
-                        .on_click(move |_, _, _| called.set(true))
-                })
-                .with_dismiss("persistent-dismiss")
-                .on_dismiss(move |_, _| dismissed.set(true))
-                .persistent(),
-            cx,
+        assert!(
+            button.top() >= pill.top() && button.bottom() <= pill.bottom(),
+            "button {button:?} outside pill {pill:?}"
         );
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    clock.advance_clock(Duration::from_secs(10));
-    window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert_eq!(window.toasts(cx).len(), 1);
-    });
-    let (retry, dismiss) = window.update(|window, _| {
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let bounds = |label| {
-            snapshots
-                .iter()
-                .find(|item| item.label() == Some(label))
-                .unwrap()
-                .bounds()
-        };
-        (bounds("Retry"), bounds("Dismiss"))
-    });
-    assert!(!called.get(), "expiry must not invoke recovery");
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
-    assert!(called.get(), "Retry stays available");
-    assert!(!dismissed.get(), "Retry is not explicit dismissal");
-    window.simulate_click(dismiss.center(), gpui::Modifiers::default());
-    assert!(dismissed.get(), "Dismiss notifies the owner");
-    clock.advance_clock(Duration::from_secs(1));
-    window.run_until_parked();
-    window.update(|window, cx| assert!(window.toasts(cx).is_empty()));
+    }
 }
 
 #[gpui::test]
