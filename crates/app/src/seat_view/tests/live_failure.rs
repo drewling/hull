@@ -113,7 +113,6 @@ fn provider_credential_failures_keep_their_actionable_detail_once() {
         hull_runtime::ProviderError::Authentication,
         hull_runtime::ProviderError::MissingOAuthProfile,
         hull_runtime::ProviderError::CredentialStateUnavailable,
-        hull_runtime::ProviderError::KeychainAccessDenied,
         hull_runtime::ProviderError::with_source(
             hull_runtime::FailureKind::Authentication,
             std::io::Error::other("private authentication detail"),

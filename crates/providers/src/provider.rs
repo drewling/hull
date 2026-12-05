@@ -242,10 +242,6 @@ pub enum ProviderError {
         "Hull could not read the saved provider sign-in. Reconnect the provider in Settings, then try again."
     )]
     CredentialStateUnavailable,
-    #[error(
-        "Hull cannot access your saved sign-in. Unlock Keychain or allow Hull access, then try again."
-    )]
-    KeychainAccessDenied,
     #[error("The provider is receiving too many requests. Wait a moment, then try again.")]
     RateLimited { retry_after: Option<Duration> },
     #[error("The provider could not complete the request. Try again in a moment.")]
@@ -440,7 +436,7 @@ impl ProviderError {
     pub fn failure_kind(&self) -> FailureKind {
         match self {
             Self::Authentication | Self::MissingOAuthProfile => FailureKind::Authentication,
-            Self::CredentialStateUnavailable | Self::KeychainAccessDenied => FailureKind::Other,
+            Self::CredentialStateUnavailable => FailureKind::Other,
             Self::RateLimited { .. } => FailureKind::RateLimited,
             Self::Transient => FailureKind::Transient,
             Self::InvalidRequest => FailureKind::InvalidRequest,

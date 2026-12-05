@@ -114,11 +114,6 @@ async fn run(request: cli::CliRequest) -> Result<(), (String, bool)> {
     {
         return run_pipe(&data_dir, prompt.as_deref(), *output_format, *verbose).await;
     }
-    let _headless_keychain_guard = if matches!(&request.command, CliCommand::Run { .. }) {
-        Some(cli::suppress_keychain_prompts().map_err(|error| (error.to_string(), json_output))?)
-    } else {
-        None
-    };
     let artifact_root = data_dir.join("artifacts");
     let (runtime, project) = open_command_runtime(&data_dir, &request.command)
         .await
@@ -476,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn auth_status_reports_local_reference_without_claiming_a_keychain_check() {
+    fn auth_status_reports_local_reference_without_claiming_a_session_check() {
         let value = json!({
             "providers": [{
                 "provider": "openai",

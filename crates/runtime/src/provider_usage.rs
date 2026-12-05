@@ -66,7 +66,7 @@ impl Runtime {
 
     /// Returns documented rate-limit headers observed on OAuth responses, with Unknown windows
     /// for configured OAuth routes that have not returned usable headers yet. Route configuration
-    /// is non-secret metadata; this read never checks the Keychain or other credential storage.
+    /// is non-secret metadata; this read never checks credential storage.
     /// This is not plan quota data.
     ///
     /// # Errors

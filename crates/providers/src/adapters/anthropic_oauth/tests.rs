@@ -1,20 +1,11 @@
 use super::*;
 use futures_util::StreamExt;
-use keyring_core::{api::CredentialStore, mock};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
-
-impl KeychainAnthropicOAuthStore {
-    fn with_store(store: Arc<CredentialStore>) -> Self {
-        Self {
-            keychain: KeychainService::with_store(store, KEYCHAIN_SERVICE),
-        }
-    }
-}
 
 #[derive(Default)]
 struct MemoryStore {
@@ -754,20 +745,10 @@ async fn write_response(stream: &mut TcpStream, body: &str) {
 }
 
 #[test]
-fn keychain_store_isolates_subscription_tokens_and_secret_debug_is_redacted() {
-    let backend: Arc<CredentialStore> = mock::Store::new().unwrap();
-    let reference = CredentialRef::from("account-keychain-boundary-test");
-    let console_entry = backend
-        .build(
-            "com.hull.desktop.anthropic-subscription-oauth",
-            reference.as_str(),
-            None,
-        )
-        .unwrap();
-    let console_tokens = r#"{"access_token":"old-console-access","refresh_token":"old-console-refresh","expires_at":4102444800,"scopes":["user:inference"]}"#;
-    console_entry.set_password(console_tokens).unwrap();
-
-    let store = KeychainAnthropicOAuthStore::with_store(Arc::clone(&backend));
+fn file_store_round_trips_subscription_tokens_and_debug_is_redacted() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let reference = CredentialRef::from("account-file-store-test");
+    let store = FileAnthropicOAuthStore::new(data_dir.path());
     assert!(store.load(&reference).unwrap().is_none());
     let tokens = StoredTokens {
         access_token: "hidden-access-value".to_owned(),
@@ -776,55 +757,13 @@ fn keychain_store_isolates_subscription_tokens_and_secret_debug_is_redacted() {
         scopes: vec!["user:inference".to_owned()],
     };
     store.save(&reference, &tokens).unwrap();
-    let entry = backend
-        .build(KEYCHAIN_SERVICE, reference.as_str(), None)
-        .unwrap();
-    let value = entry.get_password().unwrap();
-    assert!(value.contains("hidden-access-value"));
+    assert_eq!(
+        store.load(&reference).unwrap().unwrap().access_token,
+        "hidden-access-value"
+    );
     assert!(!format!("{tokens:?}").contains("hidden-access-value"));
     assert!(!format!("{store:?}").contains("hidden-access-value"));
-    assert_eq!(console_entry.get_password().unwrap(), console_tokens);
     store.remove(&reference).unwrap();
     store.remove(&reference).unwrap();
-    assert_eq!(console_entry.get_password().unwrap(), console_tokens);
-}
-
-#[tokio::test]
-async fn valid_access_token_preserves_keychain_access_denial_without_exposing_details() {
-    let backend: Arc<CredentialStore> = mock::Store::new().unwrap();
-    let reference = CredentialRef::from("anthropic-keychain-denial-test");
-    let entry = backend
-        .build(KEYCHAIN_SERVICE, reference.as_str(), None)
-        .unwrap();
-    entry
-        .as_any()
-        .downcast_ref::<mock::Cred>()
-        .unwrap()
-        .set_error(keyring_core::error::Error::NoStorageAccess(Box::new(
-            std::io::Error::other("private platform detail"),
-        )));
-
-    let store = Arc::new(KeychainAnthropicOAuthStore::with_store(backend));
-    let client = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(HULL_USER_AGENT)
-        .build()
-        .unwrap();
-    let lock_root = tempfile::Builder::new()
-        .prefix("hull-anthropic-oauth-test-locks-")
-        .tempdir()
-        .expect("isolated Anthropic OAuth lock root");
-    let sessions = AnthropicOAuthSessionManager {
-        client,
-        store,
-        endpoints: Endpoints::production().expect("production endpoints"),
-        lock_root: lock_root.path().to_path_buf(),
-    };
-
-    let Err(error) = sessions.valid_access_token(&reference).await else {
-        panic!("Keychain denial must reach the caller");
-    };
-    assert!(error.is_keychain_denied());
-    assert_eq!(error.to_string(), "sign-in failed");
-    assert!(!format!("{error:?}").contains("private platform detail"));
+    assert!(store.load(&reference).unwrap().is_none());
 }

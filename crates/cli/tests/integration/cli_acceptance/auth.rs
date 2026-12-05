@@ -22,7 +22,7 @@ fn auth_status_fails_instead_of_reporting_signed_out_when_credential_metadata_is
 }
 
 #[test]
-fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
+fn passive_cli_commands_do_not_read_the_openai_siwc_session() {
     let scratch = TempDir::new().unwrap();
     let data_dir = scratch.path().join("hull-data");
     hull_runtime::initialize_host_provider_routes(&data_dir).unwrap();
@@ -32,7 +32,6 @@ fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
     )
     .unwrap();
 
-    let keychain_service_suffix = format!("hull-cli-auth-{}", std::process::id());
     for args in [
         &["status"][..],
         &["seats"][..],
@@ -43,13 +42,12 @@ fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
         let output = Command::new(env!("CARGO_BIN_EXE_hull"))
             .args(args)
             .env("HULL_DATA_DIR", &data_dir)
-            .env("HULL_KEYCHAIN_SERVICE_SUFFIX", &keychain_service_suffix)
             .env("HOME", scratch.path().join("home"))
             .output()
             .unwrap();
         assert!(
             output.status.success(),
-            "hull {args:?} unexpectedly required OpenAI SIWC Keychain access: {}",
+            "hull {args:?} unexpectedly required the OpenAI SIWC session: {}",
             String::from_utf8_lossy(&output.stderr)
         );
     }
@@ -57,7 +55,6 @@ fn passive_cli_commands_do_not_read_openai_siwc_keychain() {
     let status = Command::new(env!("CARGO_BIN_EXE_hull"))
         .args(["auth", "status", "--json"])
         .env("HULL_DATA_DIR", &data_dir)
-        .env("HULL_KEYCHAIN_SERVICE_SUFFIX", &keychain_service_suffix)
         .env("HOME", scratch.path().join("home"))
         .output()
         .unwrap();

@@ -9,7 +9,7 @@ The owner wants good code and good UI, fast. Nothing of the owner's is off limit
 - Hull chat, project leads and seats share one agent loop, tools, store and transcript. Agents manage the team; the only manual team control is provider/model per seat. Preserve accepted capabilities while simplifying.
 - No migrations in alpha: move an old schema file aside and tell the user. A crash may lose the in-flight turn only; an interrupted run ends as Interrupted and never resumes itself.
 - Away triage becomes Ready only after the exact successful post-tool hook; recheck Away and the decision at claim. Manual answers remain available.
-- Never put secrets in commits, transcripts, logs or URLs. No tight retry loops; retry after any credential change or user action. Tests and scratch runs use scratch data, HOME/TMPDIR and a unique `HULL_KEYCHAIN_SERVICE_SUFFIX` so they cannot touch the owner's real sign-ins.
+- Never put secrets in commits, transcripts, logs or URLs. No tight retry loops; retry after any credential change or user action. Tests and scratch runs use scratch data, HOME/TMPDIR so they cannot touch the owner's real sign-ins.
 - Open agent-supplied URLs and paths on user action without a prompt. Strip control and bidi characters, allow only HTTP(S) browser links and refuse executables. References are learn-only; GPL code (openhuman, Zed app) is look-only.
 
 ## Code and UI

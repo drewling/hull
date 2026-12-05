@@ -12,7 +12,7 @@ for binary in "$@"; do
                 --entitlements "$(dirname "$0")/macos/Hull.entitlements" "$binary"
             ;;
         hull-app) codesign --force --timestamp=none --sign "$identity" --identifier com.hull.desktop.app "$binary" ;;
-        # The CLI shares the app identity so it can read the app's Keychain items (provider sign-ins) without a prompt.
+        # The CLI shares the app identity so signed-identity behaviour matches the app.
         *) codesign --force --timestamp=none --sign "$identity" --identifier com.hull.desktop.app "$binary" ;;
     esac
 done

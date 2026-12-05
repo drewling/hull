@@ -1,6 +1,6 @@
 # UI capture
 
-Use the shared dev app for screenshots of main. For an unmerged branch, build it in your own target (`--features hull-app/offscreen-capture`, plus `cargo build -p hull-runtime --example capture_seed`), sign it with `scripts/sign-dev`, and run `HULL_DEV_TARGET=<your target> scripts/ui-capture/dev.sh shot ...`. Capture uses scratch data, scratch HOME and a fixed capture-<pid> Keychain suffix.
+Use the shared dev app for screenshots of main. For an unmerged branch, build it in your own target (`--features hull-app/offscreen-capture`, plus `cargo build -p hull-runtime --example capture_seed`), sign it with `scripts/sign-dev`, and run `HULL_DEV_TARGET=<your target> scripts/ui-capture/dev.sh shot ...`. Capture uses scratch data, and scratch HOME.
 
 ```sh
 scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/mine scripts/ui-capture/workbench.scn dark 1280x1000
@@ -94,7 +94,7 @@ For selective catalog Retry, set `HULL_CAPTURE_CONFIGURED_MODEL=mixed` and use `
 
 For a seat model save failure, also set `HULL_CAPTURE_MODEL_SAVE_FAILURE=1` and use `model-picker-save-failure.scn` at 760×480. A scratch-only SQLite trigger rejects Builder's model selection write after seeding an existing choice. The scene selects an alternative and captures the retained choice and recovery notice without activating Retry or sending a turn.
 
-For the built-in Sign in with ChatGPT model catalog, set `HULL_CAPTURE_CONFIGURED_MODEL=siwc-catalog` and use `model-picker-siwc-catalog.scn` at 1280×800. Scratch metadata names a nonexistent session in the isolated capture Keychain namespace; no token is written. The SIWC adapter returns its built-in incomplete catalog without credential lookup or network access. Do not send a model request or attempt sign-in with this fixture. The notice does not establish a real account's available models.
+For the built-in Sign in with ChatGPT model catalog, set `HULL_CAPTURE_CONFIGURED_MODEL=siwc-catalog` and use `model-picker-siwc-catalog.scn` at 1280×800. Scratch metadata names a nonexistent session; no token is written. The SIWC adapter returns its built-in incomplete catalog without credential lookup or network access. Do not send a model request or attempt sign-in with this fixture. The notice does not establish a real account's available models.
 
 For the Settings built-in SIWC catalog, additionally set `HULL_CAPTURE_SIWC_SETTINGS=1` and use `providers-siwc-builtin.scn`. This offscreen-only marked-scratch fixture opens the model panel directly for the synthetic route; it does not represent the real saved-connection gate or a working account.
 

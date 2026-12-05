@@ -4,7 +4,6 @@ use super::*;
 use crate::CredentialRef;
 use base64::Engine as _;
 use jsonwebtoken::{EncodingKey, Header, encode, jwk::Jwk};
-use keyring_core::{api::CredentialStore, mock};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -40,21 +39,11 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TraceBuffer {
     }
 }
 
-fn memory_store() -> KeychainOpenAiSiwcStore {
-    let backend: Arc<CredentialStore> =
-        mock::Store::new().expect("create in-memory Keychain store");
-    KeychainOpenAiSiwcStore::with_store(backend)
+fn memory_store() -> FileOpenAiSiwcStore {
+    FileOpenAiSiwcStore::new(&tempfile::tempdir().expect("scratch data dir").keep())
 }
 
-impl KeychainOpenAiSiwcStore {
-    fn with_store(store: Arc<CredentialStore>) -> Self {
-        Self {
-            keychain: KeychainService::with_store(store, KEYCHAIN_SERVICE),
-        }
-    }
-}
-
-fn manager(store: KeychainOpenAiSiwcStore, token_endpoint: Url) -> TestSessionManager {
+fn manager(store: FileOpenAiSiwcStore, token_endpoint: Url) -> TestSessionManager {
     manager_with_discovery(
         store,
         token_endpoint,
@@ -139,7 +128,7 @@ fn codex_responses_request_uses_first_party_account_scoped_headers() {
 }
 
 fn manager_with_discovery(
-    store: KeychainOpenAiSiwcStore,
+    store: FileOpenAiSiwcStore,
     token_endpoint: Url,
     discovery_endpoint: Url,
 ) -> TestSessionManager {
@@ -152,7 +141,7 @@ fn manager_with_discovery(
 }
 
 fn manager_with_jwks(
-    store: KeychainOpenAiSiwcStore,
+    store: FileOpenAiSiwcStore,
     token_endpoint: Url,
     discovery_endpoint: Url,
     jwks_endpoint: Url,
@@ -192,7 +181,7 @@ impl std::ops::Deref for TestSessionManager {
 }
 
 fn manager_with_jwks_at_lock_root(
-    store: KeychainOpenAiSiwcStore,
+    store: FileOpenAiSiwcStore,
     token_endpoint: Url,
     discovery_endpoint: Url,
     jwks_endpoint: Url,
@@ -501,8 +490,7 @@ async fn complete_sign_in_validates_callback_and_signed_identity_before_persisti
         jwks_listener.local_addr().expect("JWKS address")
     ))
     .expect("JWKS endpoint");
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let store = memory_store();
     let sessions = manager_with_jwks(
         store.clone(),
         token_endpoint,
@@ -600,8 +588,7 @@ async fn complete_sign_in_validates_callback_and_signed_identity_before_persisti
 #[tokio::test]
 async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchange() {
     let _port_lock = sign_in_port_lock().await;
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let store = memory_store();
     let reference = CredentialRef::from(CLIENT_ID);
     store
         .save_profile(
@@ -803,8 +790,7 @@ async fn id_token_validation_checks_claims_key_id_algorithm_and_signature() {
 #[tokio::test]
 async fn cancelling_reauthentication_preserves_the_existing_session() {
     let _port_lock = sign_in_port_lock().await;
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let store = memory_store();
     let reference = CredentialRef::from(CLIENT_ID);
     store
         .save_profile(&reference, &stored_profile(unix_now() + 3600))
@@ -840,20 +826,13 @@ async fn cancelling_reauthentication_preserves_the_existing_session() {
 }
 
 #[tokio::test]
-async fn begin_sign_in_logs_profile_read_for_non_denied_keychain_failure() {
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+async fn begin_sign_in_logs_an_unreadable_profile_without_its_details() {
+    let store = memory_store();
     let reference = CredentialRef::from(CLIENT_ID);
-    let entry = backend
-        .build(KEYCHAIN_SERVICE, &profile_account(&reference), None)
-        .expect("build profile entry");
-    entry
-        .as_any()
-        .downcast_ref::<mock::Cred>()
-        .expect("mock credential")
-        .set_error(keyring_core::error::Error::PlatformFailure(Box::new(
-            std::io::Error::other("synthetic source sentinel"),
-        )));
+    store
+        .file
+        .save(&profile_account(&reference), &"synthetic source sentinel")
+        .expect("save unreadable profile");
     let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
     let trace_bytes = Arc::new(std::sync::Mutex::new(Vec::new()));
     let subscriber = tracing_subscriber::fmt()
@@ -865,83 +844,14 @@ async fn begin_sign_in_logs_profile_read_for_non_denied_keychain_failure() {
     let _subscriber_guard = tracing::subscriber::set_default(subscriber);
 
     let Err(error) = sessions.begin_sign_in(Some(reference)).await else {
-        panic!("mock Keychain failure must stop sign-in");
+        panic!("an unreadable profile must stop sign-in");
     };
 
-    assert!(!error.is_keychain_denied());
+    assert_eq!(error.to_string(), "sign-in failed");
     let diagnostics = String::from_utf8(trace_bytes.lock().expect("trace buffer mutex").clone())
         .expect("diagnostics are valid UTF-8");
     let quote = '"';
     assert!(diagnostics.contains(&format!("stage={quote}begin{quote}")));
     assert!(diagnostics.contains(&format!("substep={quote}profile_read{quote}")));
-    assert!(diagnostics.contains(&format!("error_class={quote}other{quote}")));
     assert!(!diagnostics.contains("synthetic source sentinel"));
-}
-
-#[tokio::test]
-async fn begin_sign_in_classifies_no_default_keychain_without_platform_details() {
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from(CLIENT_ID);
-    let entry = backend
-        .build(KEYCHAIN_SERVICE, &profile_account(&reference), None)
-        .expect("build profile entry");
-    entry
-        .as_any()
-        .downcast_ref::<mock::Cred>()
-        .expect("mock credential")
-        .set_error(keyring_core::error::Error::PlatformFailure(Box::new(
-            security_framework::base::Error::from_code(
-                super::super::keychain::ERR_SEC_NO_DEFAULT_KEYCHAIN,
-            ),
-        )));
-    let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
-    let trace_bytes = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_ansi(false)
-        .without_time()
-        .with_writer(TraceBuffer(Arc::clone(&trace_bytes)))
-        .finish();
-    let _subscriber_guard = tracing::subscriber::set_default(subscriber);
-
-    let Err(error) = sessions.begin_sign_in(Some(reference)).await else {
-        panic!("synthetic no-default-Keychain error must stop sign-in");
-    };
-
-    assert!(error.is_no_default_keychain());
-    assert!(!error.is_keychain_denied());
-    assert_eq!(error.to_string(), "sign-in failed");
-    let diagnostics = String::from_utf8(trace_bytes.lock().expect("trace buffer mutex").clone())
-        .expect("diagnostics are valid UTF-8");
-    let quote = '"';
-    assert!(diagnostics.contains(&format!("stage={quote}begin{quote}")));
-    assert!(diagnostics.contains(&format!("substep={quote}profile_read{quote}")));
-    assert!(diagnostics.contains(&format!("error_class={quote}no_default_keychain{quote}")));
-    assert!(!diagnostics.contains("-25307"));
-}
-
-#[tokio::test]
-async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details() {
-    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
-    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
-    let reference = CredentialRef::from(CLIENT_ID);
-    let entry = backend
-        .build(KEYCHAIN_SERVICE, &profile_account(&reference), None)
-        .expect("build profile entry");
-    entry
-        .as_any()
-        .downcast_ref::<mock::Cred>()
-        .expect("mock credential")
-        .set_error(keyring_core::error::Error::NoStorageAccess(Box::new(
-            std::io::Error::other("private platform detail"),
-        )));
-    let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
-
-    let Err(error) = sessions.begin_sign_in(Some(reference)).await else {
-        panic!("Keychain denial must block sign-in");
-    };
-    assert!(error.is_keychain_denied());
-    assert_eq!(error.to_string(), "sign-in failed");
-    assert!(!format!("{error:?}").contains("private platform detail"));
 }

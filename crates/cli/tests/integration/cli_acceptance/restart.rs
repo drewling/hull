@@ -17,10 +17,6 @@ impl RunningHull {
         let child = Command::new(env!("CARGO_BIN_EXE_hull"))
             .arg("run")
             .env("HULL_DATA_DIR", data_dir)
-            .env(
-                "HULL_KEYCHAIN_SERVICE_SUFFIX",
-                format!("hull-cli-restart-{}", std::process::id()),
-            )
             .stdout(output.try_clone().expect("share output file"))
             .stderr(output.try_clone().expect("share output file"))
             .spawn()
@@ -105,10 +101,6 @@ async fn headless_run_reopens_the_store_and_keeps_seats_after_process_kill() {
     let seats = Command::new(env!("CARGO_BIN_EXE_hull"))
         .args(["seats", "--json"])
         .env("HULL_DATA_DIR", data_dir.path())
-        .env(
-            "HULL_KEYCHAIN_SERVICE_SUFFIX",
-            format!("hull-cli-restart-{}", std::process::id()),
-        )
         .output()
         .expect("list seats after restarting hull run");
     assert!(

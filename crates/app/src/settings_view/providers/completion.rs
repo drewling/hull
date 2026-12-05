@@ -31,9 +31,6 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             ProviderConnectionError::Authentication(
                 AuthError::Browser | AuthError::BrowserWorker(_),
             ) => "Couldn’t open the browser.",
-            ProviderConnectionError::Authentication(AuthError::NoDefaultKeychain) => {
-                "Set a default Keychain in Keychain Access."
-            }
             ProviderConnectionError::Authentication(AuthError::Provider) => {
                 "Provider sign-in failed. Check your account."
             }
@@ -351,19 +348,6 @@ mod tests {
             ))
             .credentials_changed
         );
-    }
-
-    #[test]
-    fn missing_default_keychain_explains_the_local_problem_and_offers_retry() {
-        let error = ProviderConnectionError::Authentication(AuthError::NoDefaultKeychain);
-        let completion = sign_in_error_completion(&error);
-        let feedback = completion.feedback.expect("sign-in failure shows feedback");
-        assert_eq!(
-            feedback.message,
-            "Set a default Keychain in Keychain Access."
-        );
-        assert!(feedback.is_error);
-        assert!(feedback.retry_sign_in);
     }
 
     #[test]

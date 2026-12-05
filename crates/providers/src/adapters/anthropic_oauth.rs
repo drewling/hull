@@ -1,15 +1,21 @@
 use super::oauth_file_lock::{OAuthFileLock, ProfileLock, profile_lock as shared_profile_lock};
 use super::{
     Secret,
+    credential_file::CredentialFile,
     oauth_callback::wait_for_callback,
-    oauth_common::{KeychainService, OAuthError, pkce_challenge, random_value, token_expiry},
+    oauth_common::{OAuthError, pkce_challenge, random_value, token_expiry},
     shared::parse_scope_tokens,
     unix_now,
 };
 use crate::CredentialRef;
 use reqwest::{Client, Response, StatusCode};
 use serde::{Deserialize, Serialize};
-use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{net::TcpListener, sync::OwnedMutexGuard};
 use url::Url;
 
@@ -22,7 +28,7 @@ const REFRESH_SCOPE: &str =
     "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
 pub(super) const HULL_USER_AGENT: &str = concat!("Hull/", env!("CARGO_PKG_VERSION"));
-pub(super) const KEYCHAIN_SERVICE: &str = "com.hull.desktop.anthropic-claude-subscription-oauth-v1";
+const CREDENTIAL_NAMESPACE: &str = "anthropic-oauth";
 const CALLBACK_PATH: &str = "/callback";
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
 const EARLY_REFRESH: Duration = Duration::from_secs(60);
@@ -48,38 +54,38 @@ trait OAuthStore: Send + Sync {
     fn remove(&self, reference: &CredentialRef) -> Result<(), OAuthError>;
 }
 
-/// Anthropic subscription OAuth tokens stored only in Hull's dedicated Keychain service.
+/// Anthropic subscription OAuth tokens in the Hull credential file.
 #[derive(Clone)]
-pub struct KeychainAnthropicOAuthStore {
-    keychain: KeychainService,
+pub struct FileAnthropicOAuthStore {
+    file: CredentialFile,
 }
 
-impl KeychainAnthropicOAuthStore {
-    fn new() -> Result<Self, OAuthError> {
-        Ok(Self {
-            keychain: KeychainService::open(KEYCHAIN_SERVICE)?,
-        })
+impl FileAnthropicOAuthStore {
+    fn new(data_dir: &Path) -> Self {
+        Self {
+            file: CredentialFile::new(data_dir, CREDENTIAL_NAMESPACE),
+        }
     }
 }
 
-impl OAuthStore for KeychainAnthropicOAuthStore {
+impl OAuthStore for FileAnthropicOAuthStore {
     fn load(&self, reference: &CredentialRef) -> Result<Option<StoredTokens>, OAuthError> {
-        self.keychain.load(reference.as_str())
+        self.file.load(reference.as_str())
     }
 
     fn save(&self, reference: &CredentialRef, tokens: &StoredTokens) -> Result<(), OAuthError> {
         validate_tokens(tokens)?;
-        self.keychain.save(reference.as_str(), tokens)
+        self.file.save(reference.as_str(), tokens)
     }
 
     fn remove(&self, reference: &CredentialRef) -> Result<(), OAuthError> {
-        self.keychain.remove(reference.as_str())
+        self.file.remove(reference.as_str())
     }
 }
 
-impl fmt::Debug for KeychainAnthropicOAuthStore {
+impl fmt::Debug for FileAnthropicOAuthStore {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("KeychainAnthropicOAuthStore([REDACTED])")
+        formatter.write_str("FileAnthropicOAuthStore([REDACTED])")
     }
 }
 
@@ -117,12 +123,13 @@ fn profile_lock(reference: &CredentialRef) -> Arc<ProfileLock> {
 }
 
 impl AnthropicOAuthSessionManager {
-    /// Creates a production session manager whose refresh locks live under `lock_root`.
+    /// Creates a production session manager that keeps its tokens in the credential file under
+    /// `data_dir`.
     ///
     /// # Errors
-    /// Returns a redacted error if the Keychain or HTTP client cannot be initialized.
-    pub fn new_with_lock_root(lock_root: impl Into<PathBuf>) -> Result<Self, OAuthError> {
-        let store = Arc::new(KeychainAnthropicOAuthStore::new()?);
+    /// Returns a redacted error if the HTTP client cannot be initialized.
+    pub fn new(data_dir: &Path) -> Result<Self, OAuthError> {
+        let store = Arc::new(FileAnthropicOAuthStore::new(data_dir));
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(HULL_USER_AGENT)
@@ -134,7 +141,7 @@ impl AnthropicOAuthSessionManager {
             client,
             store,
             endpoints: Endpoints::production()?,
-            lock_root: lock_root.into(),
+            lock_root: data_dir.join("oauth-refresh-locks"),
         })
     }
 
@@ -184,7 +191,7 @@ impl AnthropicOAuthSessionManager {
     ///
     /// # Errors
     /// Returns a redacted error for an invalid callback, failed token exchange, invalid token
-    /// response, or Keychain failure.
+    /// response, or credential file failure.
     pub async fn complete_sign_in(
         &self,
         attempt: AnthropicOAuthSignInAttempt,
@@ -237,7 +244,7 @@ impl AnthropicOAuthSessionManager {
     /// Gets a valid user-inference token, refreshing and persisting it before return if needed.
     ///
     /// # Errors
-    /// Returns a redacted error if no valid session exists, refresh fails, or Keychain access fails.
+    /// Returns a redacted error if no valid session exists, refresh fails, or the credential file cannot be read.
     pub async fn valid_access_token(
         &self,
         reference: &CredentialRef,
@@ -280,7 +287,7 @@ impl AnthropicOAuthSessionManager {
     /// Expired profiles are still reported because they may be refreshable during a request.
     ///
     /// # Errors
-    /// Returns a redacted error when Keychain access fails or the saved profile is invalid.
+    /// Returns a redacted error when the credential file cannot be read or the saved profile is invalid.
     pub async fn session_expires_at(
         &self,
         reference: &CredentialRef,
@@ -321,7 +328,7 @@ impl AnthropicOAuthSessionManager {
     /// Removes Hull's locally stored Anthropic subscription tokens.
     ///
     /// # Errors
-    /// Returns a redacted error if the Keychain removal fails.
+    /// Returns a redacted error if the credential file cannot be written.
     pub async fn sign_out(
         &self,
         reference: &CredentialRef,

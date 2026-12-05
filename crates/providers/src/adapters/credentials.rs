@@ -1,12 +1,6 @@
-use std::{
-    borrow::Cow,
-    env,
-    error::Error as StdError,
-    fmt,
-    sync::{Arc, OnceLock},
-};
+use std::{borrow::Cow, env, error::Error as StdError, fmt, path::Path, sync::Arc};
 
-use super::oauth_common::{KeychainService, OAuthError};
+use super::{credential_file::CredentialFile, oauth_common::OAuthError};
 use crate::{CredentialRef, FailureKind, ProviderError};
 
 /// Resolves a local credential reference without exposing the underlying value in diagnostics.
@@ -55,16 +49,7 @@ impl AuthError {
     }
 
     pub(crate) fn into_provider_error(self) -> ProviderError {
-        if self
-            .source
-            .as_deref()
-            .and_then(|source| source.downcast_ref::<OAuthError>())
-            .is_some_and(OAuthError::is_keychain_denied)
-        {
-            ProviderError::KeychainAccessDenied
-        } else {
-            ProviderError::with_source(FailureKind::Authentication, self)
-        }
+        ProviderError::with_source(FailureKind::Authentication, self)
     }
 }
 
@@ -142,7 +127,7 @@ impl fmt::Debug for EnvCredentialSource {
     }
 }
 
-/// A one-preview credential source. It never reads or persists Keychain or environment state.
+/// A one-preview credential source. It never reads or persists the credential file or environment state.
 pub struct DraftCredentialSource {
     secret: Arc<Secret>,
 }
@@ -166,149 +151,76 @@ impl fmt::Debug for DraftCredentialSource {
     }
 }
 
-const API_KEY_KEYCHAIN_SERVICE: &str = "com.hull.desktop.provider-api-keys-v1";
-
-/// Keychain access for user-managed provider API keys.
+/// User-managed provider API keys in the Hull credential file.
 ///
 /// Values are never returned by this store except through the provider-only `CredentialSource`
 /// interface, whose `Secret` type has no public display or debug representation.
-pub struct KeychainCredentialStore {
-    keychain: KeychainService,
+#[derive(Clone)]
+pub struct CredentialFileStore {
+    file: CredentialFile,
 }
 
-impl KeychainCredentialStore {
-    /// Opens Hull's dedicated API-key Keychain service.
-    ///
-    /// # Errors
-    /// Returns a redacted Keychain error when the service cannot be opened.
-    pub fn open() -> Result<Self, OAuthError> {
-        Ok(Self {
-            keychain: KeychainService::open(API_KEY_KEYCHAIN_SERVICE)?,
-        })
+impl CredentialFileStore {
+    /// Opens the API-key section of the credential file under `data_dir`.
+    #[must_use]
+    pub fn new(data_dir: &Path) -> Self {
+        Self {
+            file: CredentialFile::new(data_dir, "provider-api-keys"),
+        }
     }
 
     /// Stores a provider key without returning or logging its value.
     ///
     /// # Errors
-    /// Returns a redacted error if the secret is empty or Keychain persistence fails.
+    /// Returns a redacted error if the secret is empty or the file cannot be written.
     pub fn set(&self, reference: &CredentialRef, secret: &Secret) -> Result<(), OAuthError> {
         if secret.expose().trim().is_empty() {
             return Err(OAuthError::Other);
         }
-        self.keychain.set(reference.as_str(), secret.expose())
+        self.file.save(reference.as_str(), &secret.expose())
     }
 
     /// Removes a provider key. Clearing an absent entry is successful.
     ///
     /// # Errors
-    /// Returns a redacted Keychain error if removal fails.
+    /// Returns a redacted error if removal fails.
     pub fn clear(&self, reference: &CredentialRef) -> Result<(), OAuthError> {
-        self.keychain.remove(reference.as_str())
+        self.file.remove(reference.as_str())
     }
 
     /// Reports whether a key is saved without returning its value.
     ///
     /// # Errors
-    /// Returns a redacted Keychain error if the entry cannot be read.
+    /// Returns a redacted error if the file cannot be read.
     pub fn contains(&self, reference: &CredentialRef) -> Result<bool, OAuthError> {
-        self.keychain
-            .get(reference.as_str())
-            .map(|secret| secret.is_some())
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_store(store: Arc<keyring_core::api::CredentialStore>) -> Self {
-        Self {
-            keychain: KeychainService::with_store(store, API_KEY_KEYCHAIN_SERVICE),
-        }
+        Ok(self.file.load::<String>(reference.as_str())?.is_some())
     }
 }
 
-impl CredentialSource for KeychainCredentialStore {
+impl CredentialSource for CredentialFileStore {
     fn resolve(&self, reference: &CredentialRef) -> Result<Secret, AuthError> {
-        self.keychain
-            .get(reference.as_str())
+        self.file
+            .load::<String>(reference.as_str())
             .map_err(AuthError::with_source)?
             .map(Secret::new)
             .ok_or_else(AuthError::unavailable)
     }
 }
 
-impl fmt::Debug for KeychainCredentialStore {
+impl fmt::Debug for CredentialFileStore {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("KeychainCredentialStore([REDACTED])")
-    }
-}
-
-/// Lazily resolves only Hull-managed keys from its dedicated Keychain service.
-pub(crate) struct KeychainCredentialSource {
-    keychain: OnceLock<Result<KeychainCredentialStore, OAuthError>>,
-}
-
-impl KeychainCredentialSource {
-    pub(crate) fn new() -> Self {
-        Self {
-            keychain: OnceLock::new(),
-        }
-    }
-}
-
-impl CredentialSource for KeychainCredentialSource {
-    fn resolve(&self, reference: &CredentialRef) -> Result<Secret, AuthError> {
-        match self.keychain.get_or_init(KeychainCredentialStore::open) {
-            Ok(store) => store.resolve(reference),
-            Err(error) => Err(AuthError::with_source(error.clone())),
-        }
-    }
-}
-
-impl fmt::Debug for KeychainCredentialSource {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("KeychainCredentialSource([REDACTED])")
+        formatter.write_str("CredentialFileStore([REDACTED])")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use keyring_core::{api::CredentialStore, mock};
-
-    #[test]
-    fn provider_key_denial_is_distinct_from_missing_and_other_failures() {
-        let backend: Arc<CredentialStore> = mock::Store::new().expect("create memory Keychain");
-        let store = KeychainCredentialStore::with_store(Arc::clone(&backend));
-        let denied = CredentialRef::from("synthetic-denied");
-        backend
-            .build(API_KEY_KEYCHAIN_SERVICE, denied.as_str(), None)
-            .unwrap()
-            .as_any()
-            .downcast_ref::<mock::Cred>()
-            .unwrap()
-            .set_error(keyring_core::error::Error::NoStorageAccess(Box::new(
-                std::io::Error::other("synthetic"),
-            )));
-        assert!(matches!(
-            store.resolve(&denied).err().unwrap().into_provider_error(),
-            ProviderError::KeychainAccessDenied
-        ));
-        let missing = CredentialRef::from("synthetic-missing");
-        assert_eq!(
-            store
-                .resolve(&missing)
-                .err()
-                .unwrap()
-                .into_provider_error()
-                .failure_kind(),
-            FailureKind::Authentication
-        );
-        let other = AuthError::with_source(OAuthError::Other).into_provider_error();
-        assert_eq!(other.failure_kind(), FailureKind::Authentication);
-    }
 
     #[test]
     fn provider_keys_are_stored_cleared_and_never_displayed() {
-        let backend: Arc<CredentialStore> = mock::Store::new().expect("create memory Keychain");
-        let store = KeychainCredentialStore::with_store(backend);
+        let dir = tempfile::tempdir().unwrap();
+        let store = CredentialFileStore::new(dir.path());
         let reference = CredentialRef::from("synthetic-provider-ref");
         let secret = Secret::new("synthetic-api-key");
 

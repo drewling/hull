@@ -279,7 +279,7 @@ async fn dismissed_connection_retry_stays_off_page_and_preserves_feedback(
             let route = row.option.route_id.clone();
             row.feedback = super::super::completion::sign_in_error_completion(
                 &hull_runtime::ProviderConnectionError::Authentication(
-                    hull_runtime::auth::AuthError::NoDefaultKeychain,
+                    hull_runtime::auth::AuthError::Browser,
                 ),
             )
             .feedback;

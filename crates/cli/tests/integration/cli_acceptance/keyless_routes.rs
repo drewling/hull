@@ -105,10 +105,6 @@ async fn command(root: &TempDir, args: &[&str]) -> std::process::Output {
         .args(args)
         .env("HULL_DATA_DIR", root.path().join("data"))
         .env("HULL_REPO_ROOT", repository)
-        .env(
-            "HULL_KEYCHAIN_SERVICE_SUFFIX",
-            root.path().file_name().unwrap(),
-        )
         .env("HOME", home)
         .env("SHELL", "/bin/sh")
         .env("NO_PROXY", "127.0.0.1,localhost")
@@ -180,10 +176,6 @@ async fn killed_pipe_run_reopens_interrupted_and_accepts_a_new_prompt() {
         .args(["-p", "Hold this request"])
         .current_dir(root.path().join("project"))
         .env("HULL_DATA_DIR", root.path().join("data"))
-        .env(
-            "HULL_KEYCHAIN_SERVICE_SUFFIX",
-            root.path().file_name().unwrap(),
-        )
         .env("HOME", home)
         .env("NO_PROXY", "127.0.0.1,localhost")
         .env("no_proxy", "127.0.0.1,localhost")
@@ -274,10 +266,6 @@ async fn tool_effect_survives_process_kill(interrupt_tool: bool) {
         .args(["-p", "Perform the test action"])
         .current_dir(root.path().join("project"))
         .env("HULL_DATA_DIR", root.path().join("data"))
-        .env(
-            "HULL_KEYCHAIN_SERVICE_SUFFIX",
-            root.path().file_name().unwrap(),
-        )
         .env("HOME", home)
         .env("NO_PROXY", "127.0.0.1,localhost")
         .env("no_proxy", "127.0.0.1,localhost")
