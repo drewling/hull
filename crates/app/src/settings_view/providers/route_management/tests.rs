@@ -274,7 +274,7 @@ async fn claude_code_paste_row_appears_only_while_sign_in_waits_and_submits_by_k
         })
     };
     // A real sign-in would open the browser, so mark the row busy the way `start_action` does.
-    let mut set_busy = |window: &mut VisualTestContext, provider| {
+    let set_busy = |window: &mut VisualTestContext, provider| {
         window.update(|_, cx| {
             settings.update(cx, |view, cx| {
                 view.enter(cx);
