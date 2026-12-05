@@ -455,10 +455,9 @@ async fn seed(
             .iter()
             .find_map(|(name, seat)| (*name == "Builder").then_some(*seat))
             .ok_or("missing synthetic Builder seat")?;
-        store.request_seat_model_change(
+        store.set_seat_model(
             project,
             seat,
-            0,
             hull_core::SeatModelRoute::new("capture-missing-route")?,
         )?;
     }

@@ -174,20 +174,12 @@ enum WakeDispatchExecution {
     Admitted(WakeDispatchDelivery),
 }
 
-type ProjectWakeRoute = (
-    super::RouteRegistry,
-    RouteId,
-    hull_store::SeatModelAdmission,
-);
+type ProjectWakeRoute = (super::RouteRegistry, RouteId);
 
 fn chat_generation_input(
     input: WakeDispatchInput,
     source_run: RunId,
-    route: (
-        RouteId,
-        super::RouteRegistry,
-        Option<hull_store::SeatModelAdmission>,
-    ),
+    route: (RouteId, super::RouteRegistry),
     work: Option<(hull_core::Scope, hull_core::TaskId)>,
 ) -> Result<crate::generation_payload::GenerateInnerInput, RuntimeError> {
     let context = input
@@ -232,7 +224,6 @@ fn chat_generation_input(
         }),
         route_registry: Some(route.1),
         use_seat_model_selection: true,
-        seat_model_admission: route.2,
         persist_user_turn: true,
         pending_message: None,
         admission_receipt: None,
@@ -396,7 +387,7 @@ impl Runtime {
             ));
         }
 
-        let (route_registry, selected_route_id, seat_model_admission) = match self
+        let (route_registry, selected_route_id) = match self
             .seat_wake_route(Some(project), seat, input.route.clone())
             .await?
         {
@@ -513,7 +504,6 @@ impl Runtime {
             wake_admission: Some(wake_admission),
             route_registry: Some(route_registry),
             use_seat_model_selection: true,
-            seat_model_admission: Some(seat_model_admission),
             persist_user_turn: false,
             pending_message: None,
             admission_receipt: None,
@@ -585,16 +575,9 @@ impl Runtime {
         {
             return Ok(Err(WakeUnavailableReason::ProviderSettingsUnavailable));
         }
-        let selection = self.load_seat_model(project, seat).await?;
-        let (target, apply_pending) = crate::seat_model::admission_target(&selection);
-        let target = target.cloned();
-        let route = match crate::seat_model::resolve_target_route(&registry, target.as_ref()) {
+        let route = match self.resolve_seat_route(&registry, project, seat).await {
             Ok(route) => route,
             Err(RuntimeError::SeatModelRouteUnavailable) => {
-                if apply_pending && target.is_some() {
-                    self.fail_unavailable_pending_selection(project, seat, selection.revision)
-                        .await?;
-                }
                 return Ok(Err(WakeUnavailableReason::RouteUnavailable));
             }
             Err(error) => return Err(error),
@@ -603,15 +586,7 @@ impl Runtime {
         if !Self::wake_route_ready(&registry, &route_id) {
             return Ok(Err(WakeUnavailableReason::RouteUnavailable));
         }
-        Ok(Ok((
-            registry,
-            route_id,
-            hull_store::SeatModelAdmission {
-                expected_revision: selection.revision,
-                route,
-                apply_pending,
-            },
-        )))
+        Ok(Ok((registry, route_id)))
     }
 
     fn chat_wake_preflight(
@@ -736,7 +711,7 @@ impl Runtime {
         {
             return Ok(WakeDispatchExecution::Finished(outcome));
         }
-        let (registry, route, selection) = match self
+        let (registry, route) = match self
             .seat_wake_route(Some(project), seat, input.route.clone())
             .await?
         {
@@ -746,7 +721,7 @@ impl Runtime {
         let request = chat_generation_input(
             input,
             source_run,
-            (route, registry, Some(selection)),
+            (route, registry),
             Some((hull_core::Scope::of_project(project), task)),
         )?;
         self.generate_wake_dispatch(request, wake, wait_for_completion, operation)
@@ -785,15 +760,14 @@ impl Runtime {
         {
             return Ok(WakeDispatchExecution::Finished(outcome));
         }
-        let (registry, route, selection) = match self
+        let (registry, route) = match self
             .seat_wake_route(None, seat, input.route.clone())
             .await?
         {
             Ok(route) => route,
             Err(reason) => return Ok(WakeDispatchExecution::Finished(unavailable(reason))),
         };
-        let request =
-            chat_generation_input(input, source_run, (route, registry, Some(selection)), None)?;
+        let request = chat_generation_input(input, source_run, (route, registry), None)?;
         self.generate_wake_dispatch(request, wake, wait_for_completion, operation)
             .await
     }

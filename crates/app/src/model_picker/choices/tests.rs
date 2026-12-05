@@ -42,7 +42,6 @@ fn disabled_models_are_hidden_unless_saved() {
     selection.selection.current = Some(SeatModelRoute {
         route_id: base.as_str().to_owned(),
     });
-    selection.selection.pending = None;
     let discovered = catalog_models([
         (base.clone(), "model-old".to_owned()),
         (base, "model-new".to_owned()),
@@ -383,12 +382,9 @@ fn selected_catalog_fixture() -> (
         selection: hull_core::SeatModelSelection {
             project: Some(ProjectId::new()),
             seat: SeatId::new(),
-            revision: 1,
             current: Some(SeatModelRoute {
                 route_id: catalog.as_str().to_owned(),
             }),
-            pending: None,
-            pending_failed: false,
         },
         route_settings: Some(settings.clone()),
         current_route: hull_runtime::SeatModelRouteStatus::Configured {
@@ -397,7 +393,6 @@ fn selected_catalog_fixture() -> (
             provider_name: "OpenAI-compatible".to_owned(),
             model: "mock-chat-large".to_owned(),
         },
-        pending_route: None,
     };
     let models = catalog_models([
         (primary.clone(), "mock-chat".to_owned()),
@@ -497,106 +492,4 @@ fn configured_and_discovered_choices_stay_in_their_provider_group() {
             .iter()
             .all(|choice| choice.heading.is_none())
     );
-}
-
-fn pending_fixture() -> (HostProviderRouteSettings, SeatModelSelectionView) {
-    let route_id = RouteId::from("openai:standard");
-    let current = ConfiguredRouteSummary {
-        id: RouteId::from("openai:current"),
-        enabled: true,
-        provider_id: "openai".to_owned(),
-        credential_route: None,
-        model: "gpt-current".to_owned(),
-        provider_name: "OpenAI",
-        oauth_provider: None,
-        supports_effort: true,
-        allows_keyless: false,
-        has_credential_metadata: false,
-    };
-    let settings = HostProviderRouteSettings {
-        default_route: Some(route_id.clone()),
-        route_summaries: vec![
-            current.clone(),
-            ConfiguredRouteSummary {
-                id: route_id.clone(),
-                model: "gpt-test".to_owned(),
-                ..current
-            },
-        ],
-        ..HostProviderRouteSettings::default()
-    };
-    let pending = SeatModelRoute {
-        route_id: route_id.as_str().to_owned(),
-    };
-    let selection = SeatModelSelectionView {
-        selection: hull_core::SeatModelSelection {
-            project: Some(ProjectId::new()),
-            seat: SeatId::new(),
-            revision: 4,
-            current: Some(SeatModelRoute {
-                route_id: "openai:current".to_owned(),
-            }),
-            pending: Some(pending.clone()),
-            pending_failed: false,
-        },
-        route_settings: Some(settings.clone()),
-        current_route: hull_runtime::SeatModelRouteStatus::Configured {
-            route_id: route_id.clone(),
-            provider_id: "openai".to_owned(),
-            provider_name: "OpenAI".to_owned(),
-            model: "gpt-test".to_owned(),
-        },
-        pending_route: Some(hull_runtime::SeatModelRouteStatus::Configured {
-            route_id,
-            provider_id: "openai".to_owned(),
-            provider_name: "OpenAI".to_owned(),
-            model: "gpt-test".to_owned(),
-        }),
-    };
-
-    (settings, selection)
-}
-
-#[test]
-fn failed_pending_selection_marks_only_the_current_model() {
-    let (settings, mut selection) = pending_fixture();
-    selection.selection.pending_failed = true;
-    let shown = choices(&settings, Some(&selection), &[]);
-
-    assert_eq!(shown[0].heading.as_deref(), Some("OpenAI"));
-    let current = shown
-        .iter()
-        .find(|choice| choice.label == "GPT-Current")
-        .expect("current model is shown");
-    assert!(current.selected);
-    let failed = shown
-        .iter()
-        .find(|choice| choice.label == "GPT-Test")
-        .expect("failed pending model remains available");
-    assert!(!failed.selected);
-    assert!(
-        shown
-            .iter()
-            .all(|choice| { !matches!(choice.target, Some(ModelChoiceTarget::Catalog { .. })) })
-    );
-}
-
-#[test]
-fn picker_marks_pending_selection_after_route_settings_change() {
-    let (settings, selection) = pending_fixture();
-    let pending = selection.selection.pending.clone().unwrap();
-    let choices = choices(&settings, Some(&selection), &[]);
-
-    assert!(!choices[0].selected);
-    assert!(choices[1].selected);
-    assert_eq!(
-        choices[1].target,
-        Some(ModelChoiceTarget::Configured(pending))
-    );
-    assert_eq!(choices[1].label, "GPT-Test");
-
-    let mut changed_settings = settings;
-    changed_settings.default_route = Some(RouteId::from("openai:current"));
-    let changed_choices = super::choices(&changed_settings, Some(&selection), &[]);
-    assert!(changed_choices[1].selected);
 }

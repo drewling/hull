@@ -54,13 +54,8 @@ impl RuntimeModelData {
                 }
                 error => error.to_string(),
             })?;
-        let pending = view.selection.pending.is_some() && !view.selection.pending_failed;
-        let status = if pending {
-            view.pending_route.as_ref().unwrap_or(&view.current_route)
-        } else {
-            &view.current_route
-        };
-        let hull_runtime::SeatModelRouteStatus::Configured { route_id, .. } = status else {
+        let hull_runtime::SeatModelRouteStatus::Configured { route_id, .. } = &view.current_route
+        else {
             return Err("The selected model is unavailable. Check provider settings.".to_owned());
         };
         let settings = view
@@ -136,7 +131,6 @@ impl RuntimeModelData {
     pub(crate) async fn request_seat_model_change(
         &self,
         seat: SeatId,
-        expected_revision: u64,
         target: SeatModelRoute,
     ) -> Result<SeatModelSelection, String> {
         let guard = self
@@ -150,7 +144,7 @@ impl RuntimeModelData {
             .spawn(async move {
                 let _guard = guard;
                 runtime
-                    .request_seat_model_change(project, seat, expected_revision, target)
+                    .request_seat_model_change(project, seat, target)
                     .await
             })
             .await

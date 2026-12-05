@@ -6,7 +6,6 @@ use hull_runtime::{
     HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelection, SeatModelSelectionView,
 };
 
-pub(crate) const MODEL_SELECTION_SAVED_FOR_NEXT_TURN: &str = "Saved for the next turn";
 pub(crate) const NO_MODEL_SELECTED: &str = "No model selected";
 use tokio_util::sync::CancellationToken;
 
@@ -50,7 +49,6 @@ pub(crate) struct ModelPicker {
     pub menu: ModelMenuState,
     loading: bool,
     saving: bool,
-    saved_notice_pending: bool,
     /// The choice whose save failed, kept so its toast or the welcome screen can retry it.
     retry_choice: Option<ModelChoiceTarget>,
 }
@@ -71,7 +69,6 @@ impl ModelPicker {
             menu: std::rc::Rc::default(),
             loading: false,
             saving: false,
-            saved_notice_pending: false,
             retry_choice: None,
         }
     }
@@ -102,7 +99,6 @@ impl ModelPicker {
         self.discovered_models.clear();
         self.open = false;
         self.saving = false;
-        self.saved_notice_pending = false;
         self.retry_choice = None;
         self.reload(cx);
     }
@@ -196,7 +192,6 @@ impl ModelPicker {
         let (Some(seat), Some(_)) = (self.seat, self.selection.as_ref()) else {
             return;
         };
-        self.saved_notice_pending = false;
         self.cancel_reload();
         let cancellation = self.save_cancellation.clone();
         let data = self.data.clone();
@@ -235,11 +230,8 @@ impl ModelPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.saved_notice_pending = false;
         match outcome {
-            Ok(selection) => {
-                self.saved_notice_pending =
-                    selection.pending.is_some() && !selection.pending_failed;
+            Ok(_) => {
                 self.reload(cx);
             }
             Err(()) => {
@@ -269,12 +261,6 @@ impl ModelPicker {
                     cx,
                 );
             }
-        }
-    }
-
-    pub fn turn_started(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.saved_notice_pending) {
-            cx.notify();
         }
     }
 
@@ -311,13 +297,7 @@ impl ModelPicker {
 
     pub(crate) fn selected_route_id(&self) -> Option<&hull_runtime::RouteId> {
         let view = self.selection.as_ref()?;
-        let pending = view.selection.pending.is_some() && !view.selection.pending_failed;
-        let status = if pending {
-            view.pending_route.as_ref().unwrap_or(&view.current_route)
-        } else {
-            &view.current_route
-        };
-        match status {
+        match &view.current_route {
             SeatModelRouteStatus::Configured { route_id, .. } => Some(route_id),
             _ => None,
         }
@@ -326,13 +306,7 @@ impl ModelPicker {
     pub(super) fn signed_out_model_with_alternative(
         &self,
     ) -> Option<&hull_runtime::ConfiguredRouteSummary> {
-        if self.loading
-            || self.unavailable()
-            || self
-                .selection
-                .as_ref()
-                .is_some_and(|view| view.selection.pending_failed)
-        {
+        if self.loading || self.unavailable() {
             return None;
         }
         let selection = self.selection.as_ref()?;
@@ -341,7 +315,10 @@ impl ModelPicker {
             .as_ref()
             .filter(|settings| !settings.provider_config_unavailable)?;
         let route_id = self.selected_route_id().or_else(|| {
-            (selection.selection.current.is_none() && selection.selection.pending.is_none())
+            selection
+                .selection
+                .current
+                .is_none()
                 .then_some(settings.default_route.as_ref())
                 .flatten()
         })?;
@@ -372,16 +349,8 @@ async fn save_model_choice(
     seat: SeatId,
     target: ModelChoiceTarget,
 ) -> Result<SeatModelSelection, ()> {
-    let revision = data
-        .seat_model_selection(seat)
-        .await
-        .map_err(|_| ())?
-        .selection
-        .revision;
     let result = match target {
-        ModelChoiceTarget::Configured(target) => {
-            data.request_seat_model_change(seat, revision, target).await
-        }
+        ModelChoiceTarget::Configured(target) => data.request_seat_model_change(seat, target).await,
         ModelChoiceTarget::Catalog {
             source_route,
             model,
@@ -389,7 +358,6 @@ async fn save_model_choice(
             data.request_catalog_model_change(hull_runtime::CatalogModelRequest {
                 project: data.project(),
                 seat,
-                expected_revision: revision,
                 source_route,
                 model,
             })

@@ -25,12 +25,9 @@ fn restarted_idle_project_can_save_its_seat_model_without_a_wake() {
         .selected_project_data()
         .expect("saved project selection");
     let data = super::super::RuntimeModelData::new(data.host_data(), Some(data.project()));
-    let before = block_on_without_tokio(data.seat_model_selection(seat)).expect("saved selection");
-    let result = block_on_without_tokio(data.request_seat_model_change(
-        seat,
-        before.selection.revision,
-        SeatModelRoute::new("b").unwrap(),
-    ));
+    let result = block_on_without_tokio(
+        data.request_seat_model_change(seat, SeatModelRoute::new("b").unwrap()),
+    );
     let after = block_on_without_tokio(data.seat_model_selection(seat));
     drop(data);
     restarted.shutdown_and_join();

@@ -224,8 +224,6 @@ use seat_messages::{QueuedSeatMessage, QueuedSeatMessages, SeatKey};
 #[cfg(test)]
 use std::fs;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
-#[cfg(test)]
-use tokio::sync::Notify;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;

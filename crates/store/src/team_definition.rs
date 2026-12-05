@@ -286,37 +286,21 @@ fn sync_seat_model(
     let Some(target) = seat.model.as_ref() else {
         return Ok(());
     };
-    let row: Option<(Option<String>, Option<String>, i64)> = transaction
+    let current: Option<String> = transaction
         .query_row(
-            "SELECT model_route_current_json,model_route_pending_json,model_route_revision
-             FROM seats WHERE project_id=?1 AND id=?2",
+            "SELECT model_route_current_json FROM seats WHERE project_id=?1 AND id=?2",
             params![project.to_string(), seat.id.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| row.get(0),
         )
-        .optional()?;
-    let Some((current_json, pending_json, revision)) = row else {
-        return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
-    };
-    let current = current_json
+        .optional()?
+        .ok_or(StoreError::Team(crate::TeamErrorKind::SeatNotFound))?;
+    let current = current
         .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
         .transpose()?;
-    let pending = pending_json
-        .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
-        .transpose()?;
-    if pending.as_ref().or(current.as_ref()) == Some(target) {
+    if current.as_ref() == Some(target) {
         return Ok(());
     }
-    let revision = u64::try_from(revision.checked_add(1).ok_or(StoreError::Persistence(
-        crate::PersistenceError::MalformedRecord,
-    ))?)
-    .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
-    let (current, pending) =
-        if super::seat_model::seat_has_active_work(transaction, Some(project), seat.id)? {
-            (current.as_ref(), Some(target))
-        } else {
-            (Some(target), None)
-        };
-    super::seat_model::persist_selection(transaction, seat.id, revision, current, pending)
+    super::seat_model::persist_route(transaction, Some(project), seat.id, target)
 }
 
 fn upsert_missions(
@@ -399,7 +383,7 @@ fn load_seats(
     project: ProjectId,
 ) -> Result<Vec<ProjectTeamSeat>, StoreError> {
     let mut statement = connection.prepare(
-        "SELECT id,name,role,model_route_current_json,model_route_pending_json,pod_id,icon,role_prompt
+        "SELECT id,name,role,model_route_current_json,pod_id,icon,role_prompt
          FROM seats WHERE project_id=?1 ORDER BY rowid",
     )?;
     let rows = statement.query_map([project.to_string()], |row| {
@@ -411,19 +395,14 @@ fn load_seats(
             row.get::<_, Option<String>>(4)?,
             row.get::<_, Option<String>>(5)?,
             row.get::<_, Option<String>>(6)?,
-            row.get::<_, Option<String>>(7)?,
         ))
     })?;
     let mut seats = Vec::new();
     for row in rows {
-        let (id, name, role, current, pending, pod, icon, role_prompt) = row?;
-        let current = current
+        let (id, name, role, current, pod, icon, role_prompt) = row?;
+        let model = current
             .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
             .transpose()?;
-        let model = pending
-            .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
-            .transpose()?
-            .or(current);
         seats.push(ProjectTeamSeat {
             id: parse_id::<SeatId>(&id)?,
             name,
