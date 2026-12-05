@@ -1,37 +1,87 @@
-# Hull first version: remaining work
+# Hull alpha: remaining work
 
-This is the one list of work left before Hull's first version. `GOAL.md` defines the product, `DECISIONS.md` holds binding calls, and the live FigCraft "Hull · Product design" document (`/Users/light/Documents/Hull-design/Hull · Product design.figcraft`) is the UI spec. Finished items, old measurements and the earlier audit prose live in Git history (last full version: `b49cbe83a:docs/alpha-audit.md`). The 24 November machinery list (families B and C) was reconciled on `b49cbe83a`: each entry is done or kept because it protects GOAL behavior or an invariant below.
+The ordered list of what is left before alpha. `GOAL.md` defines the product, `DECISIONS.md` holds decisions, and the live FigCraft file "Hull · Product design" is the UI spec. This list was rebuilt from a full triage on 2026-12-04; older versions are in Git history.
 
 ## Rules
 
-1. Each item names an owner, the concrete change and a done condition. Check current main before starting; keep PRs cohesive and delete what they replace, including tests that pin removed code.
-2. Remove an item when its implementation lands on main with proportionate checks. Record anything not observed (native runs, captures) in the PR as a limit; it is not a completion gate. The team may use the user's real provider accounts at any time to verify.
-3. UI work follows the live FigCraft frames through shared components and the shared token vocabulary. Check a changed shared component against the component sheet once; check screens only for composition, layout and wiring. New tokens need a reusable distinction stated in the PR.
-4. Route docs changes through the lead's merge-train lock. Do not push to main directly.
+1. Each task names the change and a done condition. Check current main first; delete what the change replaces, including tests that pin removed code.
+2. Remove a task from this file in the PR that lands it. Note anything you did not observe in the PR; it never blocks landing. The owner's real accounts are available for verification at any time.
+3. UI follows live FigCraft through shared components and `theme.rs` tokens. Where the app and FigCraft disagree, FigCraft wins unless the task says otherwise.
+4. Every simplification task should land net-negative in production lines. The invariants every change must keep are in `docs/RUST.md`.
 
-## Invariants that must survive every change
+## How to run this
 
-1. File edits and patches reject files changed since the authorized read. Mutations serialize through one synchronous mutex inside blocking store work; no mutex is held across `.await`.
-2. File writes are atomic (temp file plus rename).
-3. A tool call from an interrupted run, or from an attempt that already dispatched a tool, is never re-dispatched automatically.
-4. Secrets never reach transcripts, logs, error text or headers.
-5. File tools are unrestricted by default; the planned project-folder limit, when implemented, rejects escapes outside the selected root, including through symlinks.
-6. Agent-supplied URLs and paths are sanitised and opened only on user action; browser links use HTTP(S), and default-app opening rejects executables.
-7. Manual answers stay available; Away answers only while the user's Away switch is on; work starts only on explicit user acceptance; seats cannot write as another seat.
+Five workstreams. A, B and C touch different files and can run at the same time in separate sessions. D starts after A (they share the model code). E is last. Within a workstream, do tasks in order: each is one PR.
 
-## 3. Remaining work
+| Workstream | Area | Runs |
+|---|---|---|
+| A. Provider sign-in and models | `crates/providers`, runtime provider code, model picker | now |
+| B. Glass and shared surfaces | `crates/app` components, composer, `vendor/gpui-component` | now |
+| C. FigCraft file cleanup | FigCraft only, no code | now |
+| D. Architecture simplification | runtime, store, app data layer | after A |
+| E. Match the app to FigCraft | whole app, FigCraft | after B and C |
 
-- **Claude sign-in · Runtime, QA:** Diagnose Keychain -25244, surface a legible error and verify sign-in and Disconnect cleanup.
-- **Model refresh · Runtime, QA:** Finish #6355; refetch after sign-in, retain only provider lists and last-good cache, and verify real accounts and images.
-- **Model picker · App:** Finish #6348 parts A and B; remove built-in models and show route-specific recovery.
-- **Model code · Cleanup:** Simplify model code to under 700 lines without losing behavior.
-- **Toast · App:** Finish #6353, including the 72 px inset test; show text without layout shift and dismiss after ~8 seconds.
-- **Buttons · Cleanup:** Finish Quiet tone #6362, then make shared-control cleanup net-negative.
-- **Menus and popovers · Cleanup:** Finish shared menu spacing #6356 and safe bounds #6343; preserve glass and accessible fallback.
-- **Recovery · QA:** Finish #6359; keep retry available in context after toast expiry.
-- **Quality ratchet · QA:** Finish #6314 and enforce non-increasing lint and oversized-file counts.
-- **Backup notice · App:** Fix the stale “Previous data saved as backup” notice.
-- **Shared lists · Store:** Scroll continuation and guarded Retry are implemented; left: confirm shared list parity in representative states.
-- **Skill installation · Runtime, QA:** Preview and destination checks exist; left: prove the complete pinned path was presented before any write, or fail without writing.
-- **Design system · FigCraft:** Finish the shared control masters and the Foundations, Atoms, Molecules and Organisms page split. Fix legacy components when touched; new masters meet the design-system lint rules.
-- **Final sweep · QA, Visual Audit:** After the shared systems land, compare main states using one capture per product page per theme on the final signed build against live FigCraft. Fix only visible differences of at least 2 pt or clearly noticeable colour or ink; record evidence and unobserved actions. Do not work individual page rows before this sweep.
+To work in FigCraft, join the live file as a guest with `figcraft-cli mcp` and `collab.join` using the link in `~/.openrig/private/figcraft-join.txt` (the owner refreshes it when the host restarts). The saved file is `~/Documents/Hull-design/Hull · Product design.figcraft`. The file lints are `~/.openrig/watchdogs/figcraft-structure-lint.py` and `figcraft-layout-lint.py`; both run on the saved file.
+
+## A. Provider sign-in and models
+
+Why: sign-in is unreliable. Credentials live in the legacy Keychain, whose items trust the code signature of the build that wrote them. Dev builds are ad-hoc signed, so each rebuild is a new identity and the next token save fails (error -25244). After that, a receipt-and-gate machine between sign-in and model refresh discards errors and leaves a stale model list. The pi-rust and jcode references keep credentials in a 0600 file and re-read it; neither has this failure. Reference code: `references/pi-rust/crates/pi-ai/src/auth/` and `references/jcode/crates/jcode-base/src/auth/`.
+
+- **A1. Credentials in a file.** Record in `DECISIONS.md` that provider credentials live in one 0600 JSON file under the Hull data directory (directory 0700, atomic write, one lock), and update the Keychain lines in `GOAL.md`. Replace `KeychainService` with a credential file store used by the API-key, Claude and ChatGPT stores; delete `keychain.rs`, the `KeychainAccessDenied` error and its recovery UI, and the `HULL_KEYCHAIN_SERVICE_SUFFIX` handling (tests use a temporary data directory). Done: sign in to Claude and ChatGPT with real accounts, rebuild the app, and both are still signed in; tokens never appear in logs or Debug output.
+- **A2. One refresh transaction.** In `anthropic_oauth.rs` and `openai_siwc.rs`, refresh as lock, reload, refresh, save, in a spawned task so a dropped caller cannot lose a rotated token. Delete `oauth_file_lock.rs`. Done: a concurrent-refresh test shows one token request and the rotated token on disk.
+- **A3. Sign-in ends with a plain model refresh.** Collapse `reconnect.rs` to: log in, save, clear that route's catalog cache, fetch models. Delete `ProviderReconnectReceipt`, `PendingReconnect`, the consumed flag and gates; stop discarding errors with `.ok()?`. Done: with `ScriptedProvider`, the first model list call after sign-in returns the new account's models, and a failure shows the provider's own message.
+- **A4. One model catalog.** Rebase #6348 (model picker simplification) onto main, then finish it: keep one cache in `runtime/src/seat_model/catalog_cache.rs`, delete app-side discovery and caching (`app/src/model_picker/discovery.rs`, `discovery_denied_routes`, `discovery_retry_routes`, `CatalogGate`, `CatalogRequestIdentity`), and make the composer chip, picker and settings model page render one shared model menu. The picker reloads unconditionally when credentials change. Done: one model menu component; model code under 700 lines in the app; picker shows new models after sign-in without reopening; GOAL 18 state (current, pending, error) still survives restart. Expect about 4,000 production lines and 5,000 test lines removed.
+- **A5. Codex callback.** Rebase or close #6370. Keep port 1455 (OpenAI fixes it). Serialize the callback tests with one mutex and show a specific message when the port is in use. Done: provider tests pass ten times in a row at default parallelism.
+- **A6. Claude sign-in errors.** Add a paste-the-code fallback for when the callback is blocked, and distinct messages for denied, state mismatch and exchange refused. Done: sign-in completes with the callback blocked.
+
+## B. Glass and shared surfaces
+
+Why: FigCraft specifies one glass system: one native underlay (`control_glass.rs`, `NSGlassEffectView`), one shared solid fallback for Increase Contrast and Reduce Transparency, and a separate desktop blur for the sidebar. The app has the one mechanism, but glass is an opt-in flag at each call site with three different hand-rolled fallbacks, so some controls are glass that FigCraft draws solid.
+
+The FigCraft masters that own a glass layer are the source of truth. On 2026-12-04 they were: `Control / Button` tones Default, Primary and Destructive (tone Quiet is solid); `Control / Segmented choice` selected segment; `Composer / Model selector`; `Composer / Effort selector`; `Composer / Run or schedule`; `Menu / Popover` (with an Opaque variant for the fallback); `Command palette`; `Inbox / Selected pill`; `Transcript / Follow latest`. Menus, the Select popup and toasts share the glass popover surface. Everything else is solid, including inputs, Select triggers, switches, checkboxes, dialogs, date triggers and sidebar rows. The owner has confirmed menus, the Select popup and toasts are glass. The composer panel carries no glass layer in the file although the spec text says it uses the primitive: ask the owner before changing it.
+
+- **B1. One gate, one fallback.** `control_glass::enabled` also honours Reduce Transparency. Add one solid fallback role in `theme.rs` and remove the per-site branches (`chips.rs:66`, `chips.rs:234`, `decisions_view/presentation.rs:156`). Done: no call site chooses its own fallback colour; a test drives both accessibility settings.
+- **B2. Glass follows the component, not the call site.** Re-read the glass masters from live FigCraft first. The shared Button decides glass from its tone (Quiet never); menus get it from the shared popover; the other masters above get it inside their shared component. Delete the 13 explicit `.glass()` calls and the code forcing glass onto Ghost buttons, and map the app's Outline and Secondary variants onto FigCraft's tones. Done: no view calls `.glass()`; a test asserts Quiet never requests it.
+- **B3. Fix the mismatches.** Make every menu-like surface use the same glass popover (the combobox popup, composer model menu and project switcher currently have none). Find why the sidebar toggle in the top bar looks glass: it is a Quiet icon button, so suspect the full-height window backdrop view (`shell/render.rs:413`, `control_glass.m:38`) showing under the titlebar. Then walk the remaining glass call sites (attach button, attachment chip, voice controls) against their FigCraft masters. Done: each matches FigCraft on the Dev build in light and dark, and with Reduce Transparency on.
+- **B4. One glass API.** Put backdrop, cutout and underlay behind one `control_glass` entry point and delete vendor code that is no longer called.
+- **B5. Shared rows and buttons.** Replace the four hand-rolled menu rows (model menu, project switcher, effort menu) with the shared menu row, and route the 30 direct `Button::new` calls through `action_button`. Do the model menu part after A4.
+- **B6. One notice.** One `Notice` type through the toast layer. Delete `ModelMenuNotice`, `ComposerRecoveryNotice`, `ProviderRecoveryToast`, `ProjectRootRecoveryFeedback` and `ArchiveRetry`; fold the two provider recovery modules into one "provider needs attention" notice. Fix the stale "Previous data saved as backup" notice here.
+
+## C. FigCraft file cleanup
+
+Why: the layout lint reports zero problems but the structure lint, which nobody was watching, reports 996. The file has 115 component sets and 101 standalone components; 753 of 1,385 components have no instances. The design system page holds 33 sections, with a second, older set of sections (Buttons, Dialogs, Inbox, Routines and others) alongside the Foundations, Atoms, Molecules and Organisms ones.
+
+- **C1. Pages.** Replace "00 · Design system" with a Design system divider and four pages (Foundations, Atoms, Molecules, Organisms), then a Screens divider, the screen pages, a Reference divider and References. Move each legacy section's components into the matching new page.
+- **C2. One component per role.** Merge duplicates (Select 2, Dropdown 2, Menu 5, Dialog 2, Input 2). Delete components with no instances unless they are a state the app really shows; delete "reference only" and "draft" components and empty rows. Turn the 101 standalone components into sets or fold them into existing ones.
+- **C3. One glass style.** 189 glass effects are not bound to the glass style and there are six parameter sets. Bind every glass layer to one effect style, keep the Material=Glass and Material=Opaque variants only on the masters listed in workstream B, and remove stray background blurs from screens.
+- **C4. Structure.** Fix the remaining lint findings: auto layout inside components (690), spacing off the scale (158), set names (33).
+- **C5. Keep it clean.** Make the watchdog run the structure lint as well as the layout lint. Done for the workstream: both lints report zero, and every screen page still renders the same as before the cleanup (compare page exports before and after).
+
+## D. Architecture simplification
+
+Why: production Rust is about 165,000 lines, with another 150,000 of tests. The reference agent's loop passes through about 5 hops from prompt to provider; Hull's passes through about 11, across an app-side data adapter, three wrapper chains and several admission layers. `docs/RUST.md` already says this machinery is off by default. Each task below deletes one piece of it. Read `references/pi-rust/crates/pi-agent/src/agent_loop.rs` first for the target shape. Tasks are ordered safest first; D1 to D3 can run in parallel with A.
+
+- **D1. Evidence and JSON machinery.** Delete the Merkle commitments in `runtime/src/work_evidence_pages/` and the hand-written JSON validator and parser under `store/src/seat_view/run_queries/task_result_pages/json/`; page by row or with `serde_json` over a bounded read. Keep GOAL 20's disclosed truncation and cursor continuation. About 2,000 lines.
+- **D2. Seat view projection.** Collapse the four `seat_view` layers (core, store, runtime, app) to two: store queries return the runtime DTOs. About 1,000 lines.
+- **D3. Wake and command IDs.** Merge the five `wake_*` modules into one and replace `WakeRetryDecision` with a timer. Keep `CommandId` only for user commands held across pending and retry. Keep GOAL 7's single catch-up. About 1,000 lines.
+- **D4. App data adapter.** Delete `app/src/runtime_data/` and call `Runtime` from views. The app still never names store types. About 3,000 lines plus 3,400 lines of adapter tests.
+- **D5. Send and generate pipeline.** One `send_to_seat` method; merge `generate_for_seat_message`, `generate_operation` and `generate_inner`; merge `prepare_dispatch` and the two `collect_provider_stream` functions. Keep invariant 3 and mid-run delivery (GOAL 5). About 2,000 lines.
+- **D6. Admission.** Delete `read_admission.rs`, store `generation_admission.rs`, `SeatModelAdmission` and the admission receipts. `pending_messages` becomes a plain crash-safe queue cleared when the turn starts. Keep invariant 3. About 1,500 lines plus the admission and replay tests.
+- **D7. Revisions.** Keep `expected_revision` for file edits and definitions that agents race on; use last write wins for decisions, routines, settings and seats. About 2,000 lines.
+- **D8. Inbox data.** Slim the `decisions` table (31 columns, 8 JSON blobs) and its workflow to what the inbox shows and Away triage needs. Keep the Away rules in `AGENTS.md`. About 2,000 lines.
+- **D9. Briefing tables.** Derive the briefing from `runs` and `decisions`; drop `activity`, `away_intervals` and `portable_definition_sources` if nothing else needs them. About 1,500 lines.
+- **D10. Skills surface.** Merge skill discovery and management in runtime and app, and share one form component across the route dialog, skill install and routine editor. The install tool shows the pinned destination before any write, or fails without writing. About 2,500 lines.
+- **D11. Tests.** After each task above, delete tests that only pinned the removed machinery. Then review the largest app test files (`shell/chrome_tests.rs`, `startup_tests`, `seat_view/tests/send.rs`, `transcript/tests/history.rs`) and keep only tests of user behaviour.
+
+## E. Match the app to FigCraft
+
+Do this once, after B and C, on the signed Dev build with scratch data.
+
+- **E1. Sweep.** For each of the 19 screen pages in FigCraft, compare the app in light and dark at the same size and state. Fix visible differences of 2 pt or more, or clearly different colour or ink, through shared components. Check list views (scroll continuation, Retry) in passing.
+- **E2. Surfaces missing from FigCraft.** List every app surface with no FigCraft frame. For each: delete it from the app if it is not serving a `GOAL.md` capability, otherwise design it in FigCraft from existing components and then match the app to it.
+- **E3. Release smoke test.** One short real-model run with the owner's provider on scratch data, as `GOAL.md` requires before a prerelease.
+
+## Open PRs carried into this list
+
+- #6348 model picker simplification: conflicts with the model refresh that landed; rebase in A4.
+- #6370 Codex Responses centralization: conflicts with newer Codex work on main; rebase or close in A5.
