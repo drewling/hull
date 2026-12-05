@@ -12,24 +12,16 @@ pub use dropdown_menu::DropdownMenu;
 pub(crate) use menu_item::MenuItemElement;
 pub use popup_menu::{PopupMenu, PopupMenuItem};
 
-/// Supplies a native backdrop for shared menu surfaces when available.
-pub struct MenuSurfaceGlass(
-    pub fn(&gpui::Window, String, gpui::Pixels, gpui::Hsla) -> Option<gpui::AnyElement>,
-);
-
-impl gpui::Global for MenuSurfaceGlass {}
-
 /// The native glass layer for a menu-like surface, from the one host-supplied material.
 pub fn menu_glass(window: &gpui::Window, id: String, cx: &App) -> Option<gpui::AnyElement> {
     use crate::ActiveTheme as _;
-    cx.try_global::<MenuSurfaceGlass>().and_then(|surface| {
-        (surface.0)(
-            window,
-            id,
-            cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius),
-            cx.theme().popover,
-        )
-    })
+    crate::GlassSurface::layer(
+        window,
+        id,
+        cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius),
+        cx.theme().popover,
+        cx,
+    )
 }
 
 pub(crate) fn init(cx: &mut App) {

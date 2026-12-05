@@ -715,14 +715,13 @@ impl RenderOnce for Button {
             } else {
                 normal_style.bg
             };
-            cx.try_global::<super::ButtonGlass>().and_then(|surface| {
-                (surface.0)(
-                    window,
-                    format!("button-glass-{:?}", self.id),
-                    glass_rounding,
-                    background.as_solid().unwrap_or_else(gpui::transparent_black),
-                )
-            })
+            crate::GlassSurface::layer(
+                window,
+                format!("button-glass-{:?}", self.id),
+                glass_rounding,
+                background.as_solid().unwrap_or_else(gpui::transparent_black),
+                cx,
+            )
         }).flatten();
         let has_glass = glass.is_some();
         if has_glass {

@@ -124,13 +124,11 @@ impl Render for GlassStateHarness {
 fn shared_glass_buttons_preserve_material_and_size_roles(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
-        cx.set_global(gpui_component::button::ButtonGlass(
-            |_, id, radius, tint| {
-                GLASS_RADII.with_borrow_mut(|radii| radii.push((id.clone(), radius)));
-                GLASS_TINTS.with_borrow_mut(|tints| tints.push((id, tint)));
-                Some(div().into_any_element())
-            },
-        ));
+        cx.set_global(gpui_component::GlassSurface(|_, id, radius, tint| {
+            GLASS_RADII.with_borrow_mut(|radii| radii.push((id.clone(), radius)));
+            GLASS_TINTS.with_borrow_mut(|tints| tints.push((id, tint)));
+            Some(div().into_any_element())
+        }));
     });
     GLASS_TINTS.with_borrow_mut(Vec::clear);
     GLASS_RADII.with_borrow_mut(Vec::clear);
