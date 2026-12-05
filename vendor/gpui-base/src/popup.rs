@@ -323,11 +323,18 @@ impl RenderOnce for Popup {
             window.client_inset().unwrap_or(px(0.)),
         );
         let trigger = self.positioning_bounds.unwrap_or_else(|| state.read(cx).bounds);
-        let viewport_height = available.height;
-        let above =
-            (trigger.top() - frame.top - WINDOW_MARGIN - offset).clamp(px(0.), viewport_height);
-        let below = (viewport.height - frame.bottom - WINDOW_MARGIN - trigger.bottom() - offset)
-            .clamp(px(0.), viewport_height);
+        let root_content = window
+            .root::<crate::Root>()
+            .flatten()
+            .and_then(|root| root.read(cx).content_bounds());
+        let safe_top = root_content.map_or(frame.top, |bounds| bounds.top().max(frame.top));
+        let safe_bottom = root_content.map_or(viewport.height - frame.bottom, |bounds| {
+            bounds.bottom().min(viewport.height - frame.bottom)
+        });
+        let safe_height = (safe_bottom - safe_top - WINDOW_MARGIN * 2.).max(px(0.));
+        let above = (trigger.top() - safe_top - WINDOW_MARGIN - offset).clamp(px(0.), safe_height);
+        let below = (safe_bottom - WINDOW_MARGIN - trigger.bottom() - offset)
+            .clamp(px(0.), safe_height);
         let fallback = above.max(below) < self.minimum_chrome_height;
         if let Some(active) = &self.fallback_active {
             let fallback = fallback && self.content.is_some();
@@ -340,11 +347,7 @@ impl RenderOnce for Popup {
             Some(Placement::Bottom) => below,
             _ => above.max(below),
         };
-        let available_height = if fallback {
-            viewport_height
-        } else {
-            available_height
-        };
+        let available_height = if fallback { safe_height } else { available_height };
 
         // A closed popup places nothing: it notes its trigger's bounds, for when
         // it opens, without asking for another frame.
@@ -437,7 +440,7 @@ impl RenderOnce for Popup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{Context, Render, px};
+    use gpui::{AppContext, Context, Render, px};
 
     #[test]
     fn resolved_corner_preserves_existing_anchor_math() {
@@ -671,6 +674,89 @@ mod tests {
             window.debug_bounds("popup-content").unwrap().size,
             gpui::Size::new(px(20.), px(20.))
         );
+    }
+
+    struct CompactRootPopupHarness {
+        position: Rc<Cell<Option<ResolvedPosition>>>,
+    }
+
+    impl Render for CompactRootPopupHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let position = self.position.clone();
+            div().size_full().child(
+                div().absolute().top(px(326.)).left(px(72.)).child(
+                    Popup::new(
+                        "compact-popup",
+                        div()
+                            .debug_selector(|| "compact-trigger".into())
+                            .size(gpui::size(px(360.), px(24.))),
+                    )
+                    .anchor(Anchor::BottomLeft)
+                    .offset(px(8.))
+                    .constrain_height(true)
+                    .on_position(move |resolved, _| position.set(Some(resolved)))
+                    .content(
+                        div()
+                            .w(px(360.))
+                            .flex()
+                            .flex_col()
+                            .min_h_0()
+                            .child(
+                                div()
+                                    .debug_selector(|| "compact-popup-groups".into())
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .child(div().h(px(400.))),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "compact-popup-footer".into())
+                                    .h(px(24.))
+                                    .flex_shrink_0(),
+                            ),
+                    ),
+                ),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn compact_popup_uses_root_content_bounds_and_keeps_its_footer_visible(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let position = Rc::new(Cell::new(None));
+        let captured_position = position.clone();
+        let (root, window) = cx.add_window_view(move |window, cx| {
+            let content = cx.new(|_| CompactRootPopupHarness {
+                position: captured_position,
+            });
+            crate::Root::new(content, window, cx)
+        });
+        window.simulate_resize(gpui::size(px(760.), px(480.)));
+        root.update(window, |root, cx| {
+            root.set_content_bounds(
+                Bounds::new(
+                    Point::new(px(0.), px(38.)),
+                    gpui::size(px(760.), px(442.)),
+                ),
+                cx,
+            );
+        });
+        window.update(|window, cx| {
+            for _ in 0..4 {
+                window.draw(cx).clear(cx);
+            }
+        });
+
+        let popup = position.get().expect("the compact popup is positioned").bounds;
+        assert_eq!(popup.origin, Point::new(px(72.), px(46.)));
+        assert_eq!(popup.size, gpui::size(px(360.), px(272.)));
+        let groups = window.debug_bounds("compact-popup-groups").unwrap();
+        let footer = window.debug_bounds("compact-popup-footer").unwrap();
+        assert_eq!(groups.bottom(), footer.top());
+        assert_eq!(footer.bottom(), popup.bottom());
+        assert!(groups.size.height < px(400.));
     }
 
     #[gpui::test]
