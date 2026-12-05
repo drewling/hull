@@ -564,7 +564,7 @@ async fn competing_automatic_claims_for_one_question_produce_one_continuation() 
     .await
     .expect("one continuation completes");
     let transcript = runtime
-        .transcript_content_page(None, continuation, None, 100, 65_536)
+        .transcript_page(None, continuation, None, 100, 65_536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|row| {
@@ -942,7 +942,7 @@ async fn host_answer_tool_cannot_answer_when_away_is_off() {
             .is_empty()
     );
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     for expected in ["answer_not_confirmed", "invalid_tool_arguments"] {

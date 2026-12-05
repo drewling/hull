@@ -227,7 +227,7 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
             view.accept_content_page(
                 run,
                 None,
-                hull_runtime::TranscriptContentPage {
+                hull_core::TranscriptPage {
                     project: None,
                     run,
                     high_water_sequence: Some(2),
@@ -324,7 +324,7 @@ async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContex
             view.accept_content_page(
                 run,
                 None,
-                hull_runtime::TranscriptContentPage {
+                hull_core::TranscriptPage {
                     project: None,
                     run,
                     high_water_sequence: Some(2),
@@ -1783,7 +1783,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                 view.accept_content_page(
                     run,
                     None,
-                    hull_runtime::TranscriptContentPage {
+                    hull_core::TranscriptPage {
                         project: None,
                         run,
                         high_water_sequence: Some(1),
@@ -2099,9 +2099,9 @@ fn mixed_message_fragments(
     message: &Message,
     corrupt: bool,
 ) -> (
-    hull_runtime::TranscriptContentPage,
+    hull_core::TranscriptPage,
     TranscriptCursor,
-    hull_runtime::TranscriptContentPage,
+    hull_core::TranscriptPage,
 ) {
     let mut json = serde_json::to_string(message).unwrap();
     assert!(json.len() > 1_048_576);
@@ -2119,7 +2119,7 @@ fn mixed_message_fragments(
             total_bytes,
         },
     );
-    let page = |offset, json, final_fragment, next_cursor| hull_runtime::TranscriptContentPage {
+    let page = |offset, json, final_fragment, next_cursor| hull_core::TranscriptPage {
         project: None,
         run,
         high_water_sequence: Some(2),
@@ -2284,7 +2284,7 @@ fn oversized_mixed_message_is_validated_before_one_row_is_inserted(
     );
     let before_cursor = TranscriptCursor::new(None, run, Some(0), 2);
     let after_cursor = last.next_cursor;
-    let page = |message, sequence, next_cursor| hull_runtime::TranscriptContentPage {
+    let page = |message, sequence, next_cursor| hull_core::TranscriptPage {
         project: None,
         run,
         high_water_sequence: Some(2),
@@ -2332,10 +2332,7 @@ async fn initial_oversized_message_requires_visible_fragment_continuation(
     let prompt = "Unicode transcript: café 🥐\n".repeat(40_000);
     let (executor, host) = send_host_history(root.path(), &[(run, &prompt)], "Acknowledged");
     let head = executor
-        .block_on(
-            host.runtime
-                .transcript_content_page(None, run, None, 50, 1_048_576),
-        )
+        .block_on(host.runtime.transcript_page(None, run, None, 50, 1_048_576))
         .unwrap();
     let message = head
         .fragment
@@ -2488,10 +2485,7 @@ async fn cancelling_fragment_page_on_seat_switch_never_publishes_partial_message
     let prompt = "Unicode transcript: café 🥐\n".repeat(40_000);
     let (executor, host) = send_host_history(root.path(), &[(run, &prompt)], "Acknowledged");
     let first = executor
-        .block_on(
-            host.runtime
-                .transcript_content_page(None, run, None, 50, 1_048_576),
-        )
+        .block_on(host.runtime.transcript_page(None, run, None, 50, 1_048_576))
         .unwrap();
     let message = first.fragment.expect("oversized prompt").message;
     let data = host.clone();

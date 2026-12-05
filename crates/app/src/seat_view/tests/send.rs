@@ -1478,10 +1478,7 @@ impl HullChatResponseFixture {
         for run in runs {
             let page = self
                 .executor
-                .block_on(
-                    self.data
-                        .load_transcript_content_page(target, run.run, None),
-                )
+                .block_on(self.data.load_transcript_page(target, run.run, None))
                 .unwrap();
             for block in page.blocks {
                 if block.message.role() == hull_core::Role::Assistant {
@@ -2002,11 +1999,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     assert_eq!(runs.len(), 1);
     let page = fixture
         .executor
-        .block_on(
-            fixture
-                .data
-                .load_transcript_content_page(target, runs[0].run, None),
-        )
+        .block_on(fixture.data.load_transcript_page(target, runs[0].run, None))
         .unwrap();
     let user_messages = page
         .blocks

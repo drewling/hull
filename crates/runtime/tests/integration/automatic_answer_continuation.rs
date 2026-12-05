@@ -585,7 +585,7 @@ async fn assert_dispatched_continuation(h: &Harness) {
         .expect("the continuation run remains the seat's latest run");
     let transcript = h
         .runtime
-        .transcript_content_page(Some(h.project), continuation_run, None, 100, 65_536)
+        .transcript_page(Some(h.project), continuation_run, None, 100, 65_536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|block| {
@@ -987,7 +987,7 @@ async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
         );
         if step == 1 {
             let transcript = runtime
-                .transcript_content_page(Some(project), run, None, 100, 65_536)
+                .transcript_page(Some(project), run, None, 100, 65_536)
                 .await
                 .unwrap();
             assert!(transcript.blocks.iter().any(|block| block.message.content().iter().any(|item| matches!(item,
@@ -1031,7 +1031,7 @@ async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
         .unwrap()
         .unwrap();
     let transcript = runtime
-        .transcript_content_page(Some(project), continuation, None, 100, 65_536)
+        .transcript_page(Some(project), continuation, None, 100, 65_536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|block| {

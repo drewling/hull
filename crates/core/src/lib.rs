@@ -69,7 +69,7 @@ pub use seat_model::{
 pub use seat_view::{
     AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatTurnLimit,
     SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptFragmentCursor, TranscriptJsonFragment,
-    TranscriptPage, TranscriptRecord, ViewError,
+    TranscriptMessageBlock, TranscriptPage, TranscriptRecord, ViewError,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{

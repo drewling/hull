@@ -273,10 +273,10 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         .transcript_page(Some(project), run, None, 1, 4096)
         .unwrap();
     assert_eq!(first.high_water_sequence, Some(1));
-    assert!(first.records[0].committed_at.is_some());
+    assert!(first.blocks[0].committed_at.is_some());
     assert_eq!(
         first
-            .records
+            .blocks
             .iter()
             .map(|record| record.sequence)
             .collect::<Vec<_>>(),
@@ -296,7 +296,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     assert_eq!(second.high_water_sequence, Some(1));
     assert_eq!(
         second
-            .records
+            .blocks
             .iter()
             .map(|record| record.sequence)
             .collect::<Vec<_>>(),

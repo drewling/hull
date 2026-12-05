@@ -103,7 +103,7 @@ async fn rate_limited_or_unavailable_route_completes_on_next_route_with_transcri
         assert_eq!(primary.request_count(), 1);
         assert_eq!(fallback.request_count(), 1);
         let transcript = runtime
-            .transcript_content_page(None, run, None, 100, 65536)
+            .transcript_page(None, run, None, 100, 65536)
             .await
             .unwrap();
         let text = transcript
@@ -175,7 +175,7 @@ async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
     assert_eq!(record.state, RunState::Completed);
     assert_eq!((primary.request_count(), fallback.request_count()), (1, 1));
     let transcript = runtime
-        .transcript_content_page(Some(project), run, None, 100, 65536)
+        .transcript_page(Some(project), run, None, 100, 65536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|content| matches!(content, ContentBlock::Text { text } if text.contains("Hull couldn't get a response from scripted-model"))));
@@ -221,7 +221,7 @@ async fn fallback_never_replays_an_attempt_after_output_or_tool_activity() {
         assert_ne!(record.state, RunState::Completed);
         if expected_calls == 2 {
             let transcript = runtime
-                .transcript_content_page(None, run, None, 100, 65536)
+                .transcript_page(None, run, None, 100, 65536)
                 .await
                 .unwrap();
             assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| matches!(
@@ -386,7 +386,7 @@ async fn failed_notice_does_not_advance_or_dispatch_the_fallback() {
     assert_eq!(primary.request_count(), 1);
     assert_eq!(fallback.request_count(), 0);
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(!transcript.blocks.iter().any(|block| {

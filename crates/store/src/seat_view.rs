@@ -4,7 +4,7 @@ use super::{
 };
 use hull_core::{
     ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView, SeatViewSnapshot,
-    TranscriptCursor, TranscriptPage, TranscriptRecord, UsageBy, UsageSubject, UsageTotals,
+    TranscriptCursor, TranscriptMessageBlock, TranscriptPage, UsageBy, UsageSubject, UsageTotals,
     ViewError,
 };
 

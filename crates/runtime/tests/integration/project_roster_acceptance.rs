@@ -1388,7 +1388,7 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
         .unwrap();
     let run = runs.last().unwrap().run;
     let transcript = runtime
-        .transcript_content_page(Some(project), run, None, 100, 1024 * 1024)
+        .transcript_page(Some(project), run, None, 100, 1024 * 1024)
         .await
         .unwrap();
     let call = transcript

@@ -47,7 +47,7 @@ async fn internal_system_messages_remain_in_persisted_transcript_pages() {
 
     let runtime = crate::Runtime::open_local(root.path()).await.unwrap();
     let page = runtime
-        .transcript_content_page(None, run, None, 16, 4096)
+        .transcript_page(None, run, None, 16, 4096)
         .await
         .unwrap();
     assert_eq!(page.blocks.len(), 1);

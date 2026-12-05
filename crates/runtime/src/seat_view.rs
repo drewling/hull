@@ -1,7 +1,7 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{
     Message, ProjectId, Role, RunId, RunState, SeatId, SeatTurnLimit, SeatViewSnapshot, TaskId,
-    Timestamp, TranscriptCursor, TranscriptJsonFragment, TranscriptPage,
+    TranscriptCursor, TranscriptPage,
 };
 use hull_store::EnsureNativeSeatInput as StoreEnsureNativeSeatInput;
 
@@ -21,28 +21,6 @@ pub struct EnsureNativeSeatForStart {
     pub candidate_seat: SeatId,
     /// Present only for a user-explicit seat selection. Auto mode must pass `None`.
     pub explicitly_selected_seat: Option<SeatId>,
-}
-
-/// One durable transcript message in a bounded page.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct TranscriptMessageBlock {
-    pub sequence: u64,
-    pub message: Message,
-    pub committed_at: Option<Timestamp>,
-}
-
-/// A bounded page of complete messages or an explicitly unverified JSON fragment.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct TranscriptContentPage {
-    /// None for the project-free Hull lead.
-    pub project: Option<ProjectId>,
-    pub run: RunId,
-    pub high_water_sequence: Option<u64>,
-    pub blocks: Vec<TranscriptMessageBlock>,
-    /// Unverified serialized JSON. Assemble and validate all fragments before displaying a message.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fragment: Option<TranscriptJsonFragment>,
-    pub next_cursor: Option<TranscriptCursor>,
 }
 
 /// One seat run and its original user prompt, when the task has a pinned input artifact.
@@ -225,42 +203,6 @@ impl Runtime {
     ) -> Result<TranscriptPage, RuntimeError> {
         self.store_call(move |store| store.transcript_page(project, run, after, limit, max_bytes))
             .await
-    }
-
-    /// Loads a bounded transcript page without waking the run. An oversized message is returned
-    /// as unverified JSON fragments, not a partial message; callers must assemble and validate it.
-    ///
-    /// # Errors
-    /// Returns an error if Store rejects the page, the operation is cancelled, or the page exceeds
-    /// the byte budget.
-    pub async fn transcript_content_page(
-        &self,
-        project: Option<ProjectId>,
-        run: RunId,
-        after: Option<TranscriptCursor>,
-        limit: usize,
-        max_bytes: usize,
-    ) -> Result<TranscriptContentPage, RuntimeError> {
-        let page = self
-            .store_call(move |store| store.transcript_page(project, run, after, limit, max_bytes))
-            .await?;
-        let blocks = page
-            .records
-            .into_iter()
-            .map(|record| TranscriptMessageBlock {
-                sequence: record.sequence,
-                message: record.message,
-                committed_at: record.committed_at,
-            })
-            .collect();
-        Ok(TranscriptContentPage {
-            project: page.project,
-            run: page.run,
-            high_water_sequence: page.high_water_sequence,
-            blocks,
-            fragment: page.fragment,
-            next_cursor: page.next_cursor,
-        })
     }
 
     /// Reads the last non-empty assistant text from a run using bounded transcript pages.

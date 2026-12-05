@@ -46,7 +46,7 @@ async fn complete_record_page_includes_framing_in_its_serialized_budget() {
         .transcript_page(Some(project), run, None, 100, 4096)
         .await
         .unwrap();
-    assert!(page.records.len() > 1);
+    assert!(page.blocks.len() > 1);
     assert!(page.fragment.is_none() && page.next_cursor.is_some());
     assert!(serde_json::to_vec(&page).unwrap().len() <= 4096);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -113,7 +113,7 @@ async fn corrupt_oversized_json_is_only_returned_as_unverified_fragments() {
     let mut json = String::new();
     loop {
         let page = runtime
-            .transcript_content_page(Some(project), run, cursor, 1, 4096)
+            .transcript_page(Some(project), run, cursor, 1, 4096)
             .await
             .unwrap();
         assert!(page.blocks.is_empty());
