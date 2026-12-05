@@ -75,9 +75,13 @@ if [ "$mode" = "--real-model" ]; then
     exit 2
   fi
   cp "$auth_file" "$D/data/provider-auth.json"
+  # OAuth sessions live in credentials.json beside the profile metadata; without it the run fails sign-in.
+  [ ! -f "$HOME_DATA/credentials.json" ] || install -m 600 "$HOME_DATA/credentials.json" "$D/data/credentials.json"
   commit=$(git -C "$REPO" rev-parse HEAD)
   host=$(uname -srm)
-  if timeout 180 "$H" -p 'Reply with exactly HULL-P4-03-SMOKE-OK.' > "$D/model.out" 2> "$D/model.err"; then
+  timeout 180 "$H" -p 'Reply with exactly HULL-P4-03-SMOKE-OK.' > "$D/model.out" 2> "$D/model.err" && ran=0 || ran=$?
+  rm -f "$D/data/credentials.json"
+  if [ "$ran" -eq 0 ]; then
     if grep -Fq 'HULL-P4-03-SMOKE-OK' "$D/model.out"; then
       echo "PASS real-model smoke commit=$commit model=$model host=$host effort=low max_output_tokens=64"
     else
@@ -85,7 +89,7 @@ if [ "$mode" = "--real-model" ]; then
       exit 1
     fi
   else
-    status=$?
+    status=$ran
     echo "FAIL real-model smoke: wrapper_status=$status; provider receipt unknown; not retried" >&2
     exit 1
   fi

@@ -169,6 +169,9 @@ impl Composer {
             crate::components::ActionVariant::Selector,
         )
         .label(current)
+        .text_color(cx.hull_theme().text)
+        .border_1()
+        .border_color(cx.hull_theme().border)
         .accessibility_label(format!("Effort: {current}"))
         .tooltip("Change reasoning effort for this model route")
         .disabled(disabled);
