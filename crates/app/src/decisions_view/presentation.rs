@@ -63,7 +63,7 @@ impl DecisionsView {
             let selected = self.state.filter == filter;
             let mut button = action_button(
                 ("inbox-tab", index),
-                ActionVariant::Ghost,
+                ActionVariant::Quiet,
                 ActionSize::Default,
             )
             .accessibility_label(label.to_owned())
@@ -190,7 +190,7 @@ pub(crate) fn unavailable_inbox_header(cx: &gpui::App) -> gpui::Div {
         .child(DecisionsView::render_header())
         .child(
             tabs.child(track.children(["Needs you", "Answered"].map(|label| {
-                action_button(label, ActionVariant::Ghost, ActionSize::Default)
+                action_button(label, ActionVariant::Quiet, ActionSize::Default)
                     .label(label)
                     .flex_1()
                     .disabled(true)
@@ -241,7 +241,7 @@ impl Render for DecisionsView {
                 .items_start()
                 .child(
                     div().w_full().flex().justify_start().px_6().child(
-                        action_button("inbox-back", ActionVariant::Ghost, ActionSize::Small)
+                        action_button("inbox-back", ActionVariant::Quiet, ActionSize::Small)
                             .label("‹ Questions")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_detail(window, cx);

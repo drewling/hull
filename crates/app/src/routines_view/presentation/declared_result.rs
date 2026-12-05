@@ -60,7 +60,7 @@ fn render_declared_result_body(
             error_state_with_button(
                 retry_id.clone(),
                 "Couldn't load result.",
-                action_button(retry_id, ActionVariant::Ghost, ActionSize::Small)
+                action_button(retry_id, ActionVariant::Quiet, ActionSize::Small)
                     .label("Retry")
                     .accessibility_label("Retry declared result")
                     .on_click(cx.listener(move |this, event, window, cx| {
@@ -130,7 +130,7 @@ fn render_declared_result_pages(
         content = content.child(
             action_button(
                 format!("routine-result-page-{routine}"),
-                ActionVariant::Ghost,
+                ActionVariant::Quiet,
                 ActionSize::Small,
             )
             .label(action.label())

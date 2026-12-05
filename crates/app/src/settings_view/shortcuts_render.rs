@@ -128,7 +128,7 @@ impl SettingsView {
                     content.child(
                         crate::components::action_button(
                             "retry-shortcut-save-context",
-                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Small,
                         )
                         .label("Retry shortcut save")
@@ -272,7 +272,7 @@ pub(super) fn ordered_shortcut_sections() -> Vec<(&'static str, Vec<&'static Act
 fn open_keymap_file_button(cx: &mut Context<SettingsView>) -> impl IntoElement {
     crate::components::action_button(
         "open-keymap-file",
-        crate::components::ActionVariant::Outline,
+        crate::components::ActionVariant::Default,
         crate::components::ActionSize::Small,
     )
     .label("Show keymap file in Finder")
@@ -307,7 +307,7 @@ pub(super) fn render_no_shortcut_matches(
         .child(
             crate::components::action_button(
                 format!("clear-shortcut-filter-{query}"),
-                crate::components::ActionVariant::Ghost,
+                crate::components::ActionVariant::Quiet,
                 crate::components::ActionSize::Default,
             )
             .label("Clear filter")
@@ -325,7 +325,7 @@ pub(super) fn render_no_shortcut_matches(
 pub(super) fn render_restore_defaults(cx: &mut Context<SettingsView>) -> impl IntoElement {
     crate::components::action_button(
         "restore-default-shortcuts",
-        crate::components::ActionVariant::Ghost,
+        crate::components::ActionVariant::Quiet,
         crate::components::ActionSize::Default,
     )
     .label("Restore defaults")
@@ -464,7 +464,7 @@ fn render_row(
                 .child(
                     crate::components::action_button(
                         format!("shortcut-reset-{}", id.key()),
-                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionVariant::Default,
                         crate::components::ActionSize::Small,
                     )
                     .label("Reset")
@@ -613,9 +613,9 @@ fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::
     let theme = cx.hull_theme();
     let action = chip.binding.id;
     let variant = if chip.recording || chip.keystroke.is_some() {
-        ActionVariant::Outline
+        ActionVariant::Default
     } else {
-        ActionVariant::Ghost
+        ActionVariant::Quiet
     };
     let button = Button::new(format!("shortcut-chip-{}", action.key()));
     apply_action_variant(button, variant)

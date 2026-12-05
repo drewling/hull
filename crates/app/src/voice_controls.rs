@@ -217,7 +217,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         if round {
             crate::components::ActionVariant::Icon
         } else {
-            crate::components::ActionVariant::IconSquare
+            crate::components::ActionVariant::QuietIcon
         },
         crate::components::ActionSize::Default,
     )
@@ -259,7 +259,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
             button.bg(props.cx.hull_theme().status_error).border_0()
         },
     );
-    control = control.when(spec.suffix == "voice-record", |button| button.glass());
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);
     }
@@ -354,7 +353,7 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     let id = format!("{}.voice-discard", props.id_prefix);
     let control = crate::components::action_button(
         id.clone(),
-        crate::components::ActionVariant::Ghost,
+        crate::components::ActionVariant::Quiet,
         crate::components::ActionSize::Small,
     )
     .accessibility_id(id)

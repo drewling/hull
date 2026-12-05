@@ -235,7 +235,7 @@ impl ProviderProfiles {
             .child(
                 action_button(
                     "settings-provider-runtime-retry",
-                    ActionVariant::Outline,
+                    ActionVariant::Default,
                     ActionSize::Small,
                 )
                 .label(if runtime_starting {

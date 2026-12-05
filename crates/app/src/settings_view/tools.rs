@@ -260,7 +260,7 @@ impl SettingsView {
                 let checking = self.builtin_tools_task.is_some();
                 content.child(crate::components::action_button(
                     "retry-builtin-tools",
-                    crate::components::ActionVariant::Outline,
+                    crate::components::ActionVariant::Default,
                     crate::components::ActionSize::Default,
                 )
                 .self_start()

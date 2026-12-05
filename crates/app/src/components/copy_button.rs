@@ -16,7 +16,7 @@ pub(crate) fn copy_button(
     let selector = id.clone();
     crate::components::action_button(
         id,
-        crate::components::ActionVariant::IconSquare,
+        crate::components::ActionVariant::QuietIcon,
         crate::components::ActionSize::Small,
     )
     .small()

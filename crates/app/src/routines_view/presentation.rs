@@ -230,7 +230,7 @@ impl RoutinesView {
             .child(
                 action_button(
                     format!("routine-run-{}", routine.id),
-                    ActionVariant::Outline,
+                    ActionVariant::Default,
                     ActionSize::Default,
                 )
                 .label("Run now")
@@ -355,7 +355,7 @@ impl RoutinesView {
             let recovery = if recovery_only {
                 action_button(
                     "routine-mutation-retry",
-                    ActionVariant::Outline,
+                    ActionVariant::Default,
                     ActionSize::Small,
                 )
                 .label("Retry routine change")
@@ -420,7 +420,7 @@ impl RoutinesView {
                 notice_row = notice_row.child(
                     action_button(
                         "routine-conflict-refresh",
-                        ActionVariant::Ghost,
+                        ActionVariant::Quiet,
                         ActionSize::Small,
                     )
                     .label("Refresh list")
@@ -450,7 +450,7 @@ impl RoutinesView {
                     notice_row = notice_row.child(
                         action_button(
                             "routine-conflict-review-draft",
-                            ActionVariant::Ghost,
+                            ActionVariant::Quiet,
                             ActionSize::Small,
                         )
                         .label("Review draft")
@@ -466,7 +466,7 @@ impl RoutinesView {
                 notice_row = notice_row.child(
                     action_button(
                         "routine-conflict-dismiss",
-                        ActionVariant::Ghost,
+                        ActionVariant::Quiet,
                         ActionSize::Small,
                     )
                     .label(if notice.edited_routine.is_some() {
@@ -503,7 +503,7 @@ impl RoutinesView {
                     .items_center()
                     .gap(px(spacing::XXS))
                     .child(
-                        action_button("routines-back", ActionVariant::Ghost, ActionSize::Small)
+                        action_button("routines-back", ActionVariant::Quiet, ActionSize::Small)
                             .label(self.data.project_name())
                             .w_auto()
                             .flex_shrink_0()

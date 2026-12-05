@@ -228,7 +228,7 @@ impl Sidebar {
             message,
             crate::components::action_button(
                 id,
-                crate::components::ActionVariant::Ghost,
+                crate::components::ActionVariant::Quiet,
                 crate::components::ActionSize::Small,
             )
             .label("Retry")
@@ -302,7 +302,7 @@ impl Sidebar {
             .child(
                 crate::components::apply_action_variant(
                     Button::new(format!("project-row-{id:?}")),
-                    crate::components::ActionVariant::Ghost,
+                    crate::components::ActionVariant::Quiet,
                 )
                 .rounded(px(CONTROL_RADIUS))
                 .h(px(PROJECT_LIST_ROW_HEIGHT))
@@ -424,7 +424,7 @@ fn project_header(
             header.child(
                 crate::components::action_button(
                     "new-project",
-                    crate::components::ActionVariant::IconSquare,
+                    crate::components::ActionVariant::QuietIcon,
                     crate::components::ActionSize::Small,
                 )
                 .small()

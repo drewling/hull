@@ -23,7 +23,7 @@ pub(crate) fn dialog_close_action(
     gpui_component::dialog::DialogClose::new().trigger(move |button| {
         style_action_button(
             button.label(label),
-            ActionVariant::Outline,
+            ActionVariant::Default,
             ActionSize::Default,
         )
         .w(px(DIALOG_SECONDARY_ACTION_WIDTH))
@@ -318,15 +318,20 @@ pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> 
 
 #[derive(Clone, Copy)]
 pub(crate) enum ActionVariant {
+    /// FigCraft `Control / Button` tone Primary (glass).
     Primary,
-    Secondary,
-    Outline,
+    /// FigCraft tone Default (glass).
+    Default,
+    /// FigCraft tone Destructive (glass).
     Destructive,
+    /// FigCraft composer selector and attach controls (glass).
+    Selector,
+    /// FigCraft tone Quiet: solid, never glass.
     Quiet,
-    QuietIcon,
-    Ghost,
+    /// Quiet, round icon-only.
     Icon,
-    IconSquare,
+    /// Quiet, square icon-only.
+    QuietIcon,
 }
 
 #[derive(Clone, Copy)]
@@ -338,14 +343,10 @@ pub(crate) enum ActionSize {
 pub(crate) fn apply_action_variant(button: Button, variant: ActionVariant) -> Button {
     match variant {
         ActionVariant::Primary => button.primary().glass(),
-        ActionVariant::Secondary => button.secondary().glass(),
-        ActionVariant::Outline => button.outline().glass(),
+        ActionVariant::Default => button.outline().glass(),
         ActionVariant::Destructive => button.danger().glass(),
-        ActionVariant::Quiet
-        | ActionVariant::QuietIcon
-        | ActionVariant::Ghost
-        | ActionVariant::Icon
-        | ActionVariant::IconSquare => button.ghost(),
+        ActionVariant::Selector => button.ghost().glass(),
+        ActionVariant::Quiet | ActionVariant::QuietIcon | ActionVariant::Icon => button.ghost(),
     }
 }
 
@@ -373,10 +374,7 @@ pub(crate) fn style_action_button(
     let button = apply_action_variant(button, variant);
     if matches!(variant, ActionVariant::Icon) {
         button.size(px(height)).rounded_full()
-    } else if matches!(
-        variant,
-        ActionVariant::QuietIcon | ActionVariant::IconSquare
-    ) {
+    } else if matches!(variant, ActionVariant::QuietIcon) {
         button
             .xsmall()
             .w(px(height))
@@ -384,7 +382,7 @@ pub(crate) fn style_action_button(
             .rounded(px(crate::theme::CONTROL_RADIUS))
     } else {
         let button = button.h(px(height)).rounded(px(height / 2.));
-        if matches!((variant, size), (ActionVariant::Outline, ActionSize::Small)) {
+        if matches!((variant, size), (ActionVariant::Default, ActionSize::Small)) {
             button.min_w(px(72.)).px(px(crate::theme::spacing::XS))
         } else {
             button.px(px(crate::theme::spacing::SM))
@@ -610,7 +608,7 @@ mod tests {
                     .flex()
                     .flex_col()
                     .child(
-                        action_button("leading", ActionVariant::Ghost, ActionSize::Default)
+                        action_button("leading", ActionVariant::Quiet, ActionSize::Default)
                             .w(px(180.))
                             .justify_start()
                             .child(
@@ -620,7 +618,7 @@ mod tests {
                             ),
                     )
                     .child(
-                        action_button("centered", ActionVariant::Ghost, ActionSize::Default)
+                        action_button("centered", ActionVariant::Quiet, ActionSize::Default)
                             .w(px(180.))
                             .child(
                                 div()
@@ -654,7 +652,7 @@ mod tests {
                 div().font_family("Inter").flex().items_start().child(
                     action_button(
                         "small-outline-edit",
-                        ActionVariant::Outline,
+                        ActionVariant::Default,
                         ActionSize::Small,
                     )
                     .label("Edit")

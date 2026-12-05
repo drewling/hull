@@ -66,7 +66,7 @@ impl Render for GlassStateHarness {
             .child(
                 action_button(
                     "glass-icon-enabled",
-                    ActionVariant::Outline,
+                    ActionVariant::Default,
                     ActionSize::Small,
                 )
                 .debug_selector(|| "shared-button-small".to_owned())
@@ -75,12 +75,24 @@ impl Render for GlassStateHarness {
             .child(
                 action_button(
                     "glass-icon-disabled",
-                    ActionVariant::Outline,
+                    ActionVariant::Default,
                     ActionSize::Default,
                 )
                 .debug_selector(|| "shared-button-medium".to_owned())
                 .disabled(true)
                 .child(icon("disabled")),
+            )
+            .child(
+                action_button("quiet-never", ActionVariant::Quiet, ActionSize::Default)
+                    .label("Quiet"),
+            )
+            .child(
+                action_button(
+                    "quiet-icon-never",
+                    ActionVariant::QuietIcon,
+                    ActionSize::Default,
+                )
+                .label("Icon"),
             )
             .child(
                 action_button("glass-enabled", ActionVariant::Primary, ActionSize::Default)
@@ -149,6 +161,13 @@ fn shared_glass_buttons_preserve_material_and_size_roles(cx: &mut gpui::TestAppC
             .height,
         px(28.)
     );
+    GLASS_RADII.with_borrow(|radii| {
+        assert!(radii.iter().any(|(id, _)| id.contains("glass-enabled")));
+        assert!(
+            !radii.iter().any(|(id, _)| id.contains("never")),
+            "Quiet controls never request glass"
+        );
+    });
     GLASS_RADII.with_borrow(|radii| {
         let radius = |name: &str| radii.iter().find(|(id, _)| id.contains(name)).unwrap().1;
         assert_eq!(radius("glass-icon-enabled"), px(12.));

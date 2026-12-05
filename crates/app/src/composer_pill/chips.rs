@@ -57,35 +57,35 @@ impl Composer {
             let label = if available { "Schedule" } else { "Run now" };
             let handler = Self::emit(cx, ComposerEvent::RoutineIntent(available && !selected));
             let click_handler = handler.clone();
-            let button = action_button(id("schedule"), ActionVariant::Ghost, ActionSize::Default)
-                .accessibility_label(label)
-                .child(div().text_size(px(META_SIZE)).child(label))
-                .toggled(available && selected)
-                .icon(if available && selected {
-                    Icon::new(IconName::Check)
-                } else {
-                    Icon::new(gpui_kit::assets::IconName::CalendarClock)
-                })
-                .when(available && selected, |button| {
-                    button
-                        .border_color(theme.accent)
-                        .bg(theme.selected)
-                        .pointer_border(
-                            theme.accent,
-                            theme.accent,
-                            (theme.hover, theme.pressed),
-                            gpui_component::button::PointerBorderPlacement::Inside,
-                        )
-                })
-                .tooltip(if available {
-                    "Schedule this message"
-                } else {
-                    "Run now"
-                })
-                .tab_stop(false)
-                .on_click(move |event, window, cx| click_handler(event, window, cx))
-                .w(px(96.))
-                .glass();
+            let button =
+                action_button(id("schedule"), ActionVariant::Selector, ActionSize::Default)
+                    .accessibility_label(label)
+                    .child(div().text_size(px(META_SIZE)).child(label))
+                    .toggled(available && selected)
+                    .icon(if available && selected {
+                        Icon::new(IconName::Check)
+                    } else {
+                        Icon::new(gpui_kit::assets::IconName::CalendarClock)
+                    })
+                    .when(available && selected, |button| {
+                        button
+                            .border_color(theme.accent)
+                            .bg(theme.selected)
+                            .pointer_border(
+                                theme.accent,
+                                theme.accent,
+                                (theme.hover, theme.pressed),
+                                gpui_component::button::PointerBorderPlacement::Inside,
+                            )
+                    })
+                    .tooltip(if available {
+                        "Schedule this message"
+                    } else {
+                        "Run now"
+                    })
+                    .tab_stop(false)
+                    .on_click(move |event, window, cx| click_handler(event, window, cx))
+                    .w(px(96.));
             let control = Self::focusable_control(
                 inset_focus_control(
                     button,
@@ -131,7 +131,7 @@ impl Composer {
         let listener: Listener = Rc::new(|_, _, _| {});
         let click_handler = listener.clone();
         let button =
-            crate::components::apply_action_variant(Button::new(id.clone()), ActionVariant::Ghost)
+            crate::components::apply_action_variant(Button::new(id.clone()), ActionVariant::Quiet)
                 .accessibility_id(id.clone())
                 .accessibility_label(accessibility_label)
                 .tooltip(presentation.tooltip)
@@ -207,14 +207,16 @@ impl Composer {
         let click_handler = listener.clone();
         let button = crate::components::action_button(
             id.clone(),
-            crate::components::ActionVariant::Icon,
+            crate::components::ActionVariant::Selector,
             crate::components::ActionSize::Small,
         )
+        .size(px(CONTROL_HEIGHT_SM))
+        .p_0()
+        .rounded_full()
         .accessibility_id(id)
         .accessibility_label("Attach file. Files up to 5 MiB.")
         .tooltip("Files up to 5 MiB.")
         .icon(icon)
-        .glass()
         .disabled(disabled)
         .tab_stop(false)
         .on_click(move |event, window, cx| click_handler(event, window, cx))
@@ -243,7 +245,6 @@ impl Composer {
         let theme = cx.hull_theme();
         let (config, status) = (&self.config, &self.status);
         let id = format!("{}.send", config.id_prefix);
-        let glass = !status.stop_active && !status.sending;
         let stop_action = !presentation.send_disabled && (status.stop_active || status.sending);
         let spinner_ink = if presentation.send_disabled {
             theme.disabled_text
@@ -292,7 +293,6 @@ impl Composer {
         .when(stop_action, |button| {
             button.bg(theme.text).text_color(theme.on_accent)
         })
-        .when(glass, |button| button.glass())
         .disabled(presentation.send_disabled)
         .tab_stop(false)
         .on_click(move |event, window, cx| click_handler(event, window, cx))
