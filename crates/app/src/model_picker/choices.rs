@@ -57,6 +57,7 @@ pub(super) fn choices(
         && summaries.iter().all(signed_out)
     {
         return vec![ModelPickerChoice {
+            heading: Some(super::NO_PROVIDER_HEADING.to_owned()),
             label: "Connect a provider to choose a model".to_owned(),
             target: Some(ModelChoiceTarget::OpenSettings),
             ..Default::default()

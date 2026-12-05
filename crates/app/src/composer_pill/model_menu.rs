@@ -389,6 +389,7 @@ pub(in crate::composer_pill) fn provider_mark(
             "provider/anthropic.svg",
             gpui::rgb(crate::assets::ANTHROPIC_MARK_COLOR),
         )),
+        crate::model_picker::NO_PROVIDER_HEADING => Some(("icons/plug.svg", theme.text_faint)),
         _ => None,
     }
 }
