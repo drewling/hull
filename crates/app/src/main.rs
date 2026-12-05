@@ -193,23 +193,12 @@ fn main() {
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]
-            cx.set_global(gpui_component::button::ButtonGlass(
-                |_, id, radius, tint| {
-                    Some(
-                        composer_pill::control_glass::underlay(id, radius.into(), tint, 1.)
-                            .into_any_element(),
-                    )
-                },
-            ));
-            #[cfg(target_os = "macos")]
-            cx.set_global(gpui_component::menu::MenuSurfaceGlass(
-                |_, id, radius, tint| {
-                    Some(
-                        composer_pill::control_glass::underlay(id, radius.into(), tint, 1.)
-                            .into_any_element(),
-                    )
-                },
-            ));
+            cx.set_global(gpui_component::GlassSurface(|_, id, radius, tint| {
+                Some(
+                    composer_pill::control_glass::underlay(id, radius.into(), tint, 1.)
+                        .into_any_element(),
+                )
+            }));
             toast_stack::ToastLayer::register(cx);
             #[cfg(target_os = "macos")]
             cx.set_reduce_motion(

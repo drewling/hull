@@ -97,6 +97,27 @@ pub mod tree;
 
 pub use crate::Disableable;
 pub use element_ext::*;
+
+/// The host's native material for glass surfaces: buttons, menus and popups ask it for a layer
+/// to draw beneath themselves.
+pub struct GlassSurface(
+    pub fn(&gpui::Window, String, gpui::Pixels, gpui::Hsla) -> Option<gpui::AnyElement>,
+);
+
+impl gpui::Global for GlassSurface {}
+
+impl GlassSurface {
+    pub(crate) fn layer(
+        window: &gpui::Window,
+        id: String,
+        radius: gpui::Pixels,
+        tint: gpui::Hsla,
+        cx: &gpui::App,
+    ) -> Option<gpui::AnyElement> {
+        cx.try_global::<Self>()
+            .and_then(|surface| (surface.0)(window, id, radius, tint))
+    }
+}
 pub use global_state::GlobalState;
 pub use gpui_base::Root;
 pub use gpui_base::animation;
