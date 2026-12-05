@@ -123,7 +123,11 @@ pub(super) fn keyboard_ring_visible(glow: ComposerGlow, keyboard_focus: bool) ->
 
 /// Layers in paint order. The Hull chat composer gets the glow (largest first) and the 1px gradient
 /// outline. An unfocused plain composer gets a neutral outline, then the card fill.
-pub(super) fn outline_layers(glow: GlowLevel, plain_border: Option<Rgba>, fill: Rgba) -> Vec<Div> {
+pub(super) fn outline_layers(
+    glow: GlowLevel,
+    plain_border: Option<Rgba>,
+    (glass_id, fill): (String, Rgba),
+) -> Vec<Div> {
     let (blur, alpha) = glow.strength();
     let slices = (0..GLOW_ROWS).flat_map(|row| (0..GLOW_COLUMNS).map(move |column| (row, column)));
     let mut layers: Vec<Div> = slices
@@ -155,16 +159,21 @@ pub(super) fn outline_layers(glow: GlowLevel, plain_border: Option<Rgba>, fill: 
     } else {
         layers.extend(three_stops(|color| color).map(edge));
     }
-    layers.push(
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .rounded(px(COMPOSER_RADIUS - 1.0))
-            .bg(fill),
+    let panel = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .rounded(px(COMPOSER_RADIUS - 1.0));
+    #[cfg(target_os = "macos")]
+    let panel = gpui::ParentElement::child(
+        panel,
+        super::control_glass::underlay(glass_id, COMPOSER_RADIUS - 1.0, fill.into(), 1.),
     );
+    #[cfg(not(target_os = "macos"))]
+    let panel = panel.bg(fill).id(glass_id);
+    layers.push(panel);
     layers
 }
 

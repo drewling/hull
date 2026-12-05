@@ -19,6 +19,19 @@ pub struct MenuSurfaceGlass(
 
 impl gpui::Global for MenuSurfaceGlass {}
 
+/// The native glass layer for a menu-like surface, from the one host-supplied material.
+pub fn menu_glass(window: &gpui::Window, id: String, cx: &App) -> Option<gpui::AnyElement> {
+    use crate::ActiveTheme as _;
+    cx.try_global::<MenuSurfaceGlass>().and_then(|surface| {
+        (surface.0)(
+            window,
+            id,
+            cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius),
+            cx.theme().popover,
+        )
+    })
+}
+
 pub(crate) fn init(cx: &mut App) {
     app_menu_bar::init(cx);
     popup_menu::init(cx);

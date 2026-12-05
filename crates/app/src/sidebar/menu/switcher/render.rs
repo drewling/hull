@@ -298,8 +298,8 @@ impl SwitcherMenu {
             .into_any_element()
     }
 
-    fn menu_header(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
-        crate::components::composer_menu_shell("project-switcher-menu", cx)
+    fn menu_header(&self, window: &Window, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        crate::components::composer_menu_shell("project-switcher-menu", window, cx)
             .debug_selector(|| "project-switcher-menu".into())
             .role(gpui::Role::Menu)
             .aria_label("Switch project")
@@ -330,7 +330,7 @@ impl SwitcherMenu {
 }
 
 impl Render for SwitcherMenu {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let fallback = self.fallback_scroll.1.get();
         if fallback && !self.was_fallback {
@@ -367,7 +367,7 @@ impl Render for SwitcherMenu {
         for (id, name) in &self.data.projects {
             list = list.child(self.row(Choice::Project(*id), name.clone(), cx));
         }
-        self.menu_header(cx)
+        self.menu_header(window, cx)
             .child(list.child(self.project_status(cx)))
             .child(
                 div()
