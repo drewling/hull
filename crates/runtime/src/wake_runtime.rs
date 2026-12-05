@@ -1,7 +1,7 @@
 use super::{
     DueWakePage, HostProviderRouteSettings, ProjectId, ProviderEffort, RouteId, RunId, Runtime,
-    RuntimeError, StoreError, Timestamp, WakeFailure, WakeId, WakeIntent, WakeRetryDecision,
-    WakeState, WakeStopReason, wake_backoff, workflows,
+    RuntimeError, StoreError, Timestamp, WakeFailure, WakeId, WakeIntent, WakeState,
+    WakeStopReason, wake_scan::decide_wake_retry, workflows,
 };
 use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::TaskState;
@@ -818,10 +818,9 @@ impl Runtime {
         wake: WakeIntent,
         failure: WakeFailure,
         now: Timestamp,
-    ) -> Result<WakeRetryDecision, RuntimeError> {
+    ) -> Result<Option<Timestamp>, RuntimeError> {
         let retryable = !matches!(failure, WakeFailure::Cancelled);
-        let decision =
-            wake_backoff::decide_wake_retry(now, wake.attempts.saturating_add(1), retryable);
+        let decision = decide_wake_retry(now, wake.attempts.saturating_add(1), retryable);
         let _operation = self.begin_public_operation()?;
         let (project, seat) = match wake.target {
             hull_core::WakeTarget::Project { project, seat, .. }
@@ -829,7 +828,7 @@ impl Runtime {
             hull_core::WakeTarget::Host { seat, .. } => (None, seat),
         };
         let persistence = match decision {
-            WakeRetryDecision::RetryAt(next_attempt_at) => {
+            Some(next_attempt_at) => {
                 self.store_change(project, None, move |store| {
                     store.defer_wake(
                         project,
@@ -842,7 +841,7 @@ impl Runtime {
                 })
                 .await
             }
-            WakeRetryDecision::Stop => {
+            None => {
                 self.store_change(project, None, move |store| {
                     store.stop_wake(
                         project,
