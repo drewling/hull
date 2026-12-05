@@ -1,0 +1,6 @@
+# 760x800 light or 1280x800 dark; HULL_CAPTURE_LEARNED_PAUSED=1.
+cmd+,
+wait-for-button Add provider
+click:65,198
+sleep:600
+shot learned-paused
