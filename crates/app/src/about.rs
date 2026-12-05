@@ -45,7 +45,6 @@ impl Render for AboutWindow {
             )
             .child(
                 div()
-                    .mt_2()
                     .text_size(px(META_SIZE))
                     .text_color(cx.hull_theme().text_faint)
                     .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
