@@ -1,5 +1,5 @@
 use super::{
-    ProjectHomeLoadOutcome, ProjectHomeModel, ProjectRecoveryIssue, ProjectRootRecoveryFeedback,
+    ProjectHomeLoadOutcome, ProjectHomeModel, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
 };
 
 pub(super) fn apply(model: &mut ProjectHomeModel, outcome: &ProjectHomeLoadOutcome) {
@@ -20,22 +20,17 @@ pub(super) fn apply(model: &mut ProjectHomeModel, outcome: &ProjectHomeLoadOutco
         issue @ (ProjectRecoveryIssue::MissingRoot | ProjectRecoveryIssue::RootUnavailable),
     ) = folder_issue
     {
-        if model.root_recovery_issue != Some(issue)
-            && model.root_recovery_feedback != ProjectRootRecoveryFeedback::Checking
-        {
-            model.root_recovery_feedback = ProjectRootRecoveryFeedback::Idle;
+        if model.root_recovery_issue != Some(issue) && !model.root_recovery_checking {
+            model.root_recovery_result = None;
         }
         model.root_recovery_issue = Some(issue);
         model.root_recovery_path = observed_root;
     } else if folder_health_confirmed
-        && !matches!(
-            model.root_recovery_feedback,
-            ProjectRootRecoveryFeedback::Checking
-                | ProjectRootRecoveryFeedback::CouldNotFinishRecovery
-        )
+        && !model.root_recovery_checking
+        && model.root_recovery_result != Some(ProjectRootRecoveryOutcome::CouldNotFinishRecovery)
     {
         model.root_recovery_issue = None;
         model.root_recovery_path = None;
-        model.root_recovery_feedback = ProjectRootRecoveryFeedback::Idle;
+        model.root_recovery_result = None;
     }
 }

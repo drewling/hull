@@ -1,5 +1,5 @@
 use super::*;
-use crate::project_home::ProjectRootRecoveryFeedback;
+use crate::runtime_data::ProjectRootRecoveryOutcome;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use std::path::Path;
@@ -16,7 +16,7 @@ impl AppShell {
         self.project_root_recovery_task.take();
         let home = self.project_home.as_mut().filter(|home| {
             home.project == project
-                && home.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking
+                && home.root_recovery_checking
                 && self
                     .runtime_data
                     .as_ref()
@@ -133,9 +133,9 @@ fn project_root_recovery_issue_notice(
         ));
     }
     let path = model.root_recovery_path.as_deref()?;
-    let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;
+    let checking = model.root_recovery_checking;
     let copy = project_root_recovery_copy(issue)?;
-    let result = project_root_recovery_result(model.root_recovery_feedback);
+    let result = project_root_recovery_result(model.root_recovery_result);
     Some(
         card.id("project-root-recovery-notice")
             .child(project_root_recovery_details(copy, path, result, cx))
@@ -197,18 +197,18 @@ fn project_root_recovery_copy(
     }
 }
 
-fn project_root_recovery_result(feedback: ProjectRootRecoveryFeedback) -> Option<&'static str> {
-    match feedback {
-        ProjectRootRecoveryFeedback::Idle | ProjectRootRecoveryFeedback::Checking => None,
-        ProjectRootRecoveryFeedback::StillMissing => Some("Still not found."),
-        ProjectRootRecoveryFeedback::StillUnavailable => Some("Still unavailable."),
-        ProjectRootRecoveryFeedback::CouldNotCheck => {
-            Some("Could not check the folder. Try again.")
+fn project_root_recovery_result(
+    result: Option<ProjectRootRecoveryOutcome>,
+) -> Option<&'static str> {
+    Some(match result? {
+        ProjectRootRecoveryOutcome::Recovered => return None,
+        ProjectRootRecoveryOutcome::StillMissing => "Still not found.",
+        ProjectRootRecoveryOutcome::StillUnavailable => "Still unavailable.",
+        ProjectRootRecoveryOutcome::CouldNotCheck => "Could not check the folder. Try again.",
+        ProjectRootRecoveryOutcome::CouldNotFinishRecovery => {
+            "Couldn't get this project ready. Try again."
         }
-        ProjectRootRecoveryFeedback::CouldNotFinishRecovery => {
-            Some("Couldn't get this project ready. Try again.")
-        }
-    }
+    })
 }
 
 fn project_root_recovery_details(
@@ -360,11 +360,11 @@ mod tests {
     #[test]
     fn recovery_failures_name_the_retry_action() {
         assert_eq!(
-            project_root_recovery_result(ProjectRootRecoveryFeedback::CouldNotCheck),
+            project_root_recovery_result(Some(ProjectRootRecoveryOutcome::CouldNotCheck)),
             Some("Could not check the folder. Try again.")
         );
         assert_eq!(
-            project_root_recovery_result(ProjectRootRecoveryFeedback::CouldNotFinishRecovery),
+            project_root_recovery_result(Some(ProjectRootRecoveryOutcome::CouldNotFinishRecovery)),
             Some("Couldn't get this project ready. Try again.")
         );
     }

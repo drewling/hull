@@ -14,7 +14,7 @@ pub enum ProjectRecoveryIssue {
     ContextUnavailable,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProjectRootRecoveryOutcome {
     Recovered,
     StillMissing,
