@@ -422,13 +422,9 @@ impl Composer {
         }
         let open_handler = Self::open_listener(cx);
         let focus = self.focus.model.clone();
-        #[cfg(target_os = "macos")]
         let glass = (self.status.model_chip_state == ModelChipState::Ready
             || label == crate::model_picker::NO_MODEL_SELECTED)
-            && can_open
-            && super::control_glass::enabled(window);
-        #[cfg(not(target_os = "macos"))]
-        let glass = false;
+            && can_open;
         let mut trigger = model_trigger(self, id.to_owned(), label, (quiet, glass), cx);
         if self.status.compact_model_menu {
             let toggle = open_handler.clone();
@@ -562,11 +558,6 @@ impl Composer {
         let focus = &self.focus.provider_settings;
         let button_id = format!("{}.provider-sign-in", self.config.id_prefix);
         use crate::components::{ActionSize, ActionVariant, action_button};
-        #[cfg(target_os = "macos")]
-        let glass = super::control_glass::enabled(window);
-        #[cfg(not(target_os = "macos"))]
-        let glass = false;
-
         let button = action_button(
             button_id.clone(),
             ActionVariant::Primary,
@@ -577,7 +568,7 @@ impl Composer {
         .accessibility_label("Connect")
         .label("Connect")
         .text_size(px(crate::theme::BODY_SIZE))
-        .when(glass, |button| button.glass())
+        .glass()
         .tab_stop(false)
         .on_click(move |event, window, cx| handler(event, window, cx));
         Some(

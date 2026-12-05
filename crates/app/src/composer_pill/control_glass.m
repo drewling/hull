@@ -10,17 +10,6 @@
 @end
 #endif
 
-bool hull_control_glass_available(void *native_view) {
-#if __has_include(<AppKit/NSGlassEffectView.h>)
-    if (@available(macOS 26.0, *)) {
-        NSView *view = (__bridge NSView *)native_view;
-        return view.superview != nil &&
-            !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
-    }
-#endif
-    return false;
-}
-
 void *hull_control_glass_backdrop_create(void *native_view) {
 #if __has_include(<AppKit/NSGlassEffectView.h>)
     if (@available(macOS 26.0, *)) {
