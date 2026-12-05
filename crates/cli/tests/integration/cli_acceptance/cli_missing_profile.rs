@@ -143,7 +143,7 @@ fn assert_send_remains_saved(fixture: &MissingProfileFixture) {
         let transcript = store
             .transcript_page(Some(fixture.project), run, None, 100, 64 * 1024)
             .unwrap();
-        for record in transcript.records {
+        for record in transcript.blocks {
             assert_only_hook_notes(&record.message);
         }
     }

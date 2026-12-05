@@ -92,7 +92,7 @@ async fn rejected_host_dispatch_clears_its_attempted_activity() {
         .await
         .unwrap();
     let page = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(page.blocks.iter().flat_map(|block| block.message.content()).any(|block|
@@ -126,7 +126,7 @@ async fn host_command_expands_arguments_and_preserves_original_user_message() {
     let request = provider.requests(|requests| requests[0].messages.clone());
     assert!(request.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Review changes carefully."))));
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(
@@ -181,7 +181,7 @@ async fn host_discovers_user_skill_and_pins_invoked_source_and_content() {
     )
     .unwrap();
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     let text = transcript
@@ -260,7 +260,7 @@ async fn host_model_can_load_user_skill_without_project_authority() {
         assert!(names.contains(&"project.ask_user"));
     });
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     let result = transcript
@@ -339,7 +339,7 @@ async fn hull_can_discover_and_load_built_in_work_guidance_without_user_files() 
         }));
     });
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| {
@@ -368,7 +368,7 @@ async fn built_in_skill_shortcut_pins_hull_source_and_content() {
         matches!(block, ContentBlock::Text { text } if text.contains("hull:skill/hull-team") && text.contains("Coordinate work in Hull"))
     }));
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| {
@@ -503,7 +503,7 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
         }));
     });
     let transcript = runtime
-        .transcript_content_page(Some(project), run, None, 100, 65536)
+        .transcript_page(Some(project), run, None, 100, 65536)
         .await
         .unwrap();
     let result = transcript

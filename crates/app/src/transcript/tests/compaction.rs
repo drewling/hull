@@ -95,7 +95,7 @@ async fn saved_compaction_is_a_divider_without_summary_controls(
         runtime
     });
     let page = executor
-        .block_on(runtime.transcript_content_page(Some(project), run, None, 16, 4096))
+        .block_on(runtime.transcript_page(Some(project), run, None, 16, 4096))
         .unwrap();
     let summary = page
         .blocks
@@ -153,7 +153,7 @@ async fn saved_compaction_is_a_divider_without_summary_controls(
         }));
     });
     let saved = executor
-        .block_on(runtime.transcript_content_page(Some(project), run, None, 16, 4096))
+        .block_on(runtime.transcript_page(Some(project), run, None, 16, 4096))
         .unwrap();
     assert!(
         saved.blocks.iter().any(|entry| entry.message == summary),

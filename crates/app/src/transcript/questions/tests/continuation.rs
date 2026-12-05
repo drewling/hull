@@ -448,13 +448,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         .unwrap()
         .expect("the continuation run remains the seat's latest run");
     let transcript = executor
-        .block_on(runtime.transcript_content_page(
-            Some(project),
-            continuation_run,
-            None,
-            100,
-            64 * 1024,
-        ))
+        .block_on(runtime.transcript_page(Some(project), continuation_run, None, 100, 64 * 1024))
         .unwrap();
     assert!(transcript.blocks.iter().any(|block| {
         block.message.content().iter().any(|content| {

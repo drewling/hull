@@ -4,7 +4,8 @@ use super::{
 };
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
 use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId};
-use hull_runtime::{SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock};
+use hull_core::{TranscriptMessageBlock, TranscriptPage};
+use hull_runtime::SeatTranscriptRun;
 
 fn seed_loaded_transcript(
     view: &mut TranscriptView,
@@ -197,7 +198,7 @@ fn mount_turn_page(
         view.accept_content_page(
             run,
             None,
-            TranscriptContentPage {
+            TranscriptPage {
                 project: None,
                 run,
                 high_water_sequence: None,
@@ -780,7 +781,7 @@ fn assert_selected_turn_survives_older_history(
             view.accept_content_page(
                 older,
                 None,
-                TranscriptContentPage {
+                TranscriptPage {
                     project: None,
                     run: older,
                     high_water_sequence: Some(4),

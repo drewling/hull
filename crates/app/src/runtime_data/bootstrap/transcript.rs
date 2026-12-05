@@ -1,10 +1,11 @@
 //! Runtime-owned transcript reads, using the same bounded executor as other app reads.
 use super::{ProjectLoadError, RuntimeHostData};
 use crate::seat_view::SeatViewTarget;
-use hull_core::{Message, MessageId, ProjectId, RunId, Timestamp, TranscriptCursor};
-use hull_runtime::{
-    RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
+use hull_core::{
+    Message, MessageId, ProjectId, RunId, Timestamp, TranscriptCursor, TranscriptMessageBlock,
+    TranscriptPage,
 };
+use hull_runtime::{RuntimeError, SeatTranscriptRun};
 
 const TRANSCRIPT_PAGE_LIMIT: usize = 50;
 const TRANSCRIPT_PAGE_MAX_BYTES: usize = 1_048_576;
@@ -27,12 +28,12 @@ impl RuntimeHostData {
     }
 
     /// Load one bounded page of transcript content; oversized-message fragments are unverified.
-    pub(crate) async fn load_transcript_content_page(
+    pub(crate) async fn load_transcript_page(
         &self,
         target: SeatViewTarget,
         run: RunId,
         after: Option<TranscriptCursor>,
-    ) -> Result<TranscriptContentPage, ProjectLoadError> {
+    ) -> Result<TranscriptPage, ProjectLoadError> {
         let project = target.project;
         if after.is_some_and(|cursor| cursor.project() != project || cursor.run() != run) {
             return Err(ProjectLoadError::from(RuntimeError::InvalidProjectCommand));
@@ -41,7 +42,7 @@ impl RuntimeHostData {
         self.tracker
             .try_read(&self.executor, async move {
                 runtime
-                    .transcript_content_page(
+                    .transcript_page(
                         project,
                         run,
                         after,
@@ -79,7 +80,7 @@ impl TranscriptFragmentAssembly {
         target: SeatViewTarget,
         run: RunId,
         after: Option<TranscriptCursor>,
-        page: &TranscriptContentPage,
+        page: &TranscriptPage,
     ) -> Option<Self> {
         let high_water_sequence = page.high_water_sequence?;
         let fragment = page.fragment.as_ref()?;
@@ -121,7 +122,7 @@ impl TranscriptFragmentAssembly {
         })
     }
 
-    pub(crate) fn append(&mut self, page: &mut TranscriptContentPage) -> Option<bool> {
+    pub(crate) fn append(&mut self, page: &mut TranscriptPage) -> Option<bool> {
         if page.project != self.project
             || page.run != self.run
             || page.high_water_sequence != Some(self.high_water_sequence)
@@ -208,10 +209,7 @@ impl TranscriptFragmentAssembly {
         true
     }
 
-    pub(crate) fn finish(
-        &self,
-        next_cursor: Option<TranscriptCursor>,
-    ) -> Option<TranscriptContentPage> {
+    pub(crate) fn finish(&self, next_cursor: Option<TranscriptCursor>) -> Option<TranscriptPage> {
         if self.next_offset != self.total_bytes {
             return None;
         }
@@ -219,7 +217,7 @@ impl TranscriptFragmentAssembly {
         if message.id() != self.message {
             return None;
         }
-        Some(TranscriptContentPage {
+        Some(TranscriptPage {
             project: self.project,
             run: self.run,
             high_water_sequence: Some(self.high_water_sequence),

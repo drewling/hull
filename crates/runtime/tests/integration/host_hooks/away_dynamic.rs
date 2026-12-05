@@ -99,7 +99,7 @@ async fn ask_while_away(runtime: &hull_runtime::Runtime) -> DecisionId {
         .await
         .unwrap();
     let transcript = runtime
-        .transcript_content_page(None, source, None, 100, 65536)
+        .transcript_page(None, source, None, 100, 65536)
         .await
         .unwrap();
     transcript
@@ -157,7 +157,7 @@ async fn assert_answer_and_continuation(
         .unwrap()
         .unwrap();
     let transcript = runtime
-        .transcript_content_page(None, continuation, None, 100, 65536)
+        .transcript_page(None, continuation, None, 100, 65536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|row| {
@@ -212,7 +212,7 @@ async fn assert_post_hook_keeps_question_manually_answerable(command: &str) {
         .unwrap()
         .unwrap();
     let transcript = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|row| {

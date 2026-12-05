@@ -320,7 +320,7 @@ async fn last_tool_outcome(
     run: RunId,
 ) -> hull_core::ToolOutcome {
     runtime
-        .transcript_content_page(project, run, None, 100, 65536)
+        .transcript_page(project, run, None, 100, 65536)
         .await
         .unwrap()
         .blocks

@@ -444,7 +444,7 @@ async fn successful_later_turn_clears_old_composer_failure_but_keeps_failed_mess
     let mut found = false;
     for run in runs {
         let page = data
-            .load_transcript_content_page(target, run.run, None)
+            .load_transcript_page(target, run.run, None)
             .await
             .unwrap();
         found |= page.blocks.iter().any(|block| block.message.content().iter().any(|content| matches!(content, hull_core::ContentBlock::Text { text } if text == "First failed request")));
@@ -549,7 +549,7 @@ async fn provider_rejection_is_visible_and_the_sent_composer_is_cleared(
     let runs = data.load_seat_transcript_runs(target).await.unwrap();
     assert_eq!(runs.len(), 1);
     let page = data
-        .load_transcript_content_page(target, runs[0].run, None)
+        .load_transcript_page(target, runs[0].run, None)
         .await
         .unwrap();
     assert!(page.blocks.iter().any(|block| block.message.role() == hull_core::Role::User && block.message.content().iter().any(|content| matches!(content, hull_core::ContentBlock::Text { text } if text == "Hello Hull"))), "admitted message remains in durable transcript");

@@ -1,7 +1,7 @@
 use super::{
     MAX_SEAT_VIEW_LIMIT, MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId,
-    SeatViewSnapshot, Store, StoreError, TransactionBehavior, TranscriptCursor, TranscriptPage,
-    TranscriptRecord, parse_id, seat_view_snapshot_in_transaction,
+    SeatViewSnapshot, Store, StoreError, TransactionBehavior, TranscriptCursor,
+    TranscriptMessageBlock, TranscriptPage, parse_id, seat_view_snapshot_in_transaction,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -140,7 +140,7 @@ impl Store {
                     project,
                     run,
                     high_water_sequence: None,
-                    records: Vec::new(),
+                    blocks: Vec::new(),
                     fragment: None,
                     next_cursor: None,
                 };
@@ -222,8 +222,7 @@ impl Store {
                 let message_json = message_json.ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
                 serialized_bytes = next_size;
                 expected_sequence = Some(sequence.checked_add(1).ok_or(StoreError::Read(crate::ReadErrorKind::TranscriptGap))?);
-                records.push(TranscriptRecord {
-                    run,
+                records.push(TranscriptMessageBlock {
                     sequence: u64::try_from(sequence).map_err(|source| {
                         StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source)
                     })?,
@@ -286,7 +285,7 @@ impl Store {
                         StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source)
                     })?,
                 ),
-                records,
+                blocks: records,
                 fragment,
                 next_cursor,
             };

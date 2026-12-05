@@ -168,7 +168,7 @@ pub use seat_model::{
 };
 pub use seat_view::{
     DeliverSeatMessageInput, EnsureNativeSeatForStart, RunHandle, SeatMessageExecution,
-    SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
+    SeatTranscriptRun,
 };
 pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
 pub use team_definition_file::ProjectTeamDefinitionIssueKind;

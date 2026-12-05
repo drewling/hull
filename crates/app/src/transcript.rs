@@ -22,11 +22,9 @@ use gpui::{
 use gpui_component::{Selectable, button::Button};
 use hull_core::{
     AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId, ToolCallId,
-    ToolResult, TranscriptCursor, ViewError,
+    ToolResult, TranscriptCursor, TranscriptMessageBlock, TranscriptPage, ViewError,
 };
-use hull_runtime::{
-    RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
-};
+use hull_runtime::{RuntimeError, SeatTranscriptRun};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},

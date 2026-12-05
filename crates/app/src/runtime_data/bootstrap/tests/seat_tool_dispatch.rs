@@ -322,7 +322,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     assert_eq!(projected_page.items, completed_items);
 
     let transcript = runtime
-        .transcript_content_page(Some(project), started.run, None, 50, 64 * 1024)
+        .transcript_page(Some(project), started.run, None, 50, 64 * 1024)
         .await
         .unwrap();
     let search_call_id = transcript
@@ -662,7 +662,7 @@ fn app_runtime_host_hook_veto_child_process() {
         started.completion.await.unwrap().unwrap();
         let transcript = data
             .runtime
-            .transcript_content_page(Some(project), run, None, 50, 64 * 1024)
+            .transcript_page(Some(project), run, None, 50, 64 * 1024)
             .await
             .unwrap();
         let transcript_dump = format!("{:?}", transcript.blocks);

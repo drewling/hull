@@ -160,7 +160,7 @@ async fn release_next(fixture: &Fixture) {
 async fn transcript(fixture: &Fixture, run: RunId) -> Vec<String> {
     fixture
         .runtime
-        .transcript_content_page(Some(fixture.project), run, None, 100, 65536)
+        .transcript_page(Some(fixture.project), run, None, 100, 65536)
         .await
         .unwrap()
         .blocks

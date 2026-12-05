@@ -103,7 +103,7 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
         .unwrap();
 
     let transcript = runtime
-        .transcript_content_page(Some(project), caller_run, None, 100, 65_536)
+        .transcript_page(Some(project), caller_run, None, 100, 65_536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|block| {

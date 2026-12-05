@@ -495,7 +495,7 @@ impl TranscriptView {
         self.failed_page = None;
         self.sync_error_toast(cx);
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_transcript_content_page(target, run, cursor).await;
+            let result = data.load_transcript_page(target, run, cursor).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target {
@@ -636,7 +636,7 @@ impl TranscriptView {
     fn accept_page(
         &mut self,
         requested_run: RunId,
-        page: TranscriptContentPage,
+        page: TranscriptPage,
         replace: bool,
         cx: &mut Context<Self>,
     ) -> bool {

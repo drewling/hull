@@ -164,7 +164,7 @@ async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_
             .await
             .expect("an oversized message must be continuable, not make the page unavailable");
         assert!(serde_json::to_vec(&page).unwrap().len() <= 65_536);
-        assert!(page.records.is_empty());
+        assert!(page.blocks.is_empty());
         let fragment = page
             .fragment
             .expect("oversized message yields unverified JSON");
@@ -215,13 +215,13 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     assert!(serde_json::to_vec(&first).unwrap().len() <= 4096);
     assert!(
         first
-            .records
+            .blocks
             .first()
             .is_some_and(|record| record.committed_at.is_some())
     );
     assert_eq!(
         first
-            .records
+            .blocks
             .iter()
             .map(|record| record.sequence)
             .collect::<Vec<_>>(),
@@ -231,14 +231,14 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         .next_cursor
         .expect("second committed record has a next page");
     let content_first = runtime
-        .transcript_content_page(Some(project), run, None, 1, 4096)
+        .transcript_page(Some(project), run, None, 1, 4096)
         .await
         .unwrap();
     assert_eq!(content_first.blocks.len(), 1);
     assert_eq!(content_first.blocks[0].sequence, 0);
     assert_eq!(
         content_first.blocks[0].committed_at,
-        first.records[0].committed_at
+        first.blocks[0].committed_at
     );
     assert!(matches!(
         content_first.blocks[0].message.content(),
@@ -256,7 +256,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     assert_eq!(second.high_water_sequence, Some(1));
     assert_eq!(
         second
-            .records
+            .blocks
             .iter()
             .map(|record| record.sequence)
             .collect::<Vec<_>>(),
@@ -264,7 +264,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     );
     assert!(second.next_cursor.is_none());
     let content_second = runtime
-        .transcript_content_page(Some(project), run, content_first.next_cursor, 1, 4096)
+        .transcript_page(Some(project), run, content_first.next_cursor, 1, 4096)
         .await
         .unwrap();
     assert_eq!(content_second.high_water_sequence, Some(1));
@@ -277,7 +277,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         .unwrap();
     assert_eq!(
         fresh
-            .records
+            .blocks
             .iter()
             .map(|record| record.sequence)
             .collect::<Vec<_>>(),
