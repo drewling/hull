@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use hull_runtime::{
     PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectionError, ProviderConnectionOption,
-    ProviderReconnectOutcome, ProviderRecoveryStatus, RouteId,
+    ProviderRecoveryStatus, RouteId,
 };
 
 use super::RuntimeHostData;
@@ -54,7 +54,7 @@ impl RuntimeHostData {
     pub(crate) async fn reconnect_provider(
         &self,
         route_id: RouteId,
-    ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
+    ) -> Result<(), ProviderConnectionError> {
         let data_dir = self.provider_data_dir()?;
         let guard = self
             .tracker
@@ -65,28 +65,6 @@ impl RuntimeHostData {
             .spawn(async move {
                 let _guard = guard;
                 runtime.reconnect_provider(&data_dir, route_id).await
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
-    }
-
-    pub(crate) async fn retry_provider_metadata(
-        &self,
-        route_id: RouteId,
-        retry: hull_runtime::ProviderReconnectReceipt,
-    ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
-        let data_dir = self.provider_data_dir()?;
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .retry_provider_metadata(&data_dir, &route_id, retry)
-                    .await
             })
             .await
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
@@ -130,26 +108,6 @@ impl RuntimeHostData {
             })
             .await
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)??)
-    }
-
-    /// Retries setup for a route whose credentials were saved before refresh failed.
-    pub(crate) async fn retry_provider_routes(
-        &self,
-        receipt: hull_runtime::ProviderReconnectReceipt,
-    ) -> Result<bool, ProviderConnectionError> {
-        let data_dir = self.provider_data_dir()?;
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.retry_saved_reconnect(&data_dir, &receipt).await
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
     }
 
     fn provider_data_dir(&self) -> Result<PathBuf, ProviderConnectionError> {

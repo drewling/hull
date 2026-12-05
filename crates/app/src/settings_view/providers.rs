@@ -59,7 +59,6 @@ struct ProviderProfileRow {
     label: Option<String>,
     status: ProfileStatus,
     action_focus: FocusHandle,
-    route_retry_focus: FocusHandle,
     busy: bool,
     feedback: Option<ProfileFeedback>,
     feedback_id: Rc<()>,
@@ -72,9 +71,6 @@ struct ProfileFeedback {
     message: &'static str,
     is_error: bool,
     retry_sign_in: bool,
-    retry_route_refresh: bool,
-    retry_saved_reconnect: Option<hull_runtime::ProviderReconnectReceipt>,
-    retry_metadata: Option<hull_runtime::ProviderReconnectReceipt>,
 }
 
 #[derive(Clone)]
@@ -103,7 +99,6 @@ enum ProfileStatus {
 enum ProfileAction {
     SignIn,
     SignOut,
-    RetryRoutes,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -194,10 +189,6 @@ impl ProviderProfiles {
                 action_focus: previous.map_or_else(
                     || cx.focus_handle().tab_stop(true),
                     |row| row.action_focus.clone(),
-                ),
-                route_retry_focus: previous.map_or_else(
-                    || cx.focus_handle().tab_stop(true),
-                    |row| row.route_retry_focus.clone(),
                 ),
                 busy,
                 feedback: previous.and_then(|row| row.feedback.clone()),
@@ -723,7 +714,6 @@ impl ProviderProfiles {
             return;
         }
         row.busy = true;
-        let retry = row.feedback.clone();
         row.feedback = None;
         row.feedback_id = Rc::new(());
         row.feedback_dismissed = false;
@@ -731,7 +721,7 @@ impl ProviderProfiles {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let outcome = complete_profile_action(&data, &route_id, action, retry).await;
+            let outcome = complete_profile_action(&data, &route_id, action).await;
             let return_to_context = outcome.return_to_context;
             let credentials_changed = outcome.credentials_changed;
             let success = outcome
@@ -839,97 +829,27 @@ async fn complete_profile_action(
     data: &RuntimeHostData,
     route_id: &hull_runtime::RouteId,
     action: ProfileAction,
-    retry: Option<ProfileFeedback>,
 ) -> ActionCompletion {
-    let retry_metadata = retry
-        .as_ref()
-        .and_then(|feedback| feedback.retry_metadata.clone());
-    let retry_saved_reconnect = retry
-        .as_ref()
-        .and_then(|feedback| feedback.retry_saved_reconnect.clone());
-    match (action, retry_metadata, retry_saved_reconnect) {
-        (ProfileAction::SignIn, _, _) => match data.reconnect_provider(route_id.clone()).await {
-            Ok(outcome) => reconnect_completion(&outcome),
+    match action {
+        ProfileAction::SignIn => match data.reconnect_provider(route_id.clone()).await {
+            Ok(()) => reconnect_completion(),
             Err(error) => sign_in_error_completion(&error),
         },
-        (ProfileAction::SignOut, _, _) => ActionCompletion {
+        ProfileAction::SignOut => ActionCompletion {
             feedback: Some(match data.logout_provider(route_id.clone()).await {
                 Ok(()) => ProfileFeedback {
                     message: "Disconnected from this profile. Your model choice was left unchanged.",
                     is_error: false,
                     retry_sign_in: false,
-                    retry_route_refresh: false,
-                    retry_saved_reconnect: None,
-                    retry_metadata: None,
                 },
                 Err(_) => ProfileFeedback {
                     message: "Could not confirm sign-out. Check the profile status before retrying.",
                     is_error: true,
                     retry_sign_in: false,
-                    retry_route_refresh: false,
-                    retry_saved_reconnect: None,
-                    retry_metadata: None,
                 },
             }),
             return_to_context: false,
             observe_status: true,
-            credentials_changed: false,
-        },
-        (ProfileAction::RetryRoutes, Some(retry), _) => {
-            match data
-                .retry_provider_metadata(route_id.clone(), retry.clone())
-                .await
-            {
-                Ok(outcome) => reconnect_completion(&outcome),
-                Err(_) => ActionCompletion {
-                    feedback: Some(ProfileFeedback {
-                        message: "Hull couldn't update provider connection details.",
-                        is_error: true,
-                        retry_sign_in: false,
-                        retry_route_refresh: true,
-                        retry_saved_reconnect: None,
-                        retry_metadata: Some(retry),
-                    }),
-                    return_to_context: false,
-                    observe_status: true,
-                    credentials_changed: false,
-                },
-            }
-        }
-        (ProfileAction::RetryRoutes, None, Some(receipt)) => {
-            match data.retry_provider_routes(receipt.clone()).await {
-                Ok(reset_picker) => ActionCompletion {
-                    feedback: Some(ProfileFeedback {
-                        message: "Provider models refreshed.",
-                        is_error: false,
-                        retry_sign_in: false,
-                        retry_route_refresh: false,
-                        retry_saved_reconnect: None,
-                        retry_metadata: None,
-                    }),
-                    return_to_context: true,
-                    observe_status: true,
-                    credentials_changed: reset_picker,
-                },
-                Err(_) => ActionCompletion {
-                    feedback: Some(ProfileFeedback {
-                        message: "Hull could not refresh provider models. Try again.",
-                        is_error: true,
-                        retry_sign_in: false,
-                        retry_route_refresh: true,
-                        retry_saved_reconnect: Some(receipt),
-                        retry_metadata: None,
-                    }),
-                    return_to_context: false,
-                    observe_status: true,
-                    credentials_changed: false,
-                },
-            }
-        }
-        (ProfileAction::RetryRoutes, None, None) => ActionCompletion {
-            feedback: None,
-            return_to_context: false,
-            observe_status: false,
             credentials_changed: false,
         },
     }

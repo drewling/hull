@@ -26,9 +26,7 @@ const AUTH_FILE_VERSION: u32 = 1;
 mod metadata;
 #[cfg(test)]
 use metadata::set_credential;
-pub(crate) use metadata::{
-    AuthReceipt, begin_auth_receipt, set_credential_async, with_saved_receipt,
-};
+pub(crate) use metadata::{AuthReceipt, begin_auth_receipt, set_credential_async};
 use metadata::{guarded_commit, metadata_worker, remove_credential};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -137,13 +135,6 @@ pub enum AuthError {
     MetadataIoCause(#[source] std::io::Error),
     #[error("could not update provider authentication metadata")]
     MetadataWorker(#[source] tokio::task::JoinError),
-    #[error("could not update provider authentication metadata")]
-    MetadataSave {
-        provider: AuthProvider,
-        credential: CredentialRef,
-        #[source]
-        source: Box<AuthError>,
-    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -253,18 +244,7 @@ pub async fn login(
     provider: AuthProvider,
     route_profile: &str,
 ) -> Result<(), AuthError> {
-    let receipt = begin_auth_receipt(data_dir, route_profile)?;
-    login_with_receipt(data_dir, provider, route_profile, &receipt)
-        .await
-        .map(|_| ())
-}
-
-pub(crate) async fn login_with_receipt(
-    data_dir: &Path,
-    provider: AuthProvider,
-    route_profile: &str,
-    receipt: &AuthReceipt,
-) -> Result<CredentialRef, AuthError> {
+    let receipt = &begin_auth_receipt(data_dir, route_profile)?;
     let existing = credential_for_async(data_dir, provider, route_profile)
         .await
         .inspect_err(|_| log_auth_failure("metadata", "read_failed"))?;
@@ -298,15 +278,7 @@ pub(crate) async fn login_with_receipt(
     };
     set_credential_async(data_dir, provider, route_profile, &credential, receipt)
         .await
-        .map_err(|source| {
-            log_auth_failure("metadata", "write_failed");
-            AuthError::MetadataSave {
-                provider,
-                credential: credential.clone(),
-                source: Box::new(source),
-            }
-        })?;
-    Ok(credential)
+        .inspect_err(|_| log_auth_failure("metadata", "write_failed"))
 }
 
 async fn login_anthropic(

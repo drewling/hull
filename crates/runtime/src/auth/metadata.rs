@@ -77,24 +77,6 @@ impl MetadataState {
     }
 }
 
-pub(crate) fn with_saved_receipt<T>(
-    receipt: &AuthReceipt,
-    provider: AuthProvider,
-    credential: &CredentialRef,
-    operation: impl FnOnce() -> Option<T>,
-) -> Option<T> {
-    let state = METADATA_WRITE_LOCK.lock().ok()?;
-    if !state.is_current(receipt)
-        || route_credential_reference(&receipt.data_dir, provider, &receipt.profile)
-            .ok()?
-            .as_ref()
-            != Some(credential)
-    {
-        return None;
-    }
-    operation()
-}
-
 /// Binds the credential reference to a route profile, re-reading the file so other profiles are
 /// kept.
 pub(super) fn set_credential(

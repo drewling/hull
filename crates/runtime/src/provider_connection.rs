@@ -1,7 +1,6 @@
 use std::path::Path;
 
 mod reconnect;
-pub use reconnect::ProviderReconnectReceipt;
 
 use thiserror::Error;
 
@@ -42,32 +41,12 @@ pub enum ProviderRecoveryStatus {
     },
 }
 
-/// Outcome after an explicit OAuth reconnect that does not change the selected route.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProviderReconnectOutcome {
-    SignInCompleted {
-        route_id: RouteId,
-        reset_picker: bool,
-    },
-    SignInCompletedButRefreshFailed {
-        route_id: RouteId,
-        receipt: ProviderReconnectReceipt,
-        reason: &'static str,
-    },
-}
-
 #[derive(Debug, Error)]
 pub enum ProviderConnectionError {
     #[error(transparent)]
     Authentication(#[from] auth::AuthError),
-    #[error("could not update provider authentication metadata")]
-    MetadataSave {
-        provider: AuthProvider,
-        credential: hull_providers::CredentialRef,
-        receipt: ProviderReconnectReceipt,
-        #[source]
-        source: Box<auth::AuthError>,
-    },
+    #[error("Hull couldn't clear the saved model list for this provider.")]
+    CatalogCache,
     #[error(transparent)]
     Configuration(#[from] HostProviderConfigError),
     #[error(
