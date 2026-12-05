@@ -1,31 +1,22 @@
 //! Model selection for seat chat.
 use crate::toast_stack::ToastWindowExt as _;
-use gpui::{
-    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Task, Window, div, px,
-};
-use gpui_kit::TestSupportExt as _;
+use gpui::{AppContext, Context, Entity, Task, Window};
 use hull_core::SeatId;
 use hull_runtime::{
     HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelection, SeatModelSelectionView,
 };
-use std::rc::Rc;
 
-#[cfg(test)]
-pub(crate) const LOADING_MODEL_STATUS: &str = "Checking providers…";
 pub(crate) const MODEL_SELECTION_SAVED_FOR_NEXT_TURN: &str = "Saved for the next turn";
 pub(crate) const NO_MODEL_SELECTED: &str = "No model selected";
 use tokio_util::sync::CancellationToken;
 
-use crate::composer_pill::{ModelChoiceTarget, ModelMenuNotice, ModelMenuState};
+use crate::composer_pill::{ModelChoiceTarget, ModelMenuState};
 use crate::model_catalog::ModelSource;
 use crate::runtime_data::RuntimeModelData;
 
 mod choices;
-pub(crate) use choices::REMOVED_MODEL_LABEL;
 mod discovery;
 mod menu;
-pub(super) use menu::pending_failure_message;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct DiscoveredModel {
@@ -43,10 +34,6 @@ fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool
     })
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Menu visibility, I/O progress, deferred refresh, and saved-turn feedback are independent picker states."
-)]
 pub(crate) struct ModelPicker {
     data: RuntimeModelData,
     seat: Option<SeatId>,
@@ -57,18 +44,16 @@ pub(crate) struct ModelPicker {
     discovery_cancellation: Option<CancellationToken>,
     /// First provider message from the last model load; the menu offers a refresh while set.
     discovery_problem: Option<String>,
-    /// Shown once after a load whose list the endpoint did not confirm as complete.
+    /// Shown after a load whose list the endpoint did not confirm as complete.
     discovery_note: Option<String>,
     reload_task: Option<Task<()>>,
     pub open: bool,
     pub menu: ModelMenuState,
     loading: bool,
     saving: bool,
-    include_catalog: bool,
     saved_notice_pending: bool,
-    pub status: Option<String>,
-    menu_notice: Option<ModelMenuNotice>,
-    retry_choice: Option<Rc<ModelChoiceTarget>>,
+    /// The choice whose save failed, kept so its toast or the welcome screen can retry it.
+    retry_choice: Option<ModelChoiceTarget>,
 }
 
 impl ModelPicker {
@@ -88,10 +73,7 @@ impl ModelPicker {
             menu: std::rc::Rc::default(),
             loading: false,
             saving: false,
-            include_catalog: false,
             saved_notice_pending: false,
-            status: Some("Choose an available seat to select its model.".to_owned()),
-            menu_notice: None,
             retry_choice: None,
         }
     }
@@ -113,6 +95,7 @@ impl ModelPicker {
             window.remove_toast::<Self>(cx);
         }
         self.discovery_problem = None;
+        self.discovery_note = None;
         self.save_cancellation.cancel();
         self.save_cancellation = CancellationToken::new();
         self.data = data;
@@ -123,7 +106,6 @@ impl ModelPicker {
         self.open = false;
         self.saving = false;
         self.saved_notice_pending = false;
-        self.menu_notice = None;
         self.retry_choice = None;
         self.reload(cx);
     }
@@ -150,7 +132,7 @@ impl ModelPicker {
         &self,
         window: &Window,
         cx: &gpui::App,
-    ) -> Option<Rc<ModelChoiceTarget>> {
+    ) -> Option<ModelChoiceTarget> {
         if self.saving || window.has_toast::<Self>(cx) {
             return None;
         }
@@ -159,17 +141,12 @@ impl ModelPicker {
 
     pub(crate) fn retry_saved_choice(
         &mut self,
-        choice: Rc<ModelChoiceTarget>,
+        choice: ModelChoiceTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.saving
-            && self
-                .retry_choice
-                .as_ref()
-                .is_some_and(|current| Rc::ptr_eq(current, &choice))
-        {
-            self.select(choice.as_ref().clone(), window, cx);
+        if !self.saving && self.retry_choice.as_ref() == Some(&choice) {
+            self.select(choice, window, cx);
         }
     }
 
@@ -189,10 +166,6 @@ impl ModelPicker {
         }
     }
 
-    pub fn set_include_catalog(&mut self, include: bool) {
-        self.include_catalog = include;
-    }
-
     pub(crate) fn refresh_after_change(&mut self, cx: &mut Context<Self>) {
         if !self.saving {
             self.reload(cx);
@@ -209,27 +182,18 @@ impl ModelPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = match target {
-            ModelChoiceTarget::RefreshSelection => {
+        match target {
+            ModelChoiceTarget::Refresh => {
                 if !self.loading && !self.saving {
-                    self.reload_selection(false, cx);
-                }
-                return;
-            }
-            ModelChoiceTarget::RetryDiscovery => {
-                if !self.loading && !self.saving {
-                    self.set_open(false, cx);
                     self.discovered_models.clear();
                     self.reload_selection(true, cx);
                 }
                 return;
             }
-            target => target,
-        };
-        if (self.loading && self.retry_choice.as_deref() != Some(&target))
-            || self.saving
-            || matches!(target, ModelChoiceTarget::OpenSettings)
-        {
+            ModelChoiceTarget::OpenSettings => return,
+            _ => {}
+        }
+        if (self.loading && self.retry_choice.as_ref() != Some(&target)) || self.saving {
             return;
         }
         let (Some(seat), Some(_)) = (self.seat, self.selection.as_ref()) else {
@@ -247,7 +211,6 @@ impl ModelPicker {
         self.saving = true;
         *self.menu.borrow_mut() = None;
         self.open = false;
-        self.menu_notice = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let outcome = save_model_choice(data, seat, target).await;
@@ -275,7 +238,6 @@ impl ModelPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.status = None;
         self.saved_notice_pending = false;
         match outcome {
             Ok(selection) => {
@@ -284,54 +246,26 @@ impl ModelPicker {
                 self.reload(cx);
             }
             Err(()) => {
-                let retry_choice = Rc::new(retry_choice);
                 self.retry_choice = Some(retry_choice.clone());
-                let weak = cx.weak_entity();
-                let dismiss_picker = weak.clone();
-                let dismiss_choice = retry_choice.clone();
-                let toast_active = Rc::new(std::cell::Cell::new(true));
-                let dismiss_active = toast_active.clone();
+                let retry = cx.weak_entity();
+                let dismissed = cx.weak_entity();
                 window.push_toast(
                     crate::toast_stack::Notice::error()
                         .id::<Self>()
                         .with_dismiss("model-picker-save-dismiss")
                         .on_dismiss(move |_, cx| {
-                            dismiss_active.set(false);
-                            dismiss_picker
-                                .update(cx, |picker, cx| {
-                                    if picker
-                                        .retry_choice
-                                        .as_ref()
-                                        .is_some_and(|current| Rc::ptr_eq(current, &dismiss_choice))
-                                    {
-                                        cx.notify();
-                                    }
-                                })
-                                .ok();
+                            dismissed.update(cx, |_, cx| cx.notify()).ok();
                         })
-                        .content(|| {
-                            div()
-                                .id("model-picker-save-error")
-                                .role(gpui::Role::Status)
-                                .aria_label("Couldn’t change model.")
-                                .text_size(px(crate::theme::BODY_SIZE))
-                                .child("Couldn’t change model.")
-                                .test_support()
-                                .into_any_element()
-                        })
+                        .message("Couldn’t change model.")
                         .action(move |_, _| {
-                            let weak = weak.clone();
-                            let choice = retry_choice.clone();
-                            let active = toast_active.clone();
+                            let (retry, choice) = (retry.clone(), retry_choice.clone());
                             crate::theme::toast_retry("model-picker-save-retry").on_click(
                                 move |_, window, cx| {
-                                    if !active.get() {
-                                        return;
-                                    }
-                                    weak.update(cx, |picker, cx| {
-                                        picker.retry_saved_choice(choice.clone(), window, cx)
-                                    })
-                                    .ok();
+                                    retry
+                                        .update(cx, |picker, cx| {
+                                            picker.retry_saved_choice(choice.clone(), window, cx);
+                                        })
+                                        .ok();
                                 },
                             )
                         }),
@@ -342,12 +276,7 @@ impl ModelPicker {
     }
 
     pub fn turn_started(&mut self, cx: &mut Context<Self>) {
-        let saved_notice_pending = self.saved_notice_pending;
-        self.saved_notice_pending = false;
-        if self.status.as_deref() == Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN) {
-            self.status = None;
-            cx.notify();
-        } else if saved_notice_pending {
+        if std::mem::take(&mut self.saved_notice_pending) {
             cx.notify();
         }
     }
@@ -367,20 +296,6 @@ impl ModelPicker {
             .is_ok_and(|settings| has_no_configured_model(Some(&settings)))
     }
 
-    pub(crate) fn selected_route_id(&self) -> Option<&hull_runtime::RouteId> {
-        let view = self.selection.as_ref()?;
-        let pending = view.selection.pending.is_some() && !view.selection.pending_failed;
-        let status = if pending {
-            view.pending_route.as_ref().unwrap_or(&view.current_route)
-        } else {
-            &view.current_route
-        };
-        match status {
-            SeatModelRouteStatus::Configured { route_id, .. } => Some(route_id),
-            _ => None,
-        }
-    }
-
     pub fn selected_route_ready(&self) -> bool {
         let Some(route_id) = self.selected_route_id() else {
             return false;
@@ -397,10 +312,30 @@ impl ModelPicker {
             })
     }
 
+    pub(crate) fn selected_route_id(&self) -> Option<&hull_runtime::RouteId> {
+        let view = self.selection.as_ref()?;
+        let pending = view.selection.pending.is_some() && !view.selection.pending_failed;
+        let status = if pending {
+            view.pending_route.as_ref().unwrap_or(&view.current_route)
+        } else {
+            &view.current_route
+        };
+        match status {
+            SeatModelRouteStatus::Configured { route_id, .. } => Some(route_id),
+            _ => None,
+        }
+    }
+
     pub(super) fn signed_out_model_with_alternative(
         &self,
     ) -> Option<&hull_runtime::ConfiguredRouteSummary> {
-        if self.loading || self.menu_notice.is_some() {
+        if self.loading
+            || self.unavailable()
+            || self
+                .selection
+                .as_ref()
+                .is_some_and(|view| view.selection.pending_failed)
+        {
             return None;
         }
         let selection = self.selection.as_ref()?;
@@ -463,9 +398,7 @@ async fn save_model_choice(
             })
             .await
         }
-        ModelChoiceTarget::OpenSettings
-        | ModelChoiceTarget::RefreshSelection
-        | ModelChoiceTarget::RetryDiscovery => {
+        ModelChoiceTarget::OpenSettings | ModelChoiceTarget::Refresh => {
             return Err(());
         }
     };

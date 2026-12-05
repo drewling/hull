@@ -1,6 +1,5 @@
 use super::has_no_configured_model;
-use super::menu::{selection_notice, unavailable_saved_model_label};
-use crate::model_picker::pending_failure_message;
+use super::menu::{pending_failure_message, selection_notice, unavailable_saved_model_label};
 use gpui::AppContext;
 use hull_core::SeatModelRoute;
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, RouteId};

@@ -118,6 +118,11 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                     disabled_reason: None,
                     ..Default::default()
                 },
+                ModelPickerChoice {
+                    label: "Manage providers…".to_owned(),
+                    target: Some(ModelChoiceTarget::OpenSettings),
+                    ..Default::default()
+                },
             ],
             ..ComposerStatus::default()
         },
@@ -280,56 +285,6 @@ fn model_search_is_centered_in_its_row(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn inline_selection_retry_dispatches_a_read_only_refresh(cx: &mut TestAppContext) {
-    cx.update(crate::theme::init_test_app);
-    let (view, window) = cx.add_window_view(fixture);
-    window.update(|_, cx| {
-        view.update(cx, |this, cx| {
-            this.props.model_choices = vec![ModelPickerChoice {
-                heading: None,
-                label: "Can’t confirm the current model.".to_owned(),
-                target: Some(ModelChoiceTarget::RefreshSelection),
-                style: ModelPickerChoiceStyle::InlineRetry,
-                ..Default::default()
-            }];
-            cx.notify();
-        })
-    });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let chip = window.debug_bounds("model-menu-trigger-button").unwrap();
-    window.simulate_click(chip.center(), gpui::Modifiers::default());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    let retry = window.debug_bounds("model-selection-retry").unwrap();
-    window.update(|window, _| {
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert_eq!(
-            snapshots
-                .iter()
-                .filter(|item| {
-                    item.role() == Some(gpui::Role::MenuItem)
-                        && item.label() == Some("Can’t confirm the current model. Retry")
-                })
-                .count(),
-            1
-        );
-        assert!(!snapshots.iter().any(|item| {
-            item.role() == Some(gpui::Role::Button) && item.label() == Some("Retry")
-        }));
-    });
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
-    window.update(|_, cx| {
-        assert_eq!(
-            view.read(cx).selected,
-            Some(ModelChoiceTarget::RefreshSelection)
-        )
-    });
-}
-
-#[gpui::test]
 fn old_model_menu_dismissal_does_not_close_reopened_menu(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
@@ -393,16 +348,15 @@ fn old_model_menu_dismissal_does_not_close_reopened_menu(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn keyboard_selection_retry_dispatches_a_read_only_refresh(cx: &mut TestAppContext) {
+fn keyboard_refresh_row_reloads_the_models(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
             this.props.model_choices = vec![ModelPickerChoice {
                 heading: None,
-                label: "Can’t confirm the current model.".to_owned(),
-                target: Some(ModelChoiceTarget::RefreshSelection),
-                style: ModelPickerChoiceStyle::InlineRetry,
+                label: "Refresh models".to_owned(),
+                target: Some(ModelChoiceTarget::Refresh),
                 ..Default::default()
             }];
             cx.notify();
@@ -417,12 +371,7 @@ fn keyboard_selection_retry_dispatches_a_read_only_refresh(cx: &mut TestAppConte
         window.draw(cx).clear(cx);
     });
     window.simulate_keystrokes("enter");
-    window.update(|_, cx| {
-        assert_eq!(
-            view.read(cx).selected,
-            Some(ModelChoiceTarget::RefreshSelection)
-        )
-    });
+    window.update(|_, cx| assert_eq!(view.read(cx).selected, Some(ModelChoiceTarget::Refresh)));
 }
 
 #[gpui::test]
@@ -761,20 +710,9 @@ fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
             .clone()
             .expect("open menu");
         assert!(menu.focus_handle(cx).is_focused(window));
-        assert!(menu.read(cx).no_provider_state());
+        assert!(!menu.read(cx).has_models());
         assert_eq!(menu.read(cx).selected, 0);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            snapshots.iter().any(|snapshot| {
-                snapshot.role() == Some(gpui::Role::Status)
-                    && snapshot.label() == Some("No provider connected")
-            }),
-            "disconnected status missing: {:?}",
-            snapshots
-                .iter()
-                .map(|snapshot| (snapshot.role(), snapshot.label()))
-                .collect::<Vec<_>>()
-        );
         assert!(
             snapshots.iter().any(|snapshot| {
                 snapshot.label() == Some("Connect a provider to choose a model")
@@ -869,6 +807,7 @@ fn long_model_menu(cx: &mut TestAppContext) -> (Entity<ModelMenuHarness>, &mut V
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(800.)));
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
+            let footer = this.props.model_choices.pop().unwrap();
             this.props
                 .model_choices
                 .extend((0..15).map(|index| ModelPickerChoice {
@@ -882,6 +821,7 @@ fn long_model_menu(cx: &mut TestAppContext) -> (Entity<ModelMenuHarness>, &mut V
                     disabled_reason: None,
                     ..Default::default()
                 }));
+            this.props.model_choices.push(footer);
             cx.notify();
         });
     });
@@ -1149,7 +1089,7 @@ fn reordered_model_refresh_reveals_preserved_keyboard_target(cx: &mut TestAppCon
     window.update(|_, cx| {
         let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
         let mut choices = menu.read(cx).choices.clone();
-        let last = choices.pop().unwrap();
+        let last = choices.remove(choices.len() - 2);
         choices.insert(1, last);
         let status = menu.read(cx).status.clone();
         menu.update(cx, |menu, cx| menu.update_contents(choices, status, cx));
