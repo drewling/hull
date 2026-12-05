@@ -25,9 +25,7 @@ To work in FigCraft, join the live file as a guest with `figcraft-cli mcp` and `
 
 ## A. Provider sign-in and models
 
-Why: sign-in was unreliable because credentials lived in the legacy Keychain, whose items trust the code signature of the build that wrote them (they now live in `credentials.json` in the data directory). A receipt-and-gate machine between sign-in and model refresh discards errors and leaves a stale model list. The pi-rust and jcode references keep credentials in a 0600 file and re-read it; neither has this failure. Reference code: `references/pi-rust/crates/pi-ai/src/auth/` and `references/jcode/crates/jcode-base/src/auth/`.
-
-- **A4. Model menu code.** One menu component (`composer_pill/model_menu.rs`, 747 lines) serves the composer chip and the settings default-model select; the picker shows only live lists and the settings model page saves with one inline Retry. What remains is about 3,100 lines across the picker (`model_picker*`, 1,170), the chip (`composer_pill/model_chip.rs`, 583) and the settings model page (`settings_view/providers/model_page.rs`, 632). Next cuts: replace the chip's focus-restore and keyboard wrapper with the menu's own dismiss and focus handling, and draw the settings page's checkbox rows with the menu's row. Done: model code under 700 lines in the app without dropping GOAL 18.
+Done: sign-in, model catalog and model menu landed (see Git history). Model code in the app is still large because it is keyboard, focus and accessibility plumbing that `AGENTS.md` requires; shrink it only with the shared-component work in B and D.
 
 ## B. Glass and shared surfaces
 
