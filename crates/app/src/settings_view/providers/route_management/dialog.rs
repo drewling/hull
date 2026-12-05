@@ -40,7 +40,6 @@ pub(in crate::settings_view::providers) fn render_add_dialog(
         crate::components::ActionSize::Default,
     )
     .label("Add provider")
-    .glass()
     .w(px(PROVIDER_ADD_WIDTH))
     .disabled(!enabled)
     .on_click(move |_, window, app| {
@@ -317,7 +316,7 @@ fn render_provider_choice(
     let theme = cx.hull_theme();
     let keyboard_weak = weak.clone();
     let button = Button::new(format!("provider-choice-{}", provider_key(provider)));
-    let button = apply_action_variant(button, ActionVariant::Ghost)
+    let button = apply_action_variant(button, ActionVariant::Quiet)
         .focus_ring(false)
         .focus_visible({
             let ring = crate::theme::inset_focus_shadow(cx, px(spacing::XXXS));
@@ -433,7 +432,7 @@ fn render_back_button(weak: gpui::WeakEntity<SettingsView>, display: &AddDialogD
     let form = display.server_url.as_ref().map(|input| input.entity_id());
     crate::components::action_button(
         "provider-add-back",
-        crate::components::ActionVariant::Ghost,
+        crate::components::ActionVariant::Quiet,
         crate::components::ActionSize::Small,
     )
     .label("Back")
@@ -638,7 +637,7 @@ fn render_model_choice(
         .map(|(focus, _, _)| focus.clone());
     let name = crate::model_display::name(model);
     let button = Button::new(format!("provider-model-{index}"));
-    let button = apply_action_variant(button, crate::components::ActionVariant::Ghost)
+    let button = apply_action_variant(button, crate::components::ActionVariant::Quiet)
         .w_full()
         .small()
         .h(px(28.))

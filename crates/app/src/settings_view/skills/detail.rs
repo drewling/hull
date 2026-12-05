@@ -89,7 +89,7 @@ impl SkillsView {
             .child(
                 action_button(
                     "skills-detail-back",
-                    ActionVariant::Secondary,
+                    ActionVariant::Default,
                     ActionSize::Default,
                 )
                 .label("Done")
@@ -203,7 +203,7 @@ impl SkillsView {
             .child(
                 action_button(
                     "view-skill-definition",
-                    ActionVariant::Outline,
+                    ActionVariant::Default,
                     ActionSize::Default,
                 )
                 .label("View definition")
@@ -219,7 +219,7 @@ impl SkillsView {
             .child(
                 action_button(
                     "reveal-skill-definition",
-                    ActionVariant::Outline,
+                    ActionVariant::Default,
                     ActionSize::Default,
                 )
                 .label("Reveal in Finder")
@@ -315,7 +315,7 @@ fn render_delete_confirmation(
                 .child(
                     action_button(
                         "cancel-delete-skill",
-                        ActionVariant::Outline,
+                        ActionVariant::Default,
                         ActionSize::Default,
                     )
                     .label("Cancel")

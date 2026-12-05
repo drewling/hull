@@ -526,7 +526,7 @@ impl SeatView {
             div().w_full().max_w(px(CHAT_COLUMN_MAX_WIDTH)).child(
                 crate::components::action_button(
                     "composer-model-save-content-retry",
-                    crate::components::ActionVariant::Outline,
+                    crate::components::ActionVariant::Default,
                     crate::components::ActionSize::Small,
                 )
                 .label("Retry changing model")

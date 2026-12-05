@@ -390,7 +390,7 @@ impl Render for CommandPalette {
             };
             let retry = crate::components::action_button(
                 "palette-return-command-draft",
-                crate::components::ActionVariant::Outline,
+                crate::components::ActionVariant::Default,
                 crate::components::ActionSize::Small,
             )
             .label("Return to draft")

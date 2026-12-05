@@ -29,7 +29,7 @@ pub(super) fn render(
                 let displayed = link.clone();
                 return action_button(
                     format!("inbox-review-link-{decision}-{index}"),
-                    ActionVariant::Ghost,
+                    ActionVariant::Quiet,
                     ActionSize::Small,
                 )
                 .label(label)

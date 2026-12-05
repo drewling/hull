@@ -444,7 +444,7 @@ impl SeatView {
                         } else {
                             "retry-file-viewer"
                         },
-                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionVariant::Default,
                         crate::components::ActionSize::Default,
                     )
                     .on_click(cx.listener({
@@ -528,7 +528,7 @@ impl SeatView {
                             .child(
                                 crate::components::action_button(
                                     "open-file-system",
-                                    crate::components::ActionVariant::Outline,
+                                    crate::components::ActionVariant::Default,
                                     crate::components::ActionSize::Default,
                                 )
                                 .label("Open in default app")
@@ -544,7 +544,7 @@ impl SeatView {
                             .child(
                                 crate::components::action_button(
                                     "reveal-file-finder",
-                                    crate::components::ActionVariant::Outline,
+                                    crate::components::ActionVariant::Default,
                                     crate::components::ActionSize::Default,
                                 )
                                 .label("Reveal in Finder")
@@ -580,7 +580,7 @@ impl SeatView {
                                 file_viewer_error(
                                     crate::components::action_button(
                                         ("retry-file-image", Arc::as_ptr(&image) as usize),
-                                        crate::components::ActionVariant::Outline,
+                                        crate::components::ActionVariant::Default,
                                         crate::components::ActionSize::Default,
                                     )
                                     .on_click(

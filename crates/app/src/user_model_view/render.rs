@@ -60,7 +60,7 @@ impl Render for UserModelView {
             content = content.child(
                 crate::components::action_button(
                     "profile-dismissed-retry",
-                    crate::components::ActionVariant::Outline,
+                    crate::components::ActionVariant::Default,
                     crate::components::ActionSize::Small,
                 )
                 .label("Retry loading profile")
@@ -290,7 +290,7 @@ impl UserModelView {
                     .child(
                         crate::components::action_button(
                             "profile-rebuild",
-                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Small,
                         )
                         .label("Update now")
@@ -337,7 +337,7 @@ impl UserModelView {
         let reset = crate::components::action_button(
             "profile-reset",
             if reset_disabled {
-                crate::components::ActionVariant::Outline
+                crate::components::ActionVariant::Default
             } else {
                 crate::components::ActionVariant::Destructive
             },
@@ -524,7 +524,7 @@ impl UserModelView {
             ));
             let button = crate::components::action_button(
                 format!("profile-forget-{evidence_id}"),
-                crate::components::ActionVariant::Outline,
+                crate::components::ActionVariant::Default,
                 crate::components::ActionSize::Small,
             )
             .label("Forget")

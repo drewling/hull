@@ -156,7 +156,7 @@ pub(super) fn project_scope_view(
         .child(
             action_button(
                 format!("project-scope-back-{scope:?}"),
-                ActionVariant::Ghost,
+                ActionVariant::Quiet,
                 ActionSize::Small,
             )
             .label("Back to project")
@@ -177,7 +177,7 @@ pub(super) fn project_scope_view(
             content = content.child(
                 action_button(
                     format!("project-scope-inbox-{scope:?}"),
-                    ActionVariant::Ghost,
+                    ActionVariant::Quiet,
                     ActionSize::Small,
                 )
                 .label(format!("{needs_you_count} waiting on you"))
@@ -322,7 +322,7 @@ fn mission_tree_error(
         "Mission details unavailable.",
         action_button(
             "retry-project-mission-tree",
-            ActionVariant::Ghost,
+            ActionVariant::Quiet,
             ActionSize::Small,
         )
         .label("Retry")
@@ -716,7 +716,7 @@ pub(super) fn project_home_active_work_error(
             error_state_with_button(
                 retry_id.clone(),
                 "Couldn't load this project",
-                action_button(retry_id, ActionVariant::Ghost, ActionSize::Small)
+                action_button(retry_id, ActionVariant::Quiet, ActionSize::Small)
                     .debug_selector(|| "retry-project-home-Active work".to_owned())
                     .label("Retry")
                     .on_click(move |_, _, cx| {

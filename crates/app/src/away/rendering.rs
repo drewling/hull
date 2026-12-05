@@ -30,7 +30,7 @@ impl Render for AwayView {
                     div().child(
                         action_button(
                             "away-briefing-content-retry",
-                            ActionVariant::Outline,
+                            ActionVariant::Default,
                             ActionSize::Small,
                         )
                         .label("Retry briefing")
@@ -128,7 +128,7 @@ impl AwayView {
                     focus_reveal_region(self.scroll.clone(), &focus, &was_focused).child(
                         action_button(
                             "away-briefing-dismiss",
-                            ActionVariant::Outline,
+                            ActionVariant::Default,
                             ActionSize::Default,
                         )
                         .label("Done")
@@ -467,7 +467,7 @@ fn briefing_item_actions(
         actions = actions.child(
             action_button(
                 format!("away-open-decision-{item_id}"),
-                ActionVariant::Outline,
+                ActionVariant::Default,
                 ActionSize::Default,
             )
             .label("Open")
@@ -493,7 +493,7 @@ fn briefing_item_actions(
         actions = actions.child(
             action_button(
                 format!("away-open-project-{item_id}"),
-                ActionVariant::Outline,
+                ActionVariant::Default,
                 ActionSize::Default,
             )
             .label("Open")

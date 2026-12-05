@@ -103,7 +103,7 @@ fn render_heading(
         .child(
             action_button(
                 "back-to-skills",
-                ActionVariant::Outline,
+                ActionVariant::Default,
                 ActionSize::Default,
             )
             .label("Back to skills")
@@ -225,7 +225,7 @@ fn render_suggestion(
         .child(
             action_button(
                 format!("add-suggested-repository-{}-{}", id.owner, id.repo),
-                ActionVariant::Outline,
+                ActionVariant::Default,
                 ActionSize::Default,
             )
             .label("Add and scan")
@@ -356,7 +356,7 @@ fn render_add_dialog(
     let context = view.install_context.clone();
     action_button(
         "add-github-repository",
-        ActionVariant::Outline,
+        ActionVariant::Default,
         ActionSize::Default,
     )
     .label("Add repository")
@@ -422,7 +422,7 @@ impl DiscoverSkillsView {
             let cancel = crate::components::dialog_close_action("Cancel", false);
             let add = action_button(
                 "confirm-add-github-repository",
-                ActionVariant::Outline,
+                ActionVariant::Default,
                 ActionSize::Default,
             )
             .label("Add and scan")
@@ -465,7 +465,7 @@ fn render_manage_button(
     let context = view.install_context.clone();
     action_button(
         "manage-github-repositories",
-        ActionVariant::Outline,
+        ActionVariant::Default,
         ActionSize::Default,
     )
     .label("Manage repositories")

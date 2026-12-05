@@ -344,7 +344,7 @@ impl DecisionsView {
             div().w_full().flex().justify_start().child(
                 action_button(
                     "handling-inbox-toggle",
-                    ActionVariant::Ghost,
+                    ActionVariant::Quiet,
                     ActionSize::Small,
                 )
                 .label(format!("Hull is handling {count}"))

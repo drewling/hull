@@ -1,4 +1,5 @@
 //! Anchored model picker using the same cached-menu lifecycle as the workspace switcher.
+use crate::components::ActionVariant;
 use crate::theme::ActiveHullTheme as _;
 use gpui::{Anchor, AnyElement, Context, Focusable, Window, div, prelude::*, px};
 use gpui_component::{FocusableExt as _, Icon, IconName, button::Button, popover::Popover};
@@ -15,13 +16,8 @@ use crate::theme::{
 
 const CHIP_STABLE_WIDTH: f32 = CHIP_LABEL_MAX_WIDTH + ICON_SIZE_SM + spacing::ICON_GAP * 2.0;
 
-pub(super) fn picker_trigger(id: String, transparent: bool) -> Button {
-    use crate::components::{ActionSize, ActionVariant, action_button};
-    let variant = if transparent {
-        ActionVariant::Ghost
-    } else {
-        ActionVariant::Outline
-    };
+pub(super) fn picker_trigger(id: String, variant: ActionVariant) -> Button {
+    use crate::components::{ActionSize, action_button};
     action_button(id, variant, ActionSize::Small)
         .px(px(spacing::XS))
         .gap(px(spacing::ICON_GAP))
@@ -60,7 +56,14 @@ fn model_trigger(
     let unavailable = state == ModelChipState::Unavailable && label == "Model unavailable";
     let radius = model_trigger_radius(state, label);
     let transparent = quiet || glass || is_model_status_trigger(state, label);
-    picker_trigger(id.clone(), transparent)
+    let variant = if glass {
+        ActionVariant::Selector
+    } else if transparent {
+        ActionVariant::Quiet
+    } else {
+        ActionVariant::Default
+    };
+    picker_trigger(id.clone(), variant)
         .rounded(px(radius))
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
@@ -98,7 +101,6 @@ fn model_trigger(
                 theme.border
             })
         })
-        .when(glass, |button| button.glass())
 }
 
 fn inactive_model_chip(
@@ -568,7 +570,6 @@ impl Composer {
         .accessibility_label("Connect")
         .label("Connect")
         .text_size(px(crate::theme::BODY_SIZE))
-        .glass()
         .tab_stop(false)
         .on_click(move |event, window, cx| handler(event, window, cx));
         Some(
