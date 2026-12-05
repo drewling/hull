@@ -66,7 +66,6 @@ pub(super) async fn log_fetch(
             0,
             match error {
                 ProviderError::MissingOAuthProfile => "no_saved_sign_in",
-                ProviderError::KeychainAccessDenied => "keychain_access_denied",
                 ProviderError::CredentialStateUnavailable => "credential_state_unavailable",
                 ProviderError::CodexAccountUnavailable => "codex_account_id_unavailable",
                 ProviderError::Protocol => "response_protocol",
@@ -201,7 +200,6 @@ impl Runtime {
             },
             built_in: false,
             cached: true,
-            credential_denied: false,
             refused: false,
         }))
     }

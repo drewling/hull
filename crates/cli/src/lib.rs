@@ -137,10 +137,8 @@ use runtime_setup::load_or_create_project_id;
 pub use runtime_setup::{default_data_dir, open_runtime, open_runtime_for_work_create};
 #[cfg(test)]
 use std::{env, fs};
-mod headless_keychain;
 mod pipe;
 mod seat_send;
-pub use headless_keychain::{HeadlessKeychainGuard, suppress_keychain_prompts};
 #[cfg(test)]
 use pipe::usage_delta;
 pub use pipe::{

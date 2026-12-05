@@ -100,8 +100,6 @@ pub struct IdentifiedRouteModelDiscovery {
     pub built_in: bool,
     /// True when this result was reused rather than fetched for this request.
     pub cached: bool,
-    /// True when the operating system explicitly denied credential access.
-    pub credential_denied: bool,
     /// True only when the provider explicitly refused this catalog request or its token refresh.
     pub refused: bool,
 }
@@ -199,7 +197,6 @@ impl Runtime {
                 identity: None,
                 built_in: false,
                 cached: false,
-                credential_denied: false,
                 refused: false,
                 outcome: RouteModelDiscovery::Failed {
                     reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
@@ -212,7 +209,6 @@ impl Runtime {
                 identity: None,
                 built_in: false,
                 cached: false,
-                credential_denied: false,
                 refused: false,
                 outcome: RouteModelDiscovery::Failed {
                     reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
@@ -228,7 +224,6 @@ impl Runtime {
             outcome,
             built_in,
             cached: false,
-            credential_denied: false,
             refused,
         };
         let gate = {
@@ -283,7 +278,6 @@ impl Runtime {
                 Err(ProviderError::HttpResponse { status: 400..=499, source, .. })
                     if matches!(source.as_ref(), ProviderError::Authentication)
             );
-        let credential_denied = matches!(&result, Err(ProviderError::KeychainAccessDenied));
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
@@ -297,10 +291,6 @@ impl Runtime {
                 },
             }),
             Err(ProviderError::Cancelled) => Err(RuntimeError::Provider(ProviderError::Cancelled)),
-            Err(ProviderError::KeychainAccessDenied) => Ok(RouteModelDiscovery::Failed {
-                reason: "Credential access was denied.".to_owned(),
-                retryable: false,
-            }),
             Err(ProviderError::ModelCatalogLimit) => Ok(RouteModelDiscovery::Failed {
                 reason: ProviderError::ModelCatalogLimit.to_string(),
                 retryable: true,
@@ -342,11 +332,7 @@ impl Runtime {
                 }
                 .to_owned(),
             }),
-        }.map(|outcome| {
-            let mut result = identified(outcome, refused, false);
-            result.credential_denied = credential_denied;
-            result
-        })?;
+        }.map(|outcome| identified(outcome, refused, false))?;
         Ok(result)
     }
 

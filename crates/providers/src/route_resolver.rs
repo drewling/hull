@@ -2,14 +2,14 @@ use crate::route_config::{
     DEFAULT_CONNECT_TIMEOUT_SECONDS, DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS,
     configured_connect_timeout, configured_stream_idle_timeout,
 };
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use crate::{
     CredentialRef, Provider, ProviderError, ProviderId, ProviderKind, Route, RouteAuth, RouteEntry,
     RouteId,
     adapters::{
         AnthropicAdapter, AnthropicOAuthSessionManager, AuthError, ChatCompletionsAdapter,
-        CredentialSource, EnvCredentialSource, KeychainCredentialSource, OpenAiAdapter,
+        CredentialFileStore, CredentialSource, EnvCredentialSource, OpenAiAdapter,
         OpenAiSiwcSessionManager, Secret,
     },
 };
@@ -78,6 +78,7 @@ pub fn resolve_model_discovery_probe(
 }
 
 pub fn resolve_route(
+    data_dir: &Path,
     entry: &RouteEntry,
     openrouter_credentials: &Arc<dyn CredentialSource>,
     session: RouteSession,
@@ -86,6 +87,7 @@ pub fn resolve_route(
     let stream_idle_timeout = configured_stream_idle_timeout(entry.stream_idle_timeout_seconds)?;
     match entry.auth.unwrap_or(RouteAuth::ApiKey) {
         RouteAuth::ApiKey => resolve_api_key(
+            data_dir,
             entry,
             openrouter_credentials,
             session,
@@ -98,6 +100,7 @@ pub fn resolve_route(
 }
 
 fn resolve_api_key(
+    data_dir: &Path,
     entry: &RouteEntry,
     openrouter_credentials: &Arc<dyn CredentialSource>,
     session: RouteSession,
@@ -117,7 +120,7 @@ fn resolve_api_key(
                 configured_credentials(
                     entry,
                     Arc::new(EnvCredentialSource::openai()),
-                    Arc::new(KeychainCredentialSource::new()),
+                    Arc::new(CredentialFileStore::new(data_dir)),
                 ),
                 connect_timeout,
                 stream_idle_timeout,
@@ -130,7 +133,7 @@ fn resolve_api_key(
                 configured_credentials(
                     entry,
                     Arc::new(EnvCredentialSource::anthropic()),
-                    Arc::new(KeychainCredentialSource::new()),
+                    Arc::new(CredentialFileStore::new(data_dir)),
                 ),
                 connect_timeout,
                 stream_idle_timeout,
@@ -143,7 +146,7 @@ fn resolve_api_key(
                 configured_credentials(
                     entry,
                     Arc::clone(openrouter_credentials),
-                    Arc::new(KeychainCredentialSource::new()),
+                    Arc::new(CredentialFileStore::new(data_dir)),
                 ),
                 connect_timeout,
                 stream_idle_timeout,
@@ -153,7 +156,7 @@ fn resolve_api_key(
             Arc::new(ChatCompletionsAdapter::new(
                 provider_id,
                 entry.endpoint.clone(),
-                chat_completions_credentials(entry),
+                chat_completions_credentials(data_dir, entry),
                 connect_timeout,
                 stream_idle_timeout,
             ))
@@ -166,21 +169,24 @@ fn resolve_api_key(
 fn configured_credentials(
     entry: &RouteEntry,
     fallback: Arc<dyn CredentialSource>,
-    keychain: Arc<dyn CredentialSource>,
+    stored: Arc<dyn CredentialSource>,
 ) -> Arc<dyn CredentialSource> {
     if entry.credential_ref.is_some() {
-        keychain
+        stored
     } else {
         fallback
     }
 }
 
-fn chat_completions_credentials(entry: &RouteEntry) -> Option<Arc<dyn CredentialSource>> {
+fn chat_completions_credentials(
+    data_dir: &Path,
+    entry: &RouteEntry,
+) -> Option<Arc<dyn CredentialSource>> {
     let fallback = entry.api_key_env.clone().map(|variable| {
         Arc::new(EnvCredentialSource::named(variable)) as Arc<dyn CredentialSource>
     });
     match (entry.credential_ref.is_some(), fallback) {
-        (true, _) => Some(Arc::new(KeychainCredentialSource::new())),
+        (true, _) => Some(Arc::new(CredentialFileStore::new(data_dir))),
         (false, Some(fallback)) => Some(fallback),
         (false, None) => None,
     }
@@ -283,17 +289,17 @@ mod tests {
     }
 
     #[test]
-    fn route_without_keychain_reference_uses_its_configured_credential_source() {
+    fn route_without_stored_reference_uses_its_configured_credential_source() {
         let entry = openrouter_entry(None);
         let calls = Arc::new(AtomicUsize::new(0));
         let configured: Arc<dyn CredentialSource> = Arc::new(FixtureCredentials {
             calls: Arc::clone(&calls),
             identity: "synthetic-configured-identity",
         });
-        let keychain: Arc<dyn CredentialSource> = Arc::new(UnavailableCredentials {
+        let stored: Arc<dyn CredentialSource> = Arc::new(UnavailableCredentials {
             calls: Arc::new(AtomicUsize::new(0)),
         });
-        let selected = configured_credentials(&entry, Arc::clone(&configured), keychain);
+        let selected = configured_credentials(&entry, Arc::clone(&configured), stored);
 
         assert!(Arc::ptr_eq(&selected, &configured));
         let resolved = selected
@@ -304,48 +310,48 @@ mod tests {
     }
 
     #[test]
-    fn explicit_keychain_reference_uses_its_identity_without_the_configured_fallback() {
-        let entry = openrouter_entry(Some("synthetic-keychain-reference"));
+    fn explicit_stored_reference_uses_its_identity_without_the_configured_fallback() {
+        let entry = openrouter_entry(Some("synthetic-stored-reference"));
         let fallback_calls = Arc::new(AtomicUsize::new(0));
-        let keychain_calls = Arc::new(AtomicUsize::new(0));
+        let stored_calls = Arc::new(AtomicUsize::new(0));
         let configured: Arc<dyn CredentialSource> = Arc::new(FixtureCredentials {
             calls: Arc::clone(&fallback_calls),
             identity: "synthetic-wrong-fallback-identity",
         });
-        let keychain: Arc<dyn CredentialSource> = Arc::new(FixtureCredentials {
-            calls: Arc::clone(&keychain_calls),
-            identity: "synthetic-keychain-identity",
+        let stored: Arc<dyn CredentialSource> = Arc::new(FixtureCredentials {
+            calls: Arc::clone(&stored_calls),
+            identity: "synthetic-stored-identity",
         });
-        let selected = configured_credentials(&entry, configured, keychain);
+        let selected = configured_credentials(&entry, configured, stored);
 
         let resolved = selected
-            .resolve(&CredentialRef::from("synthetic-keychain-reference"))
+            .resolve(&CredentialRef::from("synthetic-stored-reference"))
             .unwrap();
-        assert_eq!(resolved.expose(), "synthetic-keychain-identity");
+        assert_eq!(resolved.expose(), "synthetic-stored-identity");
         assert_eq!(fallback_calls.load(Ordering::SeqCst), 0);
-        assert_eq!(keychain_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(stored_calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
-    fn failed_keychain_lookup_never_uses_the_configured_fallback() {
-        let entry = openrouter_entry(Some("synthetic-keychain-reference"));
+    fn failed_stored_lookup_never_uses_the_configured_fallback() {
+        let entry = openrouter_entry(Some("synthetic-stored-reference"));
         let fallback_calls = Arc::new(AtomicUsize::new(0));
-        let keychain_calls = Arc::new(AtomicUsize::new(0));
+        let stored_calls = Arc::new(AtomicUsize::new(0));
         let configured: Arc<dyn CredentialSource> = Arc::new(FixtureCredentials {
             calls: Arc::clone(&fallback_calls),
             identity: "synthetic-wrong-fallback-identity",
         });
-        let keychain: Arc<dyn CredentialSource> = Arc::new(UnavailableCredentials {
-            calls: Arc::clone(&keychain_calls),
+        let stored: Arc<dyn CredentialSource> = Arc::new(UnavailableCredentials {
+            calls: Arc::clone(&stored_calls),
         });
-        let selected = configured_credentials(&entry, configured, keychain);
+        let selected = configured_credentials(&entry, configured, stored);
 
         assert!(
             selected
-                .resolve(&CredentialRef::from("synthetic-keychain-reference"))
+                .resolve(&CredentialRef::from("synthetic-stored-reference"))
                 .is_err()
         );
         assert_eq!(fallback_calls.load(Ordering::SeqCst), 0);
-        assert_eq!(keychain_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(stored_calls.load(Ordering::SeqCst), 1);
     }
 }

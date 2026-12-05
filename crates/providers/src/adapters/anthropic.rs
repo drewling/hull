@@ -175,11 +175,7 @@ impl AnthropicAdapter {
                     .valid_access_token(credential_ref)
                     .await
                     .map_err(|source| {
-                        if source.is_keychain_denied() {
-                            ProviderError::KeychainAccessDenied
-                        } else {
-                            ProviderError::with_source(FailureKind::Authentication, source)
-                        }
+                        ProviderError::with_source(FailureKind::Authentication, source)
                     })?,
                 true,
             ),

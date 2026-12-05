@@ -3,8 +3,8 @@
 mod anthropic;
 mod anthropic_oauth;
 mod chat_completions;
+mod credential_file;
 mod credentials;
-mod keychain;
 mod model_list;
 mod oauth_callback;
 mod oauth_common;
@@ -26,10 +26,9 @@ mod tests;
 pub use anthropic::AnthropicAdapter;
 pub use anthropic_oauth::{AnthropicOAuthSessionManager, AnthropicOAuthSignInAttempt};
 pub use chat_completions::{ChatCompletionsAdapter, PRESETS, Preset};
-pub(crate) use credentials::KeychainCredentialSource;
 pub use credentials::{
-    AuthError, CredentialSource, DraftCredentialSource, EnvCredentialSource,
-    KeychainCredentialStore, Secret,
+    AuthError, CredentialFileStore, CredentialSource, DraftCredentialSource, EnvCredentialSource,
+    Secret,
 };
 
 pub use oauth_common::{CredentialCommit, OAuthError};

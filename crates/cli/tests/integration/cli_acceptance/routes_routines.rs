@@ -120,7 +120,6 @@ fn hull_command(data: &Path, home: &Path) -> Command {
         "EXA_API_KEY",
         "TAVILY_API_KEY",
         "RUST_LOG",
-        "HULL_KEYCHAIN_SERVICE_SUFFIX",
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "ALL_PROXY",

@@ -582,11 +582,8 @@ fn status_presentation(status: ProfileStatus) -> String {
             "Connected. Access is checked when a request runs."
         }
         ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
-            reason: CredentialLookupUnavailable::KeychainAccessDenied,
-        }) => "Keychain access was denied. Allow Hull in Keychain Access, then Retry.",
-        ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
             reason: CredentialLookupUnavailable::CredentialStateUnavailable,
-        }) => "Keychain couldn't read the saved connection. Retry.",
+        }) => "Couldn't read the saved connection. Retry.",
         ProfileStatus::Observed(OAuthCredentialObservationState::Uninspectable {
             reason: CredentialUninspectable::InvalidRouteMetadata,
         }) => "Provider settings are invalid. Check this provider's settings.",

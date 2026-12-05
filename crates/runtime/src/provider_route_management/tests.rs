@@ -352,8 +352,8 @@ fn route_add_clears_api_key_after_a_real_definitive_file_write_failure() {
     };
     let prepared = prepare_route_add(document, &draft, "selected-model").unwrap();
     let reference = prepared.credential_ref.as_ref().unwrap();
-    let (store, observer) =
-        hull_providers::testing::memory_provider_credential_store_pair().unwrap();
+    let store = hull_providers::adapters::CredentialFileStore::new(data_dir);
+    let observer = store.clone();
     store
         .set(reference, draft.api_key.as_ref().unwrap())
         .unwrap();

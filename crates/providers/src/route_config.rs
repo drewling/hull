@@ -162,7 +162,7 @@ impl RouteFile {
 pub struct RouteEntry {
     pub id: String,
     pub provider_id: String,
-    /// Opaque Keychain account reference for user-managed API keys.
+    /// Opaque credential file account reference for user-managed API keys.
     #[serde(default)]
     pub credential_ref: Option<String>,
     /// Shares the credential profile of another route with the same provider and auth kind.

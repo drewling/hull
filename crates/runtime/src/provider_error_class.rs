@@ -3,9 +3,7 @@ use hull_providers::{FailureKind, ProviderError};
 pub(super) fn provider_error_class(error: &ProviderError) -> &'static str {
     match error {
         ProviderError::Authentication => "authentication",
-        ProviderError::CredentialStateUnavailable | ProviderError::KeychainAccessDenied => {
-            "credential_state_unavailable"
-        }
+        ProviderError::CredentialStateUnavailable => "credential_state_unavailable",
         ProviderError::RateLimited { .. } => "rate_limited",
         ProviderError::Transient => "transient",
         ProviderError::InvalidRequest => "invalid_request",

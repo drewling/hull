@@ -107,16 +107,6 @@ fn init_startup_diagnostics() {
 }
 
 fn main() {
-    #[cfg(target_os = "macos")]
-    if std::env::var_os("HULL_KEYCHAIN_NO_UI").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        // SAFETY: this process-wide Security.framework setting takes a Boolean and no pointers.
-        let status =
-            unsafe { security_framework_sys::keychain::SecKeychainSetUserInteractionAllowed(0) };
-        if status != security_framework_sys::base::errSecSuccess {
-            eprintln!("cannot disable Keychain interaction (OSStatus {status})");
-            std::process::exit(1);
-        }
-    }
     let launch_started_at = std::time::Instant::now();
     init_startup_diagnostics();
     let mut launch = match AppLaunch::parse(std::env::args_os().skip(1)) {

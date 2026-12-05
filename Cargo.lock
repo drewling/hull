@@ -210,17 +210,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
-name = "apple-native-keyring-store"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b350bfd03649e07aa05c0a81b3e15934374e585c98204a57e20b9d49f49bb9a"
-dependencies = [
- "keyring-core",
- "log",
- "security-framework",
-]
-
-[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3622,7 +3611,6 @@ dependencies = [
  "percent-encoding",
  "raw-window-handle",
  "rusqlite",
- "security-framework-sys",
  "serde",
  "serde_json",
  "tempfile",
@@ -3649,8 +3637,6 @@ dependencies = [
  "jiff",
  "libc",
  "rusqlite",
- "security-framework",
- "security-framework-sys",
  "serde",
  "serde_json",
  "tempfile",
@@ -3692,7 +3678,6 @@ dependencies = [
 name = "hull-providers"
 version = "0.1.0"
 dependencies = [
- "apple-native-keyring-store",
  "base64 0.23.1",
  "futures-util",
  "getrandom 0.4.3",
@@ -3700,10 +3685,8 @@ dependencies = [
  "hull-core",
  "jiff",
  "jsonwebtoken",
- "keyring-core",
  "libc",
  "reqwest",
- "security-framework",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -3738,8 +3721,6 @@ dependencies = [
  "reqwest",
  "rquickjs",
  "rusqlite",
- "security-framework",
- "security-framework-sys",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -4351,15 +4332,6 @@ dependencies = [
  "sha2 0.10.9",
  "signature",
  "zeroize",
-]
-
-[[package]]
-name = "keyring-core"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29fbf4b551298c67925f38cf341a1ada797a75f1837bdf8ae1fc8e2ebc6efb59"
-dependencies = [
- "log",
 ]
 
 [[package]]

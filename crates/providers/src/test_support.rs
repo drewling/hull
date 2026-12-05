@@ -1,6 +1,5 @@
 //! The one fake provider: replays scripted turns and records every request it receives.
 
-use crate::adapters::KeychainCredentialStore;
 use crate::{
     ModelListCompleteness, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
     ProviderModelList, ProviderRequest, ProviderSearchResult, ProviderStream, Route, RouteId,
@@ -10,20 +9,6 @@ use hull_core::{Message, ProviderCallId, TokenUsage, ToolSchema};
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
-/// Creates two in-memory views of one synthetic provider API-key Keychain.
-///
-/// # Errors
-/// Returns a safe diagnostic if the memory Keychain backend cannot be created.
-pub fn memory_provider_credential_store_pair()
--> Result<(KeychainCredentialStore, KeychainCredentialStore), String> {
-    let backend: Arc<keyring_core::api::CredentialStore> =
-        keyring_core::mock::Store::new().map_err(|error| error.to_string())?;
-    Ok((
-        KeychainCredentialStore::with_store(Arc::clone(&backend)),
-        KeychainCredentialStore::with_store(backend),
-    ))
-}
-
 /// The events one `stream` call yields.
 pub type Turn = Vec<Result<ProviderEvent, ProviderError>>;
 

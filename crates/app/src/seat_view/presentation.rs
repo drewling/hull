@@ -98,7 +98,6 @@ fn provider_setup_error(error: &hull_runtime::ProviderError) -> bool {
         || matches!(
             error,
             hull_runtime::ProviderError::CredentialStateUnavailable
-                | hull_runtime::ProviderError::KeychainAccessDenied
                 | hull_runtime::ProviderError::HttpResponse { status: 402, .. }
         )
 }

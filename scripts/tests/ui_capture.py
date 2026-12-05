@@ -2,7 +2,6 @@
 import fcntl
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -26,7 +25,7 @@ import json, os, sys
 from pathlib import Path
 # Record only capture contract fields, never unrelated inherited credentials.
 observed_names = (
-    "HOME", "TMPDIR", "HULL_KEYCHAIN_SERVICE_SUFFIX", "HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX",
+    "HOME", "TMPDIR",
     "HULL_APPEARANCE", "HULL_OFFSCREEN_SCENARIO", "HULL_OFFSCREEN_OUT", "HULL_OFFSCREEN_SIZE",
     "HULL_CAPTURE_CODE_BLOCK", "HULL_CAPTURE_TOOL_ROWS", "HULL_CAPTURE_PROJECT_HOME_STATE", "HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE", "HULL_CAPTURE_RENAME_FAILURE", "HULL_CAPTURE_FAILED_IMAGE", "HULL_CAPTURE_SIWC_SETTINGS",
     "HULL_CAPTURE_BACKUP_NOTICE", "HULL_CAPTURE_INBOX_READ_ERROR", "HULL_AWAY_CAPTURE", "HULL_USER_MODEL_CAPTURE_ERROR", "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR",
@@ -114,7 +113,6 @@ if os.environ.get("CAPTURE_VERIFY_LONG_PLAN") == "1":
 Path(os.environ["CAPTURE_SEED_OBSERVATION"]).write_text(json.dumps(sys.argv[1:]))
 Path(os.environ["CAPTURE_SEED_ENV_OBSERVATION"]).write_text(json.dumps({
     "TMPDIR": os.environ.get("TMPDIR"),
-    "HULL_KEYCHAIN_SERVICE_SUFFIX": os.environ.get("HULL_KEYCHAIN_SERVICE_SUFFIX"),
 }))
 ''')
     seed.chmod(0o700)
@@ -233,21 +231,13 @@ elif sys.argv[1] in ("kill", "remove"):
         stdout, stderr = process.communicate(timeout=30)
         assert process.returncode == 0, stdout + stderr
     parallel_tmpdirs = []
-    parallel_suffixes = []
     for index in range(2):
         app_environment = json.loads((root / f"parallel-observed-{index}").read_text())
         seed_environment = json.loads((root / f"parallel-seed-env-{index}").read_text())
         assert app_environment["TMPDIR"] == seed_environment["TMPDIR"]
-        assert (
-            app_environment["HULL_KEYCHAIN_SERVICE_SUFFIX"]
-            == seed_environment["HULL_KEYCHAIN_SERVICE_SUFFIX"]
-        )
-        assert "HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX" not in app_environment
         assert Path(app_environment["TMPDIR"]).parent == scratch.resolve()
-        assert re.fullmatch(r"capture-[0-9a-f]{32}", app_environment["HULL_KEYCHAIN_SERVICE_SUFFIX"])
         parallel_tmpdirs.append(app_environment["TMPDIR"])
-        parallel_suffixes.append(app_environment["HULL_KEYCHAIN_SERVICE_SUFFIX"])
-    assert len(set(parallel_tmpdirs)) == 2 and len(set(parallel_suffixes)) == 2
+    assert len(set(parallel_tmpdirs)) == 2
     assert not (root / "sign-observed").exists(), "concurrent shots must not re-sign the seed"
     verified = (root / "verify-observed").read_text().splitlines()
     assert verified.count(str(binary)) >= 2 and verified.count(str(seed)) >= 2
@@ -430,10 +420,6 @@ elif sys.argv[1] in ("kill", "remove"):
                                 "--", "--data-dir", capture_data],
                  {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
     assert result.returncode == 7, "a binary with another identity must be refused"
-    result = run("capture.sh", [root / "own-suffix", "light", "1280x800", scenario,
-                                "HULL_KEYCHAIN_SERVICE_SUFFIX=mine", "--", "--data-dir", capture_data],
-                 {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
-    assert result.returncode == 2 and "SUFFIX is fixed" in result.stderr
     result = run("capture.sh", [root / "own-tmpdir", "light", "1280x800", scenario,
                                 f"TMPDIR={scratch}", "--", "--data-dir", capture_data],
                  {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})

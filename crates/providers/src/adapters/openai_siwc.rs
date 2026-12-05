@@ -3,8 +3,9 @@ mod begin_diagnostics;
 use super::oauth_file_lock::{OAuthFileLock, ProfileLock, profile_lock as shared_profile_lock};
 use super::{
     Secret,
+    credential_file::CredentialFile,
     oauth_callback::wait_for_callback,
-    oauth_common::{KeychainService, OAuthError, pkce_challenge, random_value, token_expiry},
+    oauth_common::{OAuthError, pkce_challenge, random_value, token_expiry},
     unix_now,
 };
 use crate::CredentialRef;
@@ -12,7 +13,12 @@ use begin_diagnostics::{BeginFailureStep, record_begin_failure};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::net::TcpListener;
 use url::Url;
 
@@ -27,7 +33,7 @@ const TOKEN_TIMEOUT: Duration = Duration::from_secs(20);
 const EARLY_REFRESH: Duration = Duration::from_secs(60);
 const IDENTITY_SCOPES: &str =
     "openid profile email offline_access api.connectors.read api.connectors.invoke";
-pub(super) const KEYCHAIN_SERVICE: &str = "com.hull.desktop.openai-siwc";
+const CREDENTIAL_NAMESPACE: &str = "openai-siwc";
 
 /// Result of signing out. A failed remote revoke still clears local tokens.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,24 +42,24 @@ pub enum RevocationOutcome {
     NotConfirmed,
 }
 
-/// Hull-owned `OpenAI` `ChatGPT` plan credentials stored in a dedicated Keychain service.
+/// Hull-owned `OpenAI` `ChatGPT` plan credentials in the Hull credential file.
 ///
-/// The record is one Keychain password per registered `OpenAI` client ID. It includes
+/// The record is one entry per registered `OpenAI` client ID. It includes
 /// the client ID, validated account identity, OAuth tokens and expiry.
 #[derive(Clone)]
-pub struct KeychainOpenAiSiwcStore {
-    keychain: KeychainService,
+pub struct FileOpenAiSiwcStore {
+    file: CredentialFile,
 }
 
-impl KeychainOpenAiSiwcStore {
-    fn new() -> Result<Self, OAuthError> {
-        Ok(Self {
-            keychain: KeychainService::open(KEYCHAIN_SERVICE)?,
-        })
+impl FileOpenAiSiwcStore {
+    fn new(data_dir: &Path) -> Self {
+        Self {
+            file: CredentialFile::new(data_dir, CREDENTIAL_NAMESPACE),
+        }
     }
 
     fn load_profile(&self, reference: &CredentialRef) -> Result<Option<StoredProfile>, OAuthError> {
-        self.keychain.load(&profile_account(reference))
+        self.file.load(&profile_account(reference))
     }
 
     fn save_profile(
@@ -61,13 +67,13 @@ impl KeychainOpenAiSiwcStore {
         reference: &CredentialRef,
         profile: &StoredProfile,
     ) -> Result<(), OAuthError> {
-        self.keychain.save(&profile_account(reference), profile)
+        self.file.save(&profile_account(reference), profile)
     }
 }
 
-impl fmt::Debug for KeychainOpenAiSiwcStore {
+impl fmt::Debug for FileOpenAiSiwcStore {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("KeychainOpenAiSiwcStore([REDACTED])")
+        formatter.write_str("FileOpenAiSiwcStore([REDACTED])")
     }
 }
 
@@ -75,7 +81,7 @@ fn profile_account(reference: &CredentialRef) -> String {
     format!("profile:{}", reference.as_str())
 }
 
-/// Provider-owned SIWC sign-in, token refresh and Keychain persistence.
+/// Provider-owned SIWC sign-in, token refresh and credential persistence.
 #[derive(Clone)]
 pub struct OpenAiSiwcSessionManager {
     inner: Arc<ManagerInner>,
@@ -83,7 +89,7 @@ pub struct OpenAiSiwcSessionManager {
 
 struct ManagerInner {
     client: Client,
-    store: KeychainOpenAiSiwcStore,
+    store: FileOpenAiSiwcStore,
     endpoints: Endpoints,
     lock_root: PathBuf,
 }
@@ -112,12 +118,12 @@ impl Endpoints {
 }
 
 impl OpenAiSiwcSessionManager {
-    /// Create a production manager with refresh locks stored under `lock_root`.
+    /// Create a production manager that keeps its tokens in the credential file under `data_dir`.
     ///
     /// # Errors
-    /// Returns an error when the Keychain store or HTTP client cannot be initialized.
-    pub fn new_with_lock_root(lock_root: impl Into<PathBuf>) -> Result<Self, OAuthError> {
-        let store = KeychainOpenAiSiwcStore::new()?;
+    /// Returns an error when the HTTP client cannot be initialized.
+    pub fn new(data_dir: &Path) -> Result<Self, OAuthError> {
+        let store = FileOpenAiSiwcStore::new(data_dir);
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
@@ -129,7 +135,7 @@ impl OpenAiSiwcSessionManager {
                 client,
                 store,
                 endpoints: Endpoints::production()?,
-                lock_root: lock_root.into(),
+                lock_root: data_dir.join("oauth-refresh-locks"),
             }),
         })
     }
@@ -221,7 +227,7 @@ impl OpenAiSiwcSessionManager {
     ///
     /// # Errors
     /// Returns a redacted error if callback validation, token exchange, identity validation,
-    /// or Keychain persistence fails.
+    /// or credential persistence fails.
     pub async fn complete_sign_in(
         &self,
         attempt: OpenAiSiwcSignInAttempt,
@@ -360,7 +366,7 @@ impl OpenAiSiwcSessionManager {
     /// profiles are still reported because they may be refreshable during a request.
     ///
     /// # Errors
-    /// Returns a redacted error when Keychain access fails or the saved profile is invalid.
+    /// Returns a redacted error when the credential file cannot be read or the saved profile is invalid.
     pub async fn session_expires_at(
         &self,
         reference: &CredentialRef,

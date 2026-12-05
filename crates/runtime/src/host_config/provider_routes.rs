@@ -273,7 +273,7 @@ pub struct OAuthRouteProfile {
 /// `endpoint` and `api_key_env`, which name the base URL and the environment variable holding the
 /// key (none for local servers). Model IDs
 /// may use `OpenRouter`'s namespaced form such as `nvidia/model-name:free`. OAuth modes are
-/// provider-specific and require a Hull-managed Keychain profile bound to the route. API keys
+/// provider-specific and require a Hull-managed credential bound to the route. API keys
 /// remain in the provider's credential source, not in this file. A missing
 /// `connect_timeout_seconds` defaults to 10 seconds and must be positive. The
 /// `stream_idle_timeout_seconds` field defaults to 600 seconds. Set it to `null` to disable only
@@ -287,9 +287,7 @@ pub struct OAuthRouteProfile {
 pub fn load_host_provider_routes(
     data_dir: &Path,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
-    load_host_provider_routes_with_manager_factory(data_dir, |lock_root| {
-        OpenAiSiwcSessionManager::new_with_lock_root(lock_root.to_path_buf())
-    })
+    load_host_provider_routes_with_manager_factory(data_dir, OpenAiSiwcSessionManager::new)
 }
 
 pub(super) fn load_host_provider_routes_with_manager_factory(
@@ -352,18 +350,15 @@ fn load_host_provider_routes_with_sources(
         };
         let session = match (auth_mode, credential_ref.is_some()) {
             (RouteAuth::OpenaiSiwc, true) => RouteSession::OpenAi(Arc::new(
-                new_siwc_manager(&data_dir.join("oauth-refresh-locks"))
-                    .map_err(HostProviderConfigError::OAuthSession)?,
+                new_siwc_manager(data_dir).map_err(HostProviderConfigError::OAuthSession)?,
             )),
             (RouteAuth::AnthropicSubscriptionOauth, true) => RouteSession::Anthropic(Arc::new(
-                AnthropicOAuthSessionManager::new_with_lock_root(
-                    data_dir.join("oauth-refresh-locks"),
-                )
-                .map_err(HostProviderConfigError::OAuthSession)?,
+                AnthropicOAuthSessionManager::new(data_dir)
+                    .map_err(HostProviderConfigError::OAuthSession)?,
             )),
             _ => RouteSession::None,
         };
-        let adapter = resolve_route(&entry, openrouter_credentials, session)
+        let adapter = resolve_route(data_dir, &entry, openrouter_credentials, session)
             .map_err(|_| HostProviderConfigError::Invalid)?;
         let has_credential_metadata = credential_ref.is_some();
         catalog_identities.push((
@@ -448,7 +443,7 @@ fn load_host_provider_routes_with_sources(
 
 /// Lists route profiles explicitly configured for provider-owned OAuth.
 ///
-/// This reads only route metadata and is safe to call before opening the Runtime or Keychain.
+/// This reads only route metadata and is safe to call before opening the Runtime.
 ///
 /// # Errors
 /// Returns an error when the file is unreadable or route entries are invalid. A stale default

@@ -352,10 +352,6 @@ fn measure(
         .args(["-e"])
         .arg(&stderr_path)
         .args(["--", "/usr/bin/env"])
-        .arg(format!(
-            "HULL_KEYCHAIN_SERVICE_SUFFIX=footprint-{}",
-            std::process::id()
-        ))
         .arg(format!("HOME={}", std::env::var("HOME")?))
         .arg(format!("SHELL={}", std::env::var("SHELL")?))
         .arg(format!("PATH={}", std::env::var("PATH")?))

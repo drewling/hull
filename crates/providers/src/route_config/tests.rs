@@ -65,7 +65,7 @@ fn compatible_endpoints_require_https_or_local_http_with_a_port() {
 }
 
 #[test]
-fn keychain_credential_reference_can_be_shared_only_by_a_direct_alias() {
+fn stored_credential_reference_can_be_shared_only_by_a_direct_alias() {
     let base = serde_json::json!({"id":"base","provider_id":"openai-base","credential_ref":"key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"});
     let alias = serde_json::json!({"id":"alias","provider_id":"openai-alias","credential_ref":"key-ref","credential_route":"base","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol"});
     let parse = |routes: Vec<serde_json::Value>| {

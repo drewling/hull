@@ -53,7 +53,6 @@ impl OpenAiCredentials {
                         message: code.map(str::to_owned),
                         source: Box::new(ProviderError::Authentication),
                     },
-                    source if source.is_keychain_denied() => ProviderError::KeychainAccessDenied,
                     source => ProviderError::with_source(FailureKind::Authentication, source),
                 })?
                 .ok_or(ProviderError::MissingOAuthProfile),

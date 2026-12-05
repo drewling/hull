@@ -350,7 +350,7 @@ async fn explicit_keyless_refresh_fetches_after_success() {
 }
 
 #[tokio::test]
-async fn explicit_retry_can_recover_after_keychain_denial() {
+async fn explicit_retry_can_recover_after_a_credential_failure() {
     let directory = tempfile::tempdir().unwrap();
     initialize_host_provider_routes(directory.path()).unwrap();
     let runtime = Runtime::open_local(directory.path()).await.unwrap();
@@ -368,18 +368,18 @@ async fn explicit_retry_can_recover_after_keychain_denial() {
             .credential = Some("opaque-profile-a".into());
         registry.providers.get_mut(&provider).unwrap().adapter = Arc::new(
             crate::testing::ScriptedProvider::new(vec![])
-                .with_model_list_error(hull_providers::ProviderError::KeychainAccessDenied),
+                .with_model_list_error(hull_providers::ProviderError::CredentialStateUnavailable),
         );
     }
     let first = runtime
         .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
         .await
         .unwrap();
-    assert!(first.credential_denied && !first.refused && !first.built_in);
+    assert!(!first.refused && !first.built_in);
     assert!(matches!(
         first.outcome,
         crate::RouteModelDiscovery::Failed {
-            retryable: false,
+            retryable: true,
             ..
         }
     ));
@@ -397,7 +397,6 @@ async fn explicit_retry_can_recover_after_keychain_denial() {
         .discover_route_models_identified(route.clone(), tokio_util::sync::CancellationToken::new())
         .await
         .unwrap();
-    assert!(!again.credential_denied);
     assert!(
         matches!(again.outcome, crate::RouteModelDiscovery::Complete { models } if models.iter().any(|model| model.id == "recovered"))
     );

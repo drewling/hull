@@ -22,7 +22,6 @@ const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone, Copy)]
 enum RouteDiscoveryDenial {
     Provider,
-    Credential,
 }
 
 type CatalogDiscoveryAttempt = (
@@ -407,11 +406,6 @@ where
         };
         match result {
             Ok(Ok(identified)) => {
-                if identified.credential_denied {
-                    denied_routes.push(route.clone());
-                    status = DiscoveryStatus::Failed;
-                    continue;
-                }
                 let source = if identified.built_in {
                     super::ModelCatalogSource::BuiltIn
                 } else if identified.cached {
@@ -552,14 +546,11 @@ async fn discover_models(
                         },
                         built_in: false,
                         cached: false,
-                        credential_denied: false,
                         refused: false,
                     });
                 }
                 if let Some(identity) = result.identity.clone() {
-                    let denial = if result.credential_denied {
-                        Some(RouteDiscoveryDenial::Credential)
-                    } else if result.refused {
+                    let denial = if result.refused {
                         Some(RouteDiscoveryDenial::Provider)
                     } else {
                         None
@@ -569,7 +560,6 @@ async fn discover_models(
                 if !result.built_in
                     && !result.cached
                     && !result.refused
-                    && !result.credential_denied
                     && matches!(
                         result.outcome,
                         RouteModelDiscovery::Complete { .. }
@@ -656,8 +646,6 @@ fn update_discovered_models(
         })
         .collect();
     let mut provider_denied = false;
-    let mut credential_denied = false;
-    let mut credential_denied_routes = Vec::new();
     for (route, identity, denial) in denials {
         let current = this.data.catalog_request_identity(&route).ok().flatten();
         if current.as_ref() != Some(&identity) {
@@ -669,10 +657,6 @@ fn update_discovered_models(
             }
         } else {
             provider_denied |= matches!(denial, Some(RouteDiscoveryDenial::Provider));
-            credential_denied |= matches!(denial, Some(RouteDiscoveryDenial::Credential));
-            if matches!(denial, Some(RouteDiscoveryDenial::Credential)) {
-                credential_denied_routes.push(route.clone());
-            }
             if models.iter().any(|model| model.route_id == route)
                 || completed_routes.contains(&route)
             {
@@ -713,8 +697,6 @@ fn update_discovered_models(
     this.discovered_models.retain(|model| {
         let route = &model.route_id;
         !completed_routes.contains(route)
-            && !(credential_denied_routes.contains(route)
-                && model.source == super::ModelCatalogSource::BuiltIn)
             && !models
                 .iter()
                 .any(|discovered| &discovered.route_id == route)
@@ -737,9 +719,7 @@ fn update_discovered_models(
             .contains(&crate::composer_pill::ModelTag::BuiltIn)
     });
     if !this.saved_notice_pending {
-        this.status = if credential_denied {
-            Some("macOS denied access to a saved provider credential.".to_owned())
-        } else if builtin_visible && provider_denied {
+        this.status = if builtin_visible && provider_denied {
             Some("Access denied · Built-in models".to_owned())
         } else if builtin_visible {
             Some("Fetch failed · Built-in models".to_owned())

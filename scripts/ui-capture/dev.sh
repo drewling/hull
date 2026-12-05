@@ -66,9 +66,8 @@ begin_capture_scratch() {
   local run_id
   run_id=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
   CAPTURE_TMPDIR=$(make_scratch "hull-tmp-$run_id.")
-  CAPTURE_RUN_KEYCHAIN_SUFFIX="capture-$run_id"
   # Children receive these values explicitly; do not leak the driver variables.
-  export -n CAPTURE_TMPDIR CAPTURE_RUN_KEYCHAIN_SUFFIX
+  export -n CAPTURE_TMPDIR
   TMPDIR=$CAPTURE_TMPDIR
   export TMPDIR
 }
@@ -83,7 +82,7 @@ run_capture_seed() {
     return 1
   }
   shasum -a 256 "$SEED"
-  HOME="$HOME_DIR" TMPDIR="$TMPDIR" HULL_KEYCHAIN_SERVICE_SUFFIX="$CAPTURE_RUN_KEYCHAIN_SUFFIX" \
+  HOME="$HOME_DIR" TMPDIR="$TMPDIR" \
     "$SEED" "$@" "$DATA"
 }
 
@@ -661,7 +660,7 @@ PYTHON
     [[ $MODE == shot && ${HULL_AWAY_CAPTURE:-} == long ]] || { echo 'Away page error requires the long scratch fixture' >&2; exit 2; }
     ENV_ARGS+=("HULL_CAPTURE_AWAY_PAGE_ERROR=$HULL_CAPTURE_AWAY_PAGE_ERROR")
   fi
-  TMPDIR="$TMPDIR" HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX="$CAPTURE_RUN_KEYCHAIN_SUFFIX" \
+  TMPDIR="$TMPDIR" \
     HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN="$BIN" "$HERE/capture.sh" \
     "$OUT" "$THEME" "$SIZE" "$SCEN" "${ENV_ARGS[@]}" -- "$@"
   if [[ $MODE == shot && ${SCEN##*/} == ?(host-)agent-stop.scn && ! -f "$DATA/agent-stop-request-received" ]]; then
