@@ -6,18 +6,19 @@
 use hull_providers::{
     CredentialRef,
     adapters::{
-        AnthropicOAuthSessionManager, OAuthError, OpenAiSiwcSessionManager, RevocationOutcome,
+        AnthropicOAuthSessionManager, OAuthError, OpenAiSiwcSessionManager, PastedCodeSender,
+        RevocationOutcome,
     },
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fs,
     future::Future,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
+    sync::{Arc, LazyLock, Mutex},
 };
 use thiserror::Error;
 
@@ -113,8 +114,14 @@ pub enum AuthError {
     Provider,
     #[error("sign-in callback port 1455 is in use")]
     CallbackPortInUse,
-    #[error("provider sign-in was cancelled")]
-    SignInCancelled,
+    #[error("provider sign-in was denied")]
+    SignInDenied,
+    #[error("sign-in state did not match this attempt")]
+    SignInStateMismatch,
+    #[error("sign-in code was not recognized")]
+    SignInCodeInvalid,
+    #[error("provider refused the sign-in code")]
+    SignInExchangeRefused,
     #[error("could not confirm provider sign-out; the route remains saved for retry")]
     LogoutIncomplete,
     #[error("OpenAI local sign-out completed, but remote revocation could not be confirmed")]
@@ -231,6 +238,21 @@ fn log_auth_failure(stage: &'static str, error_class: &'static str) {
     tracing::warn!(stage, error_class, "provider sign-in step failed");
 }
 
+fn complete_failure(error: &OAuthError) -> AuthError {
+    if error.is_user_cancelled() {
+        AuthError::SignInDenied
+    } else if error.is_state_mismatch() {
+        AuthError::SignInStateMismatch
+    } else if error.is_invalid_pasted_code() {
+        AuthError::SignInCodeInvalid
+    } else if error.is_exchange_refused() {
+        log_auth_failure("complete", "refused");
+        AuthError::SignInExchangeRefused
+    } else {
+        provider_auth_failure("complete", error)
+    }
+}
+
 fn provider_auth_failure(stage: &'static str, _error: &OAuthError) -> AuthError {
     log_auth_failure(stage, "other");
     AuthError::Provider
@@ -267,17 +289,11 @@ pub async fn login(
             sessions
                 .complete_sign_in(attempt, Some(guarded_commit(receipt)))
                 .await
-                .map_err(|error| {
-                    if error.is_user_cancelled() {
-                        AuthError::SignInCancelled
-                    } else {
-                        provider_auth_failure("complete", &error)
-                    }
-                })?
+                .map_err(|error| complete_failure(&error))?
         }
         AuthProvider::Anthropic => {
             let reference = existing.unwrap_or_else(|| CredentialRef::from(route_profile));
-            login_anthropic(data_dir, &reference, guarded_commit(receipt)).await?;
+            login_anthropic(data_dir, route_profile, &reference, guarded_commit(receipt)).await?;
             reference
         }
     };
@@ -286,8 +302,35 @@ pub async fn login(
         .inspect_err(|_| log_auth_failure("metadata", "write_failed"))
 }
 
+/// Anthropic sign-ins waiting for the browser, by route, so a pasted code can finish one.
+static WAITING_SIGN_INS: LazyLock<Mutex<HashMap<String, PastedCodeSender>>> =
+    LazyLock::new(Mutex::default);
+
+fn waiting_sign_ins() -> std::sync::MutexGuard<'static, HashMap<String, PastedCodeSender>> {
+    WAITING_SIGN_INS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+struct WaitingSignIn(String);
+
+impl Drop for WaitingSignIn {
+    fn drop(&mut self) {
+        waiting_sign_ins().remove(&self.0);
+    }
+}
+
+/// Finishes the Anthropic sign-in waiting on this route with text pasted from the browser: the
+/// `code#state` shown by the console or the address of the redirect page. Returns false when no
+/// sign-in is waiting or it already received a code. The outcome arrives through `login`.
+pub fn submit_sign_in_code(route_profile: &str, text: String) -> bool {
+    let sender = waiting_sign_ins().get(route_profile).cloned();
+    sender.is_some_and(|sender| sender.submit(text))
+}
+
 async fn login_anthropic(
     data_dir: &Path,
+    route_profile: &str,
     reference: &CredentialRef,
     commit: hull_providers::adapters::CredentialCommit,
 ) -> Result<(), AuthError> {
@@ -299,17 +342,13 @@ async fn login_anthropic(
         .begin_sign_in(reference.clone())
         .await
         .map_err(|error| provider_auth_failure("begin", &error))?;
+    waiting_sign_ins().insert(route_profile.to_owned(), attempt.code_sender());
+    let _waiting = WaitingSignIn(route_profile.to_owned());
     open_browser(attempt.authorization_url().as_str()).await?;
     sessions
         .complete_sign_in(attempt, Some(commit))
         .await
-        .map_err(|error| {
-            if error.is_user_cancelled() {
-                AuthError::SignInCancelled
-            } else {
-                provider_auth_failure("complete", &error)
-            }
-        })?;
+        .map_err(|error| complete_failure(&error))?;
     Ok(())
 }
 
