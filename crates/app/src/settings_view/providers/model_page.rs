@@ -13,7 +13,7 @@ use hull_runtime::RouteId;
 use tokio_util::sync::CancellationToken;
 
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
-use crate::model_catalog::{self, ModelSource};
+use crate::model_catalog;
 use crate::theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, spacing};
 use gpui_kit::{TestSupportExt, base::CheckboxState};
 
@@ -22,153 +22,15 @@ const PROVIDER_MODEL_LIST_MAX_HEIGHT: f32 = 3.0 * PROVIDER_MODEL_ROW_HEIGHT + 2.
 const PROVIDER_MODEL_SAVE_WIDTH: f32 = 144.0;
 const PROVIDER_MODEL_FIND_WIDTH: f32 = 126.0;
 
-mod recovery;
-
-pub(super) fn render_connection_list(
-    profiles: &ProviderProfiles,
-    routes: &[hull_runtime::ProviderRouteSummary],
-    window: &mut Window,
-    cx: &mut Context<SettingsView>,
-) -> gpui::AnyElement {
-    let settings = profiles
-        .data
-        .as_ref()
-        .and_then(|data| data.current_route_settings().ok());
-    let rows = [
-        hull_runtime::auth::AuthProvider::OpenAi,
-        hull_runtime::auth::AuthProvider::Anthropic,
-    ]
-    .into_iter()
-    .flat_map(|provider| {
-        profiles
-            .rows
-            .iter()
-            .enumerate()
-            .filter(move |(_, row)| row.option.provider == provider)
-    })
-    .map(|(index, row)| {
-        let header = super::rows::render_profile_row(
-            index,
-            row,
-            profiles.model_page.as_ref() == Some(&row.option.route_id),
-            cx,
-        );
-        let header =
-            provider_row_reveal(&row.option.route_id, header, &profiles.scroll, window, cx);
-        render_provider_card(profiles, &row.option.route_id, header, cx)
-    })
-    .collect::<Vec<_>>();
-    let rows = rows
-        .into_iter()
-        .chain(
-            routes
-                .iter()
-                .filter(|route| {
-                    route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
-                })
-                .filter(|route| {
-                    settings.as_ref().is_none_or(|settings| {
-                        settings
-                            .route_summaries
-                            .iter()
-                            .find(|summary| summary.id == route.route_id)
-                            .is_none_or(|summary| summary.credential_route.is_none())
-                    })
-                })
-                .enumerate()
-                .map(|(index, route)| {
-                    let header = super::rows::render_saved_route_row(
-                        index,
-                        route,
-                        profiles.model_page.as_ref() == Some(&route.route_id),
-                        cx,
-                    );
-                    let header =
-                        provider_row_reveal(&route.route_id, header, &profiles.scroll, window, cx);
-                    render_provider_card(profiles, &route.route_id, header, cx)
-                }),
-        )
-        .collect::<Vec<_>>();
-    let theme = cx.hull_theme();
-    crate::components::outlined_surface(div(), theme)
-        .w_full()
-        .mt(px(spacing::XXS + spacing::XXXS))
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .children(rows.into_iter().enumerate().map(|(index, row)| {
-            div()
-                .w_full()
-                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
-                .child(row)
-        }))
-        .into_any_element()
-}
-
-fn provider_row_reveal(
-    route: &RouteId,
-    header: gpui::AnyElement,
-    scroll: &gpui::ScrollHandle,
-    window: &mut Window,
-    cx: &mut Context<SettingsView>,
-) -> gpui::AnyElement {
-    let state = window.use_keyed_state(
-        format!("provider-row-reveal-{}", route.as_str()),
-        cx,
-        |_, cx| (cx.focus_handle(), Rc::<std::cell::Cell<bool>>::default()),
-    );
-    let (focus, was_focused) = state.read(cx).clone();
-    crate::components::focus_reveal_region(
-        crate::components::RevealScroll::BelowToast(scroll.clone()),
-        &focus,
-        &was_focused,
-    )
-    .child(header)
-    .into_any_element()
-}
-
-fn render_provider_card(
-    profiles: &ProviderProfiles,
-    route: &hull_runtime::RouteId,
-    header: gpui::AnyElement,
-    cx: &mut Context<SettingsView>,
-) -> gpui::AnyElement {
-    let page = profiles.model_drafts.get(route);
-    let expanded = profiles.model_page.as_ref() == Some(route);
-    div()
-        .w_full()
-        .on_prepaint(|bounds, window, cx| {
-            gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-        })
-        .flex()
-        .flex_col()
-        .child(header)
-        .when_some(page.filter(|_| expanded), |card, page| {
-            card.child(
-                page.render(
-                    profiles
-                        .model_drafts
-                        .values()
-                        .any(ModelPage::has_save_failure),
-                    &profiles.scroll,
-                    cx,
-                ),
-            )
-        })
-        .into_any_element()
-}
-
 pub(super) struct ModelPage {
     route: RouteId,
     pub(super) name: String,
     pub(super) models: Vec<hull_runtime::ProviderModel>,
-    source: Option<ModelSource>,
-    discovered_count: usize,
+    /// How many models the last live list held; `None` before the first answer.
+    discovered: Option<usize>,
     pub(super) selected: HashSet<String>,
-    pub(super) failed_models: Option<Rc<[String]>>,
-    save_retry_cancellation: CancellationToken,
-    save_visit_cancellation: CancellationToken,
-    refresh_failure: Option<Rc<()>>,
+    /// The last save failed; the page shows Retry, which saves the current selection again.
+    save_failed: bool,
     saving: bool,
     pub(super) default_model: Option<String>,
     search: Entity<InputState>,
@@ -184,12 +46,7 @@ pub(super) struct ModelPage {
 }
 
 impl ProviderProfiles {
-    pub(super) fn credentials_changed(
-        &mut self,
-        base: &RouteId,
-        window: &mut Window,
-        cx: &mut Context<SettingsView>,
-    ) {
+    pub(super) fn credentials_changed(&mut self, base: &RouteId, cx: &mut Context<SettingsView>) {
         let settings = self
             .data
             .as_ref()
@@ -211,19 +68,7 @@ impl ProviderProfiles {
             }
         }
         if refresh_active {
-            self.find_models(window, cx);
-        }
-    }
-
-    pub(in crate::settings_view) fn invalidate_model_save_retry(&mut self) {
-        if let Some(page) = self
-            .model_page
-            .as_ref()
-            .and_then(|route| self.model_drafts.get_mut(route))
-        {
-            page.save_retry_cancellation.cancel();
-            page.save_visit_cancellation.cancel();
-            page.failed_models = None;
+            self.find_models(cx);
         }
     }
 
@@ -252,10 +97,8 @@ impl ProviderProfiles {
             .credential_route
             .clone()
             .unwrap_or_else(|| route.id.clone());
-        self.invalidate_model_save_retry();
         if self.model_page.as_ref() == Some(&base) {
             self.model_page = None;
-            self.refresh_model_toast(window, cx);
             cx.notify();
             return;
         }
@@ -264,14 +107,12 @@ impl ProviderProfiles {
                 page.cancellation.cancel();
                 page.loading = false;
             }
-            let refresh = !page.has_save_failure();
+            let refresh = !page.save_failed;
             self.model_page = Some(base);
-            if !refresh {
-                self.refresh_model_toast(window, cx);
-                cx.notify();
-            } else {
-                self.find_models(window, cx);
+            if refresh {
+                self.find_models(cx);
             }
+            cx.notify();
             return;
         }
         let routes: Vec<_> = settings
@@ -311,17 +152,13 @@ impl ProviderProfiles {
                         pricing: None,
                     })
                     .collect(),
-                source: None,
-                discovered_count: 0,
+                discovered: None,
                 selected: routes
                     .iter()
                     .filter(|item| item.enabled)
                     .map(|item| item.model.clone())
                     .collect(),
-                failed_models: None,
-                save_retry_cancellation: CancellationToken::new(),
-                save_visit_cancellation: CancellationToken::new(),
-                refresh_failure: None,
+                save_failed: false,
                 saving: false,
                 default_model: routes
                     .iter()
@@ -339,10 +176,10 @@ impl ProviderProfiles {
                 task: None,
             },
         );
-        self.find_models(window, cx);
+        self.find_models(cx);
     }
 
-    fn find_models(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
+    fn find_models(&mut self, cx: &mut Context<SettingsView>) {
         let (Some(page), Some(data)) = (
             self.model_page
                 .as_ref()
@@ -390,7 +227,6 @@ impl ProviderProfiles {
             })
             .ok();
         }));
-        self.refresh_model_toast(window, cx);
         cx.notify();
     }
 }
@@ -405,14 +241,13 @@ impl ModelPage {
             return;
         }
         self.discovery_incomplete = !catalog.complete;
-        self.discovered_count = catalog.models.len();
+        self.discovered = Some(catalog.models.len());
         if catalog.complete {
             let (selected, default_model) = (&self.selected, &self.default_model);
             self.models.retain(|model| {
                 selected.contains(&model.id) || default_model.as_ref() == Some(&model.id)
             });
         }
-        self.source = Some(catalog.source);
         for model in &catalog.models {
             match self.models.iter_mut().find(|saved| saved.id == model.id) {
                 Some(existing) => *existing = model.clone(),
@@ -421,16 +256,12 @@ impl ModelPage {
         }
     }
 
-    fn has_save_failure(&self) -> bool {
-        self.failed_models.is_some() || self.refresh_failure.is_some()
-    }
-
     pub(super) fn render(
         &self,
-        has_save_error: bool,
         scroll: &gpui::ScrollHandle,
         cx: &mut Context<SettingsView>,
     ) -> gpui::AnyElement {
+        let has_save_error = self.save_failed;
         let theme = cx.hull_theme();
         let query = self.search.read(cx).value().to_lowercase();
         let rows = self
@@ -495,7 +326,7 @@ impl ModelPage {
                         )
                         .flex_shrink_0()
                         .accessibility_label(name)
-                        .on_change(move |state, _, window, cx| {
+                        .on_change(move |state, _, _, cx| {
                             weak.update(cx, |view, cx| {
                                 if let Some(page) =
                                     view.provider_profiles.model_drafts.get_mut(&route)
@@ -505,10 +336,8 @@ impl ModelPage {
                                     } else {
                                         page.selected.remove(&id);
                                     }
-                                    page.save_retry_cancellation.cancel();
-                                    page.failed_models = None;
+                                    page.save_failed = false;
                                 }
-                                view.provider_profiles.refresh_model_toast(window, cx);
                                 cx.notify();
                             })
                             .ok();
@@ -517,17 +346,16 @@ impl ModelPage {
             })
             .collect::<Vec<_>>();
         let count = rows.len();
-        let status = match (self.load_error.as_ref(), self.source) {
+        let status = match (self.load_error.as_ref(), self.discovered) {
             (Some(reason), _) => format!("Couldn’t fetch the live list ({reason})."),
-            (None, Some(source)) => {
-                let label = match (source, self.discovery_incomplete) {
-                    (ModelSource::Live, false) => "Live list",
-                    (ModelSource::Live, true) => "Partial live list",
-                    (ModelSource::LastRecorded, false) => "Last recorded list",
-                    (ModelSource::LastRecorded, true) => "Partial last recorded list",
-                };
-                format!("{label}: {} models", self.discovered_count)
-            }
+            (None, Some(count)) => format!(
+                "{}: {count} models",
+                if self.discovery_incomplete {
+                    "Partial live list"
+                } else {
+                    "Live list"
+                }
+            ),
             (None, None) => "Choose the models you want to use.".to_owned(),
         };
         let header = div()
@@ -607,15 +435,12 @@ impl ModelPage {
                                 .label("Find models")
                                 .w(px(PROVIDER_MODEL_FIND_WIDTH))
                                 .on_click(cx.listener(
-                                    move |view, _, window, cx| {
+                                    move |view, _, _, cx| {
                                         let profiles = &mut view.provider_profiles;
-                                        let has_save_error = profiles
-                                            .model_drafts
-                                            .values()
-                                            .any(ModelPage::has_save_failure);
                                         if profiles.model_page.as_ref() == Some(&route)
                                             && profiles.model_drafts.get(&route).is_some_and(
                                                 |page| {
+                                                    let has_save_error = page.save_failed;
                                                     !page.loading
                                                         && (page.load_error.is_none()
                                                             || (has_save_error
@@ -623,7 +448,7 @@ impl ModelPage {
                                                 },
                                             )
                                         {
-                                            profiles.find_models(window, cx);
+                                            profiles.find_models(cx);
                                         }
                                     },
                                 )),
@@ -675,10 +500,10 @@ impl ModelPage {
             crate::components::ActionSize::Default,
         )
         .label("Save")
-        .disabled(self.saving || self.refresh_failure.is_some())
+        .disabled(self.saving)
         .w(px(PROVIDER_MODEL_SAVE_WIDTH))
-        .on_click(cx.listener(move |view, _, window, cx| {
-            view.provider_profiles.save_models(&route, window, cx);
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.provider_profiles.save_models(&route, cx);
         }));
         page = page
             .child(
@@ -715,5 +540,93 @@ impl ModelPage {
                     .into_any_element(),
             );
         page.into_any_element()
+    }
+}
+
+impl ProviderProfiles {
+    /// Under the list: a failed model list or a failed save, each with its own Retry.
+    pub(super) fn model_content_recovery(
+        &self,
+        cx: &mut Context<SettingsView>,
+    ) -> Option<gpui::AnyElement> {
+        let page = self
+            .model_page
+            .as_ref()
+            .and_then(|route| self.model_drafts.get(route))?;
+        let route = page.route.clone();
+        let on_providers = |view: &SettingsView| {
+            view.visible && view.page == crate::settings_view::SettingsPage::Providers
+        };
+        if page.save_failed {
+            return Some(
+                crate::components::error_state(
+                    "provider-model-content-retry",
+                    format!("Couldn’t save {} models.", page.name),
+                    false,
+                    cx.listener(move |view, _, _, cx| {
+                        if on_providers(view) {
+                            view.provider_profiles.save_models(&route, cx);
+                        }
+                    }),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        if page.load_error.is_none() || !page.discovery_retryable {
+            return None;
+        }
+        Some(
+            crate::components::action_button(
+                "provider-model-content-retry",
+                crate::components::ActionVariant::Default,
+                crate::components::ActionSize::Small,
+            )
+            .label("Retry model discovery")
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if on_providers(view) {
+                    view.provider_profiles.find_models(cx);
+                }
+            }))
+            .into_any_element(),
+        )
+    }
+
+    pub(super) fn save_models(&mut self, route: &RouteId, cx: &mut Context<SettingsView>) {
+        let (Some(data), Some(page)) = (self.data.clone(), self.model_drafts.get_mut(route)) else {
+            return;
+        };
+        if self.model_page.as_ref() != Some(route) || page.saving {
+            return;
+        }
+        page.saving = true;
+        page.save_failed = false;
+        let mut models: Vec<_> = page.selected.iter().cloned().collect();
+        models.sort();
+        let route = route.clone();
+        cx.spawn(async move |this, cx| {
+            let result = data.save_provider_models(route.clone(), models).await;
+            this.update(cx, |view, cx| {
+                let profiles = &mut view.provider_profiles;
+                if !profiles
+                    .data
+                    .as_ref()
+                    .is_some_and(|now| now.same_host(&data))
+                {
+                    return;
+                }
+                if let Some(page) = profiles.model_drafts.get_mut(&route) {
+                    page.saving = false;
+                    page.save_failed = result.is_err();
+                }
+                if result.is_ok() {
+                    cx.emit(SettingsEvent::ProviderChanged);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 }

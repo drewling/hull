@@ -11,7 +11,6 @@ pub(crate) const NO_MODEL_SELECTED: &str = "No model selected";
 use tokio_util::sync::CancellationToken;
 
 use crate::composer_pill::{ModelChoiceTarget, ModelMenuState};
-use crate::model_catalog::ModelSource;
 use crate::runtime_data::RuntimeModelData;
 
 mod choices;
@@ -22,7 +21,6 @@ mod menu;
 pub(super) struct DiscoveredModel {
     pub route_id: hull_runtime::RouteId,
     pub model: hull_runtime::ProviderModel,
-    pub source: ModelSource,
 }
 
 fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool {
