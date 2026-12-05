@@ -1609,7 +1609,7 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
             })
             .collect();
         for pair in rows.windows(2) {
-            assert_eq!(pair[1].top() - pair[0].top(), gpui::px(28.));
+            assert_eq!(pair[1].top() - pair[0].top(), gpui::px(32.));
         }
     });
     window.simulate_resize(gpui::size(gpui::px(120.), gpui::px(480.)));

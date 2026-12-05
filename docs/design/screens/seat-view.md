@@ -44,7 +44,7 @@ Opening a seat focuses the composer; its card has a plain grey outline and no gl
 Reference: [Devin agent chat](../references/mobbin/03-devin-agent-chat.webp)
 
 ## Breadcrumb and work-plan popover
-Approved live Page 03 frames: loading 98784249771, failed read 98784250080, and Seat actions 98784250394. Evidence is under `/Users/light/.openrig/evidence/hull/p3-26-plan-read-20261124/`.
+Approved live Page 03 frames: loading 98784249771, failed read 98784250080, and Seat actions 98784250394.
 - The old header is replaced, not stacked. One 49px row shows Project / Pod / Seat. Omit unavailable pod names and separators; never show opaque IDs or placeholders.
 - Usage remains truthful and right aligned. Keep Copy seat ID in the Seat actions overflow. The list-todo 14px trigger sits immediately before overflow; accessible labels are Show work plan and Hide work plan.
 - The existing saved-plan loader is authoritative. Keep the trigger during pending or failed reads. Only a successful empty read hides it. Closing the popover does not imply an empty plan.
