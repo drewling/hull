@@ -289,6 +289,18 @@ impl ModelMenu {
             .when_some(self.route_suffix(choice), |row, suffix| {
                 row.child(div().flex_none().text_color(theme.text_muted).child(suffix))
             })
+            .when(model && choice.selected, |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .debug_selector(|| "model-selected-check".to_owned())
+                        .child(
+                            Icon::new(IconName::Check)
+                                .size(px(ICON_SIZE))
+                                .text_color(theme.text),
+                        ),
+                )
+            })
             .when(
                 choice.target == Some(ModelChoiceTarget::OpenSettings),
                 |row| {
