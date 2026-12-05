@@ -306,6 +306,9 @@ pub(crate) fn select_trigger(
         ActionSize::Default,
     )
     .focus_ring(false)
+    .rounded(px(crate::theme::SURFACE_RADIUS))
+    .border_1()
+    .border_color(theme.border)
     .when(!disabled, |button| {
         button
             .pointer_border(
