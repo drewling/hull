@@ -359,6 +359,17 @@ async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContex
     });
 }
 
+fn paged_history_turns() -> Vec<hull_runtime::testing::Turn> {
+    use hull_runtime::testing::{text_turn, tool_calls_turn};
+    // Each tool result is one transcript record, so the reply falls on the second page.
+    let ids: Vec<_> = (0..50).map(|index| format!("read-{index}")).collect();
+    let calls: Vec<_> = ids
+        .iter()
+        .map(|id| (id.as_str(), "todo", serde_json::json!({"action": "read"})))
+        .collect();
+    vec![tool_calls_turn(&calls), text_turn("end of reply")]
+}
+
 fn send_host_history(
     root: &std::path::Path,
     turns: &[(RunId, &str)],
@@ -947,20 +958,17 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let old = RunId::new();
-    let prompt = format!("{}{}", "page prompt ".repeat(52_000), "end of prompt");
-    let reply = format!("{}{}", "page reply ".repeat(51_000), "end of reply");
+    let prompt = "page prompt";
     let release = std::sync::Arc::new(tokio::sync::Notify::new());
-    let provider = hull_runtime::testing::ScriptedProvider::new(vec![
-        hull_runtime::testing::text_turn(&reply),
-        hull_runtime::testing::text_turn("new response"),
-    ])
-    .with_gate_at_call(
-        1,
+    let mut turns = paged_history_turns();
+    let gate_at = turns.len();
+    turns.push(hull_runtime::testing::text_turn("new response"));
+    let provider = hull_runtime::testing::ScriptedProvider::new(turns).with_gate_at_call(
+        gate_at,
         std::sync::Arc::new(tokio::sync::Notify::new()),
         release.clone(),
     );
-    let (executor, host) =
-        send_host_history_with_provider(root.path(), &[(old, &prompt)], provider);
+    let (executor, host) = send_host_history_with_provider(root.path(), &[(old, prompt)], provider);
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -1020,9 +1028,11 @@ async fn stale_load_next_cannot_page_replaced_cursor_or_host(test_cx: &mut gpui:
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let run = RunId::new();
-    let prompt = format!("{}{}", "page prompt ".repeat(52_000), "end of prompt");
-    let reply = format!("{}{}", "page reply ".repeat(51_000), "end of reply");
-    let (_executor, host) = send_host_history(root.path(), &[(run, &prompt)], &reply);
+    let (_executor, host) = send_host_history_with_provider(
+        root.path(),
+        &[(run, "page prompt")],
+        hull_runtime::testing::ScriptedProvider::new(paged_history_turns()),
+    );
     let (_root_b, _runtime_b, _executor_b, data_b) =
         crate::runtime_data::test_support::local_project_fixture();
     let host_b = data_b.host_data();
@@ -1210,9 +1220,11 @@ async fn stale_load_next_cannot_retry_a_failed_transcript_page(test_cx: &mut gpu
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let run = RunId::new();
-    let prompt = format!("{}{}", "page prompt ".repeat(52_000), "end of prompt");
-    let reply = format!("{}{}", "page reply ".repeat(51_000), "end of reply");
-    let (_executor, host) = send_host_history(root.path(), &[(run, &prompt)], &reply);
+    let (_executor, host) = send_host_history_with_provider(
+        root.path(),
+        &[(run, "page prompt")],
+        hull_runtime::testing::ScriptedProvider::new(paged_history_turns()),
+    );
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,

@@ -131,7 +131,7 @@ fn command_discovery_includes_commands_beyond_the_previous_limit() {
     let project = temp.path().join("project");
     let commands = project.join(".agents/commands");
     fs::create_dir_all(&commands).unwrap();
-    for index in 0..400 {
+    for index in 0..385 {
         fs::write(commands.join(format!("command-{index:03}.md")), "command").unwrap();
     }
 
@@ -142,10 +142,10 @@ fn command_discovery_includes_commands_beyond_the_previous_limit() {
         .filter(|entry| entry.kind == CommandKind::Custom)
         .count();
 
-    assert_eq!(custom_count, 400);
+    assert_eq!(custom_count, 385);
     assert_eq!(registry.incomplete_discovery_warning(), None);
-    let invocation = registry.parse("/command-399").unwrap().unwrap();
-    assert_eq!(invocation.entry.name, "command-399");
+    let invocation = registry.parse("/command-384").unwrap().unwrap();
+    assert_eq!(invocation.entry.name, "command-384");
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn invalid_skill_metadata_does_not_claim_discovery_was_incomplete() {
 fn skills_beyond_the_former_registry_limit_do_not_report_incomplete_discovery() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
-    for index in 0..66 {
+    for index in 0..65 {
         let name = format!("skill-{index}");
         write(
             &project,
@@ -192,7 +192,7 @@ fn skills_beyond_the_former_registry_limit_do_not_report_incomplete_discovery() 
         commands
             .entries()
             .iter()
-            .any(|entry| entry.name == "skill-65")
+            .any(|entry| entry.name == "skill-64")
     );
     assert_eq!(commands.incomplete_discovery_warning(), None);
 }

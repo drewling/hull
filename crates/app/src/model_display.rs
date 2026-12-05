@@ -34,6 +34,3 @@ pub(crate) fn label(id: &str, display_name: Option<&str>) -> String {
         .map_or_else(|| name(id), str::to_owned);
     crate::transcript::without_control_and_bidi(&label)
 }
-
-#[cfg(test)]
-mod tests;

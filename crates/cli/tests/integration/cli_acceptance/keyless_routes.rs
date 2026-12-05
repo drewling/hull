@@ -6,13 +6,7 @@ use tokio::{
     sync::mpsc,
 };
 
-async fn fixture() -> (
-    TempDir,
-    ProjectId,
-    SeatId,
-    String,
-    mpsc::UnboundedReceiver<serde_json::Value>,
-) {
+async fn scratch_workspace() -> (TempDir, ProjectId, SeatId) {
     let root = TempDir::new().unwrap();
     let data = root.path().join("data");
     fs::create_dir_all(&data).unwrap();
@@ -31,6 +25,17 @@ async fn fixture() -> (
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    (root, project, seat)
+}
+
+async fn fixture() -> (
+    TempDir,
+    ProjectId,
+    SeatId,
+    String,
+    mpsc::UnboundedReceiver<serde_json::Value>,
+) {
+    let (root, project, seat) = scratch_workspace().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     let (sender, received) = mpsc::unbounded_channel();
@@ -116,6 +121,15 @@ async fn command(root: &TempDir, args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
+fn assert_no_pending_request(listener: TcpListener) -> TcpListener {
+    let listener = listener.into_std().unwrap();
+    assert!(matches!(
+        listener.accept(),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
+    TcpListener::from_std(listener).unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pipe_sends_to_explicit_keyless_route() {
     let (root, _, _, endpoint, mut received) = fixture().await;
@@ -166,7 +180,7 @@ async fn work_create_runs_with_explicit_keyless_route() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn killed_pipe_run_reopens_interrupted_and_accepts_a_new_prompt() {
-    let (root, _, _, _, _) = fixture().await;
+    let (root, _, _) = scratch_workspace().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     configured(&root, &endpoint, None);
@@ -206,14 +220,9 @@ async fn killed_pipe_run_reopens_interrupted_and_accepts_a_new_prompt() {
     let project = project.map(|id| ProjectId::from_uuid(uuid::Uuid::parse_str(&id).unwrap()));
     let record = runtime.run_record(project, run).await.unwrap().unwrap();
     assert_eq!(record.state, hull_core::RunState::Interrupted);
-    assert!(
-        tokio::time::timeout(Duration::from_secs(2), listener.accept())
-            .await
-            .is_err(),
-        "reopen must not replay the provider request"
-    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
+    let listener = assert_no_pending_request(listener);
 
     let (sender, mut received) = mpsc::unbounded_channel();
     let server = tokio::spawn(serve(listener, sender));
@@ -255,13 +264,18 @@ async fn interrupted_tool_effect_survives_process_kill_and_reopen() {
 }
 
 async fn tool_effect_survives_process_kill(interrupt_tool: bool) {
-    let (root, _, _, _, _) = fixture().await;
+    let (root, _, _) = scratch_workspace().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     configured(&root, &endpoint, None);
     let home = root.path().join("home");
     fs::create_dir_all(&home).unwrap();
     let marker = root.path().join("effect.txt");
+    let barrier_listener = if interrupt_tool {
+        Some(TcpListener::bind("127.0.0.1:0").await.unwrap())
+    } else {
+        None
+    };
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_hull"))
         .args(["-p", "Perform the test action"])
         .current_dir(root.path().join("project"))
@@ -293,8 +307,12 @@ async fn tool_effect_survives_process_kill(interrupt_tool: bool) {
         .unwrap();
     let mut body = vec![0; size];
     first.read_exact(&mut body).await.unwrap();
-    let command = if interrupt_tool {
-        format!("printf x >> '{}'; exec /bin/sleep 4", marker.display())
+    let command = if let Some(listener) = &barrier_listener {
+        format!(
+            "printf x >> '{}'; exec /usr/bin/nc 127.0.0.1 {}",
+            marker.display(),
+            listener.local_addr().unwrap().port()
+        )
     } else {
         format!("printf x >> '{}'", marker.display())
     };
@@ -309,21 +327,13 @@ async fn tool_effect_survives_process_kill(interrupt_tool: bool) {
     );
     first.write_all(response.as_bytes()).await.unwrap();
     drop(first);
-    let second = if interrupt_tool {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !marker.exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("tool must start and append before the kill");
-        assert!(
-            tokio::time::timeout(Duration::from_millis(300), listener.accept())
-                .await
-                .is_err(),
-            "tool must remain in flight"
-        );
-        None
+    let second = if let Some(listener) = &barrier_listener {
+        let (socket, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
+            .await
+            .expect("tool reached the blocking barrier after its side effect")
+            .unwrap();
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "x");
+        Some(socket)
     } else {
         let (mut second, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
             .await
@@ -345,9 +355,6 @@ async fn tool_effect_survives_process_kill(interrupt_tool: bool) {
     child.kill().await.unwrap();
     child.wait().await.unwrap();
     drop(second);
-    if interrupt_tool {
-        tokio::time::sleep(Duration::from_secs(4)).await;
-    }
     let (runtime, _) = cli::open_runtime(&root.path().join("data")).await.unwrap();
     let run = hull_core::RunId::from_uuid(uuid::Uuid::parse_str(&run).unwrap());
     let project = project.map(|id| ProjectId::from_uuid(uuid::Uuid::parse_str(&id).unwrap()));
@@ -360,13 +367,10 @@ async fn tool_effect_survives_process_kill(interrupt_tool: bool) {
             .state,
         hull_core::RunState::Interrupted
     );
-    assert!(
-        tokio::time::timeout(Duration::from_secs(2), listener.accept())
-            .await
-            .is_err()
-    );
     assert_eq!(fs::read_to_string(&marker).unwrap(), "x");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    drop(assert_no_pending_request(listener));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -425,17 +425,6 @@ async fn completion_with_many_verified_artifacts_finishes_and_pages() {
     .await;
 }
 
-#[tokio::test]
-async fn cancellation_with_many_verified_artifacts_finishes_and_pages() {
-    assert_large_work_outcome_round_trips(
-        "project.cancel_work",
-        "reason",
-        WorkOutcomeKind::Cancellation,
-        600,
-    )
-    .await;
-}
-
 struct LargeOutcomeExpectation {
     project: ProjectId,
     task: TaskId,

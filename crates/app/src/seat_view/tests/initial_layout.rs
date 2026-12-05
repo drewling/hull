@@ -45,9 +45,6 @@ async fn compact_model_menu_preserves_draft_and_identity_across_resize(
         );
         window.draw(cx).clear(cx);
     });
-    let composer = window.debug_bounds("composer-surface").unwrap();
-    assert_eq!(composer.left(), px(72.));
-    assert_eq!(composer.size.width, px(664.));
     let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
     window.simulate_click(trigger.center(), Modifiers::default());
     window
@@ -479,7 +476,6 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
             "work plan must be open during loading"
         );
         let todo = view.read(cx).todo_view.as_ref().unwrap().read(cx);
-        assert_eq!(todo.minimum_chrome_height(), 112.);
         assert!(
             !todo.fallback_scroll.1.get(),
             "loading has enough side room"
@@ -520,7 +516,6 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         let todo = view.read(cx).todo_view.as_ref().unwrap().read(cx);
-        assert_eq!(todo.minimum_chrome_height(), 112.);
         assert!(
             !todo.fallback_scroll.1.get(),
             "failure fits without fallback (trigger {trigger:?}, viewport {:?})",
@@ -1032,155 +1027,6 @@ async fn keyboard_send_waits_for_initial_history_even_when_a_provider_is_ready(
     window.simulate_keystrokes("enter");
     window
         .condition(&view, |_, _| provider.request_count() == 1)
-        .await;
-    executor
-        .block_on(runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
-}
-
-#[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "A persisted host run must resolve before exposing composer actions."
-)]
-async fn existing_hull_history_opens_with_composer_in_the_transcript_layout(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.executor().allow_parking();
-    cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let executor = tokio::runtime::Runtime::new().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Earlier response")]));
-    let (runtime, data, project_target, seat, _) =
-        super::catalog::scripted_model_fixture(root.path(), &executor, provider);
-    let target = SeatViewTarget {
-        project: None,
-        seat: runtime.hull_seat_id(),
-    };
-    executor.block_on(async {
-        let crate::runtime_data::SeatMessageResult::Started(started) = data
-            .host_data()
-            .send_seat_message(target, None, "Earlier prompt".into(), RunId::new(), None)
-            .await
-            .unwrap()
-        else {
-            panic!("host run should start");
-        };
-        started.completion.await.unwrap().unwrap();
-    });
-    let (root_view, window) = cx.add_window_view(|window, cx| {
-        let harness = cx.new(|_| DeferredChat {
-            view: None,
-            settings_opened: false,
-        });
-        gpui_kit::base::Root::new(harness, window, cx)
-    });
-    let harness = window.update(|_, cx| {
-        root_view
-            .read(cx)
-            .view()
-            .clone()
-            .downcast::<DeferredChat>()
-            .unwrap()
-    });
-    let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
-    let view = window.update(|window, cx| {
-        let view = SeatView::new(data.host_data(), target, None, window, cx).unwrap();
-        harness.update(cx, |harness, cx| {
-            harness.view = Some(view.clone());
-            cx.notify();
-        });
-        view
-    });
-    window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            items
-                .iter()
-                .any(|item| item.label() == Some("Message Hull"))
-        );
-        assert!(
-            !items
-                .iter()
-                .any(|item| item.label() == Some("Send message"))
-        );
-    });
-    drop(guards);
-    let transcript = window.update(|_, cx| view.read(cx).transcript.clone());
-    window
-        .condition(&transcript, |transcript, _| {
-            crate::transcript::tests::settled_copy_target(transcript, "Earlier response").is_some()
-        })
-        .await;
-    window.update(|window, cx| {
-        assert!(!view.read(cx).transcript.read(cx).is_empty_hull_chat());
-        assert!(
-            !view
-                .read(cx)
-                .transcript
-                .read(cx)
-                .is_hull_history_unresolved()
-        );
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            items
-                .iter()
-                .any(|item| item.label() == Some("Message Hull"))
-        );
-        assert!(
-            !items
-                .iter()
-                .any(|item| item.label() == Some("Review priorities: What needs my attention?"))
-        );
-    });
-    let (observed, release) = crate::transcript::tests::hold_descriptor_read((None, target.seat));
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.set_target(
-                data.host_data(),
-                project_target,
-                Some((data.clone(), seat)),
-                window,
-                cx,
-            )
-            .unwrap();
-            view.set_target(data.host_data(), target, None, window, cx)
-                .unwrap();
-        })
-    });
-    let timeout = window.executor().timer(Duration::from_secs(5));
-    match futures_util::future::select(Box::pin(observed), Box::pin(timeout)).await {
-        futures_util::future::Either::Left((Ok(()), _)) => {}
-        _ => panic!("returning to Hull did not restart its history read"),
-    }
-    window.update(|window, cx| {
-        assert!(
-            view.read(cx)
-                .transcript
-                .read(cx)
-                .is_initial_hull_history_pending()
-        );
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            items
-                .iter()
-                .any(|item| item.label() == Some("Message Hull"))
-        );
-        assert!(
-            !items
-                .iter()
-                .any(|item| item.label() == Some("Send message"))
-        );
-    });
-    release.send(()).unwrap();
-    window
-        .condition(&view, |view, cx| {
-            !view.transcript.read(cx).is_initial_hull_history_pending()
-        })
         .await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

@@ -6,6 +6,23 @@ use hull_runtime::{AnswerDecisionInput, HostProviderRouteSettings, Runtime};
 use std::{path::PathBuf, sync::Arc};
 use tokio::runtime::Handle;
 
+/// Only projects under test need existing directories. List-only rows can have offline roots.
+pub(crate) fn seed_project_list(
+    root: &tempfile::TempDir,
+    projects: impl IntoIterator<Item = (ProjectId, String)>,
+) {
+    let directory = root.path().canonicalize().unwrap();
+    let rows: Vec<_> = projects
+        .into_iter()
+        .map(|(id, name)| (id, name, directory.join(id.to_string())))
+        .collect();
+    let projects: Vec<_> = rows
+        .iter()
+        .map(|(id, name, path)| (*id, name.as_str(), path.as_path()))
+        .collect();
+    hull_runtime::testing::seed_inbox_questions(root, &projects, &[], []).unwrap();
+}
+
 pub(crate) async fn scripted_host_runtime(
     root: &std::path::Path,
     provider: Arc<hull_runtime::testing::ScriptedProvider>,

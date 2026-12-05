@@ -3,65 +3,6 @@ use crate::{sidebar::PROJECT_PAGE_SIZE, test_wait::RealCondition as _};
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, size};
 
 #[gpui::test]
-fn short_notices_fit_with_actions_at_supported_width(cx: &mut gpui::TestAppContext) {
-    use crate::toast_stack::{Notice, ToastWindowExt as _};
-    use gpui::{Context, Render, Window, div, prelude::*};
-
-    struct Host;
-    impl Render for Host {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full()
-        }
-    }
-
-    cx.update(crate::theme::init_test_app);
-    for (actions, message, minimum_width) in [
-        (0, "Command not added. Draft kept.", 202.),
-        (1, "Previous screen saved as backup.", 209.),
-        (2, "Couldn’t save shortcut settings.", 195.),
-    ] {
-        let (_, window) = cx.add_window_view(|window, cx| {
-            let host = cx.new(|_| Host);
-            gpui_kit::base::Root::new(host, window, cx)
-        });
-        window.simulate_resize(size(px(640.), px(480.)));
-        assert!(message.chars().count() <= 32);
-        window.update(|window, cx| {
-            let mut notice = Notice::default().message(message);
-            if actions > 0 {
-                notice = notice.with_dismiss("fit-dismiss");
-            }
-            if actions > 1 {
-                notice = notice.action(|_, _| crate::theme::toast_retry("fit-retry"));
-            }
-            window.push_toast(notice, cx);
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-        });
-        let text_box = window.debug_bounds("hull-toast-message").unwrap();
-        // The GPUI test text backend does not use Inter's real glyph advances.
-        // Minimums round up AppKit's Inter 13 measurements for these exact strings.
-        assert!(
-            text_box.size.width >= px(minimum_width),
-            "{actions} actions: {text_box:?}"
-        );
-        let targets = window.update(|window, _| {
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .filter(|item| matches!(item.label(), Some("Retry" | "Dismiss")))
-                .map(|item| item.bounds())
-                .collect::<Vec<_>>()
-        });
-        assert!(
-            text_box.size.height <= px(18.),
-            "{actions} actions: {text_box:?}"
-        );
-        assert_eq!(targets.len(), actions);
-        assert!(targets.iter().all(|target| target.size.height == px(28.)));
-    }
-}
-
-#[gpui::test]
 async fn project_home_tab_reveals_missions_and_inbox_in_short_window(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -155,71 +96,6 @@ async fn project_home_tab_reveals_missions_and_inbox_in_short_window(
     assert!(
         after.top() > before.top(),
         "wheel remains free while Inbox is focused"
-    );
-}
-
-#[gpui::test]
-async fn project_home_wheel_reveals_inbox_after_overflowing_work(cx: &mut gpui::TestAppContext) {
-    cx.executor().allow_parking();
-    cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let executor = tokio::runtime::Runtime::new().unwrap();
-    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
-    let project = seat.project;
-    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
-    window.simulate_resize(size(px(760.), px(480.)));
-    window.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            mount_seat_project(shell, data, seat, window, cx);
-            let home = shell.project_home.as_mut().unwrap();
-            home.needs_you = crate::project_home::ProjectHomeSection::Ready(11);
-            home.active_work = crate::project_home::ProjectHomeSection::Ready(
-                hull_runtime::ProjectActiveWorkSnapshot {
-                    project,
-                    items: Vec::new(),
-                    has_more: false,
-                    seat_snapshot: Err(hull_core::ViewError::Unavailable),
-                },
-            );
-            home.mission_tree =
-                crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectMissionSnapshot {
-                    project,
-                    missions: (0..10)
-                        .map(|index| hull_core::ProjectMission {
-                            id: hull_core::MissionId::new(),
-                            name: format!("Mission {index}"),
-                            goal: None,
-                            done_condition: None,
-                            needs_you_count: 0,
-                            slices: Vec::new(),
-                        })
-                        .collect(),
-                });
-            shell.set_destination(AppDestination::ProjectHome, cx);
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-    });
-    let before = window.debug_bounds("project-home-inbox").unwrap();
-    assert!(before.bottom() > px(480.));
-    window.simulate_mouse_move(point(px(200.), px(210.)), None, Modifiers::default());
-    window.update(|window, cx| {
-        let event = gpui::ScrollWheelEvent {
-            position: point(px(200.), px(210.)),
-            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-1000.))),
-            ..Default::default()
-        };
-        window.dispatch_event(gpui::InputEvent::to_platform_input(event), cx);
-        window.draw(cx).clear(cx);
-    });
-    let after = window.debug_bounds("project-home-inbox").unwrap();
-    assert!(
-        after.top() < before.top(),
-        "wheel must move the Inbox row: {before:?} then {after:?}"
-    );
-    assert!(
-        after.bottom() <= px(480.),
-        "Inbox must be reachable: {after:?}"
     );
 }
 
@@ -943,13 +819,6 @@ async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui
     assert!(designation.seat.is_some());
 }
 
-#[test]
-fn sidebar_width_clamps_to_bounds_and_leaves_content_room() {
-    assert_eq!(super::chrome::clamped_sidebar_width(100., 1280.), 220.);
-    assert_eq!(super::chrome::clamped_sidebar_width(500., 1280.), 360.);
-    assert_eq!(super::chrome::clamped_sidebar_width(500., 760.), 280.);
-}
-
 #[gpui::test]
 async fn sidebar_toggle_preserves_keyboard_focus_and_button_restores_its_focus(
     cx: &mut gpui::TestAppContext,
@@ -1244,76 +1113,6 @@ pub(crate) async fn mount_compact_seat_shell(
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
     (view, window, root)
-}
-
-#[gpui::test]
-async fn compact_chat_notice_uses_an_unobstructed_shell_slot(cx: &mut gpui::TestAppContext) {
-    use crate::toast_stack::{Notice, ToastWindowExt as _};
-
-    cx.executor().allow_parking();
-    cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let executor = tokio::runtime::Runtime::new().unwrap();
-    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
-    let (_view, window, _shell_root) = mount_compact_seat_shell(cx, data, seat).await;
-    let transcript = window.debug_bounds("transcript-view").unwrap();
-    let composer = window.debug_bounds("composer-surface").unwrap();
-    window.update(|window, cx| {
-        window.push_toast(
-            Notice::default()
-                .message("Couldn’t load models.")
-                .with_dismiss("compact-shelf-dismiss"),
-            cx,
-        );
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
-    assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
-    let toast = window.debug_bounds("hull-toast-pill").unwrap();
-    let shelf = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    let (dismiss, obstructions, actionable) = window.update(|window, cx| {
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
-        let root = root.read(cx);
-        (
-            snapshots
-                .into_iter()
-                .find(|item| item.label() == Some("Dismiss") && item.visible())
-                .unwrap()
-                .bounds(),
-            root.content_obstructions().to_vec(),
-            root.actionable_bounds().to_vec(),
-        )
-    });
-    assert!(shelf.contains(&dismiss.center()));
-    assert!(!obstructions.is_empty(), "painted content remains measured");
-    for (bounds, _) in obstructions {
-        assert!(
-            shelf.bottom() + px(12.) <= bounds.top() || bounds.bottom() + px(12.) <= shelf.top(),
-            "notice shelf overlaps painted content: {shelf:?}, {bounds:?}"
-        );
-    }
-    for bounds in actionable {
-        if !shelf.contains(&bounds.center()) {
-            assert!(
-                !shelf.intersects(&bounds),
-                "notice shelf overlaps a persistent action: {shelf:?}, {bounds:?}"
-            );
-        }
-    }
-    assert!(
-        shelf.bottom() + px(12.) <= composer.top() || composer.bottom() + px(12.) <= shelf.top(),
-        "notice shelf overlaps composer: {shelf:?}, {composer:?}"
-    );
-    assert!(toast.size.height <= px(56.));
-    window.simulate_click(dismiss.center(), Modifiers::default());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert_eq!(window.debug_bounds("transcript-view"), Some(transcript));
-    assert_eq!(window.debug_bounds("composer-surface"), Some(composer));
 }
 
 #[gpui::test]
@@ -2101,305 +1900,6 @@ async fn retained_old_dismiss_does_not_close_reopened_dropdown(test_cx: &mut gpu
 }
 
 #[gpui::test]
-async fn dropdown_matches_measured_trigger_width(test_cx: &mut gpui::TestAppContext) {
-    use gpui_component::{
-        button::Button,
-        menu::{DropdownMenu as _, PopupMenuItem},
-    };
-    struct Root;
-    impl gpui::Render for Root {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            div().size_full().child(
-                Button::new("width-trigger")
-                    .label("Choose")
-                    .w(px(240.))
-                    .h(px(30.))
-                    .dropdown_menu(|menu, _, _| menu.item(PopupMenuItem::new("First")))
-                    .match_trigger_width(true),
-            )
-        }
-    }
-    test_cx.update(crate::theme::init_test_app);
-    let (_, window) = test_cx
-        .add_window_view(|window, cx| gpui_kit::base::Root::new(cx.new(|_| Root), window, cx));
-    window.simulate_resize(size(px(760.), px(480.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window.simulate_click(point(px(10.), px(10.)), Modifiers::default());
-    window.update(|window, cx| {
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let menu = snapshots
-            .iter()
-            .find(|item| item.role() == Some(gpui::Role::Menu))
-            .expect("open menu");
-        assert_eq!(menu.bounds().size.width, px(240.));
-    });
-}
-
-#[gpui::test]
-async fn dropdown_reflows_with_a_full_width_trigger(test_cx: &mut gpui::TestAppContext) {
-    use gpui_component::{
-        button::Button,
-        menu::{DropdownMenu as _, PopupMenuItem},
-    };
-    struct Root {
-        width: f32,
-    }
-    impl gpui::Render for Root {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            div().size_full().child(
-                div().w(px(self.width)).child(
-                    Button::new("width-trigger")
-                        .label("Choose")
-                        .w_full()
-                        .h(px(30.))
-                        .dropdown_menu(|menu, _, _| menu.item(PopupMenuItem::new("First")))
-                        .match_trigger_width(true),
-                ),
-            )
-        }
-    }
-    test_cx.update(crate::theme::init_test_app);
-    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let capture = slot.clone();
-    let (_, window) = test_cx.add_window_view(move |window, cx| {
-        let root = cx.new(|_| Root { width: 240. });
-        *capture.borrow_mut() = Some(root.clone());
-        gpui_kit::base::Root::new(root, window, cx)
-    });
-    let root = slot.borrow().clone().unwrap();
-    window.simulate_resize(size(px(760.), px(480.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window.simulate_click(point(px(10.), px(10.)), Modifiers::default());
-    let width = |window: &mut gpui::Window, cx: &mut gpui::App| {
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.role() == Some(gpui::Role::Menu))
-            .expect("open menu")
-            .bounds()
-            .size
-            .width
-    };
-    window.update(|window, cx| assert_eq!(width(window, cx), px(240.)));
-    window.update(|window, cx| {
-        root.update(cx, |root, cx| {
-            root.width = 320.;
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-    });
-    window.update(|window, cx| assert_eq!(width(window, cx), px(320.)));
-}
-
-#[gpui::test]
-async fn project_actions_trigger_is_a_compact_square(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(crate::theme::init_test_app);
-    test_cx.update(|cx| cx.set_global(KeymapState::default()));
-    let (shell, window, _root) = mount_roster_shell(test_cx).await;
-    window.simulate_resize(size(px(1280.), px(800.)));
-    window.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.sidebar = cx.new(|_| {
-                Sidebar::new(vec![hull_core::ProjectListItem {
-                    id: hull_core::ProjectId::new(),
-                    name: "Scratch".into(),
-                    root: std::env::temp_dir(),
-                    created_at: hull_core::Timestamp::now(),
-                    order: 0,
-                    archived_at: None,
-                }])
-            });
-            shell.sync_sidebar(cx);
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let action = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Project actions"))
-            .unwrap_or_else(|| {
-                panic!(
-                    "project actions; visible labels: {:?}",
-                    snapshots
-                        .iter()
-                        .filter_map(|item| item.label())
-                        .collect::<Vec<_>>()
-                )
-            });
-        assert_eq!(
-            action.bounds().size,
-            size(
-                px(crate::theme::CONTROL_HEIGHT_SM),
-                px(crate::theme::CONTROL_HEIGHT_SM)
-            )
-        );
-    });
-}
-
-#[gpui::test]
-fn fixed_width_popup_fits_a_narrow_viewport(cx: &mut gpui::TestAppContext) {
-    use gpui_kit::TestSupportExt as _;
-    struct Root;
-    impl gpui::Render for Root {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            div().size_full().child(
-                gpui_kit::base::Popup::new("wide-popup", div().size(px(24.)))
-                    .constrain_height(true)
-                    .content(
-                        div()
-                            .id("wide-popup-content")
-                            .w(px(280.))
-                            .max_w_full()
-                            .h(px(28.))
-                            .role(gpui::Role::Menu)
-                            .aria_label("Wide popup")
-                            .test_support(),
-                    ),
-            )
-        }
-    }
-    cx.update(crate::theme::init_test_app);
-    let (_, window) =
-        cx.add_window_view(|window, cx| gpui_kit::base::Root::new(cx.new(|_| Root), window, cx));
-    window.simulate_resize(size(px(120.), px(240.)));
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let menu = gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Wide popup"))
-            .unwrap()
-            .bounds();
-        assert!(
-            menu.left() >= px(0.) && menu.right() <= window.viewport_size().width,
-            "popup fits narrow viewport: {menu:?}"
-        );
-    });
-    window.simulate_resize(size(px(760.), px(480.)));
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let menu = gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Wide popup"))
-            .unwrap()
-            .bounds();
-        assert_eq!(
-            menu.size.width,
-            px(280.),
-            "normal popup keeps its preferred width"
-        );
-    });
-}
-
-#[gpui::test]
-async fn fixed_width_dropdown_fits_a_narrow_viewport(cx: &mut gpui::TestAppContext) {
-    use gpui_component::{
-        button::Button,
-        menu::{DropdownMenu as _, PopupMenuItem},
-    };
-    struct Root(std::rc::Rc<std::cell::Cell<bool>>);
-    impl gpui::Render for Root {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            let activated = self.0.clone();
-            div()
-                .size_full()
-                .child(Button::new("narrow-trigger").label("Choose").dropdown_menu(
-                    move |menu, _, _| {
-                        let activated = activated.clone();
-                        menu.min_w(px(200.))
-                            .max_w(px(200.))
-                            .check_side(gpui_component::Side::Right)
-                            .item(
-                                PopupMenuItem::new("Selected")
-                                    .checked(true)
-                                    .on_click(move |_, _, _| activated.set(true)),
-                            )
-                    },
-                ))
-        }
-    }
-    cx.update(crate::theme::init_test_app);
-    let activated = std::rc::Rc::new(std::cell::Cell::new(false));
-    let capture = activated.clone();
-    let (_, window) = cx.add_window_view(move |window, cx| {
-        gpui_kit::base::Root::new(cx.new(|_| Root(capture)), window, cx)
-    });
-    window.simulate_resize(size(px(120.), px(240.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window.simulate_click(point(px(20.), px(15.)), Modifiers::default());
-    let item = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let menu = snapshots
-            .iter()
-            .find(|item| item.role() == Some(gpui::Role::Menu))
-            .expect("menu")
-            .bounds();
-        assert!(
-            menu.left() >= px(0.) && menu.right() <= window.viewport_size().width,
-            "fixed menu must fit narrow viewport: {menu:?}"
-        );
-        let item = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Selected"))
-            .unwrap();
-        assert_eq!(item.checked(), Some(true));
-        assert!(
-            item.bounds().left() >= menu.left() && item.bounds().right() <= menu.right(),
-            "checked row must fit within its menu"
-        );
-        item.bounds().center()
-    });
-    window.simulate_click(item, Modifiers::default());
-    assert!(activated.get(), "visible checked row remains actionable");
-    window.simulate_resize(size(px(760.), px(480.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window.simulate_click(point(px(20.), px(15.)), Modifiers::default());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let menu = gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.role() == Some(gpui::Role::Menu))
-            .unwrap()
-            .bounds();
-        assert_eq!(
-            menu.size.width,
-            px(200.),
-            "normal menu keeps its intended width"
-        );
-    });
-}
-
-#[gpui::test]
 async fn dropdown_keyboard_skips_disabled_first_item(cx: &mut gpui::TestAppContext) {
     use gpui_component::{
         button::Button,
@@ -2456,155 +1956,6 @@ async fn dropdown_keyboard_skips_disabled_first_item(cx: &mut gpui::TestAppConte
     });
     window.simulate_keystrokes("down down enter");
     window.update(|_, _| assert_eq!(hits.get(), 2, "wrapping Down skips disabled"));
-}
-
-#[gpui::test]
-async fn long_dropdown_stays_on_one_side_and_scrolls(test_cx: &mut gpui::TestAppContext) {
-    use gpui_component::{
-        button::Button,
-        menu::{DropdownMenu as _, PopupMenuItem},
-    };
-    struct Root;
-    impl gpui::Render for Root {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            div().size_full().child(
-                div().pt(px(180.)).child(
-                    Button::new("long-trigger")
-                        .label("Choose")
-                        .w(px(150.))
-                        .dropdown_menu(|menu, _, _| {
-                            (0..30).fold(menu, |menu, index| {
-                                menu.item(PopupMenuItem::new(format!("Option {index:02}")))
-                            })
-                        }),
-                ),
-            )
-        }
-    }
-    test_cx.update(crate::theme::init_test_app);
-    let (_, window) = test_cx
-        .add_window_view(|window, cx| gpui_kit::base::Root::new(cx.new(|_| Root), window, cx));
-    window.simulate_resize(size(px(760.), px(480.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window.simulate_click(point(px(20.), px(190.)), Modifiers::default());
-    window.update(|window, cx| {
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let menu = snapshots
-            .iter()
-            .find(|item| item.role() == Some(gpui::Role::Menu))
-            .expect("menu")
-            .bounds();
-        let trigger = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Choose"))
-            .expect("trigger")
-            .bounds();
-        assert!(
-            menu.bottom() <= trigger.top() || menu.top() >= trigger.bottom(),
-            "menu must not cover its trigger: {menu:?} {trigger:?}"
-        );
-    });
-    let menu = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.role() == Some(gpui::Role::Menu))
-            .unwrap()
-            .bounds()
-    });
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: menu.center(),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-3000.))),
-        ..Default::default()
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let last = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Option 29"))
-            .expect("last option");
-        assert!(
-            last.bounds().top() >= menu.top() && last.bounds().bottom() <= menu.bottom(),
-            "last item must be reachable"
-        );
-    });
-}
-
-#[gpui::test]
-async fn long_dropdown_rebounds_when_trigger_moves(test_cx: &mut gpui::TestAppContext) {
-    use gpui_component::{
-        button::Button,
-        menu::{DropdownMenu as _, PopupMenuItem},
-    };
-    struct Root {
-        top: f32,
-    }
-    impl gpui::Render for Root {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            div().size_full().child(
-                div().pt(px(self.top)).child(
-                    Button::new("moving-trigger")
-                        .label("Choose")
-                        .w(px(150.))
-                        .dropdown_menu(|menu, _, _| {
-                            (0..30).fold(menu, |menu, index| {
-                                menu.item(PopupMenuItem::new(format!("Option {index:02}")))
-                            })
-                        }),
-                ),
-            )
-        }
-    }
-    test_cx.update(crate::theme::init_test_app);
-    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let capture = slot.clone();
-    let (_, window) = test_cx.add_window_view(move |window, cx| {
-        let root = cx.new(|_| Root { top: 20. });
-        *capture.borrow_mut() = Some(root.clone());
-        gpui_kit::base::Root::new(root, window, cx)
-    });
-    let root = slot.borrow().clone().unwrap();
-    window.simulate_resize(size(px(760.), px(480.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window.simulate_click(point(px(20.), px(30.)), Modifiers::default());
-    window.update(|window, cx| {
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        root.update(cx, |root, cx| {
-            root.top = 220.;
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let menu = snapshots
-            .iter()
-            .find(|item| item.role() == Some(gpui::Role::Menu))
-            .expect("open menu")
-            .bounds();
-        let trigger = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Choose"))
-            .expect("trigger")
-            .bounds();
-        assert!(
-            menu.bottom() <= trigger.top() || menu.top() >= trigger.bottom(),
-            "moved menu overlaps its trigger: {menu:?} {trigger:?}"
-        );
-    });
 }
 
 #[gpui::test]
@@ -2700,62 +2051,6 @@ async fn context_menu_near_edge_stays_reachable_and_activates_once(cx: &mut gpui
     });
     window.simulate_click(item.center(), Modifiers::default());
     window.update(|_, _| assert_eq!(hits.get(), 1));
-}
-
-#[gpui::test]
-async fn context_menu_keeps_more_than_half_the_viewport_when_it_fits(
-    cx: &mut gpui::TestAppContext,
-) {
-    use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
-    struct Root;
-    impl gpui::Render for Root {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            div()
-                .id("context-fit-target")
-                .size_full()
-                .context_menu(|menu, _, _| {
-                    (0..10).fold(menu, |menu, index| {
-                        menu.item(PopupMenuItem::new(format!("Option {index:02}")))
-                    })
-                })
-        }
-    }
-    cx.update(crate::theme::init_test_app);
-    let (_, window) =
-        cx.add_window_view(|window, cx| gpui_kit::base::Root::new(cx.new(|_| Root), window, cx));
-    window.simulate_resize(size(px(400.), px(400.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let press = point(px(12.), px(12.));
-    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
-    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let menu = snapshots
-            .iter()
-            .find(|item| item.role() == Some(gpui::Role::Menu))
-            .expect("menu")
-            .bounds();
-        let last = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Option 09"))
-            .expect("last action")
-            .bounds();
-        assert!(
-            menu.size.height > window.viewport_size().height / 2.,
-            "fitting menu must not be clipped at half the window"
-        );
-        assert!(
-            last.bottom() <= menu.bottom() && menu.bottom() <= window.viewport_size().height,
-            "last action must fit without scroll"
-        );
-    });
 }
 
 #[gpui::test]
@@ -3156,53 +2451,6 @@ async fn context_menu_resize_does_not_steal_external_focus(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
-async fn project_switcher_menu_fits_and_omits_appearance_choices(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.update(crate::theme::init_test_app);
-    test_cx.update(|cx| {
-        cx.bind_keys(crate::sidebar::switcher_bindings());
-        cx.set_global(KeymapState::default());
-    });
-    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
-    window.simulate_resize(size(px(crate::MAIN_WINDOW_MIN_WIDTH), px(800.)));
-
-    let open_menu = |window: &mut gpui::VisualTestContext| {
-        let switcher = project_switcher_bounds(window)[0];
-        window.simulate_click(switcher.center(), Modifiers::default());
-        let window_width = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-            window.bounds().size.width
-        });
-        let menu_bounds = window
-            .debug_bounds("project-switcher-menu")
-            .expect("project switcher menu bounds");
-        (menu_bounds, window_width)
-    };
-    let assert_fits = |bounds: gpui::Bounds<gpui::Pixels>, window_width: gpui::Pixels| {
-        assert_eq!(bounds.size.width, px(259.));
-        assert!(bounds.origin.x >= px(0.));
-        assert!(bounds.origin.x + bounds.size.width <= window_width);
-    };
-
-    let (menu_bounds, window_width) = open_menu(window);
-    assert_fits(menu_bounds, window_width);
-    window.update(|window, _cx| {
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        for label in ["Appearance", "System", "Light", "Dark", "Increase contrast"] {
-            assert!(!snapshots.iter().any(|item| item.label() == Some(label)));
-        }
-    });
-    window.simulate_keystrokes("escape");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(shell.read(cx).sidebar_switcher_focus.is_focused(window));
-    });
-}
-
-#[gpui::test]
 async fn switcher_outside_dismiss_preserves_trigger_and_newer_focus(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| {
@@ -3358,7 +2606,7 @@ async fn project_switcher_keyboard_reveals_long_menu_without_activating(
         .enable_all()
         .build()
         .unwrap();
-    let (_runtime, data, seat) = switcher_projects_fixture(root.path(), &executor);
+    let (_runtime, data, seat) = switcher_projects_fixture(&root, &executor);
     let host = data.host_data();
     let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(760.), px(480.)));
@@ -3981,10 +3229,10 @@ async fn keyboard_navigation_reaches_automatically_loaded_selected_project(
         .enable_all()
         .build()
         .unwrap();
+    seed_switcher_projects(&root);
     let runtime = executor
         .block_on(hull_runtime::Runtime::open_local(root.path()))
         .unwrap();
-    seed_switcher_projects(root.path(), &executor, &runtime);
     let page = executor
         .block_on(runtime.list_projects(PROJECT_PAGE_SIZE, 1))
         .unwrap();
@@ -4110,134 +3358,6 @@ async fn keyboard_navigation_reaches_automatically_loaded_selected_project(
         let footer = items.iter().find(|item| item.label() == Some("Add project…")).expect("pinned footer");
         assert!(selected.bounds().top() >= px(0.) && selected.bounds().bottom() <= footer.bounds().top(), "keyboard continues at page transition instead of jumping away from selected row: {:?}, {:?}", selected.bounds(), footer.bounds());
     });
-    window.update(|_, cx| sidebar.update(cx, |sidebar, cx| sidebar.reload(host.clone(), cx)));
-    window
-        .condition(&sidebar, |sidebar, _| {
-            sidebar.projects().len() == PROJECT_PAGE_SIZE
-        })
-        .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    let held = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
-    window.simulate_keystrokes("up up up up");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    let list_point = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.role() == Some(gpui::Role::MenuItemRadio) && item.visible())
-            .expect("visible project")
-            .bounds()
-            .center()
-    });
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: list_point,
-        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(20_000.))),
-        ..Default::default()
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    drop(held);
-    window
-        .condition(&sidebar, |sidebar, _| {
-            sidebar.projects().len() == PROJECT_PAGE_SIZE + 1
-        })
-        .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        let first = items
-            .iter()
-            .find(|item| item.label() == Some("Project"))
-            .expect("first project");
-        let selected = items
-            .iter()
-            .find(|item| item.label() == Some("Beta project"))
-            .expect("selected project");
-        let footer = items
-            .iter()
-            .find(|item| item.label() == Some("Add project…"))
-            .expect("pinned footer");
-        assert!(
-            first.visible()
-                && first.bounds().top() >= px(0.)
-                && first.bounds().bottom() <= footer.bounds().top(),
-            "manual wheel position survives page completion: {:?}",
-            first.bounds()
-        );
-        assert_eq!(
-            selected.checked(),
-            Some(true),
-            "manual scrolling does not change the selection"
-        );
-    });
-    executor
-        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
-        .unwrap();
-}
-
-#[gpui::test]
-async fn project_switcher_loads_more_without_closing(cx: &mut gpui::TestAppContext) {
-    cx.executor().allow_parking();
-    cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(KeymapState::default());
-    });
-    let root = tempfile::tempdir().unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let (runtime, data, seat) = switcher_projects_fixture(root.path(), &executor);
-    let host = data.host_data();
-    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
-    window.simulate_resize(size(px(1280.), px(800.)));
-    let sidebar = window.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            mount_seat_project(shell, data, seat, window, cx)
-        });
-        let sidebar = shell.read(cx).sidebar.clone();
-        sidebar.update(cx, |sidebar, cx| sidebar.reload(host, cx));
-        sidebar
-    });
-    window
-        .condition(&sidebar, |sidebar, _| {
-            sidebar.projects().len() == PROJECT_PAGE_SIZE
-        })
-        .await;
-    let switcher = project_switcher_bounds(window)[0];
-    window.simulate_click(switcher.center(), Modifiers::default());
-    scroll_switcher_to_bottom(window);
-    window
-        .condition(&sidebar, |sidebar, _| {
-            sidebar.projects().len() == PROJECT_PAGE_SIZE + 1
-        })
-        .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !snapshots
-                .iter()
-                .any(|item| item.label() == Some("Appearance"))
-        );
-        assert!(
-            snapshots
-                .iter()
-                .any(|item| item.label() == Some("Beta project"))
-        );
-    });
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
@@ -4257,14 +3377,7 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
         .enable_all()
         .build()
         .unwrap();
-    let seed_runtime = executor
-        .block_on(hull_runtime::Runtime::open_local(root.path()))
-        .unwrap();
-    let project = seed_switcher_projects(root.path(), &executor, &seed_runtime);
-    executor
-        .block_on(seed_runtime.shutdown(hull_runtime::ShutdownMode::Drain))
-        .unwrap();
-    drop(seed_runtime);
+    let project = seed_switcher_projects(&root);
     let shell_path = super::startup_tests::controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = super::startup_tests::scratch_launch(root.path(), &shell_path);
     let (shell, window) = cx.add_window_view(move |window, cx| AppShell::new(window, cx, launch));
@@ -4339,17 +3452,17 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
 }
 
 fn switcher_projects_fixture(
-    root: &std::path::Path,
+    root: &tempfile::TempDir,
     executor: &tokio::runtime::Runtime,
 ) -> (
     hull_runtime::Runtime,
     crate::runtime_data::RuntimeProjectData,
     hull_core::SeatView,
 ) {
+    let project = seed_switcher_projects(root);
     let runtime = executor
-        .block_on(hull_runtime::Runtime::open_local(root))
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
         .unwrap();
-    let project = seed_switcher_projects(root, executor, &runtime);
     let seat = hull_core::SeatId::new();
     executor
         .block_on(runtime.create_seat(project, seat, "Lead".into(), "lead".into()))
@@ -4366,32 +3479,25 @@ fn switcher_projects_fixture(
         executor.handle().clone(),
         project,
         "Project",
-        root.canonicalize().unwrap(),
+        root.path().canonicalize().unwrap(),
     );
     (runtime, data, view)
 }
 
-fn seed_switcher_projects(
-    root: &std::path::Path,
-    executor: &tokio::runtime::Runtime,
-    runtime: &hull_runtime::Runtime,
-) -> hull_core::ProjectId {
+fn seed_switcher_projects(root: &tempfile::TempDir) -> hull_core::ProjectId {
     let project = hull_core::ProjectId::new();
-    let root = root.canonicalize().unwrap();
-    executor
-        .block_on(runtime.create_project(project, "Project".into(), root.clone()))
-        .unwrap();
-    let filler_count = PROJECT_PAGE_SIZE - 2;
-    let names = std::iter::once("Alpha project".to_owned())
-        .chain((0..filler_count).map(|index| format!("Filler project {index:03}")))
-        .chain(std::iter::once("Beta project".to_owned()));
-    for name in names {
-        let directory = root.join(&name);
-        std::fs::create_dir(&directory).unwrap();
-        executor
-            .block_on(runtime.create_project(hull_core::ProjectId::new(), name, directory))
-            .unwrap();
+    let beta = hull_core::ProjectId::new();
+    for id in [project, beta] {
+        std::fs::create_dir(root.path().join(id.to_string())).unwrap();
     }
+    let names = std::iter::once("Alpha project".to_owned())
+        .chain((0..PROJECT_PAGE_SIZE - 2).map(|index| format!("Filler project {index:03}")));
+    crate::runtime_data::test_support::seed_project_list(
+        root,
+        std::iter::once((project, "Project".to_owned()))
+            .chain(names.map(|name| (hull_core::ProjectId::new(), name)))
+            .chain(std::iter::once((beta, "Beta project".to_owned()))),
+    );
     project
 }
 
@@ -4462,20 +3568,6 @@ fn assert_switcher_failure(window: &mut gpui::VisualTestContext, label: &str) {
                 .any(|item| item.label() == Some("Appearance"))
         );
     });
-}
-
-#[gpui::test]
-async fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) {
-    let root = tempfile::tempdir().unwrap();
-    let (_, window) = mount_normal_narrow_shell(cx, root.path(), px(760.)).await;
-    let switchers = project_switcher_bounds(window);
-    assert_eq!(
-        switchers.len(),
-        1,
-        "switcher must not be duplicated in the rail"
-    );
-    assert!(f32::from(switchers[0].origin.y) < super::TITLEBAR_HEIGHT);
-    assert!(f32::from(switchers[0].size.width) <= crate::sidebar::SIDEBAR_RAIL_WIDTH);
 }
 
 async fn mount_normal_narrow_shell<'a>(

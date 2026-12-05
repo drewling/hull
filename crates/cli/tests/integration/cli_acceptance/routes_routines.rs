@@ -481,7 +481,7 @@ async fn run_due_routine(
     routine: hull_core::RoutineId,
 ) {
     let child = hull_command(data, home)
-        .args(["run", "--idle-after-seconds", "30"])
+        .args(["run", "--idle-after-seconds", "6"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()

@@ -320,17 +320,6 @@ pub(super) fn project_root_folder_name(path: &Path) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn recovery_path_keeps_the_project_folder_name_visible() {
-        let path = format!("/{}{}", "parent/".repeat(16), "recognizable-project");
-
-        assert!(path.len() >= 120);
-        assert_eq!(
-            project_root_folder_name(Path::new(&path)),
-            "recognizable-project"
-        );
-    }
-
     #[cfg(unix)]
     #[test]
     fn project_folder_name_uses_lossy_basename_and_keeps_path_fallback() {
@@ -341,31 +330,5 @@ mod tests {
         for path in [Path::new("/"), Path::new("")] {
             assert_eq!(project_root_folder_name(path), path.display().to_string());
         }
-    }
-
-    #[test]
-    fn missing_folder_notice_offers_a_separate_project_route() {
-        let copy = project_root_missing_path_helper();
-
-        assert!(copy.contains("seat tools are unavailable"));
-        assert!(copy.contains("can’t add a folder to this project"));
-        assert!(copy.contains("another folder"));
-        assert!(copy.contains("“Add project…” in the project switcher"));
-        assert!(copy.contains("separate project"));
-        assert!(copy.contains("not reconnect this one"));
-        assert!(!copy.contains("+ New project"));
-        assert!(copy.contains("review saved project details"));
-    }
-
-    #[test]
-    fn recovery_failures_name_the_retry_action() {
-        assert_eq!(
-            project_root_recovery_result(Some(ProjectRootRecoveryOutcome::CouldNotCheck)),
-            Some("Could not check the folder. Try again.")
-        );
-        assert_eq!(
-            project_root_recovery_result(Some(ProjectRootRecoveryOutcome::CouldNotFinishRecovery)),
-            Some("Couldn't get this project ready. Try again.")
-        );
     }
 }

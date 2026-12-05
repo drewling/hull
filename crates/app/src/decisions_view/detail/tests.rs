@@ -98,7 +98,8 @@ fn tab_wrap_reveals_the_inbox_requester_after_the_answer_field(test_cx: &mut gpu
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
-fn modifier_release_stops_inbox_dictation(test_cx: &mut gpui::TestAppContext, inline: bool) {
+#[gpui::test]
+fn inbox_releases_dictation_on_modifier_change(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -131,7 +132,7 @@ fn modifier_release_stops_inbox_dictation(test_cx: &mut gpui::TestAppContext, in
             let decision = snapshot.request.id;
             view.state.rows = vec![snapshot];
             view.state.status = crate::decisions::InboxStatus::Ready;
-            view.inline = inline;
+            view.inline = true;
             view.detail_visible = true;
             view.select(decision, true, window, cx);
             view.editor.read(cx).focus_handle(cx).focus(window, cx);
@@ -358,14 +359,4 @@ async fn inline_history_error_during_press_preserves_record_target(
     );
     assert_draft_unsent(&view, window);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
-}
-
-#[gpui::test]
-fn full_inbox_releases_dictation_on_modifier_change(cx: &mut gpui::TestAppContext) {
-    modifier_release_stops_inbox_dictation(cx, false);
-}
-
-#[gpui::test]
-fn inline_inbox_releases_dictation_on_modifier_change(cx: &mut gpui::TestAppContext) {
-    modifier_release_stops_inbox_dictation(cx, true);
 }

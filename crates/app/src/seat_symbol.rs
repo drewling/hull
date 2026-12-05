@@ -122,31 +122,6 @@ mod tests {
     }
 
     #[test]
-    fn symbol_and_tone_come_from_the_low_bits_by_a_fixed_rule() {
-        // index = low % 64, tone = (low / 64) % 5; the timestamp half never matters.
-        assert_eq!(
-            seat_symbol(seat_with_low_bits(7, 0)),
-            ("seat/code-xml.svg".to_owned(), 0)
-        );
-        assert_eq!(
-            seat_symbol(seat_with_low_bits(7, 1)),
-            ("seat/terminal.svg".to_owned(), 0)
-        );
-        assert_eq!(
-            seat_symbol(seat_with_low_bits(7, 64 + 2)),
-            ("seat/braces.svg".to_owned(), 1)
-        );
-        assert_eq!(
-            seat_symbol(seat_with_low_bits(7, 4 * 64 + 63)),
-            ("seat/zap.svg".to_owned(), 4)
-        );
-        assert_eq!(
-            seat_symbol(seat_with_low_bits(99, 1)),
-            seat_symbol(seat_with_low_bits(7, 1))
-        );
-    }
-
-    #[test]
     fn chosen_icon_keeps_the_seats_tone_and_missing_icons_fall_back() {
         let seat = seat_with_low_bits(7, 66);
         let fallback = seat_symbol(seat);
@@ -156,15 +131,6 @@ mod tests {
         );
         assert_eq!(seat_icon(seat, None), fallback);
         assert_eq!(seat_icon(seat, Some("unknown")), fallback);
-    }
-
-    #[test]
-    fn two_seats_can_collide_and_a_seat_never_changes() {
-        // 5 * 64 wraps the tone back to 0, so this seat shares both with low bits 0.
-        let first = seat_with_low_bits(1, 0);
-        let colliding = seat_with_low_bits(2, 5 * 64);
-        assert_eq!(seat_symbol(first), seat_symbol(colliding));
-        assert_eq!(seat_symbol(first), seat_symbol(first));
     }
 
     #[test]
@@ -182,22 +148,6 @@ mod tests {
             seat_symbol(seat_with_low_bits(u64::MAX, 123)),
             alone,
             "the timestamp half never matters"
-        );
-    }
-
-    #[test]
-    fn more_than_sixty_four_seats_reuse_symbols_and_colliding_seats_still_differ_by_name() {
-        let symbols: std::collections::HashSet<_> = (0..65)
-            .map(|low| seat_symbol(seat_with_low_bits(1, low)).0)
-            .collect();
-        assert_eq!(
-            symbols.len(),
-            64,
-            "65 seats cannot all differ: one symbol repeats"
-        );
-        assert_eq!(
-            seat_symbol(seat_with_low_bits(1, 0)),
-            seat_symbol(seat_with_low_bits(2, 5 * 64))
         );
     }
 

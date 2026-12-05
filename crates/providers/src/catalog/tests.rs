@@ -108,6 +108,14 @@ fn openai_gpt_61_sol_standard_rates_include_disjoint_cache_buckets() {
 fn unknown_models_and_ambiguous_cache_usage_have_no_cost() {
     assert!(calculate_usage_cost("other", "unknown", usage(1, 1, 0, 0, None)).is_none());
     assert!(
+        calculate_usage_cost(
+            "anthropic",
+            super::DEFAULT_ANTHROPIC_MODEL,
+            usage(20_000, 10_000, 150_000, 0, None),
+        )
+        .is_none()
+    );
+    assert!(
         calculate_usage_cost("openai", "gpt-6-astra", usage(272_001, 0, 0, 0, None),).is_none()
     );
     assert!(
@@ -180,28 +188,25 @@ fn cost_rounds_once_half_up_and_returns_none_on_overflow() {
 }
 
 #[test]
-fn default_models_are_priced_at_their_published_rates() {
-    let haiku = calculate_usage_cost(
-        "anthropic",
-        super::DEFAULT_ANTHROPIC_MODEL,
-        usage(100_000, 100_000, 0, 0, None),
-    )
-    .unwrap();
-    assert_eq!(haiku.micros, 60_000);
-    // Cached tokens count toward Haiku's 100K long-context threshold.
-    assert!(
+fn default_model_estimates_pin_the_catalog_rates() {
+    assert_eq!(
         calculate_usage_cost(
             "anthropic",
             super::DEFAULT_ANTHROPIC_MODEL,
-            usage(20_000, 10_000, 150_000, 0, None),
+            usage(100_000, 100_000, 0, 0, None),
         )
-        .is_none()
+        .unwrap()
+        .micros,
+        60_000
     );
-    let luna = calculate_usage_cost(
-        "openai",
-        super::DEFAULT_OPENAI_MODEL,
-        usage(200_000, 200_000, 0, 0, None),
-    )
-    .unwrap();
-    assert_eq!(luna.micros, 120_000);
+    assert_eq!(
+        calculate_usage_cost(
+            "openai",
+            super::DEFAULT_OPENAI_MODEL,
+            usage(200_000, 200_000, 0, 0, None),
+        )
+        .unwrap()
+        .micros,
+        120_000
+    );
 }

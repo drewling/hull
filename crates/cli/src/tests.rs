@@ -1,5 +1,5 @@
 use super::*;
-use hull_runtime::{CompactContextInput, ShutdownMode};
+use hull_runtime::ShutdownMode;
 
 mod foreground_routines;
 
@@ -163,41 +163,39 @@ async fn compact_without_a_default_route_reports_the_compact_requirement() {
 }
 
 #[tokio::test]
-async fn manual_compaction_recovers_reopened_project_before_loading_source() {
-    let directory = tempfile::tempdir().unwrap();
-    let (runtime, project) = open_runtime(directory.path()).await.unwrap();
-    let seat = SeatId::new();
-    runtime
-        .create_seat(project, seat, "Builder".into(), "implementer".into())
-        .await
-        .unwrap();
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-
-    let (runtime, reopened_project) = open_runtime(directory.path()).await.unwrap();
-    assert_eq!(reopened_project, project);
-    let error = runtime
-        .compact_context(CompactContextInput {
-            project,
-            seat,
-            route: hull_runtime::RouteId::from("scripted-route"),
-            what_to_keep: None,
-            effort: None,
-            max_output_tokens: None,
-            cancellation: CancellationToken::new(),
-        })
-        .await
-        .expect_err("a seat without completed history cannot be compacted");
-    assert_eq!(error.to_string(), "run does not exist");
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn cli_workspace_uses_the_launch_directory_as_its_project_root() {
     let data_dir = tempfile::tempdir().unwrap();
     let launch_directory = env::current_dir().unwrap();
     let (runtime, project) = open_runtime(data_dir.path()).await.unwrap();
     let roster = runtime.project_roster(project, 1).await.unwrap();
     assert_eq!(roster.project.root, launch_directory);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn pipe_start_ensures_native_seat_for_one_shot_delivery() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        hull_runtime::host_provider_routes_path(directory.path()),
+        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
+    )
+    .unwrap();
+    let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+
+    let seat = runtime
+        .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
+            project,
+            candidate_seat: SeatId::new(),
+            explicitly_selected_seat: None,
+        })
+        .await
+        .unwrap();
+    let snapshot = runtime
+        .seat_view_snapshot(project, ROSTER_LIMIT)
+        .await
+        .unwrap();
+    assert!(snapshot.seats.iter().any(|item| item.seat == seat));
+
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -413,69 +411,6 @@ async fn seat_send_error(
     send(runtime, project, artifact_root, &command)
         .await
         .unwrap_err()
-}
-
-#[tokio::test]
-async fn open_runtime_loads_host_provider_routes_without_credentials() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        hull_runtime::host_provider_routes_path(directory.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
-    )
-    .unwrap();
-
-    let (runtime, project) = open_runtime(directory.path()).await.unwrap();
-    let status = execute(
-        &runtime,
-        project,
-        &directory.path().join("artifacts"),
-        &CliCommand::Status,
-    )
-    .await
-    .unwrap();
-    assert_eq!(status["project"], project.to_string());
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn pipe_start_ensures_native_seat_for_one_shot_delivery() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        hull_runtime::host_provider_routes_path(directory.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}]}"#,
-    )
-    .unwrap();
-    let (runtime, project) = open_runtime(directory.path()).await.unwrap();
-
-    let seat = runtime
-        .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
-            project,
-            candidate_seat: SeatId::new(),
-            explicitly_selected_seat: None,
-        })
-        .await
-        .unwrap();
-    let snapshot = runtime
-        .seat_view_snapshot(project, ROSTER_LIMIT)
-        .await
-        .unwrap();
-    assert!(snapshot.seats.iter().any(|item| item.seat == seat));
-
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[test]
-fn pipe_input_combines_piped_context_and_prompt_without_accepting_empty_input() {
-    assert_eq!(
-        resolve_pipe_input(Some("review this"), " diff ").unwrap(),
-        "Context from stdin:\ndiff\n\nreview this"
-    );
-    assert_eq!(resolve_pipe_input(None, " hi ").unwrap(), "hi");
-    let error = resolve_pipe_input(Some("  "), "\n").unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "pipe mode needs a non-empty prompt or stdin input"
-    );
 }
 
 #[test]

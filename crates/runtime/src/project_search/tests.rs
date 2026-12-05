@@ -192,7 +192,7 @@ fn grep_counts_matches_past_the_former_per_file_limit() {
 }
 
 #[test]
-fn project_search_and_glob_disclose_scan_budget_exhaustion() {
+fn list_grep_and_glob_disclose_scan_budget_exhaustion() {
     let temp = tempfile::tempdir().unwrap();
     let entries = crate::filesystem_scan::max_scan_entries() + 64;
     for index in 0..entries {
@@ -203,6 +203,7 @@ fn project_search_and_glob_disclose_scan_budget_exhaustion() {
         .unwrap();
     }
 
+    crate::project_list_dir::tests::assert_budget_exhaustion(temp.path(), entries);
     let grep = grep_sync(
         temp.path(),
         None,

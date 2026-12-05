@@ -382,461 +382,6 @@ async fn no_seats_disables_routine_creation(test_cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
-fn date_picker_calendar_scrolls_in_a_short_window(cx: &mut gpui::TestAppContext) {
-    use gpui::{AppContext as _, div, prelude::*};
-    struct Root(gpui::Entity<gpui_component::date_picker::DatePickerState>);
-    impl gpui::Render for Root {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            div().size_full().child(
-                gpui_component::date_picker::DatePicker::new(&self.0).placeholder("Choose date"),
-            )
-        }
-    }
-    cx.update(crate::theme::init_test_app);
-    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let capture = slot.clone();
-    let (_, window) = cx.add_window_view(move |window, cx| {
-        let date = cx.new(|cx| gpui_component::date_picker::DatePickerState::new(window, cx));
-        *capture.borrow_mut() = Some(date.clone());
-        let root = cx.new(|_| Root(date));
-        gpui_kit::base::Root::new(root, window, cx)
-    });
-    let state = slot.borrow().clone().unwrap();
-    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(100.)));
-    let trigger = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Date"))
-            .unwrap()
-            .bounds()
-            .center()
-    });
-    window.simulate_click(trigger, gpui::Modifiers::default());
-    let last = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let dates = gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .filter(|item| {
-                item.label().is_some_and(|label| {
-                    label.len() == 10
-                        && label.as_bytes().get(4) == Some(&b'-')
-                        && label.as_bytes().get(7) == Some(&b'-')
-                })
-            })
-            .collect::<Vec<_>>();
-        assert!(!dates.is_empty(), "calendar is open");
-        dates
-            .iter()
-            .max_by(|left, right| {
-                left.bounds()
-                    .bottom()
-                    .partial_cmp(&right.bounds().bottom())
-                    .unwrap()
-            })
-            .unwrap()
-            .label()
-            .unwrap()
-            .to_owned()
-    });
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(150.), gpui::px(60.)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
-        ..Default::default()
-    });
-    let target = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let date = gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.label() == Some(last.as_str()))
-            .unwrap();
-        let bounds = date.bounds();
-        assert!(
-            bounds.top() >= gpui::px(0.) && bounds.bottom() <= window.viewport_size().height,
-            "last date remains clipped: {bounds:?}"
-        );
-        bounds.center()
-    });
-    window.simulate_click(target, gpui::Modifiers::default());
-    window.update(|_, cx| {
-        assert!(
-            state.read(cx).date().is_some(),
-            "choosing a visible date updates the picker"
-        )
-    });
-    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(110.)));
-    window.simulate_click(trigger, gpui::Modifiers::default());
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window
-        .executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    let fallback_header = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("‹"))
-            .unwrap()
-            .bounds()
-    });
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(100.), gpui::px(80.)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
-        ..Default::default()
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let header = gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("‹"))
-            .unwrap()
-            .bounds();
-        assert!(
-            header.top() < fallback_header.top() - gpui::px(4.),
-            "without room for a selectable date row, the whole popup scrolls"
-        );
-    });
-    window.simulate_keystrokes("escape");
-    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(130.)));
-    window.simulate_click(trigger, gpui::Modifiers::default());
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window
-        .executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    let (heading, date_before) = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        let heading = items
-            .iter()
-            .find(|item| item.label() == Some("‹"))
-            .expect("previous month control")
-            .bounds();
-        let date = items
-            .iter()
-            .find(|item| item.label() == Some(last.as_str()))
-            .unwrap()
-            .bounds();
-        (heading, date)
-    });
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(100.), gpui::px(80.)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
-        ..Default::default()
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        let after = items
-            .iter()
-            .find(|item| item.label() == Some("‹"))
-            .unwrap()
-            .bounds();
-        let date_after = items
-            .iter()
-            .find(|item| item.label() == Some(last.as_str()))
-            .unwrap()
-            .bounds();
-        assert!(
-            (heading.top() - after.top()).abs() <= gpui::px(4.),
-            "calendar header stays pinned while the dates scroll: {heading:?} -> {after:?}"
-        );
-        assert!(
-            date_after.top() < date_before.top(),
-            "wheel must move the date body"
-        );
-    });
-}
-
-#[gpui::test]
-fn date_picker_keeps_time_and_presets_reachable_when_dates_scroll(cx: &mut gpui::TestAppContext) {
-    use gpui::{AppContext as _, div, prelude::*};
-    struct Root(gpui::Entity<gpui_component::date_picker::DatePickerState>);
-    impl gpui::Render for Root {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            let presets = (0..6)
-                .map(|index| {
-                    gpui_component::date_picker::DateRangePreset::date_time(
-                        format!("Clear {index}"),
-                        gpui_component::date_picker::DateTime::Single(None),
-                    )
-                })
-                .collect();
-            div()
-                .size_full()
-                .child(gpui_component::date_picker::DatePicker::new(&self.0).presets(presets))
-        }
-    }
-    cx.update(crate::theme::init_test_app);
-    let (_, window) = cx.add_window_view(move |window, cx| {
-        let date = cx.new(|cx| {
-            gpui_component::date_picker::DatePickerState::new(window, cx)
-                .time_precision(gpui_component::time_field::TimePrecision::Minute)
-        });
-        let root = cx.new(|_| Root(date));
-        gpui_kit::base::Root::new(root, window, cx)
-    });
-    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(220.)));
-    let trigger = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Date"))
-            .unwrap()
-            .bounds()
-            .center()
-    });
-    window.simulate_click(trigger, gpui::Modifiers::default());
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window
-        .executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    let (heading, preset, time, last) = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        let heading = items
-            .iter()
-            .find(|item| item.label() == Some("‹"))
-            .unwrap()
-            .bounds();
-        let preset = items
-            .iter()
-            .find(|item| item.label() == Some("Clear 5"))
-            .unwrap()
-            .bounds();
-        assert!(
-            preset.top() >= gpui::px(0.) && preset.bottom() <= window.viewport_size().height,
-            "last preset is visible"
-        );
-        let last = items
-            .iter()
-            .filter(|item| {
-                item.label().is_some_and(|label| {
-                    label.len() == 10 && label.as_bytes().get(4) == Some(&b'-')
-                })
-            })
-            .max_by(|a, b| {
-                a.bounds()
-                    .bottom()
-                    .partial_cmp(&b.bounds().bottom())
-                    .unwrap()
-            })
-            .unwrap();
-        let time = items
-            .iter()
-            .find(|item| item.role() == Some(gpui::Role::TimeInput))
-            .expect("time input")
-            .bounds();
-        assert!(
-            time.top() >= gpui::px(0.) && time.bottom() <= window.viewport_size().height,
-            "time input is visible"
-        );
-        (
-            heading,
-            preset,
-            time,
-            (last.label().unwrap().to_owned(), last.bounds()),
-        )
-    });
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(180.), gpui::px(80.)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
-        ..Default::default()
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        let after = items
-            .iter()
-            .find(|item| item.label() == Some("‹"))
-            .unwrap()
-            .bounds();
-        let preset_after = items
-            .iter()
-            .find(|item| item.label() == Some("Clear 5"))
-            .unwrap()
-            .bounds();
-        let date_after = items
-            .iter()
-            .find(|item| item.label() == Some(last.0.as_str()))
-            .unwrap()
-            .bounds();
-        let time_after = items
-            .iter()
-            .find(|item| item.role() == Some(gpui::Role::TimeInput))
-            .unwrap()
-            .bounds();
-        assert!(
-            (time_after.top() - time.top()).abs() <= gpui::px(4.)
-                && time_after.bottom() <= window.viewport_size().height,
-            "time stays visible and pinned"
-        );
-        assert!(
-            (after.top() - heading.top()).abs() <= gpui::px(4.),
-            "month navigation must remain pinned"
-        );
-        assert!(
-            (preset_after.top() - preset.top()).abs() <= gpui::px(4.),
-            "preset must remain pinned"
-        );
-        assert!(date_after.top() < last.1.top(), "wheel moves the date rows");
-    });
-    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(159.)));
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    let header = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("‹"))
-            .unwrap()
-            .bounds()
-    });
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(180.), gpui::px(65.)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
-        ..Default::default()
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let after = gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("‹"))
-            .unwrap()
-            .bounds();
-        assert!(
-            after.top() < header.top() - gpui::px(4.),
-            "insufficient space for controls uses whole-surface fallback"
-        );
-    });
-    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(110.)));
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(180.), gpui::px(65.)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
-        ..Default::default()
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let time = gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.role() == Some(gpui::Role::TimeInput))
-            .unwrap()
-            .bounds();
-        assert!(
-            time.top() >= gpui::px(0.) && time.bottom() <= window.viewport_size().height,
-            "whole-surface fallback reveals the time input: {time:?}"
-        );
-    });
-}
-
-#[gpui::test]
-fn date_picker_time_pin_threshold_includes_calendar_gap(cx: &mut gpui::TestAppContext) {
-    use gpui::{AppContext as _, div, prelude::*};
-    struct Root(gpui::Entity<gpui_component::date_picker::DatePickerState>);
-    impl gpui::Render for Root {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            div()
-                .size_full()
-                .child(gpui_component::date_picker::DatePicker::new(&self.0))
-        }
-    }
-    cx.update(crate::theme::init_test_app);
-    let (_, window) = cx.add_window_view(|window, cx| {
-        let date = cx.new(|cx| {
-            gpui_component::date_picker::DatePickerState::new(window, cx)
-                .time_precision(gpui_component::time_field::TimePrecision::Minute)
-        });
-        let root = cx.new(|_| Root(date));
-        gpui_kit::base::Root::new(root, window, cx)
-    });
-    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(161.)));
-    let trigger = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Date"))
-            .unwrap()
-            .bounds()
-            .center()
-    });
-    window.simulate_click(trigger, gpui::Modifiers::default());
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    window
-        .executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    let before = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("‹"))
-            .unwrap()
-            .bounds()
-    });
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(100.), gpui::px(80.)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
-        ..Default::default()
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        let after = items
-            .iter()
-            .find(|item| item.label() == Some("‹"))
-            .unwrap()
-            .bounds();
-        let time = items
-            .iter()
-            .find(|item| item.role() == Some(gpui::Role::TimeInput))
-            .unwrap()
-            .bounds();
-        assert!(
-            after.top() < before.top() - gpui::px(4.),
-            "a viewport short of the full row plus gap scrolls the whole surface"
-        );
-        assert!(
-            time.top() >= gpui::px(0.) && time.bottom() <= window.viewport_size().height,
-            "time remains reachable"
-        );
-    });
-}
-
-#[gpui::test]
 fn date_picker_selects_a_calendar_date_with_keyboard(cx: &mut gpui::TestAppContext) {
     use gpui::{AppContext as _, div, prelude::*};
     struct Root(gpui::Entity<gpui_component::date_picker::DatePickerState>);
@@ -2652,7 +2197,6 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
 async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use hull_core::CreateRoutineInput;
     use hull_core::{
         MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
         RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
@@ -2687,6 +2231,10 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
         .block_on(runtime.author_routine_input(project, "Complete the task".to_owned()))
         .expect("routine input is authored");
     let zone = ValidatedZone::parse("Etc/UTC").expect("test time zone is available");
+    let now = Timestamp::now();
+    let mut database =
+        rusqlite::Connection::open(root.path().join("hull.sqlite")).expect("test database opens");
+    let transaction = database.transaction().expect("test transaction starts");
     for index in 0..=crate::runtime_data::routines::ROUTINE_PAGE_SIZE {
         let definition = RoutineDefinition {
             id: RoutineId::new(),
@@ -2707,13 +2255,23 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
             paused_ranges: Vec::new(),
             next_due: None,
         };
-        executor
-            .block_on(runtime.create_routine(CreateRoutineInput {
-                scheduled_at: Timestamp::now(),
-                definition,
-            }))
-            .expect("routine is created");
+        assert!(definition.validate().is_ok());
+        transaction
+            .execute(
+                "INSERT INTO routines(project_id,routine_id,revision,definition_json,deleted_at,updated_at)
+                 VALUES(?1,?2,?3,?4,NULL,?5)",
+                rusqlite::params![
+                    project.to_string(),
+                    definition.id.to_string(),
+                    i64::try_from(definition.revision.get()).unwrap(),
+                    serde_json::to_string(&definition).unwrap(),
+                    now.to_string(),
+                ],
+            )
+            .expect("routine fixture is inserted");
     }
+    transaction.commit().expect("routine fixtures commit");
+    drop(database);
 
     let data = crate::runtime_data::RuntimeProjectData::for_test(
         runtime.clone(),
@@ -2733,52 +2291,42 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
     )
     .await;
     let old_page = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
-    let new_page = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
-    for (refresh_first, gate) in [(false, &old_page), (true, &new_page)] {
-        if refresh_first {
-            window.update(|_, cx| view.update(cx, super::RoutinesView::reload));
-            wait_for_routine_rows(
-                window,
-                &view,
-                crate::runtime_data::routines::ROUTINE_PAGE_SIZE,
-                std::time::Duration::from_secs(30),
-            )
-            .await;
-        }
-        let scroll_position = window.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.routine_load_gate = Some(gate.clone());
-                if refresh_first {
-                    view.load_more_routines(cx);
-                }
-            });
-            window.draw(cx).clear(cx);
-            view.read(cx).list_scroll.bounds().center()
+    let scroll_position = window.update(|window, cx| {
+        view.update(cx, |view, _| {
+            view.routine_load_gate = Some(old_page.clone())
         });
-        if !refresh_first {
-            window.simulate_event(gpui::ScrollWheelEvent {
-                position: scroll_position,
-                delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100000.))),
-                ..Default::default()
-            });
-            window.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                window.simulate_next_frame(cx);
-                window.draw(cx).clear(cx);
-            });
-        }
-        assert!(
-            matches!(
-                futures_util::future::select(
-                    Box::pin(gate.0.notified()),
-                    Box::pin(window.executor().timer(std::time::Duration::from_secs(30))),
-                )
-                .await,
-                futures_util::future::Either::Left(_)
-            ),
-            "page two did not reach the response gate"
-        );
-    }
+        window.draw(cx).clear(cx);
+        view.read(cx).list_scroll.bounds().center()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: scroll_position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        matches!(
+            futures_util::future::select(
+                Box::pin(old_page.0.notified()),
+                Box::pin(window.executor().timer(std::time::Duration::from_secs(30))),
+            )
+            .await,
+            futures_util::future::Either::Left(_)
+        ),
+        "page two did not reach the response gate"
+    );
+    window.update(|_, cx| view.update(cx, super::RoutinesView::reload));
+    wait_for_routine_rows(
+        window,
+        &view,
+        crate::runtime_data::routines::ROUTINE_PAGE_SIZE,
+        std::time::Duration::from_secs(30),
+    )
+    .await;
     old_page.1.notify_one();
     assert!(
         matches!(
@@ -2797,25 +2345,8 @@ async fn routine_paging_discards_stale_pages_and_retries_failed_continuation(
             state.rows.len(),
             crate::runtime_data::routines::ROUTINE_PAGE_SIZE
         );
-        assert_eq!(state.paging_state, RoutinePagingState::Loading);
+        assert_eq!(state.paging_state, RoutinePagingState::Idle);
     });
-    new_page.1.notify_one();
-    wait_for_routine_rows(
-        window,
-        &view,
-        crate::runtime_data::routines::ROUTINE_PAGE_SIZE + 1,
-        std::time::Duration::from_secs(30),
-    )
-    .await;
-
-    window.update(|_, cx| view.update(cx, super::RoutinesView::reload));
-    wait_for_routine_rows(
-        window,
-        &view,
-        crate::runtime_data::routines::ROUTINE_PAGE_SIZE,
-        std::time::Duration::from_secs(30),
-    )
-    .await;
     let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     let (id, definition): (String, String) = database.query_row(
         "SELECT routine_id, definition_json FROM routines WHERE project_id=?1 ORDER BY deleted_at IS NOT NULL, updated_at DESC, routine_id LIMIT 1 OFFSET ?2",

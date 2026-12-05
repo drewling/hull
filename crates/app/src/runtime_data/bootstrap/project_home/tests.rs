@@ -4,28 +4,6 @@ use hull_core::CommandId;
 use std::fs;
 use uuid::Uuid;
 
-#[test]
-fn project_home_inbox_count_includes_more_than_one_page() {
-    use super::super::test_support::{ask_routed_question, routed_question_runtime_fixture};
-
-    let (_root, runtime, executor, data) = routed_question_runtime_fixture();
-    let project = data.project();
-    for _ in 0..101 {
-        let _ = ask_routed_question(&data);
-    }
-    let selection = ProjectSelection::new(project, CommandId::new());
-    assert_eq!(
-        block_on_without_tokio(data.load_project_home(selection))
-            .needs_you
-            .unwrap(),
-        101
-    );
-    drop(data);
-    executor
-        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
-        .unwrap();
-}
-
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,

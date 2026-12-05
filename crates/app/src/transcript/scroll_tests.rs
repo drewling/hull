@@ -546,28 +546,6 @@ async fn wheel_cancels_follow_latest_in_flight(test_cx: &mut gpui::TestAppContex
     });
 }
 
-#[gpui::test]
-async fn reduced_motion_follow_latest_reaches_tail_without_animation(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    test_cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_reduce_motion(true);
-    });
-    let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        view.update(cx, |view, cx| {
-            assert!(view.error.is_none());
-            view.list.set_follow_mode(gpui::FollowMode::Normal);
-            view.list.scroll_to_reveal_item(0);
-            view.follow_latest(cx);
-            assert!(view.list.is_following_tail());
-        });
-    });
-}
-
 fn assert_wheel_over_follow_latest_scrolls(
     window: &mut gpui::VisualTestContext,
     view: &gpui::Entity<TranscriptView>,

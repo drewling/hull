@@ -71,7 +71,7 @@ elif '--extract-certificates=' in ' '.join(sys.argv):
     prefix = next(x.split('=', 1)[1] for x in sys.argv if x.startswith('--extract-certificates='))
     pathlib.Path(prefix + '0').write_bytes(os.environ['FAKE_CERTIFICATE'].encode())
 elif '-dv' in sys.argv:
-    print('Identifier=com.hull.desktop.dev', file=sys.stderr)
+    print('Identifier=com.hull.desktop.app', file=sys.stderr)
 elif '--verify' in sys.argv:
     import time
     marker = os.environ.get('FAKE_VERIFY_MARKER')

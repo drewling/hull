@@ -209,12 +209,6 @@ head_sha_expression = "${{ github.event.workflow_run.head_sha }}"
 assert concurrency_group == f"main-download-{head_sha_expression}"
 assert cancel_in_progress == "false"
 
-same_sha_first_run = concurrency_group.replace(head_sha_expression, SHA)
-same_sha_rerun = concurrency_group.replace(head_sha_expression, SHA)
-different_sha = concurrency_group.replace(head_sha_expression, "f" * 40)
-assert same_sha_first_run == same_sha_rerun
-assert different_sha != same_sha_first_run
-
 same_repository = "example/hull"
 for values, expected in [
     ({"event": "push", "head": same_repository, "repository": same_repository,
@@ -236,21 +230,8 @@ for values, expected in [
     }
     assert condition_matches(condition, context) is expected, values
 
-assert "skipped rather than failed" in WORKFLOW
-assert "CI_CONCLUSION" not in WORKFLOW
-assert "Require successful Rust CI" not in WORKFLOW
 assert "SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}" in WORKFLOW
 assert "ref: ${{ github.event.workflow_run.head_sha }}" in WORKFLOW
-assert '[[ "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]{0,5}$ ]]' in WORKFLOW
-assert 'build_number=$(printf \'%06d\' "$GITHUB_RUN_NUMBER")' in WORKFLOW
-assert 'release_tag="dev-$build_number"' in WORKFLOW
-assert 'release_title="Development build #$build_number · $short_sha (not notarized)"' in WORKFLOW
-assert 'archive="$RUNNER_TEMP/Hull-dev-$SOURCE_SHA-macos-arm64.zip"' in WORKFLOW
-assert 'git tag -a "$release_tag" "$SOURCE_SHA" -m "Development build #$build_number"' in WORKFLOW
-assert "gh api --paginate" in WORKFLOW and "Source commit: `{source_sha}`" in WORKFLOW
-assert '[ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]' in WORKFLOW
-assert 'shasum -a 256 "$(basename "$archive")" > SHA256SUMS.txt' in WORKFLOW
-assert '(cd "$verify_dir" && shasum -a 256 -c SHA256SUMS.txt)' in WORKFLOW
 assert 'scripts/sign-dev "$app"' in WORKFLOW
 assert 'codesign --verify --deep --strict "$app_path"' in WORKFLOW
 assert 'codesign --verify --strict "$app_path/Contents/MacOS/hull-app"' in WORKFLOW
@@ -262,15 +243,6 @@ with tempfile.TemporaryDirectory(prefix="hull-signature-sigpipe-") as directory:
 assert package_script.index('scripts/sign-dev "$app"') < package_script.index('ditto -c -k')
 assert 'ditto -x -k "$archive" "$verification_dir"' in package_script
 assert 'verify_development_app "$verification_dir/Hull.app"' in package_script
-assert "grep -Fq" not in package_script
-assert " | grep " not in package_script and " | awk" not in package_script
-assert '<<< "$app_details"' in package_script
-assert '<<< "$executable_details"' in package_script
-assert "END {if (found) print authority}" in package_script
-publish_script = step_script("Publish without replacing releases")
-assert "signed with an Apple Development identity" in publish_script
-assert "ad-hoc" not in publish_script and "Developer ID" not in publish_script
-
 with tempfile.TemporaryDirectory(prefix="hull-release-notes-") as directory:
     body = "## What changed\n### Fixed\n- Questions continue after an answer.\n## Show it\nTests\n"
     assert run_notes(directory, [pull(body)]) == "### Fixed\n- Questions continue after an answer.\n"

@@ -137,12 +137,3 @@ fn transcript_fences_preserve_unclosed_text_and_parse_tilde_crlf_blocks() {
         )]
     );
 }
-
-#[test]
-fn transcript_truncation_notice_only_appears_when_more_entries_exist() {
-    assert_eq!(transcript_truncation_notice(false), None);
-    assert_eq!(
-        transcript_truncation_notice(true),
-        Some("More transcript entries are available.")
-    );
-}

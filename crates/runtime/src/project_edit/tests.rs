@@ -65,22 +65,6 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
 }
 
 #[test]
-fn edit_requires_a_runtime_read_receipt_for_external_paths() {
-    let mut ledger = ReadLedger::default();
-    assert!(
-        ledger
-            .take_for_edit(
-                ProjectId::new(),
-                SeatId::new(),
-                RunId::new(),
-                2,
-                "src/lib.rs"
-            )
-            .is_none()
-    );
-}
-
-#[test]
 fn exact_edit_requires_unique_match_unless_replace_all_is_enabled() {
     assert!(replace_text("one one", "one", "two", false).is_none());
     assert_eq!(

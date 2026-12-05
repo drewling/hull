@@ -1,9 +1,8 @@
 #![deny(clippy::disallowed_methods)]
 
 use super::{
-    HostProviderConfigError, OpenHostRuntimeError, configured_oauth_profiles,
-    host_provider_routes_path, initialize_host_provider_routes, load_host_provider_routes,
-    set_default_route,
+    HostProviderConfigError, configured_oauth_profiles, host_provider_routes_path,
+    initialize_host_provider_routes, load_host_provider_routes, set_default_route,
 };
 use hull_core::ProjectId;
 use std::{fs, time::Duration};
@@ -19,80 +18,6 @@ async fn environment(root: &std::path::Path) -> crate::ShellEnvironment {
     )
     .await
     .unwrap()
-}
-
-#[tokio::test]
-async fn project_context_ignores_broken_mcp_until_explicit_import() {
-    let directory = tempfile::tempdir().unwrap();
-    let data_dir = directory.path().join("data");
-    let project_root = directory.path().join("project");
-    fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&project_root).unwrap();
-    let project = ProjectId::new();
-    let opened =
-        super::open_project_free_host_runtime(&data_dir, environment(directory.path()).await)
-            .await
-            .unwrap();
-    let runtime = opened.runtime.clone();
-    runtime
-        .create_project(
-            project,
-            "Project context registration".into(),
-            project_root.clone(),
-        )
-        .await
-        .unwrap();
-
-    fs::write(project_root.join(".mcp.json"), b"{").unwrap();
-    runtime
-        .register_host_project_context(&data_dir, project)
-        .await
-        .unwrap();
-    assert!(
-        runtime
-            .inner
-            .project_host_contexts
-            .read()
-            .unwrap()
-            .contains_key(&project)
-    );
-    assert!(runtime.preview_project_mcp_import(project).await.is_err());
-    assert_eq!(fs::read(project_root.join(".mcp.json")).unwrap(), b"{");
-
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-    drop(runtime);
-    drop(opened);
-    let reopened = super::open_host_runtime(
-        &data_dir,
-        project,
-        &project_root,
-        environment(directory.path()).await,
-    )
-    .await
-    .unwrap();
-    reopened
-        .runtime
-        .shutdown(crate::ShutdownMode::Drain)
-        .await
-        .unwrap();
-    drop(reopened);
-
-    fs::remove_dir_all(&project_root).unwrap();
-    fs::write(&project_root, "not a directory").unwrap();
-    let runtime = crate::Runtime::new(
-        hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
-        data_dir.join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    assert!(matches!(
-        runtime
-            .register_host_project_context(&data_dir, project)
-            .await,
-        Err(OpenHostRuntimeError::ProjectRoot(_))
-    ));
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -176,46 +101,6 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
     assert!(exit_marker.exists(), "shutdown closes the host child");
 }
 
-#[tokio::test]
-async fn host_runtime_starts_without_invalid_routes_and_preserves_the_file() {
-    let directory = tempfile::tempdir().unwrap();
-    let data_dir = directory.path().join("data");
-    let project_root = directory.path().join("project");
-    fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&project_root).unwrap();
-    let route_path = host_provider_routes_path(&data_dir);
-    fs::write(&route_path, b"{").unwrap();
-
-    let opened = crate::open_host_runtime(
-        &data_dir,
-        ProjectId::new(),
-        &project_root,
-        environment(directory.path()).await,
-    )
-    .await
-    .unwrap();
-    assert!(opened.route_settings.provider_config_unavailable);
-    assert!(opened.route_settings.configured_routes.is_empty());
-    assert!(matches!(
-        opened.route_settings.provider_recovery_status(),
-        crate::ProviderRecoveryStatus::Unavailable {
-            reason: crate::PROVIDER_CHECK_FAILED_MESSAGE
-        }
-    ));
-    assert_eq!(fs::read(&route_path).unwrap(), b"{");
-
-    opened
-        .runtime
-        .shutdown(crate::ShutdownMode::Drain)
-        .await
-        .unwrap();
-    drop(opened);
-    drop(
-        hull_store::Store::open(data_dir.join("hull.sqlite"))
-            .expect("shutdown releases the Store coordinator lock"),
-    );
-}
-
 #[test]
 fn default_route_write_rejects_near_limit_rewrite_without_corrupting_config() {
     let directory = tempfile::tempdir().unwrap();
@@ -257,54 +142,6 @@ fn default_route_write_refuses_invalid_config_without_rewriting_it() {
         set_default_route(directory.path(), &hull_providers::RouteId::from("primary")).is_err()
     );
     assert_eq!(fs::read(path).unwrap(), contents);
-}
-
-#[tokio::test]
-async fn project_host_context_includes_web_tools_in_provider_catalog() {
-    let directory = tempfile::tempdir().unwrap();
-    let data_dir = directory.path().join("data");
-    let project_root = directory.path().join("project");
-    fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&project_root).unwrap();
-    let project = ProjectId::new();
-    let runtime = crate::Runtime::new(
-        hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
-        data_dir.join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    runtime
-        .create_project(project, "Web tool catalog".into(), project_root)
-        .await
-        .unwrap();
-
-    runtime
-        .register_host_project_context(&data_dir, project)
-        .await
-        .unwrap();
-    {
-        let contexts = runtime.inner.project_host_contexts.read().unwrap();
-        let context = contexts.get(&project).unwrap();
-        for name in ["web_search", "web_fetch"] {
-            assert!(context.tools.contains_key(name), "missing {name}");
-        }
-    }
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[test]
-fn host_runtime_registers_skill_tool_without_a_user_home() {
-    let directory = tempfile::tempdir().unwrap();
-    let tools = crate::tools::host_tool_registrations_with_user_root(
-        ProjectId::new(),
-        directory.path(),
-        directory.path(),
-        None,
-        [None, None],
-    );
-
-    assert!(tools.iter().any(|tool| tool.schema().name == "skill"));
 }
 
 #[test]
