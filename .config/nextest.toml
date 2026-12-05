@@ -1,11 +1,11 @@
 [profile.default]
+# Local builds and CI shards share a Mac. Extra workers previously caused timeouts.
+test-threads = 5
 slow-timeout = { period = "60s", terminate-after = 3 }
 
 [profile.ci]
 # Every test gets two retries in CI: process-spawning and GPUI tests flake when the shared Mac is busy (flaky is reported, not failed).
 retries = 2
-# Two CI runs share this Mac: 5 test threads each keeps load near the core count (load 90 caused timeouts).
-test-threads = 5
 fail-fast = false
 failure-output = "final"
 status-level = "retry"

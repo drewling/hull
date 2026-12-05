@@ -148,6 +148,19 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
         self.assertEqual(return_codes, [0, 0])
         self.assertCountEqual(self.log.read_text().splitlines(), [str(self.binary), str(self.child)])
 
+    def test_suite_stops_before_running_tests_when_cli_signing_fails(self):
+        suite = self.runner.with_name("test")
+        shutil.copy2(ROOT / "scripts/test", suite)
+        cargo_log = self.root / "cargo.log"
+        self.tool(self.root / "tools" / "cargo", '#!/bin/sh\necho "$*" >> "$FAKE_CARGO_LOG"\n')
+        result = subprocess.run([suite], env=dict(
+            self.env, GITHUB_ACTIONS="true", CARGO_TARGET_DIR=str(self.root),
+            FAKE_CARGO_LOG=str(cargo_log), FAKE_LSOF_ERROR="1",
+        ), capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot sign an executable in use", result.stderr)
+        self.assertNotIn("nextest run", cargo_log.read_text())
+
     def test_signing_helpers_use_account_home_but_child_keeps_scratch_home(self):
         subprocess.run([self.runner, self.binary], env=self.env, check=True)
         account_home = pwd.getpwuid(os.getuid()).pw_dir
