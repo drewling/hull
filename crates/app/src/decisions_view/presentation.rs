@@ -50,12 +50,8 @@ impl DecisionsView {
         self.reload(false, cx);
     }
 
-    fn render_tabs(&self, _window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        #[cfg(target_os = "macos")]
-        let glass = crate::composer_pill::control_glass::enabled(_window);
-        #[cfg(not(target_os = "macos"))]
-        let glass = false;
         let (tabs, track) = inbox_tab_shell(cx);
         let mut segments = track.track_focus(&self.segment_group_focus);
         let count = self.inbox_count(cx);
@@ -153,13 +149,10 @@ impl DecisionsView {
                 button = button.custom(
                     gpui_component::button::ButtonCustomVariant::new(cx)
                         .color(theme.raised.into())
-                        .hover(if glass { theme.raised } else { theme.hover }.into())
-                        .active(if glass { theme.raised } else { theme.selected }.into())
+                        .hover(theme.raised.into())
+                        .active(theme.raised.into())
                         .foreground(theme.text.into()),
                 );
-                if !glass && !self.state.answer_in_flight {
-                    button = button.bg(theme.raised);
-                }
             }
             segments = segments.child(button.tooltip("Switch tabs · ←/→"));
         }
@@ -235,7 +228,7 @@ impl Render for DecisionsView {
             .border_r_1()
             .border_color(theme.border)
             .child(Self::render_header())
-            .child(self.render_tabs(window, cx))
+            .child(self.render_tabs(cx))
             .child(self.render_list(window, cx).w_full().flex_1().min_h_0());
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
         let detail = self.render_detail(narrow, window, cx);

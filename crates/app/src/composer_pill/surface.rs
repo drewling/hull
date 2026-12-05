@@ -198,15 +198,14 @@ impl Composer {
         .child(label)
         .child(remove);
         #[cfg(target_os = "macos")]
-        let chip = chip.when(super::control_glass::enabled(window), |chip| {
-            chip.bg(theme.raised.opacity(0.))
-                .child(super::control_glass::underlay(
-                    format!("{}.attachment-glass", self.config.id_prefix),
-                    CONTROL_RADIUS,
-                    theme.raised.opacity(0.).into(),
-                    1.,
-                ))
-        });
+        let chip = chip
+            .bg(theme.raised.opacity(0.))
+            .child(super::control_glass::underlay(
+                format!("{}.attachment-glass", self.config.id_prefix),
+                CONTROL_RADIUS,
+                theme.raised.opacity(0.).into(),
+                1.,
+            ));
         chip.test_support().into_any_element()
     }
 

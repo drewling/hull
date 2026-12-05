@@ -333,9 +333,8 @@ impl Render for Notice {
             (text, witness)
         });
         #[cfg(target_os = "macos")]
-        let glass_id = ((self.front || in_flow)
-            && crate::composer_pill::control_glass::enabled(window))
-        .then(|| format!("hull-toast-glass-{:?}", cx.entity_id()));
+        let glass_id =
+            (self.front || in_flow).then(|| format!("hull-toast-glass-{:?}", cx.entity_id()));
         div()
             .debug_selector(|| "hull-toast-content".to_owned())
             .on_prepaint(move |bounds, window, cx| {
