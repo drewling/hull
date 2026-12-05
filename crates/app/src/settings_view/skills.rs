@@ -323,7 +323,7 @@ impl SkillsView {
         window.push_toast(
             crate::toast_stack::Notice::error()
                 .id1::<Self>(key)
-                .message(failure.to_string())
+                .message(failure.to_string()),
             cx,
         );
     }
