@@ -164,14 +164,7 @@ impl ModelPicker {
             ));
         }
         if self.discovery_cancellation.is_some() {
-            return Some(ModelMenuNotice::Busy(
-                if self.discovered_models.is_empty() {
-                    "Checking providers…"
-                } else {
-                    "Refreshing saved models…"
-                }
-                .to_owned(),
-            ));
+            return Some(ModelMenuNotice::Busy("Checking providers…".to_owned()));
         }
         if let Some(route) = self.signed_out_model_with_alternative() {
             return Some(ModelMenuNotice::Text(format!(

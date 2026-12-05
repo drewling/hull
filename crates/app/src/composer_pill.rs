@@ -63,8 +63,6 @@ pub(crate) enum ModelTag {
     Pending,
     /// The saved model's provider cannot be used right now.
     Offline,
-    /// This name comes from a previously recorded provider catalog.
-    LastRecorded,
 }
 
 impl ModelTag {
@@ -73,7 +71,6 @@ impl ModelTag {
             Self::Active => "Active",
             Self::Pending => "Pending",
             Self::Offline => "Offline",
-            Self::LastRecorded => "Last recorded",
         }
     }
 

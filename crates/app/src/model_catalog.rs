@@ -6,12 +6,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::runtime_data::RuntimeModelData;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ModelSource {
-    Live,
-    LastRecorded,
-}
-
 /// Why a route's list could not be loaded, in the provider-facing words the Runtime chose.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CatalogProblem {
@@ -24,7 +18,6 @@ pub(crate) struct CatalogProblem {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RouteCatalog {
     pub route: RouteId,
-    pub source: ModelSource,
     pub models: Vec<ProviderModel>,
     /// False when the endpoint did not confirm that the list is complete.
     pub complete: bool,
@@ -32,7 +25,7 @@ pub(crate) struct RouteCatalog {
 }
 
 impl RouteCatalog {
-    fn new(route: RouteId, source: ModelSource, answer: RouteModels) -> Self {
+    fn new(route: RouteId, answer: RouteModels) -> Self {
         let (models, complete, problem) = match answer.outcome {
             RouteModelDiscovery::Complete { models } => (models, true, None),
             RouteModelDiscovery::Incomplete { models } => (models, false, None),
@@ -48,7 +41,6 @@ impl RouteCatalog {
         };
         Self {
             route,
-            source,
             models,
             complete,
             problem,
@@ -59,7 +51,6 @@ impl RouteCatalog {
     pub(crate) fn live_models(route: RouteId, models: Vec<ProviderModel>) -> Self {
         Self {
             route,
-            source: ModelSource::Live,
             models,
             complete: true,
             problem: None,
@@ -69,7 +60,6 @@ impl RouteCatalog {
     fn unreachable(route: RouteId) -> Self {
         Self {
             route,
-            source: ModelSource::Live,
             models: Vec::new(),
             complete: false,
             problem: Some(CatalogProblem {
@@ -79,12 +69,6 @@ impl RouteCatalog {
             }),
         }
     }
-}
-
-/// The last complete live list the Runtime saved for this route's current settings.
-pub(crate) async fn recorded(data: &RuntimeModelData, route: RouteId) -> Option<RouteCatalog> {
-    let answer = data.cached_route_models(route.clone()).await.ok()??;
-    Some(RouteCatalog::new(route, ModelSource::LastRecorded, answer))
 }
 
 /// Asks the provider now. `None` means the request was cancelled and nothing should be shown.
@@ -100,7 +84,7 @@ pub(crate) async fn live(
         return None;
     }
     Some(match answer {
-        Ok(answer) => RouteCatalog::new(route, ModelSource::Live, answer),
+        Ok(answer) => RouteCatalog::new(route, answer),
         Err(_) => RouteCatalog::unreachable(route),
     })
 }

@@ -70,22 +70,6 @@ impl RuntimeModelData {
         RuntimeHostData::resolve_route_with_settings(settings, route_id)
     }
 
-    pub(crate) async fn cached_route_models(
-        &self,
-        route: RouteId,
-    ) -> Result<Option<RouteModels>, String> {
-        let runtime = self.runtime.clone();
-        self.tracker
-            .drain_operation(&self.executor, async move {
-                runtime
-                    .cached_route_models(route)
-                    .await
-                    .map_err(|error| error.to_string())
-            })
-            .await
-            .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
-    }
-
     pub(crate) async fn discover_route_models(
         &self,
         route: RouteId,

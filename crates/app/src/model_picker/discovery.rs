@@ -5,7 +5,7 @@ use hull_runtime::{HostProviderRouteSettings, RouteId, SeatModelSelectionView};
 use tokio_util::sync::CancellationToken;
 
 use super::{DiscoveredModel, ModelPicker};
-use crate::model_catalog::{self, ModelSource};
+use crate::model_catalog;
 
 /// Overall budget for listing every connected route before the picker stops waiting.
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -37,7 +37,7 @@ impl ModelPicker {
             .map(connected_routes)
             .unwrap_or_default()
             .into_iter()
-            .filter(|route| !self.has_live_models_for(route))
+            .filter(|route| !self.has_models_for(route))
             .collect::<Vec<_>>();
         let cancellation = CancellationToken::new();
         if !routes.is_empty() {
@@ -81,8 +81,8 @@ fn connected_routes(settings: &HostProviderRouteSettings) -> Vec<RouteId> {
     routes.into_iter().map(|route| route.id.clone()).collect()
 }
 
-/// Shows each route's last recorded list at once, then replaces it with the live list as each
-/// route answers. A route that fails keeps its recorded models and reports the provider's message.
+/// Lists each route live, showing its models as it answers. A failed route reports the provider's
+/// message and lists nothing.
 async fn discover(
     this: &WeakEntity<ModelPicker>,
     cx: &mut AsyncApp,
@@ -119,16 +119,6 @@ async fn discover(
         .ok();
         return;
     }
-    for route in &routes {
-        if let Some(recorded) = model_catalog::recorded(data, route.clone()).await {
-            this.update(cx, |this, cx| {
-                if !cancellation.is_cancelled() {
-                    this.apply_catalog(&recorded, cx);
-                }
-            })
-            .ok();
-        }
-    }
     let deadline = cx.background_executor().timer(DISCOVERY_TIMEOUT);
     let listing = async {
         for route in &routes {
@@ -164,12 +154,11 @@ async fn discover(
 
 impl ModelPicker {
     fn apply_catalog(&mut self, catalog: &model_catalog::RouteCatalog, cx: &mut Context<Self>) {
-        let live = catalog.source == ModelSource::Live;
         if let Some(problem) = &catalog.problem {
             self.discovery_problem
                 .get_or_insert_with(|| problem.message.clone());
-        } else if live || !self.has_models_for(&catalog.route) {
-            if live && !catalog.complete {
+        } else {
+            if !catalog.complete {
                 self.discovery_note.get_or_insert_with(|| {
                     "This endpoint did not confirm the model list is complete.".to_owned()
                 });
@@ -180,21 +169,10 @@ impl ModelPicker {
                 .extend(catalog.models.iter().map(|model| DiscoveredModel {
                     route_id: catalog.route.clone(),
                     model: model.clone(),
-                    source: if live {
-                        ModelSource::Live
-                    } else {
-                        ModelSource::LastRecorded
-                    },
                 }));
         }
         self.sync_open_menu(cx);
         cx.notify();
-    }
-
-    fn has_live_models_for(&self, route: &RouteId) -> bool {
-        self.discovered_models
-            .iter()
-            .any(|model| &model.route_id == route && model.source == ModelSource::Live)
     }
 
     fn has_models_for(&self, route: &RouteId) -> bool {
