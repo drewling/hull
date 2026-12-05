@@ -3,7 +3,6 @@ use gpui::{
     AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*, px,
 };
-use gpui_component::button::Button;
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex};
 use gpui_kit::TestSupportExt;
@@ -300,8 +299,8 @@ impl Sidebar {
             .items_center()
             .rounded(px(CONTROL_RADIUS))
             .child(
-                crate::components::apply_action_variant(
-                    Button::new(format!("project-row-{id:?}")),
+                crate::components::variant_button(
+                    format!("project-row-{id:?}"),
                     crate::components::ActionVariant::Quiet,
                 )
                 .rounded(px(CONTROL_RADIUS))

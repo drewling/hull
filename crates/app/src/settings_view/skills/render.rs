@@ -1,14 +1,12 @@
 use super::*;
-use crate::components::{
-    ActionSize, ActionVariant, action_button, apply_action_variant, focus_reveal_region,
-};
+use crate::components::{ActionSize, ActionVariant, action_button, focus_reveal_region};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Render,
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, prelude::FluentBuilder, px,
 };
-use gpui_component::{Disableable, Icon, IconName, button::Button, h_flex, input::Input};
+use gpui_component::{Disableable, Icon, IconName, h_flex, input::Input};
 use hull_runtime::SkillDefinitionView;
 
 impl Render for SkillsView {
@@ -412,37 +410,39 @@ fn render_skill_primary(
         .flex()
         .flex_col()
         .child(
-            Button::new(format!("open-skill-{}-{}", definition.source_id.0, name))
-                .accessibility_label(format!("View {name} skill details"))
-                .map(|button| apply_action_variant(button, ActionVariant::Quiet))
-                .w_full()
-                .px_0()
-                .child(
-                    h_flex().w_full().items_center().child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(name.clone()),
-                    ),
-                )
-                .on_click(move |_, _, cx| {
-                    weak.update(cx, |view, cx| {
-                        if !context.is_cancelled()
-                            && view.detail.is_none()
-                            && view.snapshot.as_ref().is_some_and(|snapshot| {
-                                snapshot.definitions.iter().any(|definition| {
-                                    definition.identity == request.identity
-                                        && definition.revision == request.revision
-                                })
+            crate::components::variant_button(
+                format!("open-skill-{}-{}", definition.source_id.0, name),
+                ActionVariant::Quiet,
+            )
+            .accessibility_label(format!("View {name} skill details"))
+            .w_full()
+            .px_0()
+            .child(
+                h_flex().w_full().items_center().child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(name.clone()),
+                ),
+            )
+            .on_click(move |_, _, cx| {
+                weak.update(cx, |view, cx| {
+                    if !context.is_cancelled()
+                        && view.detail.is_none()
+                        && view.snapshot.as_ref().is_some_and(|snapshot| {
+                            snapshot.definitions.iter().any(|definition| {
+                                definition.identity == request.identity
+                                    && definition.revision == request.revision
                             })
-                        {
-                            view.read_definition(request.clone(), cx);
-                        }
-                    })
-                    .ok();
-                }),
+                        })
+                    {
+                        view.read_definition(request.clone(), cx);
+                    }
+                })
+                .ok();
+            }),
         )
         .child(
             div()

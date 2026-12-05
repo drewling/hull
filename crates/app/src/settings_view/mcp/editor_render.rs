@@ -5,7 +5,6 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _,
-    button::Button,
     dialog::DialogFooter,
     input::Input,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -101,7 +100,7 @@ fn render(
     let theme = app.hull_theme();
     let selected = editor.transport;
     let intent = editor.intent.clone();
-    let select = crate::components::select_trigger(Button::new("mcp-transport"), busy, app)
+    let select = crate::components::select_trigger("mcp-transport", busy, app)
         .label(if selected == HostMcpTransport::Http {
             "URL"
         } else {

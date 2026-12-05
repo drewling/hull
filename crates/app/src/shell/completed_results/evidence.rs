@@ -6,7 +6,7 @@ use super::{
     CompletedResults, ContinuationError, EvidenceArtifactContinuation, OutcomeContentState,
 };
 use crate::{
-    components::{ActionVariant, apply_action_variant},
+    components::{ActionVariant, variant_button},
     theme::ActiveHullTheme as _,
     toast_stack::ToastWindowExt as _,
 };
@@ -14,7 +14,6 @@ use gpui::{
     AppContext, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, px,
 };
-use gpui_component::button::Button;
 use gpui_component::{Disableable, Icon, IconName};
 use gpui_kit::TestSupportExt;
 use hull_core::{ProjectCompletedWorkItem, WorkEvidenceArtifactSelection};
@@ -257,103 +256,104 @@ impl CompletedResults {
         let rendered_artifact = artifact.clone();
         let task_item = item.clone();
         let weak = cx.weak_entity();
-        let button = Button::new(format!("completed-result-evidence-{}-{index}", item.task));
-        let row = apply_action_variant(button, ActionVariant::Default)
-            .debug_selector(|| "completed-result-evidence-action".to_owned())
-            .accessibility_label(name.clone())
-            .w(px(RESULT_EVIDENCE_WIDTH))
-            .max_w_full()
-            .h(px(RESULT_EVIDENCE_HEIGHT))
-            .px(px(crate::theme::spacing::COMPACT))
-            .rounded(px(crate::theme::CONTROL_RADIUS))
-            .disabled(loading)
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(crate::theme::spacing::XS))
-                    .child(
-                        Icon::new(IconName::FileText)
-                            .size(px(crate::theme::ICON_SIZE))
-                            .text_color(glyph_color),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(crate::theme::BODY_SIZE))
-                            .child(name),
-                    )
-                    .child(
-                        Icon::new(if selected {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
+        let row = variant_button(
+            format!("completed-result-evidence-{}-{index}", item.task),
+            ActionVariant::Default,
+        )
+        .debug_selector(|| "completed-result-evidence-action".to_owned())
+        .accessibility_label(name.clone())
+        .w(px(RESULT_EVIDENCE_WIDTH))
+        .max_w_full()
+        .h(px(RESULT_EVIDENCE_HEIGHT))
+        .px(px(crate::theme::spacing::COMPACT))
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .disabled(loading)
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(crate::theme::spacing::XS))
+                .child(
+                    Icon::new(IconName::FileText)
                         .size(px(crate::theme::ICON_SIZE))
                         .text_color(glyph_color),
-                    ),
-            )
-            .on_click(move |_, window, cx| {
-                weak.update(cx, |results, cx| {
-                    if action_context.is_cancelled()
-                        || results.task.is_some()
-                        || results.accepting.is_some()
-                        || !results.has_current_item(
-                            project_selection,
-                            task_item.task,
-                            task_item.task_revision,
-                            Some(outcome_revision),
-                        )
-                    {
-                        return;
-                    }
-                    let live_slot = results.evidence_artifact.as_ref();
-                    if live_slot.and_then(|state| state.selection) != selected_slot
-                        || live_slot.is_some_and(|state| {
-                            state.selection == Some(selection) && state.loading
-                        })
-                        || !results
-                            .details
-                            .get(&task_item.task)
-                            .and_then(|detail| detail.outcome.as_ref())
-                            .is_some_and(|outcome| {
-                                outcome.content == OutcomeContentState::Loaded
-                                    && usize::try_from(index)
-                                        .ok()
-                                        .and_then(|index| outcome.evidence.get(index))
-                                        == Some(&rendered_artifact)
-                            })
-                    {
-                        return;
-                    }
-                    results.focus.focus(window, cx);
-                    if results
-                        .evidence_artifact
-                        .as_ref()
-                        .is_some_and(|state| state.error.is_some())
-                    {
-                        window.remove_toast::<EvidenceErrorToast>(cx);
-                    }
-                    if selected {
-                        results.evidence_artifact = None;
-                        cx.notify();
-                    } else if unsupported {
-                        results.evidence_artifact = Some(EvidenceArtifactContinuation {
-                            selection: Some(selection),
-                            text: Some("This file type can’t be previewed.".into()),
-                            visible_chars: EVIDENCE_PAGE_CHARS,
-                            ..EvidenceArtifactContinuation::default()
-                        });
-                        cx.notify();
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .child(name),
+                )
+                .child(
+                    Icon::new(if selected {
+                        IconName::ChevronDown
                     } else {
-                        results.load_evidence(&task_item, index, window, cx);
-                    }
-                })
-                .ok();
-            });
+                        IconName::ChevronRight
+                    })
+                    .size(px(crate::theme::ICON_SIZE))
+                    .text_color(glyph_color),
+                ),
+        )
+        .on_click(move |_, window, cx| {
+            weak.update(cx, |results, cx| {
+                if action_context.is_cancelled()
+                    || results.task.is_some()
+                    || results.accepting.is_some()
+                    || !results.has_current_item(
+                        project_selection,
+                        task_item.task,
+                        task_item.task_revision,
+                        Some(outcome_revision),
+                    )
+                {
+                    return;
+                }
+                let live_slot = results.evidence_artifact.as_ref();
+                if live_slot.and_then(|state| state.selection) != selected_slot
+                    || live_slot
+                        .is_some_and(|state| state.selection == Some(selection) && state.loading)
+                    || !results
+                        .details
+                        .get(&task_item.task)
+                        .and_then(|detail| detail.outcome.as_ref())
+                        .is_some_and(|outcome| {
+                            outcome.content == OutcomeContentState::Loaded
+                                && usize::try_from(index)
+                                    .ok()
+                                    .and_then(|index| outcome.evidence.get(index))
+                                    == Some(&rendered_artifact)
+                        })
+                {
+                    return;
+                }
+                results.focus.focus(window, cx);
+                if results
+                    .evidence_artifact
+                    .as_ref()
+                    .is_some_and(|state| state.error.is_some())
+                {
+                    window.remove_toast::<EvidenceErrorToast>(cx);
+                }
+                if selected {
+                    results.evidence_artifact = None;
+                    cx.notify();
+                } else if unsupported {
+                    results.evidence_artifact = Some(EvidenceArtifactContinuation {
+                        selection: Some(selection),
+                        text: Some("This file type can’t be previewed.".into()),
+                        visible_chars: EVIDENCE_PAGE_CHARS,
+                        ..EvidenceArtifactContinuation::default()
+                    });
+                    cx.notify();
+                } else {
+                    results.load_evidence(&task_item, index, window, cx);
+                }
+            })
+            .ok();
+        });
         let mut content = div()
             .flex()
             .flex_col()

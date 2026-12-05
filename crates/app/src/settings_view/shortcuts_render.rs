@@ -1,7 +1,7 @@
 use gpui::{Context, FocusHandle, InteractiveElement, Keystroke, Window, div, prelude::*, px};
 use gpui_component::{
     ElementExt as _, Sizable,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     input::{Input, InputState},
     kbd::Kbd,
@@ -24,7 +24,7 @@ use super::{
     SettingsView,
     shortcuts_input::{ShortcutSaveIntent, normalize_query, row_matches_query},
 };
-use crate::components::{ActionVariant, apply_action_variant, settings_section};
+use crate::components::{ActionVariant, settings_section, variant_button};
 use gpui::AnyElement;
 
 /// P3-20 shortcut field geometry from the live FigCraft values sheet.
@@ -99,7 +99,7 @@ impl SettingsView {
                 .gap(px(spacing::XS))
                 .when(keymap.file_error_line.is_some(), |actions| {
                     actions.child(
-                        Button::new("keymap-error-reopen")
+                        variant_button("keymap-error-reopen", ActionVariant::Quiet)
                             .text()
                             .label("Keymap error")
                             .on_click(cx.listener(|view, _, window, cx| {
@@ -617,8 +617,7 @@ fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::
     } else {
         ActionVariant::Quiet
     };
-    let button = Button::new(format!("shortcut-chip-{}", action.key()));
-    apply_action_variant(button, variant)
+    variant_button(format!("shortcut-chip-{}", action.key()), variant)
         .small()
         .compact()
         .tab_stop(chip.focus.chip.is_none())

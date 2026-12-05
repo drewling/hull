@@ -5,9 +5,7 @@ use crate::hull_spinner::hull_spinner_inked;
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
 use crate::voice_controls::{VoiceControlHandlers, render_voice_controls};
 use gpui::{AnyElement, ClickEvent};
-use gpui_component::{
-    Disableable, Icon, IconName, Sizable, button::Button, progress::ProgressCircle,
-};
+use gpui_component::{Disableable, Icon, IconName, Sizable, progress::ProgressCircle};
 
 impl Composer {
     pub(super) fn emit(cx: &Context<Self>, event: ComposerEvent) -> Listener {
@@ -130,30 +128,29 @@ impl Composer {
         let accessibility_label = presentation.tooltip.clone();
         let listener: Listener = Rc::new(|_, _, _| {});
         let click_handler = listener.clone();
-        let button =
-            crate::components::apply_action_variant(Button::new(id.clone()), ActionVariant::Quiet)
-                .accessibility_id(id.clone())
-                .accessibility_label(accessibility_label)
-                .tooltip(presentation.tooltip)
-                .small()
-                .rounded(px(CONTROL_RADIUS))
-                .tab_stop(false)
-                .on_click(move |event, window, cx| click_handler(event, window, cx))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(spacing::ICON_GAP))
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(
-                            ProgressCircle::new(format!("{id}.ring"))
-                                .value(f32::from(presentation.percent.unwrap_or_default()))
-                                .color(color),
-                        )
-                        .child(percent),
-                )
-                .into_any_element();
+        let button = crate::components::variant_button(id.clone(), ActionVariant::Quiet)
+            .accessibility_id(id.clone())
+            .accessibility_label(accessibility_label)
+            .tooltip(presentation.tooltip)
+            .small()
+            .rounded(px(CONTROL_RADIUS))
+            .tab_stop(false)
+            .on_click(move |event, window, cx| click_handler(event, window, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::ICON_GAP))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(
+                        ProgressCircle::new(format!("{id}.ring"))
+                            .value(f32::from(presentation.percent.unwrap_or_default()))
+                            .color(color),
+                    )
+                    .child(percent),
+            )
+            .into_any_element();
         Some(
             Self::focusable_control(
                 crate::theme::focus_ring(button, &self.focus.context_usage, window, cx),

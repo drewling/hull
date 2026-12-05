@@ -44,60 +44,54 @@ impl SwitcherMenu {
             .then(|| self.data.host.clone())
             .flatten();
         let hover_host = host.clone();
-        let row = gpui_kit::base::Button::new(format!("project-switcher-{choice:?}"))
-            .role(if is_project {
-                gpui::Role::MenuItemRadio
-            } else {
-                gpui::Role::MenuItem
-            })
-            .when(is_project, |row| row.aria_toggled(selected.into()))
-            .accessibility_label(match choice {
+        let row = crate::components::menu_row_button(
+            format!("project-switcher-{choice:?}"),
+            is_project.then_some(selected),
+            match choice {
                 Choice::Retry(_) => "Retry loading projects".to_owned(),
                 _ => label.clone(),
-            })
-            .disabled(!enabled)
-            .focusable(false)
-            .tab_stop(false)
-            .w_full()
-            .when(matches!(choice, Choice::Retry(_)), |row| {
-                row.min_h(px(ROW_HEIGHT))
-            })
-            .when(!matches!(choice, Choice::Retry(_)), |row| {
-                row.h(px(ROW_HEIGHT))
-            })
-            .menu_row_style(cx)
-            .items_center()
-            .text_size(px(BODY_SIZE))
-            .text_color(if enabled {
-                theme.text
+            },
+        )
+        .disabled(!enabled)
+        .when(matches!(choice, Choice::Retry(_)), |row| {
+            row.min_h(px(ROW_HEIGHT))
+        })
+        .when(!matches!(choice, Choice::Retry(_)), |row| {
+            row.h(px(ROW_HEIGHT))
+        })
+        .menu_row_style(cx)
+        .items_center()
+        .text_size(px(BODY_SIZE))
+        .text_color(if enabled {
+            theme.text
+        } else {
+            theme.disabled_text
+        })
+        .when(selected, |row| row.bg(theme.selected))
+        .when(highlighted && !selected, |row| row.bg(theme.hover))
+        .hover(move |style| {
+            style.bg(if selected {
+                theme.selected
             } else {
-                theme.disabled_text
+                theme.hover
             })
-            .when(selected, |row| row.bg(theme.selected))
-            .when(highlighted && !selected, |row| row.bg(theme.hover))
-            .hover(move |style| {
-                style.bg(if selected {
-                    theme.selected
-                } else {
-                    theme.hover
-                })
-            })
-            .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.highlighted != Some(choice)
-                    && enabled
-                    && this.current_row(choice, hover_host.as_ref(), cx)
-                {
-                    this.pending_page = None;
-                    this.highlighted = Some(choice);
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if !this.current_row(choice, host.as_ref(), cx) {
-                    return;
-                }
-                this.activate(choice, false, window, cx);
-            }));
+        })
+        .on_mouse_move(cx.listener(move |this, _, _, cx| {
+            if this.highlighted != Some(choice)
+                && enabled
+                && this.current_row(choice, hover_host.as_ref(), cx)
+            {
+                this.pending_page = None;
+                this.highlighted = Some(choice);
+                cx.notify();
+            }
+        }))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            if !this.current_row(choice, host.as_ref(), cx) {
+                return;
+            }
+            this.activate(choice, false, window, cx);
+        }));
         let (scroll, active) = self.fallback_scroll.clone();
         let pending = self.fallback_reveal_pending.clone();
         div()
