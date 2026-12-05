@@ -1,4 +1,4 @@
-use super::{request, setup};
+use super::{request, seat_held, setup};
 use hull_core::{
     Actor, DecisionId, DecisionInboxFilter, DecisionInboxPage, DecisionUrgency, ProjectId,
 };
@@ -256,7 +256,7 @@ fn report_page_timings(store: &Store, project: ProjectId) {
 #[test]
 fn single_project_inbox_page_uses_index_for_fifty_thousand_open_decisions() {
     let (directory, store, project, requester, task, item, owner) = setup();
-    let question = request(project, requester, task, item);
+    let question = seat_held(request(project, requester, task, item), requester);
     let template_id = question.id;
     store
         .create_decision(CreateDecisionInput {

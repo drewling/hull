@@ -935,7 +935,7 @@ fn answered_question_cannot_be_queued_from_a_stale_away_scan() {
 }
 
 fn unattributed_question() -> (TempDir, Store, ProjectId, DecisionId, PendingMessage) {
-    let (directory, store, project, decision, _) = two_decisions_with_first_routed();
+    let (directory, store, project, decision, _) = two_open_decisions();
     drop(store);
     let database = directory.path().join("decision.sqlite3");
     let connection = rusqlite::Connection::open(&database).unwrap();

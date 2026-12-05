@@ -71,7 +71,7 @@ const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
     FROM latest_decision latest
     JOIN activity a ON a.id=latest.id
     LEFT JOIN decisions d ON d.decision_id=a.ref_id AND d.project_id IS a.project_id
-    WHERE a.kind IN ('decision_opened','decision_routed')
+    WHERE a.kind='decision_opened'
        OR (a.kind='decision_answered' AND a.id>?4)
     UNION ALL
     SELECT 'blocked/'||i.id||'/'||task.value,
