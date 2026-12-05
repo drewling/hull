@@ -260,6 +260,79 @@ async fn route_snapshot_failure_keeps_independent_read_only_retry(test_cx: &mut 
 }
 
 #[gpui::test]
+async fn claude_code_paste_row_appears_only_while_sign_in_waits_and_submits_by_keyboard(
+    test_cx: &mut TestAppContext,
+) {
+    use hull_runtime::auth::AuthProvider;
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    let submit = |window: &mut VisualTestContext| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Submit sign-in code"))
+        })
+    };
+    // A real sign-in would open the browser, so mark the row busy the way `start_action` does.
+    let set_busy = |window: &mut VisualTestContext, provider| {
+        window.update(|_, cx| {
+            settings.update(cx, |view, cx| {
+                view.enter(cx);
+                let profiles = &mut view.provider_profiles;
+                for row in &mut profiles.rows {
+                    row.busy = row.option.provider == provider;
+                    if row.busy {
+                        profiles
+                            .active_actions
+                            .insert(row.option.route_id.as_str().to_owned());
+                    }
+                }
+                cx.notify();
+            })
+        });
+    };
+    set_busy(&mut window, AuthProvider::OpenAi);
+    assert!(
+        submit(&mut window).is_none(),
+        "OpenAI sign-in has no code row"
+    );
+    set_busy(&mut window, AuthProvider::Anthropic);
+    let button = submit(&mut window).expect("Claude sign-in shows the code row");
+    assert_eq!(button.disabled(), Some(true), "empty field disables Submit");
+
+    let input = window.update(|_, cx| {
+        settings
+            .read(cx)
+            .provider_profiles
+            .code_input
+            .clone()
+            .unwrap()
+    });
+    window.update(|window, cx| {
+        let focus = input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+    window.simulate_input("abc#state");
+    window.run_until_parked();
+    let button = submit(&mut window).expect("code row stays");
+    assert_ne!(button.disabled(), Some(true), "typing enables Submit");
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        assert_eq!(
+            input.read(cx).value().as_ref(),
+            "",
+            "Enter submits and empties"
+        );
+    });
+    assert_eq!(
+        submit(&mut window).and_then(|item| item.disabled()),
+        Some(true),
+        "Submit disables again after submitting"
+    );
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn dismissed_connection_retry_stays_off_page_and_preserves_feedback(
     test_cx: &mut TestAppContext,
 ) {
