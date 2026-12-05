@@ -603,13 +603,13 @@ async fn answer_host_question(fixture: &HostQuestionFixture) -> (WakeId, WakeDis
         .wakes;
     assert_eq!(wakes.len(), 1);
     let past = Timestamp::from_utc(jiff::Timestamp::new(1_000_000_000, 0).unwrap()).unwrap();
-    assert!(matches!(
+    assert!(
         runtime
             .defer_wake_failure(wakes[0].clone(), WakeFailure::Transient, past)
             .await
-            .unwrap(),
-        Some(_)
-    ));
+            .unwrap()
+            .is_some()
+    );
     assert!(
         runtime
             .defer_wake_failure(wakes[0].clone(), WakeFailure::Transient, past)

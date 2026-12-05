@@ -297,32 +297,6 @@ pub(crate) fn decide_wake_retry(
         .and_then(Timestamp::from_utc)
 }
 
-#[cfg(test)]
-mod backoff_tests {
-    use super::*;
-    fn now() -> Timestamp {
-        Timestamp::from_utc(jiff::Timestamp::new(1_800_000_000, 0).unwrap()).unwrap()
-    }
-
-    fn shift(timestamp: Timestamp, by: SignedDuration) -> Timestamp {
-        Timestamp::from_utc(timestamp.as_utc().checked_add(by).unwrap()).unwrap()
-    }
-
-    #[test]
-    fn default_wake_backoff_is_bounded_and_stops_after_eight_failures() {
-        let now = now();
-        let expected_seconds = [5, 10, 20, 40, 80, 160, 300];
-        for (attempt, seconds) in (1_u32..=7).zip(expected_seconds) {
-            assert_eq!(
-                decide_wake_retry(now, attempt, true),
-                Some(shift(now, SignedDuration::from_secs(seconds)))
-            );
-        }
-        assert_eq!(decide_wake_retry(now, 8, true), None);
-        assert_eq!(decide_wake_retry(now, 1, false), None);
-    }
-}
-
 /// Supervises independent host and project wake scans until the host signals stop.
 /// Admitted dispatches drain before returning.
 pub async fn run_wake_consumer(
@@ -376,5 +350,31 @@ async fn run_project_wakes(
             () = tokio::time::sleep(WAKE_POLL_INTERVAL) => {},
             () = &mut changed => {},
         }
+    }
+}
+
+#[cfg(test)]
+mod backoff_tests {
+    use super::*;
+    fn now() -> Timestamp {
+        Timestamp::from_utc(jiff::Timestamp::new(1_800_000_000, 0).unwrap()).unwrap()
+    }
+
+    fn shift(timestamp: Timestamp, by: SignedDuration) -> Timestamp {
+        Timestamp::from_utc(timestamp.as_utc().checked_add(by).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn default_wake_backoff_is_bounded_and_stops_after_eight_failures() {
+        let now = now();
+        let expected_seconds = [5, 10, 20, 40, 80, 160, 300];
+        for (attempt, seconds) in (1_u32..=7).zip(expected_seconds) {
+            assert_eq!(
+                decide_wake_retry(now, attempt, true),
+                Some(shift(now, SignedDuration::from_secs(seconds)))
+            );
+        }
+        assert_eq!(decide_wake_retry(now, 8, true), None);
+        assert_eq!(decide_wake_retry(now, 1, false), None);
     }
 }
