@@ -64,6 +64,7 @@ pub async fn open_project_free_host_runtime(
         let runtime = Runtime::new_with_mcp_servers_and_hooks(
             store,
             data_dir.join("artifacts"),
+            Some(data_dir.to_path_buf()),
             host_routes.routes,
             host_routes.providers,
             vec![
@@ -197,6 +198,7 @@ pub async fn open_host_runtime(
         let runtime = Runtime::new_with_mcp_servers_and_hooks(
             store,
             runtime_data_dir.join("artifacts"),
+            Some(runtime_data_dir.clone()),
             host_routes.routes,
             host_routes.providers,
             tools,

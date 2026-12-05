@@ -87,6 +87,7 @@ async fn provider_route_snapshot_keeps_ids_and_endpoints_opaque() {
     let runtime = Runtime::new_with_tools(
         Store::open(data_dir.join("store.sqlite")).unwrap(),
         data_dir.join("artifacts"),
+        None,
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -502,6 +503,7 @@ fn new_runtime(data_dir: &Path) -> Runtime {
     Runtime::new_with_tools(
         Store::open(data_dir.join("store.sqlite")).unwrap(),
         data_dir.join("artifacts"),
+        None,
         Vec::new(),
         Vec::new(),
         Vec::new(),
