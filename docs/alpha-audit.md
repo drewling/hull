@@ -47,9 +47,8 @@ Why: the layout lint reports zero problems but the structure lint, which nobody 
 
 ## D. Architecture simplification
 
-Why: production Rust is about 165,000 lines, with another 150,000 of tests. The reference agent's loop passes through about 5 hops from prompt to provider; Hull's passes through about 11, across an app-side data adapter, three wrapper chains and several admission layers. `docs/RUST.md` already says this machinery is off by default. Each task below deletes one piece of it. Read `references/pi-rust/crates/pi-agent/src/agent_loop.rs` first for the target shape. Tasks are ordered safest first; D1 to D3 can run in parallel with A.
+Why: production Rust is about 165,000 lines, with another 150,000 of tests. The reference agent's loop passes through about 5 hops from prompt to provider; Hull's passes through about 11, across an app-side data adapter, three wrapper chains and several admission layers. `docs/RUST.md` already says this machinery is off by default. Each task below deletes one piece of it. Read `references/pi-rust/crates/pi-agent/src/agent_loop.rs` first for the target shape. Tasks are ordered safest first; D2 and D3 can run in parallel with A.
 
-- **D1. Evidence and JSON machinery.** Delete the Merkle commitments in `runtime/src/work_evidence_pages/` and the hand-written JSON validator and parser under `store/src/seat_view/run_queries/task_result_pages/json/`; page by row or with `serde_json` over a bounded read. Keep GOAL 20's disclosed truncation and cursor continuation. About 2,000 lines.
 - **D2. Seat view projection.** Collapse the four `seat_view` layers (core, store, runtime, app) to two: store queries return the runtime DTOs. About 1,000 lines.
 - **D3. Wake and command IDs.** Merge the five `wake_*` modules into one and replace `WakeRetryDecision` with a timer. Keep `CommandId` only for user commands held across pending and retry. Keep GOAL 7's single catch-up. About 1,000 lines.
 - **D4. App data adapter.** Delete `app/src/runtime_data/` and call `Runtime` from views. The app still never names store types. About 3,000 lines plus 3,400 lines of adapter tests.

@@ -118,7 +118,6 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
                         path,
                         content_hash: ContentHash::sha256(&bytes),
                         media_type: Some("application/json".into()),
-                        integrity_commitment: None,
                     },
                 )
                 .await

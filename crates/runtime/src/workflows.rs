@@ -1,4 +1,3 @@
-use crate::work_evidence_pages::MerkleAccumulator;
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::WorkSnapshot;
 use hull_core::{
@@ -151,7 +150,6 @@ impl Runtime {
             path: path.clone(),
             content_hash,
             media_type: Some("application/json".to_owned()),
-            integrity_commitment: None,
         };
         let artifact_root = self.inner.artifact_root.clone();
         let artifact_path = artifact_root.join(path.as_str());
@@ -266,10 +264,6 @@ pub(super) fn verify_artifact_file(
     let mut reader = file.take(expected_length.saturating_add(1));
     let mut actual_length = 0_u64;
     let mut hash = Sha256::new();
-    let mut merkle = artifact
-        .integrity_commitment
-        .as_ref()
-        .map(|_| MerkleAccumulator::new());
     let mut buffer = [0_u8; 8192];
     loop {
         let length = match reader.read(&mut buffer) {
@@ -285,9 +279,6 @@ pub(super) fn verify_artifact_file(
             .ok_or(RuntimeError::ArtifactWrite)?;
         let chunk = buffer.get(..length).ok_or(RuntimeError::ArtifactWrite)?;
         hash.update(chunk);
-        if let Some(accumulator) = merkle.as_mut() {
-            accumulator.update(chunk)?;
-        }
     }
     if actual_length != expected_length {
         return Err(RuntimeError::ArtifactWrite);
@@ -300,13 +291,6 @@ pub(super) fn verify_artifact_file(
     let actual_hash = ContentHash::new(actual).map_err(|_| RuntimeError::ArtifactWrite)?;
     if actual_hash != artifact.content_hash {
         return Err(RuntimeError::ArtifactWrite);
-    }
-    if let Some(commitment) = artifact.integrity_commitment.as_ref() {
-        merkle.ok_or(RuntimeError::ArtifactWrite)?.verify(
-            commitment,
-            &actual_hash,
-            actual_length,
-        )?;
     }
     Ok(())
 }

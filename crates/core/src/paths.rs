@@ -128,20 +128,9 @@ impl SourceRevision {
     }
 }
 
-/// Versioned commitment for bounded, proof-verified reads of an artifact.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ArtifactIntegrityCommitment {
-    pub version: u8,
-    pub chunk_size_bytes: u32,
-    pub total_bytes: u64,
-    pub merkle_root: ContentHash,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactRef {
     pub path: ProjectRelativePath,
     pub content_hash: ContentHash,
     pub media_type: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub integrity_commitment: Option<ArtifactIntegrityCommitment>,
 }

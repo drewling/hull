@@ -22,7 +22,6 @@ async fn stop_during_own_routine_input_pinning_prevents_submission() {
         path: ProjectRelativePath::new(".hull/work-inputs/pinned.json").unwrap(),
         content_hash: ContentHash::sha256(b"pinned instruction"),
         media_type: Some("application/json".into()),
-        integrity_commitment: None,
     };
     let cancellation = CancellationToken::new();
     let (pin_started_tx, pin_started_rx) = oneshot::channel();
@@ -193,7 +192,6 @@ fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
                 path,
                 content_hash: ContentHash::sha256(b"routine payload"),
                 media_type: Some("application/json".into()),
-                integrity_commitment: None,
             },
         },
         recurrence: Recurrence::Daily {

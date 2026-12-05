@@ -170,7 +170,6 @@ fn task_input_creation_persists_the_exact_artifact() {
             .unwrap(),
         content_hash: ContentHash::sha256(b"exact authored prompt bytes"),
         media_type: Some("application/json".into()),
-        integrity_commitment: None,
     };
 
     store
@@ -215,7 +214,6 @@ fn task_input_creation_persists_the_exact_artifact() {
                 .unwrap(),
             content_hash: ContentHash::sha256(b"exact authored prompt bytes"),
             media_type: Some("application/json".into()),
-            integrity_commitment: None,
         })
     );
 }
@@ -236,7 +234,6 @@ fn failed_task_input_creation_does_not_replace_existing_task_input() {
             .unwrap(),
         content_hash: ContentHash::sha256(b"exact authored prompt bytes"),
         media_type: Some("application/json".into()),
-        integrity_commitment: None,
     };
 
     assert!(

@@ -1,7 +1,6 @@
 mod cancellation;
 mod evidence_index;
 mod paging;
-pub use paging::WorkEvidenceArtifactPageAuthorization;
 pub(crate) use paging::decode_text_page;
 
 use super::{

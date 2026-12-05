@@ -112,13 +112,11 @@ fn summary_request_includes_user_attachments() {
         path: hull_core::ProjectRelativePath::new("attachments/image").unwrap(),
         content_hash: hull_core::ContentHash::sha256(b"image"),
         media_type: Some("image/png".into()),
-        integrity_commitment: None,
     };
     let file = hull_core::ArtifactRef {
         path: hull_core::ProjectRelativePath::new("attachments/file").unwrap(),
         content_hash: hull_core::ContentHash::sha256(b"file"),
         media_type: Some("application/octet-stream".into()),
-        integrity_commitment: None,
     };
     let history = vec![Message::new(
         MessageId::new(),

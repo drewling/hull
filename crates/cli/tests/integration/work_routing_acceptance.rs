@@ -157,7 +157,6 @@ fn artifact(project: ProjectId, relative: &str, bytes: &[u8]) -> ArtifactRef {
         path: ProjectRelativePath::new(format!("{project}/{relative}")).unwrap(),
         content_hash: ContentHash::sha256(bytes),
         media_type: Some("text/plain".into()),
-        integrity_commitment: None,
     }
 }
 

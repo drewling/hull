@@ -82,7 +82,6 @@ fn snapshot_reads_large_persisted_outcome_evidence() {
                 path: hull_core::ProjectRelativePath::new(format!("item-{index}.txt")).unwrap(),
                 content_hash: hull_core::ContentHash::sha256(b"evidence"),
                 media_type: Some("text/plain".into()),
-                integrity_commitment: None,
             })
             .collect::<Vec<_>>();
         let encoded = serde_json::to_string(&evidence).unwrap();

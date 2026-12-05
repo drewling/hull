@@ -93,7 +93,6 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
                 path,
                 content_hash: ContentHash::sha256(&bytes),
                 media_type: Some("application/json".into()),
-                integrity_commitment: None,
             },
         )
         .await
