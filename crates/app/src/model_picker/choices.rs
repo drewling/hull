@@ -2,15 +2,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hull_core::SeatModelRoute;
-use hull_runtime::{
-    ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView,
-};
+use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelSelectionView};
 
 use super::DiscoveredModel;
-use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice, ModelTag};
+use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice};
 
-/// Label of the saved row whose route no longer exists.
-const REMOVED_MODEL_LABEL: &str = "Removed model";
 /// A model is the same model whichever configured route lists it: its credentials and its name.
 type ModelIdentity = (String, String);
 
@@ -23,7 +19,7 @@ fn signed_out(route: &ConfiguredRouteSummary) -> bool {
     route.oauth_provider.is_some() && !route.has_credential_metadata
 }
 
-pub(super) fn route_display_names(settings: &HostProviderRouteSettings) -> HashMap<String, String> {
+fn route_display_names(settings: &HostProviderRouteSettings) -> HashMap<String, String> {
     let mut ordinals = BTreeMap::new();
     settings
         .route_summaries
@@ -143,45 +139,7 @@ pub(super) fn choices(
         }
         rows.extend(group);
     }
-    tag_rows(&mut rows, selection, pending.is_some(), current);
-    if selected.is_some_and(|saved| {
-        !summaries
-            .iter()
-            .any(|route| route.id.as_str() == saved.route_id)
-    }) {
-        rows.insert(
-            0,
-            ModelPickerChoice {
-                label: REMOVED_MODEL_LABEL.to_owned(),
-                selected: true,
-                disabled_reason: Some("Choose another configured model".to_owned()),
-                ..Default::default()
-            },
-        );
-    }
     rows
-}
-
-/// A chosen model that applies next turn is Pending and the one running now stays Active; a saved
-/// model whose provider cannot be used is Offline.
-fn tag_rows(
-    rows: &mut [ModelPickerChoice],
-    selection: Option<&SeatModelSelectionView>,
-    pending: bool,
-    current: Option<&SeatModelRoute>,
-) {
-    let running = selection
-        .is_some_and(|view| matches!(view.current_route, SeatModelRouteStatus::Configured { .. }));
-    let current = current.cloned().map(ModelChoiceTarget::Configured);
-    for row in rows {
-        if row.selected && pending {
-            row.tags.push(ModelTag::Pending);
-        } else if row.selected && row.disabled {
-            row.tags.push(ModelTag::Offline);
-        } else if running && (row.selected || (pending && row.target == current)) {
-            row.tags.push(ModelTag::Active);
-        }
-    }
 }
 
 #[cfg(test)]

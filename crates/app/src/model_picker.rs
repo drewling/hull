@@ -42,8 +42,6 @@ pub(crate) struct ModelPicker {
     discovery_cancellation: Option<CancellationToken>,
     /// First provider message from the last model load; the menu offers a refresh while set.
     discovery_problem: Option<String>,
-    /// Shown after a load whose list the endpoint did not confirm as complete.
-    discovery_note: Option<String>,
     reload_task: Option<Task<()>>,
     pub open: bool,
     pub menu: ModelMenuState,
@@ -65,7 +63,6 @@ impl ModelPicker {
             discovered_models: Vec::new(),
             discovery_cancellation: None,
             discovery_problem: None,
-            discovery_note: None,
             reload_task: None,
             open: false,
             menu: std::rc::Rc::default(),
@@ -93,7 +90,6 @@ impl ModelPicker {
             window.remove_toast::<Self>(cx);
         }
         self.discovery_problem = None;
-        self.discovery_note = None;
         self.save_cancellation.cancel();
         self.save_cancellation = CancellationToken::new();
         self.data = data;

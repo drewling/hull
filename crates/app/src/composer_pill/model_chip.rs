@@ -328,7 +328,6 @@ impl Composer {
         let menu = cx.new(|cx| {
             model_menu::ModelMenu::new(
                 self.status.model_choices.clone(),
-                false,
                 Some(handler),
                 Some(return_focus.clone()),
                 window,
@@ -397,11 +396,6 @@ impl Composer {
         let restore_focus = self.focus_restore();
         let content_menu = self.status.model_menu.clone();
         let open_menu = content_menu.clone();
-        let fallback = content_menu
-            .borrow()
-            .as_ref()
-            .map(|menu| menu.read(cx).fallback_scroll.clone())
-            .unwrap_or_default();
         let menu_focus = content_menu
             .borrow()
             .as_ref()
@@ -410,7 +404,6 @@ impl Composer {
             .notice_obstruction()
             .constrain_height(true)
             .minimum_chrome_height(px(CONTROL_HEIGHT * 2. + spacing::SM * 2.))
-            .fallback_active(fallback.1)
             .appearance(false)
             .trigger(trigger)
             .trigger_style(gpui::StyleRefinement::default().min_w_0().flex_shrink_1())
@@ -451,15 +444,6 @@ impl Composer {
     ) -> AnyElement {
         let open = self.status.model_menu_open;
         let keyboard_open = Self::open_listener(cx);
-        let search_available = self
-            .status
-            .model_choices
-            .iter()
-            .any(super::ModelPickerChoice::is_model);
-        // Connect-only empty menus use the row chevron as guidance; keyboard hints are shown only
-        // when the menu contains models to search and choose.
-        let legend = (open && search_available && window.last_input_was_keyboard())
-            .then(|| picker_legend(cx));
         div()
             .id(format!("{id}.keyboard"))
             .min_w_0()
@@ -483,7 +467,6 @@ impl Composer {
                     !open,
                 ),
             ))
-            .when_some(legend, |column, legend| column.child(legend))
             .into_any_element()
     }
 
@@ -543,38 +526,4 @@ impl Composer {
     fn open_listener(cx: &Context<Self>) -> OpenListener {
         Rc::new(cx.listener(|_, open: &bool, _, cx| cx.emit(ComposerEvent::ModelMenuOpen(*open))))
     }
-}
-
-/// Keyboard hints for the open picker, with search only when the menu contains model choices.
-fn picker_legend(cx: &gpui::App) -> impl IntoElement {
-    let hints = [("↑↓", "move"), ("↵", "select"), ("esc", "close")];
-    let accessible_label =
-        "Keys: up and down move, Return selects, Escape closes, Left goes to search";
-    div()
-        .id("model-picker-legend")
-        .role(gpui::Role::Status)
-        .aria_label(accessible_label)
-        .flex()
-        .items_center()
-        .gap(px(spacing::MD))
-        .pt(px(spacing::XXS))
-        .px(px(spacing::XS))
-        .text_size(px(META_SIZE))
-        .text_color(cx.hull_theme().text_muted)
-        .children(hints.into_iter().map(|(keys, action)| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(spacing::XXS))
-                .child(keys)
-                .child(action)
-        }))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(spacing::XXS))
-                .child("←")
-                .child("search"),
-        )
 }

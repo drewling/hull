@@ -335,11 +335,6 @@ impl ProviderProfiles {
                 .read(cx)
                 .clone();
             let on_close = menu.clone();
-            let fallback = menu
-                .borrow()
-                .as_ref()
-                .map(|menu| menu.read(cx).fallback_scroll.clone())
-                .unwrap_or_default();
             let weak = cx.weak_entity();
             let handler: crate::composer_pill::ModelChoiceListener =
                 std::rc::Rc::new(move |target, window, cx| {
@@ -357,7 +352,6 @@ impl ProviderProfiles {
             Popover::new("settings-default-model-popover")
                 .constrain_height(true)
                 .minimum_chrome_height(px(crate::theme::CONTROL_HEIGHT + spacing::SM * 2.))
-                .fallback_active(fallback.1)
                 .appearance(false)
                 .trigger(select)
                 .on_open_change(move |open, _, _| {
@@ -372,7 +366,6 @@ impl ProviderProfiles {
                     let instance = cx.new(|cx| {
                         crate::composer_pill::model_menu::ModelMenu::new(
                             choices.clone(),
-                            true,
                             Some(handler.clone()),
                             None,
                             window,
@@ -579,9 +572,6 @@ impl ProviderProfiles {
             content = content.child(observe(
                 route_management::render_status(self, _window, cx).into_any_element(),
             ));
-            if let Some(recovery) = self.model_content_recovery(cx) {
-                content = content.child(observe(recovery));
-            }
         }
         settings_section(
             "Providers",
@@ -594,28 +584,8 @@ impl ProviderProfiles {
     }
 
     fn sync_model_defaults(&mut self, settings: &hull_runtime::HostProviderRouteSettings) {
-        for (base, page) in &mut self.model_drafts {
-            page.default_model = settings
-                .route_summaries
-                .iter()
-                .find(|route| {
-                    Some(&route.id) == settings.default_route.as_ref()
-                        && (&route.id == base || route.credential_route.as_ref() == Some(base))
-                })
-                .map(|route| route.model.clone());
-            if let Some(model) = &page.default_model {
-                page.selected.insert(model.clone());
-                if !page.models.iter().any(|item| item.id == *model) {
-                    page.models.push(hull_runtime::ProviderModel {
-                        supported_efforts: Vec::new(),
-                        id: model.clone(),
-                        display_name: None,
-                        context_window_tokens: None,
-                        max_output_tokens: None,
-                        pricing: None,
-                    });
-                }
-            }
+        for page in self.model_drafts.values_mut() {
+            page.sync_default(settings);
         }
     }
 
@@ -740,13 +710,6 @@ impl ProviderProfiles {
                 let profiles = &mut view.provider_profiles;
                 if !profiles.active_actions.remove(route_id.as_str()) {
                     return false;
-                }
-                if success.is_some()
-                    && matches!(action, ProfileAction::SignIn)
-                    && let Some(page) = profiles.model_drafts.get_mut(&route_id)
-                    && !page.discovery_retryable
-                {
-                    page.load_error = None;
                 }
                 let Some(index) = profiles
                     .rows

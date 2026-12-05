@@ -1,14 +1,9 @@
-use std::time::Duration;
-
-use gpui::{AsyncApp, Context, WeakEntity};
+use gpui::Context;
 use hull_runtime::{HostProviderRouteSettings, RouteId, SeatModelSelectionView};
 use tokio_util::sync::CancellationToken;
 
 use super::{DiscoveredModel, ModelPicker};
 use crate::model_catalog;
-
-/// Overall budget for listing every connected route before the picker stops waiting.
-const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl ModelPicker {
     /// Reloads the seat's saved choice and, when asked, the models of every connected route.
@@ -26,7 +21,6 @@ impl ModelPicker {
         self.loading = true;
         if discover_models {
             self.discovery_problem = None;
-            self.discovery_note = None;
         }
         let settings = self.data.current_route_settings();
         self.settings = settings.as_ref().ok().cloned();
@@ -37,7 +31,7 @@ impl ModelPicker {
             .map(connected_routes)
             .unwrap_or_default()
             .into_iter()
-            .filter(|route| !self.has_models_for(route))
+            .filter(|route| !self.discovered_models.iter().any(|m| &m.route_id == route))
             .collect::<Vec<_>>();
         let cancellation = CancellationToken::new();
         if !routes.is_empty() {
@@ -52,9 +46,25 @@ impl ModelPicker {
                     this.install_selection(selection, settings, cx)
                 })
                 .unwrap_or(false);
-            if loaded && !routes.is_empty() {
-                discover(&this, cx, &data, routes, &cancellation).await;
+            if !loaded {
+                return;
             }
+            // Each route shows its models as it answers; a failed route reports the provider's
+            // message and lists nothing.
+            for route in routes {
+                let Some(listing) = model_catalog::live(&data, route.clone(), &cancellation).await
+                else {
+                    return;
+                };
+                this.update(cx, |this, cx| this.apply_listing(route, listing, cx))
+                    .ok();
+            }
+            this.update(cx, |this, cx| {
+                this.discovery_cancellation = None;
+                this.sync_open_menu(cx);
+                cx.notify();
+            })
+            .ok();
         }));
     }
 
@@ -68,120 +78,26 @@ impl ModelPicker {
             cancellation.cancel();
         }
     }
-}
 
-/// Routes worth asking: API-key routes and signed-in sign-in routes, sign-in routes first.
-fn connected_routes(settings: &HostProviderRouteSettings) -> Vec<RouteId> {
-    let mut routes: Vec<_> = settings
-        .route_summaries
-        .iter()
-        .filter(|route| route.oauth_provider.is_none() || route.has_credential_metadata)
-        .collect();
-    routes.sort_by_key(|route| route.oauth_provider.is_none());
-    routes.into_iter().map(|route| route.id.clone()).collect()
-}
-
-/// Lists each route live, showing its models as it answers. A failed route reports the provider's
-/// message and lists nothing.
-async fn discover(
-    this: &WeakEntity<ModelPicker>,
-    cx: &mut AsyncApp,
-    data: &crate::runtime_data::RuntimeModelData,
-    routes: Vec<RouteId>,
-    cancellation: &CancellationToken,
-) {
-    #[cfg(feature = "offscreen-capture")]
-    if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
-        && std::env::var("HULL_CAPTURE_COMPLETE_MODEL_CATALOG").as_deref() == Ok("1")
-        && data
-            .data_dir()
-            .is_some_and(crate::offscreen_capture::is_marked_scratch)
-    {
-        for route in &routes {
-            let catalog = model_catalog::RouteCatalog::live_models(
-                route.clone(),
-                vec![hull_runtime::ProviderModel {
-                    supported_efforts: Vec::new(),
-                    id: "claude-haiku-4-5".to_owned(),
-                    display_name: None,
-                    context_window_tokens: None,
-                    max_output_tokens: None,
-                    pricing: None,
-                }],
-            );
-            this.update(cx, |this, cx| this.apply_catalog(&catalog, cx))
-                .ok();
-        }
-        this.update(cx, |this, cx| {
-            this.discovery_cancellation = None;
-            this.finish_discovery(cx);
-        })
-        .ok();
-        return;
-    }
-    let deadline = cx.background_executor().timer(DISCOVERY_TIMEOUT);
-    let listing = async {
-        for route in &routes {
-            let Some(live) = model_catalog::live(data, route.clone(), cancellation).await else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                if !cancellation.is_cancelled() {
-                    this.apply_catalog(&live, cx);
-                }
-            })
-            .ok();
-        }
-    };
-    let timed_out = tokio::select! {
-        () = listing => false,
-        () = deadline => true,
-    };
-    this.update(cx, |this, cx| {
-        if cancellation.is_cancelled() {
-            return;
-        }
-        this.discovery_cancellation = None;
-        if timed_out {
-            cancellation.cancel();
-            this.discovery_problem
-                .get_or_insert_with(|| "Loading models took too long.".to_owned());
-        }
-        this.finish_discovery(cx);
-    })
-    .ok();
-}
-
-impl ModelPicker {
-    fn apply_catalog(&mut self, catalog: &model_catalog::RouteCatalog, cx: &mut Context<Self>) {
-        if let Some(problem) = &catalog.problem {
-            self.discovery_problem
-                .get_or_insert_with(|| problem.message.clone());
-        } else {
-            if !catalog.complete {
-                self.discovery_note.get_or_insert_with(|| {
-                    "This endpoint did not confirm the model list is complete.".to_owned()
-                });
+    fn apply_listing(
+        &mut self,
+        route: RouteId,
+        listing: Result<Vec<hull_runtime::ProviderModel>, model_catalog::ListError>,
+        cx: &mut Context<Self>,
+    ) {
+        match listing {
+            Err(error) => {
+                self.discovery_problem.get_or_insert(error.message);
             }
-            self.discovered_models
-                .retain(|model| model.route_id != catalog.route);
-            self.discovered_models
-                .extend(catalog.models.iter().map(|model| DiscoveredModel {
-                    route_id: catalog.route.clone(),
-                    model: model.clone(),
-                }));
+            Ok(models) => {
+                self.discovered_models.retain(|m| m.route_id != route);
+                self.discovered_models
+                    .extend(models.into_iter().map(|model| DiscoveredModel {
+                        route_id: route.clone(),
+                        model,
+                    }));
+            }
         }
-        self.sync_open_menu(cx);
-        cx.notify();
-    }
-
-    fn has_models_for(&self, route: &RouteId) -> bool {
-        self.discovered_models
-            .iter()
-            .any(|model| &model.route_id == route)
-    }
-
-    fn finish_discovery(&mut self, cx: &mut Context<Self>) {
         self.sync_open_menu(cx);
         cx.notify();
     }
@@ -212,4 +128,15 @@ impl ModelPicker {
         cx.notify();
         loaded
     }
+}
+
+/// Routes worth asking: API-key routes and signed-in sign-in routes, sign-in routes first.
+fn connected_routes(settings: &HostProviderRouteSettings) -> Vec<RouteId> {
+    let mut routes: Vec<_> = settings
+        .route_summaries
+        .iter()
+        .filter(|route| route.oauth_provider.is_none() || route.has_credential_metadata)
+        .collect();
+    routes.sort_by_key(|route| route.oauth_provider.is_none());
+    routes.into_iter().map(|route| route.id.clone()).collect()
 }

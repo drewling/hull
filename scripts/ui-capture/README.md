@@ -86,9 +86,7 @@ For a large plain-text code block, set `HULL_CAPTURE_CODE_BLOCK=large` and use `
 
 For the transcript Markdown quote, set `HULL_CAPTURE_MARKDOWN_QUOTE=1` and use `workbench.scn` at 1280×1000. The seeded Builder message is local scratch data and contains the reference quote; no provider request is made. Do not combine this selector with another seed fixture.
 
-For a complete model catalog with no search matches, set `HULL_CAPTURE_CONFIGURED_MODEL=1 HULL_CAPTURE_COMPLETE_MODEL_CATALOG=1` and use `model-picker-no-match.scn` at 1280×800. The marked scratch picker receives one in-process synthetic model without a provider request. The scene searches but does not select a model, send, clear the query or open Settings.
-
-For duplicate compatible profiles, set `HULL_CAPTURE_CONFIGURED_MODEL=duplicate` and use `model-picker-duplicate.scn` at 760×480. Two keyless scratch routes share one loopback-only catalog and model; its incomplete-catalog notice is real. The scene selects and reopens a model but never sends a turn.
+For duplicate compatible profiles, set `HULL_CAPTURE_CONFIGURED_MODEL=duplicate` and use `model-picker-duplicate.scn` at 760×480. Two keyless scratch routes share one loopback-only catalog and model. The scene selects and reopens a model but never sends a turn.
 
 For selective catalog Retry, set `HULL_CAPTURE_CONFIGURED_MODEL=mixed` and use `model-picker-mixed-refusal.scn` at 760×480. Three keyless loopback routes return a successful catalog, a 403 refusal and a transient 500. The scene retries only the transient route; the runner checks that the success and refusal each received one request and the transient route received two. No model turn is sent.
 

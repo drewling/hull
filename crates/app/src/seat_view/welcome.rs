@@ -609,7 +609,6 @@ impl SeatView {
                 .py(px(spacing::SM))
                 .gap(px(spacing::XS))
                 .when_some(compact_menu, |area, menu| {
-                    menu.update(cx, |menu, _| menu.enter_inline());
                     let menu_id = menu.entity_id();
                     area.child(
                         div()

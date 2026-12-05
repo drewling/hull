@@ -91,13 +91,10 @@ impl SettingsView {
             })
         {
             self.captured_siwc_models = true;
-            cx.on_next_frame(window, |view, window, cx| {
+            cx.on_next_frame(window, |view, _, cx| {
                 if view.visible && view.page == SettingsPage::Providers {
-                    view.provider_profiles.open_models(
-                        hull_runtime::RouteId::from("capture-siwc"),
-                        window,
-                        cx,
-                    );
+                    view.provider_profiles
+                        .open_models(hull_runtime::RouteId::from("capture-siwc"), cx);
                 }
             });
         }

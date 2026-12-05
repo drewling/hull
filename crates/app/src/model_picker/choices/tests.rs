@@ -169,30 +169,6 @@ fn an_unselected_seat_does_not_mark_the_host_default_as_selected() {
     assert!(!shown.iter().any(|choice| choice.selected));
 }
 
-#[test]
-fn a_removed_saved_model_row_does_not_repeat_itself() {
-    let (settings, mut selection, _) = selected_catalog_fixture();
-    selection.selection.current = Some(SeatModelRoute {
-        route_id: "deleted-route".to_owned(),
-    });
-    let shown = choices(&settings, Some(&selection), &[]);
-    let removed = &shown[0];
-    assert!(removed.selected && removed.target.is_none());
-    assert_eq!(removed.label, REMOVED_MODEL_LABEL);
-    assert_eq!(
-        removed.disabled_reason.as_deref(),
-        Some("Choose another configured model")
-    );
-    // The two framed lines are distinct: saved state and recovery action.
-    let lines = [&removed.label, removed.disabled_reason.as_ref().unwrap()];
-    assert!(
-        lines
-            .iter()
-            .enumerate()
-            .all(|(index, line)| { lines.iter().skip(index + 1).all(|other| other != line) })
-    );
-}
-
 fn configured_summary(
     id: RouteId,
     provider_id: &str,
@@ -369,7 +345,6 @@ fn known_disconnected_selection_keeps_its_saved_model_instead_of_generic_copy() 
         .find(|choice| choice.label == crate::model_display::name(&model) && choice.selected)
         .expect("saved disconnected model");
     assert!(saved.disabled);
-    assert!(saved.tags.contains(&ModelTag::Offline));
     assert!(
         shown
             .iter()
@@ -594,13 +569,11 @@ fn failed_pending_selection_marks_only_the_current_model() {
         .find(|choice| choice.label == "GPT-Current")
         .expect("current model is shown");
     assert!(current.selected);
-    assert_eq!(current.tags, [ModelTag::Active]);
     let failed = shown
         .iter()
         .find(|choice| choice.label == "GPT-Test")
         .expect("failed pending model remains available");
     assert!(!failed.selected);
-    assert!(failed.tags.is_empty());
     assert!(
         shown
             .iter()
