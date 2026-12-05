@@ -197,6 +197,7 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
     let runtime = Runtime::new_with_tools(
         Store::open(temp.path().join("store.sqlite")).unwrap(),
         temp.path().join("artifacts"),
+        None,
         routes.routes,
         routes.providers,
         vec![ToolRegistration::new(Arc::new(AddFixtureTool {

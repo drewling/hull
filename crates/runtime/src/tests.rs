@@ -508,6 +508,7 @@ fn test_runtime_with_tools(
     Runtime::new_with_tools(
         store,
         root.join("artifacts"),
+        None,
         vec![route],
         vec![provider],
         tools,
@@ -550,6 +551,7 @@ async fn test_runtime_with_hooks_and_tools(
     Runtime::new_with_mcp_servers_and_hooks(
         store,
         root.join("artifacts"),
+        None,
         vec![route],
         vec![provider],
         tools,

@@ -19,6 +19,7 @@ pub(super) struct RuntimeInner {
     pub(super) hull_seat: SeatId,
     pub(super) store: Arc<Mutex<Option<Store>>>,
     pub(super) artifact_root: PathBuf,
+    pub(super) data_dir: Option<PathBuf>,
     pub(super) shell_environment: Option<ShellEnvironment>,
     pub(super) hook_config_paths: Option<hooks::HookConfigPaths>,
     pub(super) host_project: Mutex<Option<ProjectId>>,
@@ -125,6 +126,7 @@ impl Runtime {
             Self::new_with_tools(
                 store,
                 data_dir.join("artifacts"),
+                Some(data_dir),
                 routes,
                 providers,
                 tools,
@@ -151,7 +153,15 @@ impl Runtime {
         routes: Vec<Route>,
         providers: Vec<ProviderRegistration>,
     ) -> Result<Self, RuntimeError> {
-        Self::new_with_tools(store, artifact_root, routes, providers, Vec::new(), None)
+        Self::new_with_tools(
+            store,
+            artifact_root,
+            None,
+            routes,
+            providers,
+            Vec::new(),
+            None,
+        )
     }
 
     /// Constructs a Runtime with immutable host-registered tools behind its sole dispatch broker.
@@ -170,6 +180,7 @@ impl Runtime {
     pub(crate) fn new_with_tools(
         store: Store,
         artifact_root: impl Into<PathBuf>,
+        data_dir: Option<PathBuf>,
         routes: Vec<Route>,
         providers: Vec<ProviderRegistration>,
         tools: Vec<ToolRegistration>,
@@ -178,6 +189,7 @@ impl Runtime {
         Self::build_with_sessions(
             store,
             artifact_root,
+            data_dir,
             routes,
             providers,
             tools,
@@ -211,6 +223,7 @@ impl Runtime {
         Self::new_with_mcp_servers_and_hooks(
             store,
             data_dir.join("artifacts"),
+            Some(data_dir.to_path_buf()),
             routes,
             providers,
             tools,
@@ -224,6 +237,7 @@ impl Runtime {
     pub(crate) async fn new_with_mcp_servers_and_hooks(
         store: Store,
         artifact_root: impl Into<PathBuf>,
+        data_dir: Option<PathBuf>,
         routes: Vec<Route>,
         providers: Vec<ProviderRegistration>,
         mut tools: Vec<ToolRegistration>,
@@ -302,6 +316,7 @@ impl Runtime {
         match Self::build_with_sessions(
             store,
             artifact_root,
+            data_dir,
             routes,
             providers,
             tools,
@@ -349,6 +364,7 @@ impl Runtime {
     fn build_with_sessions(
         store: Store,
         artifact_root: impl Into<PathBuf>,
+        data_dir: Option<PathBuf>,
         routes: Vec<Route>,
         providers: Vec<ProviderRegistration>,
         tools: Vec<ToolRegistration>,
@@ -423,6 +439,7 @@ impl Runtime {
                 hull_seat,
                 store,
                 artifact_root: artifact_root.clone(),
+                data_dir,
                 shell_environment,
                 hook_config_paths,
                 host_project: Mutex::new(None),

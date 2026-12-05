@@ -49,6 +49,7 @@ async fn route_retry_keeps_unrelated_provider_config_edits() {
     let runtime = Runtime::new_with_tools(
         crate::Store::open(directory.path().join("store.sqlite")).unwrap(),
         directory.path().join("artifacts"),
+        None,
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -428,6 +429,7 @@ async fn concurrent_fixture(
     let runtime = Runtime::new_with_tools(
         crate::Store::open(directory.join("store.sqlite")).unwrap(),
         directory.join("artifacts"),
+        None,
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -567,6 +569,7 @@ async fn refresh_replaces_the_authoritative_route_snapshot() {
     let runtime = Runtime::new_with_tools(
         crate::Store::open(directory.path().join("store.sqlite")).unwrap(),
         directory.path().join("artifacts"),
+        None,
         Vec::new(),
         Vec::new(),
         Vec::new(),
