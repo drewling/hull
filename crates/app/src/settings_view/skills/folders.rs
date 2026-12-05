@@ -42,7 +42,7 @@ pub(super) fn render_folder_dialog(
     let weak = cx.weak_entity();
     action_button(
         "manage-skill-folders",
-        ActionVariant::Outline,
+        ActionVariant::Default,
         ActionSize::Default,
     )
     .label("Manage skill folders…")
@@ -286,7 +286,7 @@ fn add_folder_button(state: &FolderDialogState) -> impl IntoElement {
     };
     action_button(
         "add-skill-folder",
-        ActionVariant::Outline,
+        ActionVariant::Default,
         ActionSize::Default,
     )
     .label("Add folder")

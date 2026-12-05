@@ -5,7 +5,7 @@ pub(crate) const SIDEBAR_MATERIAL_OPACITY: f32 = 0.92;
 pub(crate) fn toast_retry(id: impl Into<gpui::ElementId>) -> gpui_component::button::Button {
     crate::components::action_button(
         id,
-        crate::components::ActionVariant::Outline,
+        crate::components::ActionVariant::Default,
         crate::components::ActionSize::Default,
     )
     .label("Retry")

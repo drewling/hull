@@ -463,7 +463,7 @@ impl UserModelView {
                         .child(crate::theme::focus_ring(
                             crate::components::action_button(
                                 "profile-cancel",
-                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionVariant::Default,
                                 crate::components::ActionSize::Default,
                             )
                             .label("Cancel")

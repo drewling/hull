@@ -203,7 +203,7 @@ impl DecisionsView {
                 div().flex().child(
                     action_button(
                         "start-user-correction",
-                        ActionVariant::Outline,
+                        ActionVariant::Default,
                         ActionSize::Small,
                     )
                     .label("Correct this answer")
@@ -238,10 +238,10 @@ impl DecisionsView {
             ))
             .when_some(state.status, |panel, status| panel.child(div().id("correction-status").role(gpui::Role::Status).aria_label(status).text_color(if state.status_error { theme.status_error } else { theme.text_muted }).child(status).test_support()))
             .child(div().flex().gap(px(spacing::XS))
-                .child(div().track_focus(&state.record_group).tab_stop(false).child(action_button("record-user-correction", ActionVariant::Outline, ActionSize::Small).label("Record correction")
+                .child(div().track_focus(&state.record_group).tab_stop(false).child(action_button("record-user-correction", ActionVariant::Default, ActionSize::Small).label("Record correction")
                     .disabled(invalid || state.revision.is_none() || state.task.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.submit_correction(window, cx)))))
-                .child(action_button("close-user-correction", ActionVariant::Ghost, ActionSize::Small).label("Close")
+                .child(action_button("close-user-correction", ActionVariant::Quiet, ActionSize::Small).label("Close")
                     .disabled(state.task.is_some())
                     .on_click(cx.listener(|this, _, window, cx| { this.clear_correction(cx); this.detail_focus_handle.focus(window, cx); cx.notify(); }))))
     }

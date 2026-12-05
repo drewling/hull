@@ -347,7 +347,7 @@ impl McpSettingsView {
             .child(
                 action_button(
                     format!("mcp-remove-{index}"),
-                    ActionVariant::Outline,
+                    ActionVariant::Default,
                     ActionSize::Small,
                 )
                 .label("Remove")
@@ -366,11 +366,11 @@ impl McpSettingsView {
 
 impl Render for McpSettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let add = action_button("mcp-add", ActionVariant::Outline, ActionSize::Default)
+        let add = action_button("mcp-add", ActionVariant::Default, ActionSize::Default)
             .label("Add server")
             .disabled(self.data.is_none() || self.busy)
             .on_click(cx.listener(|view, _, window, cx| view.open_editor(window, cx)));
-        let edit_json = action_button("mcp-edit-json", ActionVariant::Outline, ActionSize::Default)
+        let edit_json = action_button("mcp-edit-json", ActionVariant::Default, ActionSize::Default)
             .label("Edit in mcp.json")
             .disabled(self.data.is_none() || self.busy)
             .on_click(cx.listener(|view, _, window, cx| view.edit_json(window, cx)));
@@ -400,7 +400,7 @@ impl Render for McpSettingsView {
             .child(self.render_servers(cx))
             .when(self.read_error.is_some() && self.read_dismissed, |body| {
                 body.child(
-                    action_button("mcp-read-reload", ActionVariant::Outline, ActionSize::Small)
+                    action_button("mcp-read-reload", ActionVariant::Default, ActionSize::Small)
                         .label("Reload MCP servers")
                         .disabled(self.busy || self.task.is_some())
                         .on_click(cx.listener(|view, _, _, cx| {
@@ -428,7 +428,7 @@ impl Render for McpSettingsView {
                             .aria_label(error.clone()),
                         action_button(
                             "mcp-settings-retry",
-                            ActionVariant::Outline,
+                            ActionVariant::Default,
                             ActionSize::Small,
                         )
                         .label("Retry")

@@ -186,7 +186,7 @@ fn continuation_button(
 ) -> gpui_component::button::Button {
     action_button(
         format!("{selector}-{task}"),
-        ActionVariant::Ghost,
+        ActionVariant::Quiet,
         ActionSize::Small,
     )
     .debug_selector(move || selector.to_owned())
@@ -496,7 +496,7 @@ fn render_accept_action(
     let weak = shell.clone();
     action_button(
         format!("project-home-accept-{task}"),
-        ActionVariant::Outline,
+        ActionVariant::Default,
         ActionSize::Default,
     )
     .debug_selector(|| "project-home-accept".to_owned())
@@ -530,7 +530,7 @@ fn render_paging_controls(
         let enabled = target.is_some() && !busy;
         let context = model.action_context.clone();
         let weak = shell.clone();
-        action_button(id, ActionVariant::Outline, ActionSize::Default)
+        action_button(id, ActionVariant::Default, ActionSize::Default)
             .debug_selector(move || id.to_owned())
             .label(label)
             .disabled(!enabled)

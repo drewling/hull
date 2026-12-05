@@ -98,7 +98,7 @@ pub(crate) fn error_state(
     let retry_id = id.into();
     let retry_button = crate::components::action_button(
         retry_id.clone(),
-        crate::components::ActionVariant::Outline,
+        crate::components::ActionVariant::Default,
         crate::components::ActionSize::Small,
     )
     .label("Retry")

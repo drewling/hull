@@ -96,7 +96,7 @@ impl Composer {
                 let id = "composer-effort-content-retry";
                 let retry = crate::components::action_button(
                     format!("{id}-{:p}", Rc::as_ptr(&identity)),
-                    crate::components::ActionVariant::Outline,
+                    crate::components::ActionVariant::Default,
                     crate::components::ActionSize::Small,
                 )
                 .accessibility_id(id)
@@ -191,7 +191,7 @@ impl Composer {
                     this.child(
                         crate::components::action_button(
                             control_id,
-                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Default,
                         )
                         .accessibility_id(retry_id)
@@ -318,7 +318,7 @@ impl Composer {
             Some(
                 crate::components::action_button(
                     format!("{id_prefix}.recovery-busy"),
-                    crate::components::ActionVariant::Outline,
+                    crate::components::ActionVariant::Default,
                     crate::components::ActionSize::Small,
                 )
                 .accessibility_label("Refreshing provider settings")
@@ -400,7 +400,6 @@ impl Composer {
                 .text_size(px(META_SIZE))
                 .flex_shrink_0()
                 .child(notice.action_label.clone())
-                .glass()
                 .into_any_element()
             };
             Some(button)

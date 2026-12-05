@@ -77,7 +77,7 @@ fn startup_details_dialog(
                                 .child(
                                     crate::components::action_button(
                                         "startup-details-dismiss-notice",
-                                        crate::components::ActionVariant::Outline,
+                                        crate::components::ActionVariant::Default,
                                         crate::components::ActionSize::Default,
                                     )
                                     .label("Dismiss notice")
@@ -188,7 +188,7 @@ impl Render for AppShell {
                         .action(move |_, cx| {
                             crate::components::action_button(
                                 "data-reset-dismiss",
-                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionVariant::Default,
                                 crate::components::ActionSize::Default,
                             )
                             .label("Dismiss")
@@ -446,7 +446,7 @@ impl AppShell {
                         .test_support(),
                     crate::components::action_button(
                         "retry-last-screen-write",
-                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionVariant::Default,
                         crate::components::ActionSize::Small,
                     )
                     .label("Retry")
@@ -528,7 +528,7 @@ impl AppShell {
                 div().flex_1().flex().justify_end().child(
                     crate::components::action_button(
                         "portable-import-dismiss",
-                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionVariant::Default,
                         crate::components::ActionSize::Default,
                     )
                     .label("Dismiss")
@@ -925,7 +925,7 @@ impl AppShell {
                         div().flex().child(
                             crate::components::action_button(
                                 "inbox-runtime-open-settings",
-                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionVariant::Default,
                                 crate::components::ActionSize::Small,
                             )
                             .label("Open Settings")
@@ -1030,7 +1030,7 @@ impl AppShell {
                         };
                         let trigger = crate::components::action_button(
                             "runtime-bootstrap-details",
-                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Default,
                         )
                         .label("Details")
@@ -1123,7 +1123,7 @@ impl AppShell {
                         .child(
                             crate::components::action_button(
                                 "runtime-bootstrap-content-retry",
-                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionVariant::Default,
                                 crate::components::ActionSize::Default,
                             )
                             .label("Retry starting Hull")
@@ -1137,7 +1137,7 @@ impl AppShell {
                         .child(startup_details_dialog(
                             crate::components::action_button(
                                 "runtime-bootstrap-content-details",
-                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionVariant::Default,
                                 crate::components::ActionSize::Default,
                             )
                             .label("Details"),

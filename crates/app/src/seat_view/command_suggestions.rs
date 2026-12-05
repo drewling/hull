@@ -345,7 +345,7 @@ impl SeatView {
             }
         }
         let manage_skills =
-            apply_action_variant(Button::new("manage-skills"), ActionVariant::Ghost);
+            apply_action_variant(Button::new("manage-skills"), ActionVariant::Quiet);
         let target = self.target;
         let rendered_draft = text.to_string();
         Some(
@@ -461,7 +461,7 @@ impl SeatView {
             |path| path.display().to_string(),
         );
         let button = Button::new(format!("seat-command-suggestion-{target:?}-{index}"));
-        apply_action_variant(button, ActionVariant::Ghost)
+        apply_action_variant(button, ActionVariant::Quiet)
             .w_full()
             .h(px(crate::theme::CONTROL_HEIGHT))
             .menu_row_style(cx)

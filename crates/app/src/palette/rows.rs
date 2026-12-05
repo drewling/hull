@@ -381,7 +381,7 @@ fn result_row(
         row.child(
             crate::components::action_button(
                 "palette-command-retry",
-                crate::components::ActionVariant::Outline,
+                crate::components::ActionVariant::Default,
                 crate::components::ActionSize::Small,
             )
             .label("Retry")
