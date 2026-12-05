@@ -24,9 +24,7 @@ mod status;
 mod surface;
 
 const MIN_LINES: usize = 3;
-const MAX_LINES: usize = 10;
 const LINE_HEIGHT: f32 = 20.0;
-const APPROX_CHARS_PER_LINE: usize = 72;
 const CHIP_LABEL_MAX_CHARS: usize = 29;
 const CHIP_MAX_WIDTH: f32 = 240.0;
 const CHIP_LABEL_MAX_WIDTH: f32 = 184.0;
@@ -222,19 +220,12 @@ struct ComposerPillPresentation {
 }
 
 fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> ComposerPillPresentation {
-    let lines = ask
-        .split('\n')
-        .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
-        .sum::<usize>()
-        .max(1)
-        .clamp(
-            if status.attachment_name.is_some() || status.glow == ComposerGlow::Plain {
-                2
-            } else {
-                MIN_LINES
-            },
-            MAX_LINES,
-        );
+    // Fixed height: the editor scrolls instead of growing, so the composer never shifts layout.
+    let lines = if status.attachment_name.is_some() || status.glow == ComposerGlow::Plain {
+        2
+    } else {
+        MIN_LINES
+    };
     let ask_is_empty = ask.trim().is_empty() && status.attachment_name.is_none();
     let send_disabled = status.sending
         || voice_busy
@@ -596,26 +587,14 @@ mod tests {
     }
 
     #[test]
-    fn welcome_composer_keeps_the_hull_three_line_minimum_and_grows() {
+    fn composer_height_does_not_follow_the_draft() {
         let status = ComposerStatus {
             glow: ComposerGlow::Hull,
             show_open_folder: true,
             ..Default::default()
         };
         assert_eq!(presentation("", &status, false).lines, 3);
-        assert_eq!(
-            presentation("one\ntwo\nthree\nfour", &status, false).lines,
-            4
-        );
-    }
-
-    #[test]
-    fn attached_draft_grows_for_a_trailing_empty_line() {
-        let status = ComposerStatus {
-            attachment_name: Some("notes.txt".to_owned()),
-            ..Default::default()
-        };
-        assert_eq!(presentation("one\ntwo\n", &status, false).lines, 3);
+        assert_eq!(presentation(&"one\n".repeat(40), &status, false).lines, 3);
     }
 
     #[test]
