@@ -511,7 +511,6 @@ async fn decision_notifications_baseline_deduplicate_and_rebaseline(
 }
 
 #[gpui::test]
-#[ignore = "CI-only startup Inbox count timeout; follow-up qitem-hull-ci-inbox-count-startup-followup"]
 #[expect(
     clippy::too_many_lines,
     reason = "Exercises startup, membership refresh and scope changes in one mounted workspace."
@@ -570,6 +569,13 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         });
     });
 
+    let sidebar = window.update(|_, cx| harness.read(cx).shell.read(cx).sidebar.clone());
+    window
+        .real_condition(&sidebar, "first sidebar project page", |sidebar, _| {
+            sidebar.next_offset.is_some()
+        })
+        .await;
+
     wait_for_inbox_count(
         window,
         &harness,
@@ -577,13 +583,6 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         crate::decisions::InboxCountState::Ready(110),
     )
     .await;
-
-    let sidebar = window.update(|_, cx| harness.read(cx).shell.read(cx).sidebar.clone());
-    window
-        .real_condition(&sidebar, "first sidebar project page", |sidebar, _| {
-            sidebar.next_offset.is_some()
-        })
-        .await;
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
         let shell = shell_entity.read(cx);
