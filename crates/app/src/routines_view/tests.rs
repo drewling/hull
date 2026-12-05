@@ -1969,7 +1969,6 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
         .block_on(
             runtime.set_routine_paused(hull_core::SetRoutinePausedInput {
                 routine: original,
-                expected_revision: RoutineRevision::FIRST,
                 paused_at: Timestamp::now(),
                 paused: true,
             }),
@@ -2184,7 +2183,6 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
         .block_on(
             runtime.set_routine_paused(hull_core::SetRoutinePausedInput {
                 routine: created.definition.id,
-                expected_revision: created.definition.revision,
                 paused_at: Timestamp::now(),
                 paused: false,
             }),

@@ -181,7 +181,6 @@ pub(crate) async fn cancel_own_routine(
         seat,
         run: context.run.run,
         routine: arguments.routine_id,
-        expected_revision: item.definition.revision,
     };
     match runtime.delete_own_routine(input).await {
         Ok(()) => cancelled_routine(arguments.routine_id, false),

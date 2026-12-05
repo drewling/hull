@@ -366,7 +366,6 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
         .store
         .set_routine_paused(SetRoutinePausedInput {
             routine,
-            expected_revision: RoutineRevision::FIRST,
             paused_at: Timestamp::now(),
             paused: true,
         })
@@ -380,7 +379,6 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
         .store
         .set_routine_paused(SetRoutinePausedInput {
             routine,
-            expected_revision: RoutineRevision::FIRST,
             paused_at: resumed_at,
             paused: false,
         })
@@ -430,7 +428,6 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
         .store
         .delete_routine(DeleteRoutineInput {
             routine,
-            expected_revision: revision.revision,
             deleted_at: Timestamp::now(),
         })
         .unwrap();
@@ -452,13 +449,11 @@ fn own_routine_deletion_is_seat_scoped() {
         .unwrap();
     let seat = item.definition.target;
     let routine = item.definition.id;
-    let expected_revision = item.definition.revision;
     let input = DeleteOwnRoutineInput {
         project,
         seat,
         run,
         routine,
-        expected_revision,
     };
     let deleted = || {
         fixture
@@ -495,7 +490,6 @@ fn own_routine_deletion_uses_run_owner_identity() {
         seat: item.definition.target,
         run,
         routine: item.definition.id,
-        expected_revision: item.definition.revision,
     };
 
     fixture.store.delete_own_routine(input).unwrap();

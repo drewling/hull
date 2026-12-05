@@ -91,7 +91,6 @@ impl RoutinesView {
     pub(super) fn pause_or_resume(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
         let input = SetRoutinePausedInput {
             routine: routine.id,
-            expected_revision: routine.revision,
             paused_at: Timestamp::now(),
             paused: routine.enabled,
         };
@@ -101,7 +100,6 @@ impl RoutinesView {
     pub(super) fn delete(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
         let input = DeleteRoutineInput {
             routine: routine.id,
-            expected_revision: routine.revision,
             deleted_at: Timestamp::now(),
         };
         self.submit_command(PendingCommand::Delete(input), cx);

@@ -23,7 +23,6 @@ pub struct EditRoutineInput {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetRoutinePausedInput {
     pub routine: RoutineId,
-    pub expected_revision: RoutineRevision,
     pub paused_at: Timestamp,
     pub paused: bool,
 }
@@ -31,7 +30,6 @@ pub struct SetRoutinePausedInput {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeleteRoutineInput {
     pub routine: RoutineId,
-    pub expected_revision: RoutineRevision,
     pub deleted_at: Timestamp,
 }
 
@@ -41,7 +39,6 @@ pub struct DeleteOwnRoutineInput {
     pub seat: SeatId,
     pub run: RunId,
     pub routine: RoutineId,
-    pub expected_revision: RoutineRevision,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
