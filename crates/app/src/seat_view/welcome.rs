@@ -631,7 +631,7 @@ impl SeatView {
                                 };
                                 let focused = window.focused(cx);
                                 let restore = menu.focus_handle(cx).contains_focused(window, cx);
-                                picker.update(cx, |picker, cx| picker.set_open(false, window, cx));
+                                picker.update(cx, |picker, cx| picker.set_open(false, cx));
                                 if restore {
                                     let composer = this.composer.downgrade();
                                     let picker = picker.downgrade();

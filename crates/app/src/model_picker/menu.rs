@@ -211,16 +211,14 @@ impl ModelPicker {
                     choices
                 }),
             };
-        if let Some(failure) = &self.discovery_error
-            && !self.discovery_retry_routes.is_empty()
-        {
+        if self.discovery_problem.is_some() && self.discovery_cancellation.is_none() {
             choices.insert(
                 0,
                 ModelPickerChoice {
                     label: "Refresh models".to_owned(),
-                    target: Some(ModelChoiceTarget::RetryDiscovery(failure.clone())),
+                    target: Some(ModelChoiceTarget::RetryDiscovery),
                     style: ModelPickerChoiceStyle::StandaloneAction,
-                    disabled: !self.can_retry_discovery(failure),
+                    disabled: self.saving || self.loading,
                     ..Default::default()
                 },
             );
@@ -232,9 +230,7 @@ impl ModelPicker {
                 }
                 if matches!(
                     choice.target,
-                    Some(
-                        ModelChoiceTarget::RefreshSelection | ModelChoiceTarget::RetryDiscovery(_)
-                    )
+                    Some(ModelChoiceTarget::RefreshSelection | ModelChoiceTarget::RetryDiscovery)
                 ) && !self.loading
                     && !self.saving
                 {
@@ -247,21 +243,6 @@ impl ModelPicker {
     }
 
     pub fn menu_status(&self) -> Option<ModelMenuNotice> {
-        if let (Some(ModelMenuNotice::PendingModelFailed(message)), Some(status)) =
-            (&self.menu_notice, &self.status)
-            && self.choices().iter().any(|choice| {
-                choice
-                    .tags
-                    .contains(&crate::composer_pill::ModelTag::BuiltIn)
-            })
-        {
-            let message = message
-                .as_deref()
-                .unwrap_or("Couldn’t apply the pending model. Current selection shown.");
-            return Some(ModelMenuNotice::PendingModelFailed(Some(format!(
-                "{message}\n{status}"
-            ))));
-        }
         self.menu_notice
             .clone()
             .or_else(|| {

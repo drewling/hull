@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use hull_core::SeatModelRoute;
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelSelectionView};
 
-use super::{DiscoveredModel, ModelCatalogSource};
+use super::{DiscoveredModel, ModelSource};
 
 use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice, ModelTag};
 
@@ -318,9 +318,8 @@ fn discovered_choices(
                 label: crate::model_display::label(model, discovered.model.display_name.as_deref()),
                 route_label: route_display_names.get(route.id.as_str()).cloned(),
                 tags: match discovered.source {
-                    ModelCatalogSource::Live => Vec::new(),
-                    ModelCatalogSource::BuiltIn => vec![crate::composer_pill::ModelTag::BuiltIn],
-                    ModelCatalogSource::LastRecorded => {
+                    ModelSource::Live => Vec::new(),
+                    ModelSource::LastRecorded => {
                         vec![crate::composer_pill::ModelTag::LastRecorded]
                     }
                 },

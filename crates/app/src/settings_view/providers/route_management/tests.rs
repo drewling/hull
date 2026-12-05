@@ -67,9 +67,9 @@ async fn keyless_catalog_http_failures_offer_retry_only_for_missing_endpoint(
                 items.iter().any(|item| {
                     item.label().is_some_and(|label| {
                         if denial {
-                            label.starts_with("The provider denied access.")
+                            label.contains("The provider denied access.")
                         } else {
-                            label == "Couldn’t load models."
+                            label.contains("Couldn’t load models.")
                         }
                     })
                 })
@@ -78,11 +78,10 @@ async fn keyless_catalog_http_failures_offer_retry_only_for_missing_endpoint(
         .await;
         let labels = rendered_labels(&mut window);
         assert_eq!(
-            labels.iter().any(|label| label == "Retry"),
+            labels.iter().any(|label| label == "Retry model discovery"),
             !denial,
             "HTTP {status}"
         );
-        assert!(labels.iter().any(|label| label == "Dismiss"));
         server.join().unwrap();
     }
 }
@@ -1320,7 +1319,7 @@ async fn reopening_model_discovery_can_recover_after_denial(test_cx: &mut TestAp
         |items| {
             items.iter().any(|item| {
                 item.label()
-                    .is_some_and(|label| label.starts_with("The provider denied access."))
+                    .is_some_and(|label| label.contains("The provider denied access."))
             })
         },
     )
@@ -1328,9 +1327,8 @@ async fn reopening_model_discovery_can_recover_after_denial(test_cx: &mut TestAp
     assert!(
         !rendered_labels(&mut window)
             .iter()
-            .any(|label| label == "Retry")
+            .any(|label| label == "Retry model discovery")
     );
-    click_label(&mut window, "Dismiss");
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     wait_for_route_management_state(&mut window, &settings, "model discovery recovers", |view| {
@@ -1344,7 +1342,7 @@ async fn reopening_model_discovery_can_recover_after_denial(test_cx: &mut TestAp
 }
 
 #[gpui::test]
-async fn failed_model_discovery_keeps_manual_retry_after_expiry(test_cx: &mut TestAppContext) {
+async fn failed_model_discovery_retries_inline(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (root, runtime, executor, project_data) =
@@ -1380,15 +1378,14 @@ async fn failed_model_discovery_keeps_manual_retry_after_expiry(test_cx: &mut Te
         &mut window,
         Duration::from_secs(3),
         |snapshots| {
-            snapshots
-                .iter()
-                .any(|snapshot| snapshot.label() == Some("Couldn’t load models."))
+            snapshots.iter().any(|snapshot| {
+                snapshot
+                    .label()
+                    .is_some_and(|label| label.contains("Couldn’t load models."))
+            })
         },
     )
     .await;
-    let during_toast = rendered_labels(&mut window);
-    assert!(during_toast.iter().any(|label| label == "Retry"));
-    assert!(during_toast.iter().any(|label| label == "Dismiss"));
     let (search, save) = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
@@ -1413,18 +1410,10 @@ async fn failed_model_discovery_keeps_manual_retry_after_expiry(test_cx: &mut Te
         px(crate::theme::spacing::SM)
     );
     assert_eq!(save.top() - models.bottom(), px(crate::theme::spacing::SM));
-    let clock = test_cx.executor();
-    clock.advance_clock(Duration::from_secs(8));
-    window.run_until_parked();
-    clock.advance_clock(Duration::from_millis(300));
-    window.run_until_parked();
     let shown = rendered_labels(&mut window);
-    assert!(!shown.iter().any(|label| label == "Retry"));
-    assert!(!shown.iter().any(|label| label == "Dismiss"));
-    assert!(!shown.iter().any(|label| label == "Couldn’t load models."));
     assert!(
         shown.iter().any(|label| label == "Retry model discovery"),
-        "natural toast expiry leaves retry in the provider model page"
+        "the failed list keeps its retry in the provider model page"
     );
     click_label(&mut window, "Retry model discovery");
     wait_for_route_management_state(
@@ -1447,9 +1436,10 @@ async fn failed_model_discovery_keeps_manual_retry_after_expiry(test_cx: &mut Te
             snapshots
                 .iter()
                 .any(|row| row.label() == Some("Model Haiku 5.5"))
-                && !snapshots
-                    .iter()
-                    .any(|row| row.label() == Some("Couldn’t load models."))
+                && !snapshots.iter().any(|row| {
+                    row.label()
+                        .is_some_and(|label| label.contains("Couldn’t load models."))
+                })
         },
     )
     .await;
