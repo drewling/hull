@@ -16,7 +16,7 @@ The owner wants good code and good UI, fast. Nothing of the owner's is off limit
 
 Follow `docs/RUST.md` and `docs/architecture.md`. Make the simplest complete change and delete the old path in the same change; a PR that adds more than it removes should say why. No layer, wrapper, trait or option without two real callers. Do not split a file or function to meet a number. Keep the invariants in `docs/RUST.md`.
 
-Build UI from the shared components and `theme.rs` tokens, matching live FigCraft. Glass is one shared primitive used only where FigCraft shows glass; everything else uses the shared solid surfaces. Controls need hover, pressed and focus states, keyboard paths and icon-only tooltips. Follow macOS conventions. Look at the real UI you changed (signed Dev build, scratch data) and say what you did not see.
+Build UI from the shared components and `theme.rs` tokens, matching live FigCraft. Glass is one shared primitive used only where FigCraft shows glass; everything else uses the shared solid surfaces. No fallbacks in alpha: build one path and show the error when it fails, except where `GOAL.md` asks for a fallback. Controls need hover, pressed and focus states, keyboard paths and icon-only tooltips. Follow macOS conventions. Look at the real UI you changed (signed Dev build, scratch data) and say what you did not see.
 
 ## Tests and delivery
 
