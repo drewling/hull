@@ -217,7 +217,15 @@ fn manager_with_jwks_at_lock_root(
     }
 }
 
-static SIGN_IN_PORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+async fn sign_in_port_lock() -> crate::adapters::oauth_file_lock::OAuthFileLock {
+    crate::adapters::oauth_file_lock::OAuthFileLock::acquire(
+        std::path::Path::new("/tmp/hull-codex-test-lock"),
+        "openai",
+        "1455",
+    )
+    .await
+    .expect("lock fixed Codex callback port")
+}
 
 fn test_signing_key() -> EncodingKey {
     let pem = include_str!("../fixtures/openai_siwc_test_key.pem");
@@ -404,7 +412,7 @@ async fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
 
 #[tokio::test]
 async fn sign_in_request_uses_fixed_codex_client_scopes_redirect_and_pkce() {
-    let _port_lock = SIGN_IN_PORT_LOCK.lock().await;
+    let _port_lock = sign_in_port_lock().await;
     let sessions = manager(
         memory_store(),
         Url::parse(TOKEN_ENDPOINT).expect("token URL"),
@@ -476,7 +484,7 @@ async fn sign_in_request_uses_fixed_codex_client_scopes_redirect_and_pkce() {
 
 #[tokio::test]
 async fn complete_sign_in_validates_callback_and_signed_identity_before_persisting() {
-    let _port_lock = SIGN_IN_PORT_LOCK.lock().await;
+    let _port_lock = sign_in_port_lock().await;
     let token_listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("bind token fixture");
@@ -591,7 +599,7 @@ async fn complete_sign_in_validates_callback_and_signed_identity_before_persisti
 
 #[tokio::test]
 async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchange() {
-    let _port_lock = SIGN_IN_PORT_LOCK.lock().await;
+    let _port_lock = sign_in_port_lock().await;
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
     let reference = CredentialRef::from(CLIENT_ID);
@@ -794,7 +802,7 @@ async fn id_token_validation_checks_claims_key_id_algorithm_and_signature() {
 
 #[tokio::test]
 async fn cancelling_reauthentication_preserves_the_existing_session() {
-    let _port_lock = SIGN_IN_PORT_LOCK.lock().await;
+    let _port_lock = sign_in_port_lock().await;
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
     let reference = CredentialRef::from(CLIENT_ID);
