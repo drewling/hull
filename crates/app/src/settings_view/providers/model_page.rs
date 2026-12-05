@@ -178,8 +178,6 @@ pub(super) struct ModelPage {
     pub(super) loading: bool,
     pub(super) load_error: Option<Rc<str>>,
     pub(super) discovery_retryable: bool,
-    model_visit: Rc<()>,
-    pub(super) discovery_dismissed: bool,
     discovery_incomplete: bool,
     cancellation: CancellationToken,
     task: Option<Task<()>>,
@@ -262,7 +260,6 @@ impl ProviderProfiles {
             return;
         }
         if let Some(page) = self.model_drafts.get_mut(&base) {
-            page.model_visit = Rc::new(());
             if page.loading {
                 page.cancellation.cancel();
                 page.loading = false;
@@ -337,8 +334,6 @@ impl ProviderProfiles {
                 loading: false,
                 load_error: None,
                 discovery_retryable: true,
-                model_visit: Rc::new(()),
-                discovery_dismissed: false,
                 discovery_incomplete: false,
                 cancellation: CancellationToken::new(),
                 task: None,
@@ -362,46 +357,36 @@ impl ProviderProfiles {
         page.loading = true;
         page.load_error = None;
         page.discovery_retryable = true;
-        page.discovery_dismissed = false;
         page.discovery_incomplete = false;
         let route = page.route.clone();
         let cancellation = page.cancellation.clone();
-        let visit = page.model_visit.clone();
-        let window_handle = window.window_handle();
         page.task = Some(cx.spawn(async move |this, cx| {
             let catalog = model_catalog::live(&data, route.clone(), &cancellation).await;
-            cx.update_window(window_handle, |_, window, cx| {
-                this.update(cx, |view, cx| {
-                    let (Some(catalog), Some(page)) =
-                        (catalog, view.provider_profiles.model_drafts.get_mut(&route))
-                    else {
-                        return;
-                    };
-                    if cancellation.is_cancelled() || !Rc::ptr_eq(&page.model_visit, &visit) {
-                        return;
-                    }
-                    page.loading = false;
-                    page.apply_catalog(&catalog);
-                    if catalog
-                        .problem
-                        .is_some_and(|problem| problem.sign_in_required)
-                        && let Some(row) = view
-                            .provider_profiles
-                            .rows
-                            .iter_mut()
-                            .find(|row| row.option.route_id == route)
-                    {
-                        drop(row.observation_task.take());
-                        row.status = super::ProfileStatus::SignInRequired;
-                        row.feedback = None;
-                    }
-                    let active =
-                        view.visible && view.page == crate::settings_view::SettingsPage::Providers;
-                    view.provider_profiles
-                        .sync_discovery_toast(active, window, cx);
-                    cx.notify();
-                })
-                .ok();
+            this.update(cx, |view, cx| {
+                let (Some(catalog), Some(page)) =
+                    (catalog, view.provider_profiles.model_drafts.get_mut(&route))
+                else {
+                    return;
+                };
+                if cancellation.is_cancelled() {
+                    return;
+                }
+                page.loading = false;
+                page.apply_catalog(&catalog);
+                if catalog
+                    .problem
+                    .is_some_and(|problem| problem.sign_in_required)
+                    && let Some(row) = view
+                        .provider_profiles
+                        .rows
+                        .iter_mut()
+                        .find(|row| row.option.route_id == route)
+                {
+                    drop(row.observation_task.take());
+                    row.status = super::ProfileStatus::SignInRequired;
+                    row.feedback = None;
+                }
+                cx.notify();
             })
             .ok();
         }));
