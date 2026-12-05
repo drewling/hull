@@ -240,6 +240,11 @@ shot|recording)
       echo "capture fixtures are mutually exclusive; choose one of: ${FIXTURES[*]}" >&2
       exit 2
     fi
+    if [[ ${HULL_CAPTURE_LEARNED_PAUSED:-} == 1 ]]; then
+      [[ $MODE == shot ]] || { echo 'Learned paused fixture requires an offscreen scratch shot' >&2; exit 2; }
+      (( ${#FIXTURES[@]} == 0 )) || { echo 'Learned paused fixture cannot combine with another seed fixture' >&2; exit 2; }
+      [[ ${HULL_CAPTURE_LEARNED_REFRESH_FAILURE:-} != 1 ]] || { echo 'Learned paused fixture cannot combine with refresh failure' >&2; exit 2; }
+    fi
     if [[ ${HULL_CAPTURE_FAILED_IMAGE:-} == 1 ]] && { { (( ${#FIXTURES[@]} )) && [[ ${FIXTURES[0]} != --failed-image-edit-fixture ]]; } || (( ${#APP_ARGS[@]} )) || [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} || -n ${HULL_CAPTURE_VIEWER:-} ]]; }; then
       echo 'failed-image capture requires its isolated scripted fixture' >&2
       exit 2
@@ -289,6 +294,34 @@ PYTHON
       printf '%s' '{}trailing corruption' > "$DATA/preferences.json"
     fi
     unset HULL_CAPTURE_DRAFT_SAVE_ERROR
+    if [[ ${HULL_CAPTURE_LEARNED_PAUSED:-} == 1 ]]; then
+      python3 - "$DATA/hull.sqlite" <<'PYTHON'
+import json, sqlite3, sys, uuid
+
+profile = "Prefers concise updates with clear next steps. Surface blockers early and include enough context to make a decision."
+evidence = [
+    ("answer", "Prefers a short summary before implementation details."),
+    ("override", "Wants blockers called out as soon as they are known."),
+]
+with sqlite3.connect(sys.argv[1]) as db:
+    changed = db.execute(
+        "UPDATE user_profile SET text=?, previous_text=NULL, learning_enabled=0, rewrite_required=0, new_evidence_count=0, forget_rebuild_required=0, revision=1 WHERE singleton=1",
+        (profile,),
+    ).rowcount
+    if changed != 1:
+        raise SystemExit("expected one synthetic user profile")
+    db.execute("DELETE FROM user_profile_evidence")
+    for kind, text in evidence:
+        source = json.dumps(
+            {"kind": kind, "decision": str(uuid.uuid4())}, separators=(",", ":")
+        )
+        db.execute(
+            "INSERT INTO user_profile_evidence(id,source_json,text,at) VALUES(?,?,?,?)",
+            (str(uuid.uuid4()), source, text, "2026-12-04T00:00:00Z"),
+        )
+PYTHON
+    fi
+    unset HULL_CAPTURE_LEARNED_PAUSED
     if [[ ${HULL_CAPTURE_LEARNED_REFRESH_FAILURE:-} == 1 ]]; then
       python3 - "$DATA/hull.sqlite" <<'PYTHON'
 import sqlite3, sys
