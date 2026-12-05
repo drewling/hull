@@ -154,11 +154,10 @@ async fn wrong_state_and_sign_out_never_save_pending_authorizations() {
     let sessions = manager(Arc::clone(&store), Url::parse(TOKEN_URL).unwrap());
     let reference = CredentialRef::from("anthropic-account-invalid-callback");
     let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
-    assert!(
-        complete_with_callback(sessions.clone(), attempt, "code=unused&state=wrong-state")
-            .await
-            .is_err()
-    );
+    assert!(matches!(
+        complete_with_callback(sessions.clone(), attempt, "code=unused&state=wrong-state").await,
+        Err(OAuthError::StateMismatch)
+    ));
     assert!(store.load(&reference).unwrap().is_none());
 
     let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
@@ -175,6 +174,165 @@ async fn wrong_state_and_sign_out_never_save_pending_authorizations() {
             .is_err()
     );
     assert!(store.load(&reference).unwrap().is_none());
+}
+
+const FIXTURE_SCOPES: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
+
+async fn token_endpoint() -> (TcpListener, Url) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let url = Url::parse(&format!(
+        "http://{}/oauth/token",
+        listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    (listener, url)
+}
+
+fn attempt_state(attempt: &AnthropicOAuthSignInAttempt) -> String {
+    attempt
+        .authorization_url()
+        .query_pairs()
+        .find_map(|(key, value)| (key == "state").then(|| value.into_owned()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_pasted_code_completes_sign_in_when_the_callback_never_arrives() {
+    let (token_listener, token_url) = token_endpoint().await;
+    let store = file_store();
+    let sessions = manager(Arc::clone(&store), token_url);
+    let reference = CredentialRef::from("anthropic-account-pasted-code");
+    let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
+    let state = attempt_state(&attempt);
+    let sender = attempt.code_sender();
+    let port = Url::parse(&attempt.redirect_uri).unwrap().port().unwrap();
+    let task = tokio::spawn({
+        let sessions = sessions.clone();
+        async move { sessions.complete_sign_in(attempt, None).await }
+    });
+    let token_task = tokio::spawn(async move {
+        let (mut stream, _) = token_listener.accept().await.unwrap();
+        let request = read_request(&mut stream).await;
+        let request = String::from_utf8_lossy(&request);
+        let body: serde_json::Value =
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["code"], "pasted-code-test");
+        assert_eq!(
+            body["redirect_uri"],
+            format!("http://localhost:{port}/callback")
+        );
+        let body = format!(
+            r#"{{"access_token":"access-pasted-test","refresh_token":"refresh-pasted-test","expires_in":3600,"token_type":"Bearer","scope":"{FIXTURE_SCOPES}"}}"#
+        );
+        write_response(&mut stream, &body).await;
+        body
+    });
+    assert!(sender.submit(format!("pasted-code-test#{state}")));
+    assert!(
+        !sender.submit(format!("second-code#{state}")),
+        "one code per attempt"
+    );
+    task.await
+        .unwrap()
+        .expect("sign-in completes without the callback");
+    token_task.await.unwrap();
+    let saved = store.load(&reference).unwrap().expect("saved credential");
+    assert_eq!(saved.access_token, "access-pasted-test");
+    assert!(
+        TcpStream::connect(("127.0.0.1", port)).await.is_err(),
+        "listener is closed"
+    );
+}
+
+#[tokio::test]
+async fn a_pasted_code_for_another_attempt_is_rejected_without_an_exchange() {
+    let store = file_store();
+    // Nothing listens at the token endpoint: an exchange attempt would fail differently.
+    let sessions = manager(
+        Arc::clone(&store),
+        Url::parse("http://127.0.0.1:9/token").unwrap(),
+    );
+    let reference = CredentialRef::from("anthropic-account-pasted-mismatch");
+    let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
+    assert!(
+        attempt
+            .code_sender()
+            .submit("code-test#some-other-state".to_owned())
+    );
+    assert!(matches!(
+        sessions.complete_sign_in(attempt, None).await,
+        Err(OAuthError::StateMismatch)
+    ));
+    assert!(store.load(&reference).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_refused_code_exchange_is_reported_as_refused_and_saves_nothing() {
+    let (token_listener, token_url) = token_endpoint().await;
+    let store = file_store();
+    let sessions = manager(Arc::clone(&store), token_url);
+    let reference = CredentialRef::from("anthropic-account-refused");
+    let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
+    let state = attempt_state(&attempt);
+    assert!(
+        attempt
+            .code_sender()
+            .submit(format!("expired-code#{state}"))
+    );
+    tokio::spawn(async move {
+        let (mut stream, _) = token_listener.accept().await.unwrap();
+        read_request(&mut stream).await;
+        let body = r#"{"error":"invalid_grant"}"#;
+        let response = format!(
+            "HTTP/1.1 400 Bad Request\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    });
+    let error = sessions.complete_sign_in(attempt, None).await.unwrap_err();
+    assert!(error.is_exchange_refused());
+    assert!(!format!("{error:?} {error}").contains("expired-code"));
+    assert!(store.load(&reference).unwrap().is_none());
+}
+
+#[test]
+fn pasted_text_is_read_as_code_and_state_or_as_the_redirect_address() {
+    assert_eq!(pasted_authorization_code(" abc#st ", "st").unwrap(), "abc");
+    assert_eq!(
+        pasted_authorization_code("http://localhost:1/callback?code=abc&state=st", "st").unwrap(),
+        "abc"
+    );
+    assert!(matches!(
+        pasted_authorization_code("abc#other", "st"),
+        Err(OAuthError::StateMismatch)
+    ));
+    assert!(matches!(
+        pasted_authorization_code("http://localhost:1/callback?code=abc&state=other", "st"),
+        Err(OAuthError::StateMismatch)
+    ));
+    assert!(matches!(
+        pasted_authorization_code(
+            "http://localhost:1/callback?error=access_denied&state=st",
+            "st"
+        ),
+        Err(OAuthError::UserCancelled)
+    ));
+    for unusable in [
+        "",
+        "   ",
+        "abc",
+        "abc#",
+        "#st",
+        "http://localhost:1/callback?state=st",
+    ] {
+        assert!(
+            matches!(
+                pasted_authorization_code(unusable, "st"),
+                Err(OAuthError::InvalidPastedCode)
+            ),
+            "{unusable:?}"
+        );
+    }
 }
 
 #[tokio::test]

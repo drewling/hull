@@ -23,7 +23,9 @@ fn unix_now() -> u64 {
 mod tests;
 
 pub use anthropic::AnthropicAdapter;
-pub use anthropic_oauth::{AnthropicOAuthSessionManager, AnthropicOAuthSignInAttempt};
+pub use anthropic_oauth::{
+    AnthropicOAuthSessionManager, AnthropicOAuthSignInAttempt, PastedCodeSender,
+};
 pub use chat_completions::{ChatCompletionsAdapter, PRESETS, Preset};
 pub use credentials::{
     AuthError, CredentialFileStore, CredentialSource, DraftCredentialSource, EnvCredentialSource,
