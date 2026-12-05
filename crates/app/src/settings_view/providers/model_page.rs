@@ -187,11 +187,17 @@ pub(super) struct ModelPage {
 }
 
 impl ProviderProfiles {
-    pub(super) fn credentials_changed(&mut self, base: &RouteId) {
+    pub(super) fn credentials_changed(
+        &mut self,
+        base: &RouteId,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
         let settings = self
             .data
             .as_ref()
             .and_then(|data| data.current_route_settings().ok());
+        let mut refresh_active = false;
         for (route, page) in &mut self.model_drafts {
             let matches = route == base
                 || settings.as_ref().is_some_and(|settings| {
@@ -202,8 +208,13 @@ impl ProviderProfiles {
             if matches {
                 page.cancellation.cancel();
                 page.loading = false;
+                page.load_error = None;
                 page.discovery_retryable = true;
+                refresh_active |= self.model_page.as_ref() == Some(route);
             }
+        }
+        if refresh_active {
+            self.find_models(window, cx);
         }
     }
 
@@ -257,8 +268,7 @@ impl ProviderProfiles {
                 page.cancellation.cancel();
                 page.loading = false;
             }
-            let refresh = !page.has_save_failure()
-                && (page.load_error.is_none() || !page.discovery_retryable);
+            let refresh = !page.has_save_failure();
             self.model_page = Some(base);
             if !refresh {
                 self.refresh_model_toast(window, cx);
@@ -393,6 +403,9 @@ impl ProviderProfiles {
                         }
                         Ok(identified)
                     });
+                    let authentication_required = result
+                        .as_ref()
+                        .is_ok_and(|identified| identified.authentication_required);
                     page.discovery_incomplete = matches!(
                         result.as_ref().map(|identified| &identified.outcome),
                         Ok(RouteModelDiscovery::Incomplete { .. })
@@ -443,6 +456,17 @@ impl ProviderProfiles {
                         Err(_) => {
                             page.load_error = Some("Couldn’t load models.".into());
                         }
+                    }
+                    if authentication_required
+                        && let Some(row) = view
+                            .provider_profiles
+                            .rows
+                            .iter_mut()
+                            .find(|row| row.option.route_id == route)
+                    {
+                        drop(row.observation_task.take());
+                        row.status = super::ProfileStatus::SignInRequired;
+                        row.feedback = None;
                     }
                     let active =
                         view.visible && view.page == crate::settings_view::SettingsPage::Providers;

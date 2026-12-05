@@ -455,7 +455,7 @@ async fn subscription_catalog_preserves_http_failure_statuses() {
 }
 
 #[tokio::test]
-async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
+async fn catalog_marks_oauth_refresh_responses_with_their_origin() {
     for status in [400, 403, 503] {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let token_url = Url::parse(&format!(
@@ -517,11 +517,13 @@ async fn catalog_distinguishes_oauth_refresh_refusal_from_transient_failure() {
         )
         .await;
         server.await.unwrap();
+        let error = result.unwrap_err();
         assert!(matches!(
-            result,
-            Err(crate::ProviderError::HttpResponse { status: actual, ref message, .. })
-                if actual == status && message.as_deref() == (status == 400).then_some("invalid_grant")
+            &error,
+            crate::ProviderError::HttpResponse { status: actual, message, .. }
+                if *actual == status && message.as_deref() == (status == 400).then_some("invalid_grant")
         ));
+        assert!(error.is_oauth_refresh_error());
     }
 }
 

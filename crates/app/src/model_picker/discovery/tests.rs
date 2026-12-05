@@ -133,6 +133,7 @@ fn identified(outcome: RouteModelDiscovery) -> hull_runtime::IdentifiedRouteMode
         outcome,
         built_in: false,
         cached: false,
+        authentication_required: false,
         credential_denied: false,
         refused: false,
     }
@@ -490,6 +491,7 @@ async fn synthetic_builtin_fallback_stays_visible_beside_a_saved_model_without_k
         },
         built_in: true,
         cached: false,
+        authentication_required: false,
         credential_denied: false,
         refused: true,
     };

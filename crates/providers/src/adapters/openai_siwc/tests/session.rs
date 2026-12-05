@@ -194,9 +194,11 @@ async fn subscription_catalog_preserves_refresh_denial_status_without_secrets() 
             .list_models(&route, CancellationToken::new())
             .await
             .unwrap_err();
-        assert!(
-            matches!(error, ProviderError::HttpResponse { status: code, message: None, .. } if code == status)
-        );
+        assert!(matches!(
+            &error,
+            ProviderError::HttpResponse { status: code, message: None, .. } if *code == status
+        ));
+        assert!(error.is_oauth_refresh_error());
         assert!(!format!("{error:?}").contains("old-refresh-test"));
         server.await.unwrap();
     }
