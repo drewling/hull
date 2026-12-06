@@ -1,52 +1,118 @@
 # Rust and GPUI rules
 
-Build the simplest thing through existing seams. Workspace deny lints fail CI; `scripts/check` counts are a report, not a gate.
+Build the smallest complete change through an existing seam. Workspace lints
+warn locally and CI treats warnings as errors.
 
 ## Shape
 
-- Keep files and functions small enough to read in one sitting, but never split one to meet a number: a one-use helper or an extra file is worse than a long function. Prefer few arguments and enums over bool flags. Test-only files use `tests.rs`, `tests/*.rs` or `test_support.rs`. Split large files by feature, not technical layer; crate READMEs are at most 15 lines.
-- Use `name.rs` plus `name/`, no new `mod.rs` or `#[path]`. Prefer existing files, default to `pub(crate)`, and require another production caller for a `pub fn`.
-- Full-word names say what a thing is; no `hull_` module prefixes, process codes, `legacy` paths or `serde(default)` on persisted-only types while alpha has no migrations.
-- Borrow unless storing; clone an `Arc`, not its data. Restructure rather than clone in loops. No `Rc<RefCell<..>>` in props. Shared mutable state is `Arc<Mutex<T>>` owned by one subsystem, not a god struct field.
+- Keep code readable without artificial size limits. Split by feature only when it
+  improves navigation. Test-only files use `tests.rs`, `tests/*.rs`, or
+  `test_support.rs`. Use `name.rs` with `name/`, never new `mod.rs` or `#[path]`.
+- Prefer existing types and `pub(crate)`. A new public production API needs a
+  second caller. Prefer enums to boolean flags and avoid test-only production APIs.
+- Use full-word names. Do not add `hull_` module prefixes, process codes,
+  `legacy` paths, or `serde(default)` on persisted-only alpha types.
+- Borrow when possible, clone an `Arc` rather than its contents, and avoid
+  cloning in loops. Do not put `Rc<RefCell<_>>` in props. Shared mutable state
+  is an `Arc<Mutex<_>>` owned by one subsystem.
 
 ## Errors and async
 
-- Libraries have one `thiserror` enum per crate boundary with every variant constructed in production; callers match `kind()`, not dozens of variants. `anyhow` is for binaries only. No `Result<_, String>` across crate boundaries. Errors identify the failing provider, server or path and reach the UI; scrub secrets and truncate provider errors to 300 characters, not an allowlist summary.
-- No production `unwrap`, `expect`, `panic!` or indexing that can panic. Never ignore a `Result` or future: log it, or explain `.ok()` for an update on a released gpui entity. Best-effort process kills ignore ESRCH and warn otherwise. Suppress lints only with `#[expect(lint, reason = "...")]`.
-- One Tokio host per surface binary; libraries receive a `Handle`, never construct runtimes. Store is synchronous, one `Mutex<Connection>`; Runtime uses `spawn_blocking`, with read-modify-write in one transaction. Never hold a lock or `RefCell` guard across `.await`, or block the UI thread with sync Store/file IO or `block_on`.
-- Cancel through a run's `CancellationToken`, shutdown `TaskTracker` or owning gpui `Task`. No generation counters, redundant admission semaphores or operation counters.
-- One coarse `RuntimeEvent` broadcast; re-read snapshots on lag. Per-run streams come from the start method, not polling an event table. Tests use deterministic waits, not sleeps; production waits use a computed deadline and a reasoned lint expectation.
-- Child shell, hook and MCP processes use `project_shell_environment`, captured from the login shell once. No `env_clear()` elsewhere or `std::env::set_var`.
+- Each library exposes one `thiserror` error boundary. Binaries may use `anyhow`.
+  Errors identify the failed provider, server, or path and never expose secrets.
+  Provider errors are truncated to 300 characters. Do not pass `Result<_, String>`
+  across a crate boundary.
+- Production code does not `unwrap`, `expect`, panic, silently discard a Result,
+  or index that can panic. Log an ignored Result or document `.ok()` on an update
+  to a released GPUI entity. Lint suppressions use `#[expect(..., reason = "...")]`.
+- Surface binaries own Tokio runtimes. Libraries receive a handle. Store is
+  synchronous and Runtime uses `spawn_blocking`, with read-modify-write in one
+  transaction. Locks and `RefCell` guards do not cross `.await`; synchronous
+  Store and file I/O never block the UI thread.
+- Runs cancel through their `CancellationToken`, task tracker, or owning GPUI
+  task. Do not add generation counters, duplicate admission semaphores, or
+  operation counters. Use one Runtime event broadcast and re-read snapshots
+  after lag. Per-run streams come from their start method, never an event-table poll.
+- Child processes, hooks, and MCP inherit the login-shell environment captured
+  by `project_shell_environment`. Do not use `env_clear()` or `std::env::set_var`
+  elsewhere.
 
-## Layers and tests
+## Layering
 
-Dependencies flow `core <- store/providers/mcp/voice <- runtime <- app/cli`; `voice` is also used directly by app behind its feature and by CLI for model install. `scripts/check-deps` enforces edges. gpui, tracing-subscriber, dotenvy, clap and anyhow are surface-only.
+Dependencies flow `core <- store/providers/mcp <- runtime <- app/cli` and
+`core <- voice <- app/cli`. `scripts/check-deps` permits Runtime to use Voice,
+though it has no such dependency today. GPUI, tracing-subscriber, dotenvy, clap,
+and anyhow are surface-only.
 
-- Core owns domain records and pure validation; no IO, UI formatting, audio or provider code. Store owns tables/queries, with project filesystem IO only in `persistence.rs`. Queried/constrained data is a column, not `json_extract`; each table names its GOAL item.
-- Runtime is the app/CLI API: intent methods and DTOs, run IDs assigned there, no store type re-exports. App owns views/entity models, not orchestration, wake dispatch or retry policy. CLI uses Runtime, plus voice for model installation.
-- Tools use one `RuntimeTool` implementation and registration, not a closed enum or per-tool dispatch chain. One fake provider is re-exported as `hull_runtime::testing`; one integration binary per crate. No `*_for_test` methods or test-only production fields. Tests protect user behavior or costly silent failures, not wiring. `#[cfg(test)]` is for `mod` and `use` items.
-- Transcript records use typed entry kinds, not records the prompt builder must later filter out.
+- Core owns domain records and validation, with no I/O, UI formatting, audio, or
+  provider code. Store owns SQLite and the project filesystem work in
+  `persistence.rs`. Queried or constrained data is a column, never
+  `json_extract`. Runtime owns intent methods, DTOs, run IDs, orchestration, and
+  tool dispatch and does not re-export Store types. App owns GPUI entities and
+  views, never orchestration, wake dispatch, or retry policy. CLI calls Runtime
+  and owns command-line behavior.
+- Register host tools through `RuntimeTool` and `ToolRegistration`. The
+  `ToolBackend` dispatch variants are deliberately exhaustive, so a new backend
+  updates its validation and dispatch handling. Check `supported_host_tool_schema`
+  before extending a host-tool JSON schema.
+- Behavior tests use Runtime APIs or view actions and
+  `hull_runtime::testing::ScriptedProvider`. GPUI tests drive a live
+  `VisualTestContext`; avoid sleeps and test-only production state. Tests protect
+  user behavior or costly silent failure, not wiring. `#[cfg(test)]` is for
+  `mod` and `use` items.
+- Transcript records use typed entry kinds, never records that the prompt builder
+  later has to filter.
 
 ## Machinery
 
-Idempotency keys, revision CAS, ledgers, leases, reconciliation, replay hashes, generation counters, admission gates, retry state machines, local file caps, extra channels and many-state enums are off by default. Introduce one only when the PR identifies a GOAL item and observed failure, the definition explains the prevented race, and a behavior test fails without it. `CommandId` is for user commands held across pending/retry; `expected_revision` is for edits racing agents.
+Idempotency keys, revision CAS, ledgers, leases, reconciliation, replay hashes,
+generation counters, admission gates, retry state machines, local file caps,
+extra channels, and many-state enums need a GOAL item, an observed failure, and
+a behavior test that fails without them. `CommandId` is for user commands held
+across pending/retry; `expected_revision` is for edits racing agents.
 
 ## Invariants
 
-A PR removing one says why. Tests below are under `crates/`.
+A PR removing one says why.
 
-1. File edits/patches reject changes since authorized read; mutation serialization is synchronous inside blocking work, never across `.await`. `project_edit_rejects_a_file_changed_after_the_authorized_read`.
-2. Writes are atomic (temp file and rename). `failed_write_leaves_original_and_removes_temporary_file`.
-3. Restart marks the run Interrupted and preserves its transcript. Never replay a tool call automatically. `restart_mid_tool_marks_run_interrupted_without_changing_transcript` and `restart_does_not_replay_unconfirmed_rename_over_a_newer_edit`.
-4. Secrets never enter transcripts, logs, Debug or web-fetch headers. `route_debug_redacts_configured_secrets`; `fetch_returns_readable_content_without_exposing_query_secrets`.
-5. File tools default to OS-user access; any future optional project-folder limit rejects canonical-root and symlink escapes. `project_file_tools_accept_parent_absolute_and_symlink_paths` protects the current default.
-6. `web_fetch` pins DNS and blocks local redirects. `fetch_pins_connections_to_the_validated_dns_addresses`; `fetch_stops_a_public_to_loopback_redirect_before_the_second_request`.
-7. Open agent-supplied paths/URLs only on user action; reject control/bidi characters, allow HTTP(S) browser links and refuse executable files. `local_link_rejects_controls_and_decodes_relative_paths`; `system_open_refuses_executables_and_symlinks_to_them`.
-8. MCP never reinitializes and replays a call after session expiry. `expired_http_session_fails_the_call_without_reinitializing_or_replaying_it`.
-9. Store open never deletes an unrecognized file. `opening_an_unrecognized_database_keeps_its_contents`.
+1. File edits and patches reject changes since the authorized read. Mutation
+   serialization is synchronous inside blocking work, never across `.await`.
+   See `project_edit_rejects_a_file_changed_after_the_authorized_read`.
+2. Writes are atomic and leave the original intact on failure.
+   See `failed_write_leaves_original_and_removes_temporary_file`.
+3. Restart marks an in-flight run Interrupted, preserves its transcript, and
+   never automatically replays a tool call. Covered by
+   `restart_mid_tool_marks_run_interrupted_without_changing_transcript` and
+   `restart_does_not_replay_unconfirmed_rename_over_a_newer_edit`.
+4. Secrets never reach transcripts, logs, Debug output, or web-fetch headers.
+   `route_debug_redacts_configured_secrets` and
+   `fetch_returns_readable_content_without_exposing_query_secrets` cover this.
+5. File tools use OS-user paths in alpha. Any project-root restriction must
+   reject canonical-root and symlink escapes.
+   `project_file_tools_accept_parent_absolute_and_symlink_paths` covers the
+   current default.
+6. Web fetch pins DNS and rejects local redirects.
+   `fetch_pins_connections_to_the_validated_dns_addresses` and
+   `fetch_stops_a_public_to_loopback_redirect_before_the_second_request` cover this.
+7. Agent-supplied paths and URLs open only on user action. Links allow HTTP(S),
+   reject control or bidi characters, and executable paths are refused.
+   `local_link_rejects_controls_and_decodes_relative_paths` and
+   `system_open_refuses_executables_and_symlinks_to_them` cover this.
+8. MCP never reinitializes and replays a call after session expiry.
+   `expired_http_session_fails_the_call_without_reinitializing_or_replaying_it`
+   covers this.
+9. Store never deletes an unrecognized database. A recognized prior schema is
+   preserved as a backup before reset.
+   `opening_an_unrecognized_database_keeps_its_contents` covers this.
 
 ## GPUI
 
-- `render` reads state; do not create entities, mutate globals/theme/title, increment counters or read env there. Views own tasks, focus and loading state, emitting events instead of holding a shell `WeakEntity`; the app root is a thin workspace with one entity per destination.
-- Use contextual `actions!` and `KeyBinding`, not raw key matching outside inputs. Theme is a gpui `Global` via `cx.hull_theme()`. Env/argv are read once in `main.rs` (and the offscreen capture module).
-- Reuse gpui-component widgets when available; document a real gap for hand-rolled replacements. Use theme/components tokens, not raw colours or `px` in views. Hull and seat chat share the transcript renderer.
+- `render` only reads state. It does not create entities, mutate globals, theme,
+  or title, increment counters, read the environment, or start work. Views own
+  their tasks, focus, and loading state, emitting events instead of holding a
+  shell `WeakEntity`. The app root is a thin workspace with one entity per destination.
+- Use contextual `actions!` and `KeyBinding`, never raw key matching outside
+  inputs. Theme is the `hull_theme` GPUI global. Read environment and argv once
+  in `main.rs` and the offscreen capture module.
+- Use shared components and theme tokens. Hand-rolled controls need a documented
+  toolkit gap. Hull and seat chat share the transcript renderer.

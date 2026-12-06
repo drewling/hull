@@ -1,63 +1,56 @@
 # Hull app map
 
-The app's structure and jobs. Live FigCraft is the visual spec; the screenshots in [`references/mobbin/`](references/mobbin/README.md) are reference only.
+Live FigCraft is the visual specification. This file records the durable interaction
+constraints that are not obvious from a frame. `GOAL.md` defines product behavior and
+`theme.rs` owns visual tokens.
 
-## Structure
+## Navigation
 
-Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **projects**; the open project lists its seats. Footer: away switch and settings. It collapses to a 48px icon rail and never hides entirely. The main area shows whatever is selected.
+The sidebar runs from Hull chat, through Inbox, to projects and the selected project's
+seats. Its footer holds Away and Settings. It may collapse to the 48 px icon rail, but
+does not disappear. The main area holds the selected destination.
 
-- One rolled-up needs-you count sits on the open project row; Project home shows it once as "N waiting in Inbox" between Active work and Completed results; seats carry no waiting badges. Missions show as Active work rows on Project Home.
-- Seat rows are one line: the seat role, then the current task in muted text when there is one. A status dot only for a seat confirmed working.
-- Agents manage the team, so the tree only displays it. The one manual team control is a seat's provider and model.
-- Unknown values (cost, count, status) show as unknown or loading, never as zero.
+- The selected project has the one rolled-up needs-you count. Project Home repeats it
+  once as “N waiting in Inbox”. Seats do not carry waiting badges.
+- A seat row has its role, then its current task when there is one. Only a confirmed
+  working seat has a status dot.
+- Agents manage teams. The manual team control is the provider and model for a seat.
+- Unknown cost, count, and status remain unknown or loading. They never display as zero.
 
 ## Shared patterns
 
-Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-component widget when one exists.
+Use shared components, the spacing scale in `theme.rs` and gpui-component widgets.
 
-- **Header:** title, optional status pill, one primary action, overflow. Muted metadata below; omit unknowns.
-- **Title scale:** page screens (Inbox, Project Home, Routines) use `PAGE_TITLE_SIZE` at the page's left edge; chat screens (Hull, seat) use a `TITLE_SIZE` semibold title inside the centred chat column.
-- **Status:** non-clickable pill with dot or spinner, short label, tooltip.
-- **Messages:** user turns in bordered raised cards, assistant text on the background, tool and system detail compact and expandable.
-- **Buttons:** one high-contrast primary per screen, bordered secondary, ghost icons with tooltips, danger style for destructive.
-- **Radius:** `CONTROL_RADIUS` for controls, `SURFACE_RADIUS` for cards and dialogs, `COMPOSER_RADIUS` (12) for the composer only, square full-width interactive rows, full round pills. No one-off radii or raw colours.
-- **Portable import notice:** one bordered raised notice in the screen's centred column with the result, "Choose another folder" when available and "Dismiss" (Esc); only Dismiss while another project change runs.
-- **Wording:** the user's work and next action. No scheduler, store or runtime internals in labels. The only nouns are project, seat, work, question and model: never route, scope, queue, driver or executor.
+- Page destinations use `PAGE_TITLE_SIZE`. Hull and seat chat use `TITLE_SIZE` in the
+  centred conversation column.
+- A header has a title, optional status, one primary action, and overflow. Metadata is
+  muted and omitted when unavailable.
+- User turns are raised bordered cards. Assistant text sits on the page surface. Tool
+  and system details are compact and expandable.
+- Use `CONTROL_RADIUS` for controls, `SURFACE_RADIUS` for cards and dialogs, and
+  `COMPOSER_RADIUS` for composers. Do not introduce one-off radii or raw colours.
+- Glass uses the shared primitive only where FigCraft shows glass. Other surfaces are
+  solid.
+- Labels describe the user's work and next action. Prefer project, seat, work, question,
+  and model over implementation terms.
 
-## Screens
+## Destinations
 
-| Screen | Job | Spec | Keys | References |
-|---|---|---|---|---|
-| Launch | Pick up where I left off | Hull chat first, then the last valid screen | Cmd-K, Cmd-N | Gemini home, Perplexity home |
-| Sidebar | Go anywhere, see what needs me | [sidebar](screens/sidebar.md) | arrows, Enter | Writer agents, Gorgias overview |
-| Project home | What is stuck here | [project-home](screens/project-home.md) | Cmd-N | Braintrust, Plain overview |
-| Seat view | Watch a seat and talk to it | [seat-view](screens/seat-view.md) | Enter sends | Cursor chat, Devin chat, Manus asks |
-| Hull | Get things done across projects | [hull](screens/hull.md) | Enter sends | Cursor chat, Langdock chat, Gemini home |
-| Inbox | Answer what blocks the team | [inbox](screens/inbox.md) | Enter, R, H, J/K, Cmd-I | Asana Inbox, ClickUp asks |
-| Lead chat | Give work and request schedules | [seat view](screens/seat-view.md) | Cmd-N | Gemini home, Perplexity home |
-| Away briefing | What happened while I was gone | [away](screens/away.md) | review, open | Plane Inbox, Plain overview |
-| Routines | Run this every morning | [routines](screens/routines.md) | Run now, Pause, Edit | ClickUp Inbox, Writer agents |
-| Settings > Learned | What does Hull think I want | [learned](screens/learned.md) | update, forget | Braintrust overview |
-| Settings > Skills | Manage reusable instructions and discover public GitHub skills | [skills](screens/skills.md) | filter, inspect, enable, discover | Gorgias overview, Writer agent list |
-| Settings | Providers, learned profile, shortcuts, voice | [settings-shortcuts](screens/settings-shortcuts.md) | edit in place | Gorgias overview |
-| Settings > Providers | Subscription sign-in and status, and the target list for adding providers | [settings-providers-current](screens/settings-providers-current.md) | connect, disconnect, add provider (target) | Gorgias overview |
-| Settings > MCP | Manage app-wide servers and explicitly import project configurations; status is last recorded, not live health | [settings-mcp](screens/settings-mcp.md) | add, edit, enable, remove, import | Gorgias overview |
-| Palette | Find a command from the keyboard | [palette](screens/palette.md) | Cmd-K, arrows, Esc | Perplexity home |
-| No project | Open a folder | [no-project](screens/no-project.md) | Cmd-O | Gemini home |
+| Destination | Purpose |
+| --- | --- |
+| Hull | Coordinate work across projects in one conversation. |
+| Inbox | Answer questions that block the team. |
+| Project Home | Review active work, waiting questions, and completed results. |
+| Seat and lead chat | Follow work and communicate with a specific agent. |
+| Away briefing | Review recorded activity after returning. |
+| Routines | Create, run, pause, and edit recurring work. |
+| Settings | Manage providers, MCP, skills, learned profile, voice, and shortcuts. |
+| Command palette | Find destinations and actions from the keyboard. |
+| Empty project state | Add a project folder. |
 
-Reference files are `references/mobbin/NN-name.webp`; the README there indexes them.
+## Interaction baseline
 
-## Desktop references
-
-Native window captures stored losslessly in `references/desktop/`. Claude Code and t3code were captured on 2026-11-10; ChatGPT on 2026-11-11. Read the visible state, not just the app name.
-
-- [Claude Code desktop home](references/desktop/01-claude-code-home.webp): new-session environment chooser and composer, with a sign-in-again gate. Use for composer placement and empty-state hierarchy, not conversation or tool-result design. No message was sent or session imported.
-- [t3code conversation](references/desktop/02-t3code-conversation.webp): existing running thread, activity rows, delegation cards, composer, thread sidebar and workspace details. Captured read-only; the Hull project text is inside t3code, not the Hull app.
-- [ChatGPT desktop home](references/desktop/03-chatgpt-home.webp): native new-work surface with a centred composer, model and voice controls, and secondary project/file actions. The left sidebar is cropped to exclude unrelated private history. The existing unsent draft was not changed or sent. Use for empty-state hierarchy and composer density, not conversation or tool-result design.
-
-These are learn-only visual references, not authority or feature requirements. Claude's sign-in-gated home and ChatGPT's home do not supply conversation references; use t3code and the Mobbin chat captures for those states.
-
-## Cut
-
-- Pods or missions in the sidebar, bare ages ("3h"), "held" (say "2 messages waiting"), fixture seats in a real build, Inbox without a count, duplicate Needs-you lists or badges below the project row.
-- Conversational voice is not designed yet. It will be a mode of the Hull conversation and needs its own spec first.
+Every control has hover, pressed, focus, keyboard, and icon-tooltip behavior. Keep the
+keyboard paths direct. Preserve the user's draft and loaded data through recoverable
+failures, distinguish errors from empty states, and make retry actions repeat reads only
+unless the user explicitly retries a safe write.
