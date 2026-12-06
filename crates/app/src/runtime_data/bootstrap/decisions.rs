@@ -57,33 +57,6 @@ impl RuntimeHostData {
             .await
     }
 
-    pub async fn load_handling_inbox(
-        &self,
-        query: impl Into<InboxQuery>,
-        previously_loaded: usize,
-    ) -> Result<(usize, DecisionInboxPage), ProjectLoadError> {
-        let InboxQuery {
-            projects,
-            include_host,
-        } = query.into();
-        let Some(context) = DecisionReadContext::for_local_inbox(projects, include_host) else {
-            return Ok((
-                0,
-                DecisionInboxPage {
-                    decisions: Vec::new(),
-                    next_after_id: None,
-                },
-            ));
-        };
-        let runtime = self.runtime.clone();
-        self.run_tracked_read(async move {
-            runtime
-                .decision_handling_inbox(&context, previously_loaded)
-                .await
-        })
-        .await
-    }
-
     pub async fn load_inbox(
         &self,
         request: CommandId,

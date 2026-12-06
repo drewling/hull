@@ -11,12 +11,11 @@ mod routine;
 use hull_core::CreateWorkInput;
 use hull_core::{
     Actor, AttemptId, AwayIntervalId, BlockedWorkContext, ContentBlock, CreateMissionInput,
-    CreateSliceInput, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
-    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId, MissionId, PodId,
-    PresenceMode, ProjectId, Role, RunId, RunState, Scope, SeatId, SetPresenceInput, SliceId,
-    TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus, ToolCall, ToolCallId,
-    ToolOutcome, ToolResult,
+    CreateSliceInput, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionState,
+    DecisionUrgency, Message, MessageId, MissionId, PodId, PresenceMode, ProjectId, Role, RunId,
+    RunState, Scope, SeatId, SetPresenceInput, SliceId, TaskId, Timestamp, TodoItem, TodoItemId,
+    TodoPlanContent, TodoStatus, ToolCall, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::{CreateDecisionInput, ReplaceSeatTodoPlanInput, Store};
@@ -1255,12 +1254,6 @@ fn seed_question(
             task: None,
             requester: seat,
         },
-        route: vec![DecisionRouteHop {
-            holder: Actor::User,
-            entered_at: created_at,
-            state: DecisionHopState::Current,
-        }],
-        current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {

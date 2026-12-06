@@ -215,7 +215,6 @@ impl Store {
                     if !active_project || policy.mode != PresenceMode::Away
                         || snapshot.request.revision != expected_revision
                         || snapshot.request.state != DecisionState::Open
-                        || snapshot.request.current_holder() != Some(Actor::User)
                         || snapshot.away_triage != Some(AwayTriage::Ready)
                         || super::triage_status::pending_away_triage(&transaction, hull)?.is_some()
                     {
@@ -235,8 +234,7 @@ impl Store {
                         Some(message)
                     } else {
                         if snapshot.request.state != DecisionState::Open
-                            || snapshot.request.current_holder() != Some(Actor::User)
-                            || snapshot.request.revision != retry.expected_revision
+                                || snapshot.request.revision != retry.expected_revision
                             || expectation(snapshot.away_triage) != Some(retry.expected)
                         {
                             return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));

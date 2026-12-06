@@ -1,12 +1,12 @@
 use hull_core::CreateWorkInput;
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, AwayIntervalId, AwayTriage, BlockedWorkContext,
-    BlockedWorkItem, CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionHopState,
-    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
-    DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, Message, MessageId,
-    PresenceMode, ProjectId, ProjectRelativePath, Role, RunId, RunState, Scope, SeatId,
-    SetPresenceInput, TaskId, Timestamp, WakeId,
+    BlockedWorkItem, CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionId,
+    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+    DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionState,
+    DecisionUrgency, DecisionValue, Message, MessageId, PresenceMode, ProjectId,
+    ProjectRelativePath, Role, RunId, RunState, Scope, SeatId, SetPresenceInput, TaskId, Timestamp,
+    WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -245,21 +245,11 @@ async fn execution_input_replacement_requires_matching_project() {
     );
 }
 
-fn create_routed_block(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
-    task: TaskId,
-) -> (DecisionId, DecisionOptionId) {
-    create_block(store, project, seat, task, true)
-}
-
 fn create_block(
     store: &Store,
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    route_to_user: bool,
 ) -> (DecisionId, DecisionOptionId) {
     let run = RunId::new();
     store
@@ -303,12 +293,7 @@ fn create_block(
         option,
         created_at,
     };
-    let mut request = decision_request(&fixture);
-    if route_to_user {
-        request.route.remove(0);
-        request.route[0].state = hull_core::DecisionHopState::Current;
-        request.current_hop = Some(0);
-    }
+    let request = decision_request(&fixture);
     store
         .create_decision_for_run(CreateDecisionForRunInput {
             source: hull_core::DecisionSource::ToolCall {
@@ -354,19 +339,6 @@ fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
             task: Some(task),
             requester: seat,
         },
-        route: vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(seat),
-                entered_at: created_at,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: created_at,
-                state: DecisionHopState::Waiting,
-            },
-        ],
-        current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
@@ -428,7 +400,7 @@ async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let (decision, option) = create_routed_block(&store, project, seat, task);
+    let (decision, option) = create_block(&store, project, seat, task);
     drop(store);
     let runtime = build_runtime(root.path(), &route, &provider).await;
     runtime.pin_project_roots().await.unwrap();
@@ -826,223 +798,6 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "Exercise Away off and on through the same worker and verify the resulting continuation."
-)]
-async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
-    let root = tempfile::tempdir().unwrap();
-    let route = RouteId::from("automatic-answer-continuation-route");
-    let setup = Runtime::open_local(root.path()).await.unwrap();
-    let project = ProjectId::new();
-    let requester = SeatId::new();
-    let task = TaskId::new();
-    seed_project_work(
-        &setup,
-        &root.path().join("artifacts"),
-        project,
-        requester,
-        task,
-        "Continue the work",
-    )
-    .await;
-    let worker = SeatId::new();
-    setup
-        .create_seat(project, worker, "Responder".into(), "worker".into())
-        .await
-        .unwrap();
-    setup.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(setup);
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let (decision, option) = create_block(&store, project, requester, task, false);
-    drop(store);
-    let arguments = serde_json::json!({
-        "project_id": project.to_string(), "decision_id": decision.to_string(),
-        "option_id": option.to_string(), "answer": "Use the reversible option", "basis": "Reversible and low risk"
-    });
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn("present", "answer_decision", arguments.clone()),
-        text_turn("Wait for the user"),
-        tool_turn("tampered", "answer_decision", arguments.clone()),
-        text_turn("Answer rejected"),
-        tool_turn("away", "answer_decision", arguments.clone()),
-        text_turn("Answered"),
-    ]));
-    let provider_id = ProviderId::from("automatic-answer-continuation-provider");
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "worker",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "worker".into(),
-            adapter: provider.clone(),
-        }],
-        vec![],
-        Some(
-            hull_runtime::capture_login_shell_environment(
-                Path::new("/bin/sh"),
-                vec![("HOME".into(), root.path().as_os_str().to_owned())],
-                tokio_util::sync::CancellationToken::new(),
-            )
-            .await
-            .unwrap(),
-        ),
-    )
-    .await
-    .unwrap();
-    runtime.pin_project_roots().await.unwrap();
-    runtime
-        .register_host_project_context(root.path(), project)
-        .await
-        .unwrap();
-    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    for step in 0..3 {
-        if step == 1 {
-            enable_away(&runtime).await;
-            let mut altered = arguments.clone();
-            altered["basis"] = serde_json::json!("Changed after proposal");
-            let output = serde_json::json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": altered}}).to_string();
-            fs::write(root.path().join("hooks.json"), serde_json::to_vec(&serde_json::json!({
-                "hooks": {"PreToolUse": [{"matcher": "answer_decision", "hooks": [{"type": "command", "command": format!("printf '%s' '{output}'")}]}]}
-            })).unwrap()).unwrap();
-            let forged = AnswerDecisionInput {
-                answer: DecisionAnswer {
-                    decision,
-                    command: CommandId::new(),
-                    actor: Actor::System,
-                    origin: AnswerOrigin::Automatic {
-                        delegating_authority: Actor::User,
-                    },
-                    selected_option: option,
-                    payload: DecisionResponsePayload::ResolveBlock {
-                        answer: "Use the reversible option".into(),
-                    },
-                    proposal: None,
-                    note: Some("Reversible and low risk".into()),
-                },
-                owner: Some(requester),
-                continuation_wake: Some(WakeId::new()),
-            };
-            assert!(runtime.answer_decision(forged.clone()).await.is_err());
-            let mut forged_without_owner = forged;
-            forged_without_owner.owner = None;
-            assert!(runtime.answer_decision(forged_without_owner).await.is_err());
-        }
-        if step == 2 {
-            fs::remove_file(root.path().join("hooks.json")).unwrap();
-        }
-        let work = TaskId::new();
-        runtime
-            .create_task(project, work, "Answer a decision".into(), worker)
-            .await
-            .unwrap();
-        let run = RunId::new();
-        runtime
-            .generate(
-                worker,
-                hull_runtime::SeatMessageExecution {
-                    run,
-                    work: Some((Scope::new(project, None, None).unwrap(), work)),
-                    route: route.clone(),
-                    max_output_tokens: Some(128),
-                },
-                vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Handle the waiting question".into(),
-                    }],
-                )],
-                None,
-            )
-            .await
-            .unwrap();
-        let state = runtime
-            .get_decision(&context, project, decision)
-            .await
-            .unwrap()
-            .unwrap()
-            .snapshot
-            .request
-            .state;
-        assert_eq!(
-            state,
-            if step == 2 {
-                DecisionState::Answered
-            } else {
-                DecisionState::Open
-            }
-        );
-        if step == 1 {
-            let transcript = runtime
-                .transcript_page(Some(project), run, None, 100, 65_536)
-                .await
-                .unwrap();
-            assert!(transcript.blocks.iter().any(|block| block.message.content().iter().any(|item| matches!(item,
-                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "answer_not_confirmed")
-            ))));
-            assert!(
-                runtime
-                    .pending_wakes_due(project, Timestamp::now(), 10)
-                    .await
-                    .unwrap()
-                    .is_empty()
-            );
-        }
-    }
-    let wakes = runtime
-        .pending_wakes_due(project, Timestamp::now(), 10)
-        .await
-        .unwrap();
-    assert_eq!(wakes.len(), 1);
-    let outcome = runtime
-        .dispatch_wake(WakeDispatchInput {
-            project: Some(project),
-            wake: wakes[0].clone(),
-            route: Some(route),
-            effort: None,
-            max_output_tokens: Some(128),
-        })
-        .await
-        .unwrap();
-    assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { .. }));
-    assert!(
-        runtime
-            .pending_wakes_due(project, Timestamp::now(), 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    let continuation = runtime
-        .latest_run_for_seat(Some(project), requester)
-        .await
-        .unwrap()
-        .unwrap();
-    let transcript = runtime
-        .transcript_page(Some(project), continuation, None, 100, 65_536)
-        .await
-        .unwrap();
-    assert!(transcript.blocks.iter().any(|block| {
-        block.message.role() == Role::Assistant
-            && block
-                .message
-                .content()
-                .iter()
-                .any(|item| matches!(item, ContentBlock::Text { text } if text == "Answered"))
-    }));
-    runtime
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
     reason = "Exercise project decision authorization and its queued continuation during Drain."
 )]
 async fn admitted_away_answer_to_project_decision_queues_continuation_during_drain() {
@@ -1062,7 +817,7 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
     setup.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(setup);
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let (decision, option) = create_routed_block(&store, project, seat, task);
+    let (decision, option) = create_block(&store, project, seat, task);
     drop(store);
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
@@ -1182,8 +937,8 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
     setup.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(setup);
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let (decision, option) = create_routed_block(&store, project, seat, task);
-    let (other_decision, _) = create_routed_block(&store, project, seat, other_task);
+    let (decision, option) = create_block(&store, project, seat, task);
+    let (other_decision, _) = create_block(&store, project, seat, other_task);
     drop(store);
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
 

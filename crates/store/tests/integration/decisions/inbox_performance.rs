@@ -1,4 +1,4 @@
-use super::{request, seat_held, setup};
+use super::{request, setup};
 use hull_core::{
     Actor, DecisionId, DecisionInboxFilter, DecisionInboxPage, DecisionUrgency, ProjectId,
 };
@@ -8,10 +8,9 @@ use tempfile::TempDir;
 fn read_page(store: &Store, project: ProjectId, after: Option<DecisionId>) -> DecisionInboxPage {
     store
         .decision_inbox_page(
-            Actor::User,
             &[project],
             false,
-            DecisionInboxFilter::InProgressElsewhere,
+            DecisionInboxFilter::WaitingOnYou,
             after,
             20,
         )
@@ -47,8 +46,8 @@ fn seed_open_decisions(
             "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<40)
              INSERT INTO decisions(
                  project_id,decision_id,requester_seat_id,source_run_id,source_attempt,
-                 source_message_id,source_call_id,urgency,created_at,current_holder_json,state,
-                 revision,mission_id,slice_id,origin_task_id,route_json,current_hop,blocked_json,
+                 source_message_id,source_call_id,urgency,created_at,state,
+                 revision,mission_id,slice_id,origin_task_id,blocked_json,
                  question_kind,question,response_options_json,evidence_json,proposal_json,
                  review_links_json,blocker_task_id,blocker_owner_id,away_triage_json,
                  ambiguous_triage_json,answer_command_json
@@ -56,8 +55,8 @@ fn seed_open_decisions(
              SELECT template.project_id,
                     printf('a0000000-0000-4000-8000-%012x',n.x),
                     template.requester_seat_id,NULL,NULL,NULL,NULL,'normal',template.created_at,
-                    template.current_holder_json,'open',template.revision,template.mission_id,
-                    template.slice_id,template.origin_task_id,template.route_json,template.current_hop,
+                    'open',template.revision,template.mission_id,
+                    template.slice_id,template.origin_task_id,
                     template.blocked_json,template.question_kind,template.question,
                     template.response_options_json,template.evidence_json,template.proposal_json,
                     template.review_links_json,template.blocker_task_id,template.blocker_owner_id,
@@ -78,11 +77,7 @@ fn seed_open_decisions(
     connection
 }
 
-fn assert_first_page_query_plans(
-    connection: &rusqlite::Connection,
-    project: ProjectId,
-    actor_json: &str,
-) {
+fn assert_first_page_query_plans(connection: &rusqlite::Connection, project: ProjectId) {
     let query = format!(
         "EXPLAIN QUERY PLAN {}",
         include_str!("../../../src/decision/single_project_inbox_page.sql")
@@ -98,8 +93,6 @@ fn assert_first_page_query_plans(
                     urgency,
                     None::<String>,
                     None::<String>,
-                    actor_json,
-                    0_i64,
                     21_i64,
                 ],
                 |row| row.get(3),
@@ -111,11 +104,7 @@ fn assert_first_page_query_plans(
     }
 }
 
-fn assert_after_query_plan(
-    connection: &rusqlite::Connection,
-    project: ProjectId,
-    actor_json: &str,
-) -> DecisionId {
+fn assert_after_query_plan(connection: &rusqlite::Connection, project: ProjectId) -> DecisionId {
     let cursor: (String, String) = connection
         .query_row(
             "SELECT created_at,decision_id FROM decisions WHERE project_id=?1 AND state='open' AND urgency='normal'
@@ -138,8 +127,6 @@ fn assert_after_query_plan(
                 "normal",
                 cursor.0.as_str(),
                 cursor.1.as_str(),
-                actor_json,
-                0_i64,
                 21_i64,
             ],
             |row| row.get(3),
@@ -155,9 +142,8 @@ fn assert_single_project_query_plans(
     connection: &rusqlite::Connection,
     project: ProjectId,
 ) -> DecisionId {
-    let actor_json = serde_json::to_string(&Actor::User).unwrap();
-    assert_first_page_query_plans(connection, project, &actor_json);
-    assert_after_query_plan(connection, project, &actor_json)
+    assert_first_page_query_plans(connection, project);
+    assert_after_query_plan(connection, project)
 }
 
 fn assert_page_ordering(store: &Store, project: ProjectId) {
@@ -187,7 +173,7 @@ fn assert_page_ordering(store: &Store, project: ProjectId) {
 #[test]
 fn single_project_inbox_page_uses_index_for_multiple_open_decisions() {
     let (directory, store, project, requester, task, item, owner) = setup();
-    let question = seat_held(request(project, requester, task, item), requester);
+    let question = request(project, requester, task, item);
     let template_id = question.id;
     store
         .create_decision(CreateDecisionInput {

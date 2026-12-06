@@ -1,7 +1,7 @@
 use hull_core::{
-    Actor, AttemptId, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
-    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, RunId, Scope, SeatId, Timestamp,
+    AttemptId, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
+    DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionState, DecisionUrgency, RunId,
+    Scope, SeatId, Timestamp,
 };
 use hull_store::StopRunWithDecisionInput;
 
@@ -23,12 +23,6 @@ pub(super) fn max_turns(
             task: None,
             requester: owner,
         },
-        route: vec![DecisionRouteHop {
-            holder: Actor::User,
-            entered_at: now,
-            state: DecisionHopState::Current,
-        }],
-        current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Urgent,
         blocked: hull_core::BlockedWorkContext {
@@ -73,7 +67,6 @@ mod tests {
 
         assert_eq!(input.decision.urgency, hull_core::DecisionUrgency::Urgent);
         assert_eq!(input.decision.question_kind, DecisionQuestionKind::Choose);
-        assert_eq!(input.decision.route[0].holder, hull_core::Actor::User);
         assert!(input.decision.question.contains("turn limit"));
         assert!(input.decision.question.contains("new turn"));
     }
