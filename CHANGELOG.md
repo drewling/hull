@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Named macOS downloads now include the changes for that version and a SHA-256 checksum.
+- OpenAI sign-in can start again when Hull remembers the account but its saved credential is missing.
 - Connect a Streamable HTTP MCP server with OAuth from Settings and make its tools available to seats.
 - Use the command palette to find seats and actions. Matching rows show their keyboard shortcuts and the footer shows how to navigate them.
 - Dialogs open smoothly and dismiss faster. With Reduce Motion enabled, they appear immediately.
