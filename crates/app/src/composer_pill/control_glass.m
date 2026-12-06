@@ -59,11 +59,13 @@ void *hull_control_glass_create(void *native_view, float radius) {
     return NULL;
 }
 
-void hull_control_glass_tint(void *handle, float red, float green, float blue, float alpha) {
+void hull_control_glass_tint(void *handle, float red, float green, float blue, float alpha, bool dark) {
 #if __has_include(<AppKit/NSGlassEffectView.h>)
     if (@available(macOS 26.0, *)) {
         NSView *overlay = (__bridge NSView *)handle;
         NSGlassEffectView *glass = (NSGlassEffectView *)overlay.subviews.firstObject;
+        // Glass follows the system appearance unless told otherwise; Hull's override wins.
+        overlay.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
         glass.tintColor = [NSColor colorWithSRGBRed:red green:green blue:blue alpha:alpha];
     }
 #endif

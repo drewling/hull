@@ -89,12 +89,6 @@ pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx
             .spread_radius(px(1.))
             .inset()
     };
-    let rest_edge = || {
-        (!checked)
-            .then(|| track_edge(theme.border_strong))
-            .into_iter()
-            .collect()
-    };
     Switch::new(id.clone())
         .group("hull-toggle")
         .checked(checked)
@@ -109,12 +103,11 @@ pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx
         .p(px(1.0))
         .border_color(gpui::transparent_black())
         .bg(track)
-        .shadow(rest_edge())
         .when(!disabled, |switch| {
             // The border paints over inset shadows, so keyboard focus wins over hover.
             switch
-                .hover(|style| style.shadow(vec![track_edge(theme.text_muted)]))
-                .active(|style| style.bg(track.opacity(0.8)).shadow(rest_edge()))
+                .hover(|style| style.shadow(vec![track_edge(theme.border_strong)]))
+                .active(|style| style.bg(track.opacity(0.8)))
         })
         .when(disabled, |switch| switch.cursor_not_allowed().opacity(0.45))
         .focus_visible(move |style| {
