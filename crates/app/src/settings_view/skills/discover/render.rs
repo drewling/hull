@@ -87,15 +87,11 @@ fn render_heading(
                 .flex()
                 .flex_col()
                 .gap(px(spacing::XS))
-                .child(
-                    div()
-                        .text_size(px(crate::theme::PAGE_TITLE_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("Discover skills"),
-                )
+                .child(crate::components::page_title("Discover skills"))
                 .child(
                     div()
                         .text_size(px(BODY_SIZE))
+                        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                         .text_color(theme.text_muted)
                         .child("Browse skills from the GitHub repositories you add."),
                 ),

@@ -249,7 +249,7 @@ impl RoutinesView {
                     .gap(px(spacing::ICON_GAP))
                     .child(
                         div()
-                            .text_size(px(BODY_SIZE))
+                            .text_size(px(META_SIZE))
                             .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .child("Name"),
@@ -362,7 +362,7 @@ impl RoutinesView {
             .gap(px(spacing::ICON_GAP))
             .child(
                 div()
-                    .text_size(px(BODY_SIZE))
+                    .text_size(px(META_SIZE))
                     .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                     .text_color(theme.text_muted)
                     .child("Seat"),
@@ -402,7 +402,7 @@ impl RoutinesView {
         let failed = self.instruction_failure.as_ref();
         let mut field = div().flex().flex_col().gap(px(spacing::ICON_GAP)).child(
             div()
-                .text_size(px(BODY_SIZE))
+                .text_size(px(META_SIZE))
                 .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                 .text_color(theme.text_muted)
                 .child("Work instruction"),

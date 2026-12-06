@@ -264,7 +264,7 @@ impl SeatView {
                             .flex_col()
                             .child(
                                 div()
-                                    .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                                    .text_size(px(crate::theme::BODY_SIZE))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(title),
                             )

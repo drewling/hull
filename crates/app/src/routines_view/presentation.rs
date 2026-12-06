@@ -556,6 +556,7 @@ impl RoutinesView {
                     .child(
                         div()
                             .text_size(px(BODY_SIZE))
+                            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .child("Work that runs on a schedule"),
                     )

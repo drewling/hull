@@ -127,8 +127,9 @@ impl SeatView {
                                 .child(usage),
                         )
                     })
-                    .when_some(plan_trigger, gpui::ParentElement::child)
-                    .child(overflow),
+                    .child(overflow)
+                    // Last, so the plan popover's right edge sits at the header padding like FigCraft.
+                    .when_some(plan_trigger, gpui::ParentElement::child),
             )
     }
 

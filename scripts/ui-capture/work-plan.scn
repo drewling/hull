@@ -1,6 +1,6 @@
 # 1280x1000, HULL_CAPTURE_WORK_PLAN=working.
 click:75,186
 wait-for-button Show work plan
-click:1205,62
+click-button Show work plan
 wait-for-button Hide work plan
 shot work-plan
