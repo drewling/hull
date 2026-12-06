@@ -113,7 +113,6 @@ class DocsFastPathTests(unittest.TestCase):
     def test_documentation_add_edit_delete_matches_green_tree(self):
         self.write("docs/alpha-audit.md", "# Updated audit\n")
         self.write("docs/new.md", "# New guide\n")
-        self.write("CHANGELOG.md", "# Changelog\n")
         (self.repository / "AGENTS.md").unlink()
         candidate = self.commit("documentation only")
 

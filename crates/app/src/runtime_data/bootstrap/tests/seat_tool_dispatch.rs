@@ -163,11 +163,6 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
 
 #[test]
 fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_request() {
-    if let Ok(mode) = std::env::var("HULL_APP_HOOK_CHILD_MODE") {
-        check_app_hook_child(&mode);
-        return;
-    }
-
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path().join("data");
     let project_root = temp.path().join("project");
@@ -225,7 +220,7 @@ fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_reques
         );
         std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
     });
-    let positive_control = run_app_hook_child("positive", &data_dir);
+    let positive_control = run_app_hook_child("positive", &data_dir, true);
     assert!(
         positive_control.status.success(),
         "positive-control child failed: {}{}",
@@ -239,7 +234,7 @@ fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_reques
         r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"cat >/dev/null; exit 2"}]}]}}"#,
     )
     .unwrap();
-    let veto = run_app_hook_child("veto", &data_dir);
+    let veto = run_app_hook_child("veto", &data_dir, true);
     assert!(
         veto.status.success(),
         "veto child failed: {}{}",
@@ -254,7 +249,10 @@ fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_reques
     ));
 }
 
-fn check_app_hook_child(mode: &str) {
+#[test]
+#[ignore = "subprocess helper invoked by the App hook-veto acceptance test"]
+fn app_runtime_host_hook_veto_child_process() {
+    let mode = std::env::var("HULL_APP_HOOK_CHILD_MODE").unwrap();
     let data_dir = PathBuf::from(std::env::var_os("HULL_APP_HOOK_DATA_DIR").unwrap());
     let project = ProjectId::from_uuid(
         uuid::Uuid::parse_str(&fs::read_to_string(data_dir.join("project-id")).unwrap()).unwrap(),
@@ -328,17 +326,25 @@ fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStar
     }
 }
 
-fn run_app_hook_child(mode: &str, data_dir: &std::path::Path) -> std::process::Output {
+fn run_app_hook_child(
+    mode: &str,
+    data_dir: &std::path::Path,
+    with_fixture_key: bool,
+) -> std::process::Output {
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     command
         .args([
+            "--ignored",
             "--exact",
-            "runtime_data::bootstrap::tests::seat_tool_dispatch::app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_request",
+            "runtime_data::bootstrap::tests::seat_tool_dispatch::app_runtime_host_hook_veto_child_process",
             "--nocapture",
         ])
         .env("HULL_APP_HOOK_CHILD_MODE", mode)
         .env("HULL_APP_HOOK_DATA_DIR", data_dir)
-        .env("OPENAI_API_KEY", "fixture-only-not-a-secret");
+        .env_remove("OPENAI_API_KEY");
+    if with_fixture_key {
+        command.env("OPENAI_API_KEY", "fixture-only-not-a-secret");
+    }
     command.output().unwrap()
 }
 

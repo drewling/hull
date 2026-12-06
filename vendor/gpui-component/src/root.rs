@@ -1,6 +1,6 @@
 use crate::{
     ActiveTheme, ElementExt, Placement,
-    dialog::{ANIMATION_DURATION, Dialog, DialogMotion},
+    dialog::{ANIMATION_DURATION, Dialog, DialogCrossfade, DialogMotion},
     input::AnyInputState,
     native_menu::FallbackMenuOverlay,
     notification::{Notification, NotificationList},
@@ -102,6 +102,41 @@ impl ActiveDialog {
 /// Keys one dialog's shared entrance and exit transition.
 fn dialog_presence_id(id: usize) -> ElementId {
     ElementId::NamedInteger("dialog-presence".into(), id as u64)
+}
+
+#[derive(Clone, Copy)]
+struct Crossfade {
+    from: f32,
+    to: f32,
+    started_at: std::time::Instant,
+}
+
+/// A linear opacity fade for a dialog under Reduce Motion, from 0 when it first appears. A
+/// reversal continues from the current opacity.
+fn crossfade(
+    id: ElementId,
+    present: bool,
+    duration: std::time::Duration,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let now = cx.background_executor().now();
+    let to = if present { 1. } else { 0. };
+    let state = window.use_keyed_state(id, cx, |_, _| Crossfade { from: 0., to: 1., started_at: now });
+    let at = |fade: Crossfade| {
+        let elapsed = now.saturating_duration_since(fade.started_at).as_secs_f32();
+        fade.from + (fade.to - fade.from) * (elapsed / duration.as_secs_f32()).clamp(0., 1.)
+    };
+    let mut fade = *state.read(cx);
+    if fade.to != to {
+        fade = Crossfade { from: at(fade), to, started_at: now };
+        state.update(cx, |state, _| *state = fade);
+    }
+    let value = at(fade);
+    if value != to {
+        window.request_animation_frame();
+    }
+    value
 }
 
 impl WindowState {
@@ -285,16 +320,31 @@ impl WindowState {
             let exit_duration = dialog.exit_duration(cx);
             active_dialog.exit_enabled.set(!exit_duration.is_zero());
 
-            let sample =
-                Presence::new(dialog_presence_id(active_dialog.id), !active_dialog.closing)
-                    .transition(dialog.motion_transition(active_dialog.closing, cx))
-                    .sample(window, cx);
-            if active_dialog.closing && !sample.should_render() {
+            let (visibility, gone) = if cx.reduce_motion()
+                && cx.has_global::<DialogCrossfade>()
+                && !exit_duration.is_zero()
+            {
+                let fade = crossfade(
+                    dialog_presence_id(active_dialog.id),
+                    !active_dialog.closing,
+                    cx.theme().motion_tokens().duration_fast,
+                    window,
+                    cx,
+                );
+                (fade, active_dialog.closing && fade <= 0.)
+            } else {
+                let sample =
+                    Presence::new(dialog_presence_id(active_dialog.id), !active_dialog.closing)
+                        .transition(dialog.motion_transition(active_dialog.closing, cx))
+                        .sample(window, cx);
+                (sample.progress, active_dialog.closing && !sample.should_render())
+            };
+            if gone {
                 Self::schedule_dialog_removal(root, active_dialog.id, window, cx);
                 continue;
             }
             dialog.motion = Some(DialogMotion {
-                visibility: sample.progress,
+                visibility,
                 closing: active_dialog.closing,
             });
             if !active_dialog.closing && active_dialog.initial_focus_pending.replace(false) {

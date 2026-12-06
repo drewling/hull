@@ -1,0 +1,31 @@
+# Routines
+Job: "Run this every morning, or once on Friday." A per-project list of recurring or one-off work for a seat. Product shape is in [ia.md](../ia.md).
+Primary action: New routine in the header (Cmd-N).
+
+## Layout
+```
+Routines  {project, muted}                          [New routine]
+------------------------------------------------------------
+Name ........................................... Active
+  Daily 9am · Builder · last run today 9am · next run Tue 9am
+------------------------------------------------------------
+Name ........................................... Paused        [...]
+  One-time · Fri 2pm · Builder · next run Fri 2pm
+                                                   [Load more]
+```
+Row menu (tooltip "More, M"): Run now, Pause or Resume, Edit, divider, Delete in the error colour. Delete confirm: "Delete routine?", names the routine in curly quotes, says it is removed from this project, solid error-fill Delete, plain Cancel.
+
+## States
+| State | What shows |
+|---|---|
+| No project open | The shared [No project state](no-project.md) only: no title row, no New routine, no routine text |
+| No seat | New routine disabled with visible reason "Add a seat to this project before creating a routine." |
+| Empty | Calendar icon, "No routines yet", "Schedule work to run on its own, like a daily review."; New routine stays in the header |
+| Loading | Skeleton rows, accessible label "Loading routines…" |
+| Error | "Couldn't load routines." with ghost Retry; paging failure "Couldn't load more routines." inline with Retry at the list end |
+| Partial or unknown | Seat gone reads "Seat removed"; no stored schedule reads "Next run pending"; a time that does not exist in its zone reads "Time unresolved" with the reason in the tooltip |
+| Long and narrow | Name truncates; line 2 stacks into two short lines, never clips |
+| Edit form | Existing dialog: name (required, "Add a name for this routine."), frequency, seat, "Time" with a "local time" suffix and "Time zone: {zone}" under it (unknown zone uses the local offset, never raw UTC); Save primary, ghost Cancel, Discard draft confirm |
+
+## Keys
+Up and Down move rows, Enter opens Edit, Cmd-N New routine, M or Shift-F10 opens the row menu, Esc closes dialogs and menus. Tab order: header, list, Load more.

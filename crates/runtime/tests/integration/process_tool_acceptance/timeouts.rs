@@ -53,6 +53,7 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
     fs::create_dir_all(&project_root).unwrap();
     let marker = root.path().join("timeout-child-started");
     let grandchild_pid_path = root.path().join("timeout-grandchild.pid");
+    let executable = std::env::current_exe().unwrap();
     let readiness = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let child_args = child_checkpoint_args(
         &marker,
@@ -63,7 +64,7 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
         project,
         &project_root,
         "qa.process",
-        "/bin/bash",
+        executable,
         child_args,
         ProcessLimits {
             timeout: Duration::from_secs(4),

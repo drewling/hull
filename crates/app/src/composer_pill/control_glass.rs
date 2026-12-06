@@ -191,7 +191,12 @@ const ENTRANCE_BLUR_RADIUS: f32 = 28.;
 
 /// Blurs what the window shows under the parent's bounds by `amount` (1 is fully out of focus,
 /// 0 is sharp). Dialogs use it to enter out of focus and settle.
+///
+/// The blur sees the page under the dialog as well as the dialog, so at full strength while the
+/// dialog is still transparent it shows as a frosted patch of the page. The strength therefore
+/// ramps up over the first 30% of the entrance and settles from there.
 pub(crate) fn entrance_blur(id: String, amount: f32) -> impl IntoElement {
+    let amount = amount * ((1. - amount) / 0.3).clamp(0., 1.);
     canvas(
         move |bounds, window, cx| {
             let Some(view) = native_view(window) else {

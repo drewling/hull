@@ -20,6 +20,13 @@ pub struct DialogSurfaceOverlay(pub fn(String, f32) -> AnyElement);
 
 impl gpui::Global for DialogSurfaceOverlay {}
 
+/// Set by the app to make dialogs crossfade, instead of appearing at once, while Reduce Motion is on.
+/// The crossfade is opacity only, over `duration_fast`, with no travel and no blur.
+#[derive(Clone, Copy)]
+pub struct DialogCrossfade;
+
+impl gpui::Global for DialogCrossfade {}
+
 use crate::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt, TITLE_BAR_HEIGHT, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
@@ -621,8 +628,15 @@ impl Dialog {
     /// Mirrors the entrance: [`DialogEntrance::None`], reduced motion, and a
     /// zero theme duration leave nothing to animate out.
     pub(crate) fn exit_duration(&self, cx: &App) -> Duration {
-        if cx.reduce_motion() || self.props.entrance == DialogEntrance::None {
+        if self.props.entrance == DialogEntrance::None {
             return Duration::ZERO;
+        }
+        if cx.reduce_motion() {
+            return if cx.has_global::<DialogCrossfade>() {
+                cx.theme().motion_tokens().duration_fast
+            } else {
+                Duration::ZERO
+            };
         }
         cx.theme().motion_tokens().surface_exit
     }
@@ -823,7 +837,7 @@ impl RenderOnce for Dialog {
                                         .size_full()
                                         .window_control_area(WindowControlArea::Drag)
                                         .when(self.props.overlay_visible, |overlay| {
-                                            overlay.bg(overlay_color(true, cx))
+                                            overlay.bg(overlay_color(true, cx).opacity(visibility))
                                         }),
                                 )
                             })

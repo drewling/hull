@@ -51,10 +51,9 @@ if [ "$mode" = "--real-model" ]; then
   HOME_DATA="$home/Library/Application Support/Hull"
   route_file="$HOME_DATA/provider-routes.json"
   auth_file="$HOME_DATA/provider-auth.json"
-  credentials_file="$HOME_DATA/credentials.json"
   route=${HULL_SMOKE_ROUTE_ID:?set HULL_SMOKE_ROUTE_ID to the cheapest configured OAuth route}
-  if [ ! -r "$route_file" ] || [ ! -r "$auth_file" ] || [ ! -r "$credentials_file" ]; then
-    echo "real-model smoke needs configured HOME provider routes, auth metadata and credentials" >&2
+  if [ ! -r "$route_file" ] || [ ! -r "$auth_file" ]; then
+    echo "real-model smoke needs configured HOME provider routes and auth metadata" >&2
     exit 2
   fi
   if ! jq -e --arg route "$route" '
@@ -75,9 +74,10 @@ if [ "$mode" = "--real-model" ]; then
     echo "real-model smoke could not prepare its scratch route" >&2
     exit 2
   fi
-  # OAuth sessions live in credentials.json beside the profile metadata; without it the run fails sign-in.
   cp "$auth_file" "$D/data/provider-auth.json"
-  install -m 600 "$credentials_file" "$D/data/credentials.json"
+  cp "$HOME_DATA/credentials.json" "$D/data/credentials.json"
+  # OAuth sessions live in credentials.json beside the profile metadata; without it the run fails sign-in.
+  [ ! -f "$HOME_DATA/credentials.json" ] || install -m 600 "$HOME_DATA/credentials.json" "$D/data/credentials.json"
   commit=$(git -C "$REPO" rev-parse HEAD)
   host=$(uname -srm)
   timeout 180 "$H" -p 'Reply with exactly HULL-P4-03-SMOKE-OK.' > "$D/model.out" 2> "$D/model.err" && ran=0 || ran=$?

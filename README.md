@@ -1,41 +1,156 @@
-<p align="center"><img src="assets/icon/about.png" width="88" alt="Hull app icon"></p>
+<p align="center">
+  <img src="assets/icon/about.png" width="88" alt="Hull app icon">
+</p>
 
-# Hull
+<h1 align="center">Hull</h1>
 
-Hull is a native macOS app for running a team of AI agents. Open a project folder and tell the lead what you want done. The lead can assign work to other agents, called **seats**. Open a seat to follow its conversation or send a message. When someone needs a decision, the question comes back to your Inbox.
+<p align="center">
+  <strong>Run a team of AI agents on your Mac, from one fast native app.</strong><br>
+  Talk to one lead. Watch every seat work. Answer the team's questions in one inbox.
+</p>
 
-![Project home with active tasks, assigned seats and the number of questions waiting in Inbox](assets/readme/hero.webp)
+<p align="center">
+  <img src="assets/readme/hero.webp" width="100%" alt="The Hull project home in light mode, with active work and seeded questions in the Inbox.">
+</p>
 
-*Screenshots show signed macOS development builds with sample project data.*
+<p align="center"><sub>Screenshots use seeded data from source da138e034, the source of prerelease dev-000354. They were captured with a development build, not the downloadable binary; they show app UI, not live model output or real project data.</sub></p>
 
-## Install the alpha
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#where-it-is-today">Status</a> ·
+  <a href="docs/usage.md">Using Hull</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#contributing">Contributing</a>
+</p>
 
-Use an Apple Silicon Mac running macOS 26 or later. Choose a version on the [Releases page](https://github.com/tayoonabule/hull/releases), download its macOS arm64 zip, extract `Hull.app` and move it to Applications. For releases that include `SHA256SUMS.txt`, download it beside the zip and run `shasum -a 256 -c SHA256SUMS.txt` before extracting. Development-signed alphas are unnotarized. Check the signing information for the version you download.
+Hull is for people who already hand real work to AI agents and want to run several of them as a team instead of juggling terminals. It is written in Rust with [GPUI](https://www.gpui.rs), the framework behind Zed, for a fast native Mac app.
 
-Before updating, quit Hull and back up `~/Library/Application Support/Hull`. Alpha builds can move an incompatible database aside and start with an empty one. The backup directory can also contain provider credentials, so keep it private.
+> [!NOTE]
+> Hull is alpha and macOS only. It builds and runs, but important workflows remain in progress. See [Where it is today](#where-it-is-today).
 
-## Run your first task
+## What you get
 
-1. Open **Settings → Providers** and connect a provider.
-2. Choose **Open folder** (⌘O), select a project, then press ⌘N to message its lead. Try “Review this project and tell me how to run its tests.”
-3. Follow progress in the project sidebar. Press ⌘I to answer a question or ⌘K to find a seat, action or skill.
+### Seats you can watch
 
-![Inbox showing a reviewer’s question, two suggested answers and a field for a custom reply](assets/readme/inbox.webp)
+Every agent in a project is a seat. Open its chat to follow the conversation and status. After connecting a provider, use the composer to message the seat.
 
-The [user guide](docs/usage.md) covers scheduled work, Away mode, skills, MCP servers and the [CLI](docs/usage.md#cli). See the [changelog](CHANGELOG.md) for updates since the last named release.
+### One inbox for every question
 
-## Build and contribute
+When a seat needs you, the question lands in one inbox with who is asking and whether it blocks other work. Move with J and K and answer from the keyboard.
 
-The source build uses Xcode with the Metal toolchain and [rustup](https://rustup.rs). Hull pins Rust in [rust-toolchain.toml](rust-toolchain.toml). The Cargo runner signs local launches with an Apple Development identity from your keychain. To run against a fresh data directory, use
+<img src="assets/readme/inbox.webp" width="100%" alt="The Inbox with seeded example questions and the selected question's answer choices">
+
+### Start work in a sentence
+
+Press ⌘N to open Hull chat, or the project's lead chat when a project is open. Describe the task and send it. In a project's lead chat the composer also offers Run now and Schedule. Small jobs need no mission.
+
+<img src="assets/readme/root-delegation.webp" width="100%" alt="Hull chat after delegating a release-notes check to Reviewer">
+
+### A model of how you decide
+
+Hull learns from the choices you make and the times you correct it, and keeps a short picture of your preferences instead of a growing pile of rules. You can read it, correct any line, or make it forget where a belief came from.
+
+### Away and return
+
+Turn on Away so Hull can handle ordinary decisions. When you return, a briefing shows what happened and what still needs you.
+
+<img src="assets/readme/away.webp" width="100%" alt="The return briefing showing seeded questions waiting for a response">
+
+### Keyboard first
+
+Press ⌘K to find seats and app actions. In a project, it also finds prompt commands and skills. Choose an action to run it, or choose a command or skill to start work. See [Using Hull](docs/usage.md) for command and skill locations, hooks, MCP and the CLI.
+
+<img src="assets/readme/palette.webp" width="100%" alt="The command palette searching Settings, with actions to open settings or shortcuts">
+
+The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI seat and saves the run and transcript. See the [CLI guide](docs/usage.md#the-hull-cli) for setup and commands.
+
+## Where it is today
+
+Hull is an alpha macOS app. [GOAL.md](GOAL.md) lists what it does and the open work is in GitHub issues.
+
+## Quick start
+
+You need macOS and [rustup](https://rustup.rs). The toolchain (Rust 1.100.0) is pinned in `rust-toolchain.toml` and installs itself on first build.
 
 ```sh
 git clone https://github.com/tayoonabule/hull.git
 cd hull
-cargo run --locked --release -p hull-app -- --data-dir "$(mktemp -d)"
+cargo run --release -p hull-app
 ```
 
-Build the CLI with `cargo build --locked --release -p hull-cli`. To see its commands from the checkout, run `cargo run --locked --release -p hull-cli -- --help`.
+Optional for contributors: `scripts/setup-dev` writes a shared target directory and sccache to `~/.cargo/config.toml` if you have none.
 
-The [architecture guide](docs/architecture.md) maps the Rust workspace. Start with the [contributor instructions](AGENTS.md) for tests and pull requests. The [product goals](GOAL.md), [design decisions](DECISIONS.md) and [app map](docs/design/ia.md) explain how Hull fits together.
+Hull stores its data in `~/Library/Application Support/Hull`. To try it without touching that, use a scratch folder:
 
-Hull is licensed under [Apache-2.0](LICENSE). Its desktop interface uses [GPUI](https://www.gpui.rs), [gpui-component](https://github.com/longbridge/gpui-component) and [Lucide icons](crates/app/assets/seat/LICENSE).
+```sh
+cargo run --release -p hull-app -- --data-dir ~/hull-scratch
+```
+
+After launch, open **Settings → Providers** and sign in to OpenAI or Anthropic. Hull keeps provider credentials in `credentials.json` in its data directory, readable only by you.
+
+Build the CLI separately. The commands below use the default app data directory. If you launched with `--data-dir ~/hull-scratch`, set `HULL_DATA_DIR=~/hull-scratch` before running them. If `hull` is not on `PATH`, use `./target/release/hull`, or `~/.hull-target/release/hull` when `scripts/setup-dev` configured the shared target. With a custom `CARGO_TARGET_DIR`, use `$CARGO_TARGET_DIR/release/hull`:
+
+```sh
+cargo build --release -p hull-cli
+./target/release/hull auth status  # show local credential-reference metadata
+./target/release/hull status
+./target/release/hull -p "hi"
+```
+
+`hull -p` runs one prompt through the CLI seat and saves its run and transcript in Hull's data. See [Using Hull](docs/usage.md#the-hull-cli) for the other commands and their effects.
+
+On first launch, Hull has no project open. Choose a project folder, then press ⌘N, describe a first job, and send it. The project lead can add a seat when the work needs one.
+
+## How it works
+
+You talk to a project lead about an idea. Start a small task directly, or plan larger work as missions and slices. Seats work on assigned tasks, and anything that needs you comes back to the inbox. Your answers inform Hull's user model. Saved work plans keep a seat's steps visible in the seat view and project home. Runtime also includes a project-scoped shell tool for foreground and background work.
+
+```mermaid
+flowchart LR
+    You((You)) <-->|ideas and answers| Lead
+    Lead -->|work| S1[Seat: builder]
+    Lead -->|work| S2[Seat: reviewer]
+    Lead -->|work| S3[Seat: designer]
+    S1 & S2 & S3 -->|questions| Inbox
+    Inbox -->|you decide| You
+    Inbox -->|your choices| Model[User model]
+```
+
+## Why Hull
+
+Agent teams work best with a clear structure: missions and slices, a lead you can think out loud with before anything reaches the team, and a team picked for each project. Good orchestration matters more than a heavy harness, so Hull puts that structure in one small Rust app instead of another TypeScript and Node stack.
+
+## Contributing
+
+Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and PRs. [GOAL.md](GOAL.md) is the source of truth, [docs/design/ia.md](docs/design/ia.md) describes every screen.
+
+### Repo map
+
+| Crate | What lives there |
+| --- | --- |
+| [`crates/app`](crates/app) | The GPUI desktop app (`hull-app`): shell, sidebar, project home, seat view, inbox, composer, palette, theme tokens |
+| [`crates/runtime`](crates/runtime) | The headless runtime every surface talks to, plus the `hull` command line |
+| [`crates/core`](crates/core) | Shared domain types: ids, events, messages, user model, usage |
+| [`crates/store`](crates/store) | SQLite storage for decisions, runs, routines, presence and the user model |
+| [`crates/providers`](crates/providers) | OpenAI and Anthropic adapters, sign-in and routing |
+| [`crates/mcp`](crates/mcp) | MCP client sessions, scoped to a project |
+| [`crates/voice`](crates/voice) | Local voice transcription adapter |
+
+Other folders include [`scripts`](scripts), with the build gate, signing and UI capture tools.
+
+### Workflow
+
+Pick an open GitHub issue and use `cargo check -p <crate>` while working. For the PR workflow, see [AGENTS.md](AGENTS.md#pull-requests).
+
+## Docs
+
+- [Using Hull](docs/usage.md): tasks for work, Inbox, routines, commands and skills, hooks, MCP and the CLI
+- [Decisions](DECISIONS.md) and [Architecture](docs/architecture.md)
+
+## Credits
+
+Hull is new code, not a fork. It learns from [Zed](https://zed.dev) and [Zeron](https://github.com/zeronsh/zeron) for the UI, [GPUI](https://www.gpui.rs) and [gpui-component](https://github.com/longbridge/gpui-component) for the framework, OpenRig for missions, slices and seats, [jcode](https://github.com/1jehuang/jcode) for a light Rust harness, Omnigel, Crews and Instant-SME for coordination ideas, and [Lucide](https://lucide.dev) for icons.
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE). Third-party notices ship inside each release app.

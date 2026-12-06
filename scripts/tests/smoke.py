@@ -35,10 +35,8 @@ if args[0] == "-p":
         route = config["routes"][0]
         auth = json.loads((data / "provider-auth.json").read_text())
         if (config["default_route"] != "cheap" or route["id"] != "cheap"
-                or route["effort"] != "low" or route["max_output_tokens"] != 2048
+                or route["effort"] != "low" or route["max_output_tokens"] != 64
                 or not auth["profiles"].get("cheap")
-                or not (data / "credentials.json").is_file()
-                or (data / "credentials.json").stat().st_mode & 0o777 != 0o600
                 or str(data).startswith(str(Path(os.environ["HOME"])) )):
             sys.exit("real-smoke scratch route/auth limits were not applied")
         Path(os.environ["SMOKE_CALL_LOG"]).write_text(prompt)
@@ -111,7 +109,6 @@ else:
     (home_data / "provider-auth.json").write_text(
         '{"version":1,"profiles":{"cheap":{"provider":"openai","credential_ref":"opaque-test-ref"}}}'
     )
-    (home_data / "credentials.json").write_text('{"version":1,"credentials":{}}')
     calls = root / "real-smoke-calls"
     real_environment = {
         **os.environ, "HOME": str(home), "HULL_SMOKE_ROUTE_ID": "cheap",

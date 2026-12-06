@@ -17,7 +17,7 @@ REQUIRED_STEPS = (
     "Quality ratchet",
     "Run tests",
 )
-ROOT_DOCUMENTS = {"README.md", "CHANGELOG.md", "AGENTS.md", "CLAUDE.md", "GOAL.md", "DECISIONS.md"}
+ROOT_DOCUMENTS = {"README.md", "AGENTS.md", "CLAUDE.md", "GOAL.md", "DECISIONS.md"}
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}\Z")
 
 

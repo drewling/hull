@@ -199,6 +199,7 @@ fn main() {
                     )
                 },
             ));
+            cx.set_global(gpui_component::dialog::DialogCrossfade);
             content_region::ContentRegion::register(cx);
             toast_stack::ToastLayer::register(cx);
             #[cfg(target_os = "macos")]

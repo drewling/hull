@@ -211,4 +211,40 @@ mod tests {
         assert!((100..=220).contains(&exit_ms), "exit took {exit_ms}ms");
         eprintln!("dialog enter {enter_ms}ms exit {exit_ms}ms");
     }
+
+    /// With Reduce Motion on and the crossfade enabled, a dialog fades out over about 120ms
+    /// instead of vanishing in one frame.
+    #[gpui::test]
+    fn reduced_motion_dialogs_crossfade(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(true);
+            cx.set_global(gpui_component::dialog::DialogCrossfade);
+        });
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host);
+            gpui_component::Root::new(host, window, cx)
+        });
+        let painted = |window: &mut gpui::VisualTestContext| {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            window.debug_bounds("dialog-0").is_some()
+        };
+        window.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| dialog.title("Reduced"));
+        });
+        assert!(painted(window));
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        assert!(painted(window));
+        window.update(|window, cx| window.close_dialog(cx));
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        assert!(painted(window), "still fading after one frame");
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(130));
+        assert!(!painted(window), "gone once the crossfade ends");
+    }
 }

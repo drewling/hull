@@ -1,68 +1,71 @@
 # Architecture
 
-Hull is one Rust harness presented by a native macOS app and the headless `hull`
-CLI. Product capability is in [GOAL.md](../GOAL.md). Code rules and safety
-invariants are in [RUST.md](RUST.md).
+How Hull fits together. Rules for writing the code live in [RUST.md](RUST.md), which owns them.
+Product intent lives in [GOAL.md](../GOAL.md).
 
 ## Crates
 
 ```
-hull-core <- hull-store, hull-providers, hull-mcp <- hull-runtime <- hull-app, hull-cli
-hull-core <- hull-voice <- hull-app, hull-cli
+hull-core  <-  hull-store, hull-providers, hull-mcp, hull-voice  <-  hull-runtime  <-  hull-app, hull-cli
 ```
 
-`hull-core` holds domain values and validation. `hull-store` is the synchronous
-SQLite authority. `hull-providers`, `hull-mcp`, and `hull-voice` adapt external
-systems. `hull-runtime` owns the asynchronous harness and is the API for both
-surfaces. `hull-app` is the GPUI viewport and `hull-cli` is the headless binary.
-The dependency rules are enforced by `scripts/check-deps`. Its permitted edges
-also allow Runtime to use Voice, though it does not currently do so.
+The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforced by
+`scripts/check-deps`. The headless `hull` CLI is the `hull-cli` crate
+(`crates/cli/src/main.rs`). Each crate README says what it owns and where to start.
 
-Each crate's README identifies its entry point and boundary. Start from
-`crates/runtime/src/lib.rs` for behavior shared by the app and CLI.
+## One store, one process
 
-## Runtime and persistence
+- All operational state is one SQLite file per data dir, owned by `hull-store`. Store is
+  synchronous; `hull-runtime` reaches it through `spawn_blocking`.
+- One process owns a data dir. A second opener fails on the store lock instead of sharing it.
+  Test: `second_process_cannot_open_an_active_store` (store/tests/integration/coordinator.rs).
+- The schema is fresh data in alpha. `Store::open` resets only a database it can identify as
+  Hull's and rejects anything else; see RUST.md invariant 9.
+- Every conversation (Hull chat, project leads, seats, the CLI) runs the one harness in
+  `hull-runtime`. A crash loses at most the in-flight turn.
 
-- A data directory has one SQLite store and one owning process. A second opener
-  fails on the store lock.
-- Store work is synchronous. Runtime moves it off the async executor with
-  `spawn_blocking`.
-- A current Hull schema is opened directly. A recognized older schema is moved
-  aside as a backup before a fresh store is created. An unrecognized file is
-  rejected.
-- Hull chat, project leads, seats, and the CLI all use the same Runtime tool,
-  transcript, and run path. An interrupted process marks an in-flight run
-  interrupted and never replays an uncertain tool call. A crash can lose only
-  the in-flight turn.
+## GPUI is a viewport
 
-## App boundary
+`hull-app` renders projections from `Runtime` and submits intent methods back. It holds no
+queue, retry policy or orchestration, and never names `hull_store` types. Selection, scroll and
+focus are presentation state and never wake a seat. View rules: [RUST.md#gpui](RUST.md#gpui).
+Screens and references: [design/ia.md](design/ia.md). Hull keeps its branded spinner animated by default, static for reduced motion and increased contrast; use toolkit widgets elsewhere.
 
-The app renders Runtime projections and sends Runtime intents. It owns visual
-state such as selection, scroll position, focus, and microphone capture. It does
-not own orchestration, retries, or operational queues, and it does not name
-Store types. See the [app map](design/ia.md) for navigation and interaction patterns.
-Hull's branded loading spinner animates by default and is static for reduced
-motion and increased contrast. Use toolkit widgets elsewhere.
+## Safety invariants
+
+The nine invariants and the test guarding each are in [RUST.md#invariants](RUST.md#invariants).
 
 ## Performance budgets
 
-These are accepted targets, not evidence. Record measurements on a release app
-with a real Runtime. Missing measurement is not a pass, and a miss requires
-investigation rather than relabeling the target.
+Targets, not measurements. Measure the release app on a recorded host with a real Runtime;
+a missing measurement is not a pass, and a miss means investigate, not relabel.
 
 | Metric | Target |
-| --- | --- |
-| Cold launch to usable shell | median under 2 s, no observed startup stall |
+|---|---|
+| Cold launch to usable shell (alpha) | median under 2 s, no observed startup stall |
 | Main-thread work per demanded frame | p95 5 ms, p99 8.3 ms |
 | Scroll at 60 Hz | at most 1% missed frames, no stall over 100 ms |
 | Scroll input to visible update | p95 50 ms, p99 100 ms |
 | Local command and selection feedback | p95 100 ms, p99 200 ms |
-| Extra UI RSS over Runtime | median 64 MiB at 1 idle seat, 128 MiB at 20 active, peak 256 MiB at 100-seat render stress |
+| Extra UI RSS over Runtime | median 64 MiB at 1 idle seat, 128 MiB at 20 active; peak 256 MiB at 100-seat render stress |
 
-## Checks worth running
+Startup, idle RSS and idle CPU at 1, 5 and 20 seats: `crates/cli/examples/footprint.rs` (the
+command is in its doc comment).
 
-`scripts/test` runs the signed Rust suite. `scripts/check-deps` validates crate
-edges. `scripts/ui-capture` provides deterministic UI scenarios. The footprint
-runner takes five interleaved samples at 1, 5, and 20 durable seats and records
-first usable frame, SQLite-open, RSS, and idle CPU. Build the release app, then
-run `HULL_SCRATCH_DIR=/tmp/hull-footprint cargo run --locked -p hull-cli --example footprint -- --app-bin "${CARGO_TARGET_DIR:-$HOME/.hull-target}/release/hull-app"`.
+## GOAL item to modules
+
+Numbers are the requirement numbers in GOAL.md.
+
+| GOAL | Modules |
+|---|---|
+| 2 MCP | `mcp`, `runtime/project_mcp_config.rs`, `runtime/tool_dispatch/` |
+| 3 Providers, fallback, cost | `providers`, `runtime/provider_*.rs`, `store/usage.rs` |
+| 4, 5 UI, seats, chat | `app/shell/`, `app/seat_view/`, `app/transcript/`, `runtime/seat_view/` |
+| 6, 9 Work, Hull chat, inbox | `runtime/host_conversation/`, `runtime/project_lead.rs`, `store/decision/`, `app/decisions_view/` |
+| 7 Routines | `runtime/routines/`, `runtime/routine_scheduler.rs`, `store/routine/` |
+| 8 User model | `core/user_model/`, `store/user_model/`, `app/user_model_view/` |
+| 10 Away, briefing | `core/away.rs`, `store/away.rs`, `store/briefing/` |
+| 11 Restart, idle shutdown | `store/restart_interrupt.rs`, `runtime/lifecycle.rs` |
+| 12 Voice | `voice`, `app/voice_capture/`, `core/voice.rs` |
+| 13 Light footprint | `cli/examples/footprint.rs`, `mcp` session keys |
+| 14 Harness and tools | `runtime/generation_*.rs`, `runtime/tool_dispatch/`, `runtime/project_*.rs`, `runtime/cli/`, `runtime/todo/` |

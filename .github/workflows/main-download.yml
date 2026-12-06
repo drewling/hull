@@ -1,0 +1,259 @@
+name: Main download
+
+# CI reports the exact main push that completed, even if main has since advanced.
+on:
+  workflow_run:
+    workflows: [Rust CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  publish:
+    # Serialize the read-check-publish sequence for runs of the same source commit.
+    concurrency:
+      group: main-download-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    # Failed or cancelled CI now shows this job as skipped rather than failed; no release runner is allocated.
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
+    name: Publish an immutable development build
+    runs-on: [self-hosted, macOS, ARM64, hull-integrate]
+    timeout-minutes: 90
+    env:
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Configure build
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          # Reuse the Dev build's warm release target instead of a second cold one. Captures read the
+          # Dev build's signed copies outside release/, so this build cannot replace them.
+          echo "CARGO_TARGET_DIR=$HOME/.hull-target-dev" >> "$GITHUB_ENV"
+
+      - name: Build the app and notices
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p hull-app -j4
+          cp "$CARGO_TARGET_DIR/release/hull-app" "$RUNNER_TEMP/hull-app-download"
+          command -v cargo-about >/dev/null || cargo install --locked cargo-about --features cli
+          cargo about generate --locked --config about.toml scripts/macos/about.hbs > "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
+          { printf '\n%s\nLucide icons\n' '================================================================================'; cat crates/app/assets/seat/LICENSE; } >> "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
+          grep -q 'Lucide Icons and Contributors' "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
+          grep -q 'Cole Bemis' "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
+
+      - name: Package a shared Apple Development-signed app
+        run: |
+          set -euo pipefail
+          package_dir=$(mktemp -d "$RUNNER_TEMP/hull-package.XXXXXX")
+          app="$package_dir/Hull.app"
+          archive="$RUNNER_TEMP/Hull-dev-$SOURCE_SHA-macos-arm64.zip"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp scripts/macos/Info.plist "$app/Contents/Info.plist"
+          cp "$RUNNER_TEMP/hull-app-download" "$app/Contents/MacOS/hull-app"
+          cp "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt" LICENSE "$app/Contents/Resources/"
+          scripts/sign-dev "$app"
+          verify_development_app() {
+            local app_path="$1"
+            local bundle_identifier app_details executable_details app_identifier executable_identifier app_authority executable_authority
+            [ "$(basename "$app_path")" = "Hull.app" ]
+            bundle_identifier=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_path/Contents/Info.plist")
+            [ "$bundle_identifier" = "com.hull.desktop.app" ]
+            codesign --verify --deep --strict "$app_path"
+            codesign --verify --strict "$app_path/Contents/MacOS/hull-app"
+            app_details=$(codesign -dv --verbose=4 "$app_path" 2>&1)
+            executable_details=$(codesign -dv --verbose=4 "$app_path/Contents/MacOS/hull-app" 2>&1)
+            app_identifier=$(grep -F 'Identifier=com.hull.desktop.app' <<< "$app_details")
+            [ "$app_identifier" = "Identifier=com.hull.desktop.app" ]
+            executable_identifier=$(grep -F 'Identifier=com.hull.desktop.app' <<< "$executable_details")
+            [ "$executable_identifier" = "Identifier=com.hull.desktop.app" ]
+            app_authority=$(awk -F= '$1 == "Authority" && $2 ~ /^Apple Development:/ && !found {authority = $2; found = 1} END {if (found) print authority}' <<< "$app_details")
+            executable_authority=$(awk -F= '$1 == "Authority" && $2 ~ /^Apple Development:/ && !found {authority = $2; found = 1} END {if (found) print authority}' <<< "$executable_details")
+            case "$app_authority" in "Apple Development:"*) ;; *) return 1 ;; esac
+            [ "$app_authority" = "$executable_authority" ]
+          }
+          verify_development_app "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+          verification_dir=$(mktemp -d "$RUNNER_TEMP/hull-artifact-verification.XXXXXX")
+          ditto -x -k "$archive" "$verification_dir"
+          verify_development_app "$verification_dir/Hull.app"
+          (cd "$RUNNER_TEMP" && shasum -a 256 "$(basename "$archive")" > SHA256SUMS.txt)
+
+      - name: Read merged release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/pulls?per_page=100" > "$RUNNER_TEMP/hull-release-pulls.json"; then
+            printf '[]' > "$RUNNER_TEMP/hull-release-pulls.json"
+          fi
+          python3 - "$SOURCE_SHA" "$RUNNER_TEMP/hull-release-pulls.json" "$RUNNER_TEMP/hull-curated-notes.md" <<'PY'
+          import json, re, sys
+          sha, source, output = sys.argv[1:]
+          with open(source, encoding="utf-8") as file:
+              pulls = json.load(file)
+          matches = [p for p in pulls if p.get("merge_commit_sha") == sha and p.get("merged_at")]
+          body = matches[0].get("body") or "" if len(matches) == 1 else ""
+          match = re.search(r"(?ms)^## What changed\s*\n(.*?)(?=^## |\Z)", body)
+          lines = []
+          group = False
+          count = 0
+          for line in (match.group(1).splitlines() if match else []):
+              line = line.strip()
+              if not line or (line.startswith("<!--") and line.endswith("-->")):
+                  continue
+              if line in ("### New", "### Improved", "### Fixed"):
+                  lines.append(line)
+                  group = True
+              elif group and line.startswith("- ") and 2 < len(line) <= 240:
+                  lines.append(line)
+                  count += 1
+              else:
+                  lines = []
+                  break
+          with open(output, "w", encoding="utf-8") as file:
+              if lines and 0 < count <= 8:
+                  file.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Publish without replacing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]{0,5}$ ]] || {
+            echo "Main download run number is outside the six-digit tag range." >&2
+            exit 1
+          }
+          build_number=$(printf '%06d' "$GITHUB_RUN_NUMBER")
+          short_sha="${SOURCE_SHA:0:12}"
+          release_title="Development build #$build_number · $short_sha (not notarized)"
+          release_tag="dev-$build_number"
+          archive="$RUNNER_TEMP/Hull-dev-$SOURCE_SHA-macos-arm64.zip"
+          remote_tag_records() {
+            local name="$1"
+            git -c credential.helper= -c credential.helper='!gh auth git-credential' \
+              ls-remote --tags origin "refs/tags/$name" "refs/tags/$name^{}"
+          }
+          remote_records=$(remote_tag_records "$release_tag")
+          tag_ref=$(printf '%s\n' "$remote_records" | awk -v ref="refs/tags/$release_tag" '$2 == ref {print $1}')
+          tag_peeled=$(printf '%s\n' "$remote_records" | awk -v ref="refs/tags/$release_tag^{}" '$2 == ref {print $1}')
+          if [ -n "$tag_peeled" ] && [ -z "$tag_ref" ]; then
+            echo "Existing development tag has an incomplete remote reference; refusing to continue." >&2
+            exit 1
+          fi
+          if [ -n "$tag_ref" ] && [ -z "$tag_peeled" ]; then
+            echo "Existing chronological development tag is not annotated; refusing to replace it." >&2
+            exit 1
+          fi
+          if [ -n "$tag_peeled" ] && [ "$tag_peeled" != "$SOURCE_SHA" ]; then
+            echo "Existing chronological development tag points to a different commit; refusing to replace it." >&2
+            exit 1
+          fi
+          release_inventory="$RUNNER_TEMP/hull-development-releases.jsonl"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | @json' > "$release_inventory"
+          existing_tag=$(python3 - "$SOURCE_SHA" "$release_tag" "$release_inventory" <<'PY'
+          import json
+          import sys
+
+          source_sha, requested_tag, path = sys.argv[1:]
+          with open(path, encoding="utf-8") as inventory:
+              releases = [json.loads(line) for line in inventory if line.strip()]
+          marker = f"Source commit: `{source_sha}`"
+          matches = [
+              release for release in releases
+              if release.get("tag_name", "").startswith("dev-")
+              and (
+                  release.get("tag_name") == f"dev-{source_sha}"
+                  or marker in (release.get("body") or "").splitlines()
+              )
+          ]
+          tag_matches = [release for release in releases if release.get("tag_name") == requested_tag]
+          if len(matches) > 1:
+              raise SystemExit("Multiple development releases already reference this source commit; refusing to duplicate assets.")
+          if len(tag_matches) > 1:
+              raise SystemExit("Multiple releases already use the chronological tag; refusing to continue.")
+          if tag_matches and (not matches or tag_matches[0].get("id") != matches[0].get("id")):
+              raise SystemExit("Chronological release tag is already associated with another source commit.")
+          if matches:
+              print(matches[0]["tag_name"])
+          PY
+          )
+          if [ -n "$existing_tag" ]; then
+            existing_records=$(remote_tag_records "$existing_tag")
+            existing_ref=$(printf '%s\n' "$existing_records" | awk -v ref="refs/tags/$existing_tag" '$2 == ref {print $1}')
+            existing_peeled=$(printf '%s\n' "$existing_records" | awk -v ref="refs/tags/$existing_tag^{}" '$2 == ref {print $1}')
+            existing_target="${existing_peeled:-$existing_ref}"
+            if [ "$existing_target" != "$SOURCE_SHA" ]; then
+              echo "Existing development release tag does not point to its recorded source commit; refusing to continue." >&2
+              exit 1
+            fi
+            if [[ "$existing_tag" =~ ^dev-[0-9]{6}$ ]] && [ -z "$existing_peeled" ]; then
+              echo "Existing chronological development release tag is not annotated; refusing to continue." >&2
+              exit 1
+            fi
+            verify_dir=$(mktemp -d "$RUNNER_TEMP/hull-existing-release.XXXXXX")
+            gh release download "$existing_tag" --dir "$verify_dir" \
+              --pattern "$(basename "$archive")" --pattern SHA256SUMS.txt
+            [ "$(wc -l < "$verify_dir/SHA256SUMS.txt" | tr -d ' ')" = 1 ]
+            grep -Eq "^[0-9a-f]{64}  Hull-dev-$SOURCE_SHA-macos-arm64.zip$" "$verify_dir/SHA256SUMS.txt"
+            (cd "$verify_dir" && shasum -a 256 -c SHA256SUMS.txt)
+            echo "Release for source commit $SOURCE_SHA already exists under $existing_tag with a valid checksum; it was not changed."
+            exit 0
+          fi
+          if [ -z "$tag_ref" ]; then
+            if git show-ref --verify --quiet "refs/tags/$release_tag"; then
+              local_tag_type=$(git cat-file -t "refs/tags/$release_tag")
+              local_tag_target=$(git rev-parse "$release_tag^{}")
+              if [ "$local_tag_type" != "tag" ] || [ "$local_tag_target" != "$SOURCE_SHA" ]; then
+                echo "Local chronological development tag conflicts with the requested source commit." >&2
+                exit 1
+              fi
+            else
+              git tag -a "$release_tag" "$SOURCE_SHA" -m "Development build #$build_number"
+            fi
+            git -c credential.helper= -c credential.helper='!gh auth git-credential' \
+              push origin "refs/tags/$release_tag"
+          fi
+          parent=$(git rev-parse "$SOURCE_SHA^" 2>/dev/null || true)
+          {
+            printf '%s\n\n' '## Development build' \
+              'This Apple Silicon app requires macOS 26 or later. It is signed with an Apple Development identity and is not notarized. Only open it if you trust the source. You may need to sign in again after updating.'
+            printf 'Main download workflow run: [#%s](https://github.com/%s/actions/runs/%s).\n\n' \
+              "$build_number" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            printf 'Source commit: `%s`\n\n' "$SOURCE_SHA"
+            printf '%s\n\n' 'This build can be older than current main. Match its commit to main before treating it as current.'
+            printf '%s\n\n' '## Changes'
+            if [ -s "$RUNNER_TEMP/hull-curated-notes.md" ]; then
+              cat "$RUNNER_TEMP/hull-curated-notes.md"
+              printf '\n'
+            else
+              printf '%s\n\n' 'A plain-language summary is not available for this build. The linked change is the source of truth.'
+            fi
+            if [ -n "$parent" ]; then
+              printf '[View the changes in this main commit](https://github.com/%s/compare/%s...%s)\n\n' "$GITHUB_REPOSITORY" "$parent" "$SOURCE_SHA"
+            else
+              printf '[View this main commit](https://github.com/%s/commit/%s)\n\n' "$GITHUB_REPOSITORY" "$SOURCE_SHA"
+            fi
+            printf '%s\n' 'Download the zip and SHA256SUMS.txt together, and verify the checksum before opening the app.'
+          } > "$RUNNER_TEMP/hull-main-release-notes.md"
+          gh release create "$release_tag" "$archive" "$RUNNER_TEMP/SHA256SUMS.txt" \
+            --verify-tag --prerelease \
+            --title "$release_title" \
+            --notes-file "$RUNNER_TEMP/hull-main-release-notes.md"
