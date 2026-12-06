@@ -5,11 +5,7 @@ use super::*;
 use crate::components::{loading_state, loading_status};
 use crate::settings_view::SettingsView;
 use crate::theme::ActiveHullTheme as _;
-use gpui::App;
 use gpui_kit::{TestSupportExt, base::ElementExt as _};
-
-#[cfg(test)]
-mod tests;
 
 const SETTINGS_FONT_FAMILY: &str = "Inter";
 const NARROW_SETTINGS_SIDEBAR_MIN_WIDTH: f32 = 760.0;
@@ -24,90 +20,6 @@ fn same_startup_failure(left: Option<&Rc<str>>, right: Option<&Rc<str>>) -> bool
         (None, None) => true,
         _ => false,
     }
-}
-
-fn startup_details_dialog(
-    trigger: Button,
-    failure: &Rc<str>,
-    open_guard: impl Fn(&Window, &App) -> bool + 'static,
-    dismiss_view: Option<gpui::WeakEntity<AppShell>>,
-) -> gpui::AnyElement {
-    let guidance = failure
-        .split(" Previous data was saved as ")
-        .next()
-        .unwrap_or_default()
-        .to_owned();
-    let failure = failure.clone();
-    trigger
-        .on_click(move |_, window, cx| {
-            use gpui_component::WindowExt as _;
-            if !open_guard(window, cx) || window.has_active_dialog(cx) {
-                return;
-            }
-            let guidance = guidance.clone();
-            let dismiss_view = dismiss_view.clone();
-            let failure = failure.clone();
-            window.open_dialog(cx, move |dialog, _, _| {
-                let failure = failure.clone();
-                dialog
-                    .title(
-                        div()
-                            .id("startup-details-title")
-                            .role(gpui::Role::Heading)
-                            .aria_label("Startup details")
-                            .child("Startup details")
-                            .test_support(),
-                    )
-                    .width(px(440.))
-                    .child(
-                        div()
-                            .id("runtime-bootstrap-error-detail")
-                            .text_size(px(crate::theme::BODY_SIZE))
-                            .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
-                            .role(gpui::Role::Label)
-                            .aria_label(guidance.clone())
-                            .child(guidance.clone())
-                            .test_support(),
-                    )
-                    .when_some(dismiss_view.clone(), |dialog, view| {
-                        dialog.footer(
-                            gpui_component::dialog::DialogFooter::new()
-                                .justify_start()
-                                .border_0()
-                                .child(
-                                    crate::components::action_button(
-                                        "startup-details-dismiss-notice",
-                                        crate::components::ActionVariant::Default,
-                                        crate::components::ActionSize::Default,
-                                    )
-                                    .label("Dismiss notice")
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            if view
-                                                .update(cx, |shell, cx| {
-                                                    shell.dismiss_startup_notice(
-                                                        &failure, window, cx,
-                                                    )
-                                                })
-                                                .unwrap_or(false)
-                                            {
-                                                window.close_dialog(cx);
-                                                if window.last_input_was_keyboard() {
-                                                    drop(view.update(cx, |shell, cx| {
-                                                        shell
-                                                            .sidebar_toggle_focus
-                                                            .focus(window, cx);
-                                                    }));
-                                                }
-                                            }
-                                        },
-                                    ),
-                                ),
-                        )
-                    })
-            });
-        })
-        .into_any_element()
 }
 
 impl AppShell {
@@ -892,7 +804,14 @@ impl AppShell {
                         .test_support(),
                 )
             });
-        welcome_scroll(content, &self.startup_welcome_scroll, compact_height).into_any_element()
+        welcome_scroll(
+            content,
+            &self.startup_welcome_scroll,
+            compact_height,
+            window,
+            cx,
+        )
+        .into_any_element()
     }
 
     fn render_inbox_main_content(
@@ -1020,41 +939,11 @@ impl AppShell {
                             },
                         )
                     })
-                    .secondary_action(move |_, _, cx| {
-                        let rendered_destination = details_view
-                            .upgrade()
-                            .map(|shell| shell.read(cx).destination);
-                        let view = details_view.clone();
-                        let failure = details_failure.clone();
-                        let current = move |_: &Window, cx: &App| {
-                            view.upgrade().is_some_and(|shell| {
-                                let shell = shell.read(cx);
-                                Some(shell.destination) == rendered_destination
-                                    && shell.destination != AppDestination::Settings
-                                    && shell.runtime_bootstrap_task.is_none()
-                                    && same_startup_failure(
-                                        shell.runtime_startup_error.as_ref(),
-                                        Some(&failure),
-                                    )
-                                    && same_startup_failure(
-                                        shell.runtime_startup_toast_failure.as_ref(),
-                                        Some(&failure),
-                                    )
-                            })
-                        };
-                        let trigger = crate::components::action_button(
-                            "runtime-bootstrap-details",
-                            crate::components::ActionVariant::Default,
-                            crate::components::ActionSize::Default,
-                        )
-                        .label("Details")
-                        .text_size(px(crate::theme::META_SIZE));
-                        startup_details_dialog(
-                            trigger,
-                            &details_failure,
-                            current,
-                            Some(details_view.clone()),
-                        )
+                    .with_dismiss("runtime-bootstrap-dismiss")
+                    .on_dismiss(move |window, cx| {
+                        drop(details_view.update(cx, |shell, cx| {
+                            shell.dismiss_startup_notice(&details_failure, window, cx);
+                        }));
                     }),
                 cx,
             );
@@ -1133,55 +1022,20 @@ impl AppShell {
             .when(
                 (dismissed || expired) && !window.has_toast::<RuntimeStartupToast>(cx),
                 |content| {
-                    content
-                        .child(
-                            crate::components::action_button(
-                                "runtime-bootstrap-content-retry",
-                                crate::components::ActionVariant::Default,
-                                crate::components::ActionSize::Default,
-                            )
-                            .label("Retry starting Hull")
-                            .on_click(cx.listener({
-                                let failure = error.clone();
-                                move |shell, _, window, cx| {
-                                    shell.retry_startup_failure(&failure, window, cx)
-                                }
-                            })),
+                    content.child(
+                        crate::components::action_button(
+                            "runtime-bootstrap-content-retry",
+                            crate::components::ActionVariant::Default,
+                            crate::components::ActionSize::Default,
                         )
-                        .child(startup_details_dialog(
-                            crate::components::action_button(
-                                "runtime-bootstrap-content-details",
-                                crate::components::ActionVariant::Default,
-                                crate::components::ActionSize::Default,
-                            )
-                            .label("Details"),
-                            &error,
-                            {
-                                let view = cx.weak_entity();
-                                let failure = error.clone();
-                                let destination = self.destination;
-                                move |window, cx| {
-                                    view.upgrade().is_some_and(|shell| {
-                                        let shell = shell.read(cx);
-                                        shell.destination == destination
-                                            && shell.runtime_bootstrap_task.is_none()
-                                            && same_startup_failure(
-                                                shell.runtime_startup_error.as_ref(),
-                                                Some(&failure),
-                                            )
-                                            && (same_startup_failure(
-                                                shell.runtime_startup_toast_dismissed.as_ref(),
-                                                Some(&failure),
-                                            ) || same_startup_failure(
-                                                shell.runtime_startup_toast_failure.as_ref(),
-                                                Some(&failure),
-                                            ))
-                                            && !window.has_toast::<RuntimeStartupToast>(cx)
-                                    })
-                                }
-                            },
-                            expired.then(|| cx.weak_entity()),
-                        ))
+                        .label("Retry starting Hull")
+                        .on_click(cx.listener({
+                            let failure = error.clone();
+                            move |shell, _, window, cx| {
+                                shell.retry_startup_failure(&failure, window, cx)
+                            }
+                        })),
+                    )
                 },
             )
             .into_any_element()

@@ -28,6 +28,21 @@ impl ToastLayer {
         (height.min(cap), minimum.min(content_height))
     }
 
+    /// Height the top notice shelf covers, zero when no notice shows. Short-window content sits below it.
+    pub(crate) fn shelf_reserve(window: &Window, cx: &App) -> gpui::Pixels {
+        let (Some(layer), Some(content)) =
+            (Self::get(window, cx), ContentRegion::bounds(window, cx))
+        else {
+            return px(0.);
+        };
+        let layer = layer.read(cx);
+        if layer.top.notices.is_empty() {
+            return px(0.);
+        }
+        let (height, _) = layer.shelf_metrics(content.size.height, cx);
+        px(TOAST_TOP_GAP) + height
+    }
+
     pub(crate) fn overlay(window: &Window, cx: &App) -> Option<impl gpui::IntoElement + use<>> {
         let layer = Self::get(window, cx)?;
         let layer = layer.read(cx);

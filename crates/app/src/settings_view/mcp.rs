@@ -237,7 +237,7 @@ impl McpSettingsView {
             };
         };
         if servers.is_empty() {
-            return empty_state_note("No MCP servers added yet.", cx).into_any_element();
+            return render_no_servers(cx).into_any_element();
         }
         div()
             .w_full()
@@ -402,8 +402,8 @@ impl Render for McpSettingsView {
                     .w_full()
                     .flex()
                     .flex_wrap()
-                    .justify_end()
-                    .gap(px(20.))
+                    .justify_start()
+                    .gap(px(spacing::XS))
                     .child(edit_json)
                     .child(add),
             )
@@ -483,4 +483,50 @@ fn safe_server_name(name: Option<&str>) -> String {
     } else {
         trimmed.to_owned()
     }
+}
+
+/// The Learned-style empty state: an icon disc, a title and two centred lines.
+fn render_no_servers(cx: &mut Context<McpSettingsView>) -> gpui::Div {
+    use crate::theme::{ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE};
+    let theme = cx.hull_theme();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(spacing::MD))
+        .pt(px(spacing::XXXL))
+        .pb(px(spacing::XXXL))
+        .child(
+            div()
+                .size(px(44.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(theme.surface)
+                .child(
+                    gpui_component::Icon::new(gpui_kit::assets::IconName::Server)
+                        .size(px(INLINE_ICON_SIZE))
+                        .text_color(theme.text_muted),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("No MCP servers yet"),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .text_size(px(BODY_SIZE))
+                .line_height(px(21.))
+                .text_color(theme.text_muted)
+                .text_center()
+                .child("Add a server to give every seat")
+                .child("more tools."),
+        )
 }

@@ -108,7 +108,14 @@ pub(crate) fn welcome_scroll(
     content: gpui::Div,
     scroll: &gpui::ScrollHandle,
     compact_height: Option<gpui::Pixels>,
+    window: &gpui::Window,
+    cx: &gpui::App,
 ) -> impl IntoElement {
+    let notice_reserve = if compact_height.is_some() {
+        crate::toast_stack::ToastLayer::shelf_reserve(window, cx)
+    } else {
+        gpui::px(0.)
+    };
     div()
         .id("hull-welcome-scroll")
         .debug_selector(|| "hull-welcome-scroll".to_owned())
@@ -127,7 +134,13 @@ pub(crate) fn welcome_scroll(
                 .items_center()
                 .when(compact_height.is_none(), |view| view.justify_center())
                 .px(px(spacing::MD))
-                .py(px(spacing::MD))
+                .pb(px(spacing::MD))
+                // A notice over a short window must not cover the heading.
+                .pt(if notice_reserve > px(0.) {
+                    notice_reserve + px(spacing::SM)
+                } else {
+                    px(spacing::MD)
+                })
                 .child(content),
         )
 }
@@ -167,7 +180,7 @@ impl SeatView {
                         .when(typing, |examples| examples.invisible()),
                 )
             });
-        welcome_scroll(content, &self.welcome_scroll, compact_height)
+        welcome_scroll(content, &self.welcome_scroll, compact_height, window, cx)
     }
 
     fn render_welcome_examples(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
