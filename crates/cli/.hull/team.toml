@@ -1,8 +1,0 @@
-version = 1
-seats = []
-pods = []
-missions = []
-
-[project]
-id = "01a247b4-bc0f-71aa-a301-d403a2c35e71"
-name = "Existing"
