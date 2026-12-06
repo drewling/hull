@@ -1,16 +1,12 @@
 # Using Hull
 
-Hull is alpha software. See [README](../README.md) for setup and [GOAL](../GOAL.md) for capabilities.
-
-## Download and start
-
-Successful main-branch Rust CI can publish an Apple Silicon prerelease for macOS 26 or later on the repository Releases page. Compare its `dev-<number>` tag and commit SHA with main: builds can finish out of order. Failed or cancelled CI does not publish. Builds use an Apple Development certificate, not Developer ID, and are not notarized; use macOS Privacy & Security only for a build you trust. Download the zip and checksum, verify SHA-256, then extract. Quit Hull and back up data before replacing it: alpha schema changes may require a fresh file and sign-in. There is no in-app updater. Release notes use merged PR New/Improved/Fixed bullets when available, otherwise link the commit.
+Hull is alpha software. [README](../README.md) covers setup, source builds and releases. [GOAL](../GOAL.md) lists capabilities.
 
 Open a project folder (**Open folder**, ⌘O), then sign in to a provider in Settings. Select a project in the sidebar. ⌘K finds seats, app actions, commands and skills.
 
 ## Work and answers
 
-Choose a project and press ⌘N or **Message lead**, describe the task, choose **Run now** or **Schedule**, then send. With no project selected, ⌘N opens Hull chat. The lead delegates; a schedule prompts for missing details. Select a seat to watch it; mid-run messages reach its next turn.
+Choose a project and press ⌘N or **Message lead**, describe the task, choose **Run now** or **Schedule**, then send. With no project selected, ⌘N opens Hull chat. Select a seat to watch it. Mid-run messages reach its next turn.
 
 Open **Inbox** (⌘I), select a question and answer; J/K move between rows. When a send outcome is unknown, Retry (R) is offered. Away enables autonomous answers to confirmed-ready questions while keeping manual answers available. On return, the briefing shows results, failures and waiting work.
 
@@ -18,13 +14,13 @@ Unattended work has no default turn cap. `hull seat SEAT_ID turn-limit N` limits
 
 ## Routines, learning and files
 
-In **Routines**, create a one-off or recurring task with name, time, time zone and seat. Run now, Pause/Resume, Edit and Delete are available. Routines run while Hull is open and the Mac awake; missed runs catch up once within 24 hours.
+In **Routines**, create a one-off or recurring task with name, time, time zone and seat. Run now, Pause/Resume, Edit and Delete are available. Routines run while Hull is open and the Mac awake. A missed run can catch up once within 24 hours.
 
-**Settings > Learned** shows the global profile and evidence; pause learning or forget evidence there. Review workspace changes in your Git client or editor, not as per-tool Hull attribution: diffs may combine user/agent changes or omit untracked files, and non-Git folders may have none. Hull keeps no snapshots, stages nothing and uploads no contents for review.
+**Settings → Learned** shows the preferences Hull has learned and the evidence behind them. You can correct the profile, pause learning or forget an item. Review file changes in your editor or Git client. Use your own version history to undo edits.
 
 ## Commands, skills and hooks
 
-Commands and skills appear in ⌘K and as `/name` in the composer. Commands are Markdown in project or user `.agents/commands/` or `.claude/commands/`; filename is the slash name, optional frontmatter provides `description`, and bodies accept `$ARGUMENTS` or `$1`, `$2`. Skills use `skills/<name>/SKILL.md` under `.agents/` or `.claude/`, with `name` and `description` frontmatter. Project skills beat user skills, which beat Hull's built-ins; built-in commands (`/clear`, `/compact`, `/help`, `/init`, `/model`) beat commands, then skills. Collisions are shown. Built-in `hull-team`, `hull-work`, `hull-questions` use `hull:skill/`; edit `crates/runtime/src/skills/hull-*.txt` and rebuild to change them.
+Commands and skills appear in ⌘K and as `/name` in the composer. Commands are Markdown in project or user `.agents/commands/` or `.claude/commands/`. The filename is the slash name. Optional frontmatter provides `description`, and bodies accept `$ARGUMENTS` or `$1`, `$2`. Skills use `skills/<name>/SKILL.md` under `.agents/` or `.claude/`, with `name` and `description` frontmatter. Project skills beat user skills, which beat Hull's built-ins. Built-in commands (`/clear`, `/compact`, `/help`, `/init`, `/model`) beat commands, then skills. Collisions are shown.
 
 Place `hooks.json` in the data directory or project root, or use `hooks` in user/project `.claude/settings.json` (user first). Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact`, `Stop`. A command's timeout defaults to 60 seconds (range 1 second to 24 hours); unsupported entries produce a diagnostic.
 
@@ -35,9 +31,9 @@ Place `hooks.json` in the data directory or project root, or use `hooks` in user
 
 ## MCP servers
 
-In **Settings > MCP servers**, add a name and Stdio or Streamable HTTP. Stdio needs a command and existing absolute working directory; arguments are a JSON array and environment variables a JSON object. HTTP needs an endpoint and optional JSON headers. Enable for all seats if appropriate, then Save; enabled servers may start immediately. Use the switch, Edit or Remove to manage a server. Stored values are not displayed; deliberately keep, replace or clear them, and clear incompatible fields on transport changes.
+Open **Settings → MCP servers → Add server**. Enter a name and choose **Command** for a local stdio server or **URL** for a Streamable HTTP endpoint. Add the server, then enable it in the list. Enabled servers can start for all seats. HTTP servers that need OAuth offer **Sign in**.
 
-If a saved change cannot refresh, restart before further changes; do not repeat the saved change. If a change was not saved, restart first; an unsaved import needs a new preview. **Import from project** previews a registered project's configuration: new entries are selected, identical/invalid entries skipped, conflicts default to Skip. Explicitly choose Rename or Replace and confirm replacements; refresh an expired preview. Import does not change or automatically run the project's `.mcp.json`; confirming refreshes the registry and may start enabled servers.
+Use **Edit in mcp.json** for arguments, working directories, environment variables or HTTP headers. It opens the app-wide configuration in your data directory. Keep sensitive values private. If Hull reports a saved change that it could not refresh, restart before trying another change.
 
 ## Providers and search
 
@@ -58,7 +54,7 @@ The default data directory is `~/Library/Application Support/Hull`. The CLI uses
 
 ## CLI
 
-App and CLI share data.
+Quit the desktop app before running a CLI command against its data. One process at a time can own the store. Use a separate `HULL_DATA_DIR` for an independent CLI session.
 
 - `hull auth login openai|anthropic [--route ID]`, `hull auth logout PROVIDER`, `hull auth status [--check]`: the check reads the saved session and sends no model request.
 - `hull -p PROMPT` runs and saves a prompt; `-v` shows tools and `--output-format stream-json` streams JSON. `hull run` starts the headless runtime; Ctrl-C stops it, or use `--idle-after-seconds N`.

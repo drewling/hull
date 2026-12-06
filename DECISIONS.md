@@ -1,14 +1,14 @@
 # Decisions
 
-Binding calls that shape the build. Replace an entry when it changes.
+Binding product and engineering decisions. Update the relevant entry when a decision changes.
 
 ## Product and UX
 
 - **2026-11-10 Agent coordination uses messaging.** One `send_message` tool is available to every seat and the Hull lead. Delegation, handoff and wakes are messages.
 - **2026-11-12 Work starts in lead chat.** Cmd-N opens the current project lead chat, or Hull chat without a project. Schedule is a choice in the project lead composer; the lead clarifies and creates one-off or recurring routines. Keep slash-command and skill discovery in the palette and composer; selection never sends. Preserve drafts and no-replay behavior; provider setup saves plainly and exposes one explicit Retry.
 - **2026-11-06 No take-control mode.** No take-control or hand-back mode, lease, typing guard or held queue. Seat chat sends normally; a mid-run message goes to the seat's next turn. Automatic messages never touch an unsent draft.
-- **2026-10-23 Projects-first app map.** `docs/design/ia.md` is the UX authority: inbox above a projects-first sidebar, no pods nav level, seat rows lead with task title.
-- **2026-12-06 Toolkit.** Use published `gpui-pre` 0.3.15 with `gpui-kit` / `gpui-component` 0.12.0 on Rust 1.99.1; no second renderer. The only carried patches are vendored copies of `gpui-pre`, `gpui-pre-apple` (glass cutout quad) and `gpui-component` (`Button::underlay`, the dialog surface overlay), each documented in its `HULL-PATCH.md`; upstream them and drop the copies when they land. Everything else lives in the app crate. Supersedes the 2026-10-23 vendored 0.3.9 / 0.8.0 fork.
+- **2026-10-23 Projects-first app map.** The sidebar puts Hull and Inbox above the projects. An expanded project lists seats by role and current task. Live FigCraft specifies visuals. See the [app map](docs/design/ia.md).
+- **2026-12-06 Toolkit.** Use published `gpui-pre` 0.3.15 with `gpui-kit` / `gpui-component` 0.12.0 with the [pinned Rust toolchain](rust-toolchain.toml); no second renderer. The toolkit patches are in `gpui-pre`, `gpui-pre-apple` (glass cutout quad) and `gpui-component` (`Button::underlay`, dialog overlay and input placeholder tone), each documented in its `HULL-PATCH.md`; upstream them and drop the copies when they land. Everything else lives in the app crate. Supersedes the 2026-10-23 vendored 0.3.9 / 0.8.0 fork.
 - **2026-11-11 Hull loading indicator.** Keep Hull's branded animated spinner for loading states, with a static alternative for reduced motion and increased contrast. Toolkit widgets remain the default elsewhere.
 - **2026-12-01 Resize dividers.** Use the shared neutral grab handle everywhere, not a full-length accent highlight. This supersedes the direction in #4998.
 - **2026-10-22 Icons.** Lucide (ISC; some icons also carry Feather's MIT notice). Full notices ship in `crates/app/assets/seat/LICENSE` and the release's `THIRD_PARTY_NOTICES.txt`. Status marks are Hull's own SVGs.
@@ -44,7 +44,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 
 - **2026-10-23 Local voice.** Sherpa-onnx Parakeet first; push-to-talk, editable transcript, no silent upload. Pin the model archive hash in `crates/voice/src/install.rs`. Voice ships in alpha behind the app's default-on `voice` feature; the CLI never builds sherpa.
 - **2026-11-10 sherpa-onnx platform scope.** `vendor/sherpa-onnx-sys` is the macOS static path only. Keep the SHA-256-pinned archive.
-- **2026-11-09 Flow.** Feature branch, PR to main; CI on main is the gate. Review when the change is risky, not as a ritual. Dev and staging are collapsed. No status files, proof folders, ADRs or grade PRs.
+- **2026-11-09 Flow.** Changes reach main through pull requests. Product changes include a changelog entry. Full Rust CI runs on main for code changes.
 - **2026-12-04 Quality gates.** CI is fmt, clippy and tests. `scripts/check` counts are a report, not a gate. Keep tests for real product behaviour.
-- **2026-11-17 Licence and release.** Apache-2.0. Include LICENSE and third-party notices in downloads. Main builds may be published as clearly labelled ad-hoc signed, non-notarized macOS prereleases without Developer ID; preserve immutable existing releases. Never copy GPL code, including Zed app or openhuman.
+- **2026-11-17 Licence and release.** Apache-2.0. Include LICENSE and third-party notices in downloads. Publish named versions from main with reviewed changelog entries. Numbered development builds are for local use. Alpha tags may ship with Apple Development signing and an explicit unnotarized notice. Other version tags require Developer ID and notarization. Preserve published version tags and named releases. Never copy GPL code, including Zed app or openhuman.
 - **2026-12-05 Revisions.** Keep `expected_revision` where writers genuinely race or the user sees a conflict: file edits, skills and definitions, host MCP management (content hash), the seat todo plan (a seat can replace another seat's plan), routine edit (stale-draft notice; one-off occurrences key off the routine revision), and decision answers and Away triage. Last write wins for routine pause and delete, and a seat has one saved model route.
