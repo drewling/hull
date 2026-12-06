@@ -1,9 +1,9 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{
-    Actor, ArtifactRef, BlockedWorkContext, ContentHash, DecisionHopState, DecisionId,
-    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
-    DecisionResponseKind, DecisionRouteHop, DecisionState, DecisionUrgency, ProjectRelativePath,
-    ReviewLink, Timestamp, ToolCall, ToolCallId, ToolOutcome, ToolSchema,
+    Actor, ArtifactRef, BlockedWorkContext, ContentHash, DecisionId, DecisionOption,
+    DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
+    DecisionState, DecisionUrgency, ProjectRelativePath, ReviewLink, Timestamp, ToolCall,
+    ToolCallId, ToolOutcome, ToolSchema,
 };
 use hull_store::{CreateDecisionForRunInput, Store, StoreError};
 use serde::Deserialize;
@@ -405,12 +405,6 @@ fn build_decision_request(
             task,
             requester: seat,
         },
-        route: vec![DecisionRouteHop {
-            holder: Actor::User,
-            entered_at: created_at,
-            state: DecisionHopState::Current,
-        }],
-        current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {

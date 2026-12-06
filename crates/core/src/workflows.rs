@@ -12,10 +12,9 @@ pub mod work_execution;
 
 pub use decision::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
-    DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
-    DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRouteHop,
-    DecisionScope, DecisionSource, DecisionState, DecisionUrgency, DecisionValue, PinnedProposal,
-    ReviewLink,
+    DecisionError, DecisionOption, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+    DecisionResponseKind, DecisionResponsePayload, DecisionScope, DecisionSource, DecisionState,
+    DecisionUrgency, DecisionValue, PinnedProposal, ReviewLink,
 };
 pub use occurrence::{
     HoldReason, NominalRange, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,

@@ -4,9 +4,8 @@ use super::{
 };
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, ContentBlock, DecisionBlockerPin, DecisionHopState, DecisionQuestionKind,
-    DecisionRevision, DecisionScope, DecisionSnapshot, DecisionSource, DecisionState, Role,
-    RunTarget, TaskId,
+    Actor, ContentBlock, DecisionBlockerPin, DecisionQuestionKind, DecisionRevision, DecisionScope,
+    DecisionSnapshot, DecisionSource, DecisionState, Role, RunTarget, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 
@@ -138,13 +137,6 @@ fn persist_decision_create(
     if request.validate().is_err()
         || request.state != DecisionState::Open
         || request.revision != DecisionRevision::FIRST
-        || request.current_hop != Some(0)
-        || request.route[0].state != DecisionHopState::Current
-        || request
-            .route
-            .iter()
-            .skip(1)
-            .any(|hop| hop.state != DecisionHopState::Waiting)
         || input.actor != Actor::Seat(request.origin.requester)
         || input.owner != request.origin.requester
     {
@@ -159,11 +151,6 @@ fn persist_decision_create(
                     request.origin.requester,
                 )?;
             }
-            for hop in &request.route {
-                if let Actor::Seat(seat) = hop.holder {
-                    super::validate_decision_seat(&transaction, request.scope, seat)?;
-                }
-            }
         }
         DecisionScope::Project(scope) => {
             if source.is_none() {
@@ -173,11 +160,6 @@ fn persist_decision_create(
                     scope.project(),
                     request.origin.requester,
                 )?;
-            }
-            for hop in &request.route {
-                if let Actor::Seat(seat) = hop.holder {
-                    crate::validate_seat_membership(&transaction, scope.project(), seat)?;
-                }
             }
         }
     }

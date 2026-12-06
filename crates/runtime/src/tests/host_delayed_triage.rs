@@ -5,10 +5,10 @@ use crate::{
 };
 use hull_core::{
     Actor, AnswerOrigin, AwayIntervalId, BlockedWorkContext, CommandId, ContentBlock,
-    DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionAnswer, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, Message,
-    MessageId, PresenceMode, ProjectId, Role, RunId, Scope, SeatId, SetPresenceInput, Timestamp,
+    DecisionRevision, DecisionState, DecisionUrgency, DecisionValue, Message, MessageId,
+    PresenceMode, ProjectId, Role, RunId, Scope, SeatId, SetPresenceInput, Timestamp,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_store::{AnswerDecisionInput, CreateDecisionInput, Store};
@@ -142,12 +142,6 @@ fn create_question(store: &Store, project: ProjectId, seat: SeatId) -> AnswerDec
             task: None,
             requester: seat,
         },
-        route: vec![DecisionRouteHop {
-            holder: Actor::User,
-            entered_at: now,
-            state: DecisionHopState::Current,
-        }],
-        current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {

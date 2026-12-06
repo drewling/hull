@@ -1,9 +1,8 @@
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, BlockedWorkContext, CommandId, DecisionHopState, DecisionId, DecisionOption,
-    DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, ProjectId, ReviewLink,
-    Scope, SeatId, TaskId, Timestamp,
+    Actor, BlockedWorkContext, CommandId, DecisionId, DecisionOption, DecisionOptionId,
+    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
+    DecisionState, DecisionUrgency, ProjectId, ReviewLink, Scope, SeatId, TaskId, Timestamp,
 };
 use hull_runtime::{DecisionReadContext, Runtime, RuntimeError};
 use hull_store::{CreateDecisionInput, Store};
@@ -59,19 +58,6 @@ fn decision_request(
             task: Some(task),
             requester,
         },
-        route: vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(requester),
-                entered_at: created_at,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: created_at,
-                state: DecisionHopState::Waiting,
-            },
-        ],
-        current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
@@ -119,9 +105,6 @@ async fn create_and_route_to_user_with_review_links(
         })
         .collect();
     request.review_links = review_links;
-    request.route.remove(0);
-    request.route[0].state = DecisionHopState::Current;
-    request.current_hop = Some(0);
     store
         .create_decision(CreateDecisionInput {
             actor: Actor::Seat(requester),
@@ -130,57 +113,6 @@ async fn create_and_route_to_user_with_review_links(
         })
         .unwrap();
     (request, owner)
-}
-
-#[tokio::test]
-async fn handling_count_is_exact_beyond_the_first_bounded_page() {
-    use hull_runtime::DecisionInboxFilter;
-
-    let root = TempDir::new().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    create_project_and_seat_at_root(&store, project, seat, root.path().to_owned());
-    for _ in 0..101 {
-        let mut request = decision_request(project, seat, TaskId::new(), Timestamp::now());
-        request.origin.task = None;
-        store
-            .create_decision(CreateDecisionInput {
-                actor: Actor::Seat(seat),
-                owner: seat,
-                request,
-            })
-            .unwrap();
-    }
-    drop(store);
-    let runtime = Runtime::open_local(root.path()).await.unwrap();
-    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    let (count, first) = runtime.decision_handling_inbox(&context, 0).await.unwrap();
-    assert_eq!(count, 101);
-    assert_eq!(first.decisions.len(), 100);
-    let cursor = first.next_after_id.expect("first page has more");
-    let next = runtime
-        .decision_inbox_page(
-            &context,
-            DecisionInboxFilter::InProgressElsewhere,
-            Some(cursor),
-            100,
-        )
-        .await
-        .unwrap();
-    assert_eq!(next.decisions.len(), 1);
-    assert!(next.next_after_id.is_none());
-    let (count, retained) = runtime
-        .decision_handling_inbox(&context, 101)
-        .await
-        .unwrap();
-    assert_eq!(count, 101);
-    assert_eq!(retained.decisions.len(), 101);
-    assert!(retained.next_after_id.is_none());
-    runtime
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
 }
 
 #[tokio::test]
@@ -208,103 +140,6 @@ async fn user_can_answer_current_question_after_it_routes_to_them() {
         .answer_decision(manual_answer(&request))
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn user_cannot_answer_or_retry_project_seat_held_question() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
-    let project = ProjectId::new();
-    let requester = SeatId::new();
-    create_project_and_seat_at_root(&store, project, requester, directory.path().join("project"));
-    let (task, _, owner) = create_work(&store, project, requester);
-    let project_request = decision_request(project, requester, task, Timestamp::now());
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner,
-            request: project_request.clone(),
-        })
-        .unwrap();
-    drop(store);
-    let runtime = Runtime::open_local(directory.path()).await.unwrap();
-    let error = runtime
-        .answer_decision(manual_answer(&project_request))
-        .await
-        .unwrap_err();
-    assert_eq!(
-        error.answer_rejection(),
-        Some(hull_runtime::AnswerRejection::NotAuthorized)
-    );
-    let context = DecisionReadContext::for_local_user_including_host(vec![project]);
-    let retry = |request: &DecisionRequest| hull_core::AwayTriageRetry {
-        command: CommandId::new(),
-        expected_revision: request.revision,
-        expected: hull_core::AwayTriageExpectation::Unattributed,
-    };
-    assert!(
-        runtime
-            .retry_away_triage(
-                &context,
-                Some(project),
-                project_request.id,
-                retry(&project_request)
-            )
-            .await
-            .is_err()
-    );
-    let project_record = runtime
-        .get_decision(&context, project, project_request.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(project_record.snapshot.request.state, DecisionState::Open);
-}
-
-#[tokio::test]
-async fn user_can_answer_host_seat_held_question_but_cannot_retry_it() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
-    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
-    let hull = store.hull_seat_id();
-    let mut host_request =
-        decision_request(ProjectId::new(), hull, TaskId::new(), Timestamp::now());
-    host_request.scope = hull_core::DecisionScope::Host;
-    host_request.origin.task = None;
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(hull),
-            owner: hull,
-            request: host_request.clone(),
-        })
-        .unwrap();
-    drop(store);
-    let runtime = Runtime::open_local(directory.path()).await.unwrap();
-    assert!(
-        runtime
-            .retry_away_triage(
-                &context,
-                None,
-                host_request.id,
-                hull_core::AwayTriageRetry {
-                    command: CommandId::new(),
-                    expected_revision: host_request.revision,
-                    expected: hull_core::AwayTriageExpectation::Unattributed,
-                }
-            )
-            .await
-            .is_err()
-    );
-    runtime
-        .answer_decision(manual_answer(&host_request))
-        .await
-        .unwrap();
-    let host = runtime
-        .get_decision(&context, None, host_request.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(host.snapshot.request.state, DecisionState::Answered);
 }
 
 #[tokio::test]
@@ -443,7 +278,7 @@ async fn retry_reads_previous_answer_revision_without_rewriting_the_receipt() {
 }
 
 #[tokio::test]
-async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
+async fn inbox_filters_show_waiting_and_answered_decisions() {
     use hull_core::DecisionInboxFilter;
 
     let directory = TempDir::new().unwrap();
@@ -451,15 +286,6 @@ async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
     let project = ProjectId::new();
     let requester = SeatId::new();
     create_project_and_seat_at_root(&store, project, requester, directory.path().join("project"));
-    let (task, _, owner) = create_work(&store, project, requester);
-    let in_progress = decision_request(project, requester, task, Timestamp::now());
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner,
-            request: in_progress.clone(),
-        })
-        .unwrap();
     let (waiting, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
     drop(store);
     let runtime = Runtime::open_local(directory.path()).await.unwrap();
@@ -469,13 +295,6 @@ async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
         &context,
         DecisionInboxFilter::WaitingOnYou,
         waiting.id,
-    )
-    .await;
-    assert_inbox_filter(
-        &runtime,
-        &context,
-        DecisionInboxFilter::InProgressElsewhere,
-        in_progress.id,
     )
     .await;
     runtime

@@ -28,9 +28,7 @@ impl InboxTab {
     #[cfg(test)]
     pub const fn from_filter(filter: DecisionInboxFilter) -> Self {
         match filter {
-            DecisionInboxFilter::WaitingOnYou | DecisionInboxFilter::InProgressElsewhere => {
-                Self::NeedsYou
-            }
+            DecisionInboxFilter::WaitingOnYou => Self::NeedsYou,
             DecisionInboxFilter::Answered => Self::Answered,
         }
     }
@@ -51,20 +49,9 @@ pub(crate) enum InboxCountState {
     Failed,
 }
 
-#[derive(Default)]
-pub(crate) struct HandlingLoadState {
-    pub error: bool,
-    pub loading: bool,
-}
-
 pub(crate) struct InboxState {
     pub filter: InboxTab,
     pub rows: Vec<DecisionSnapshot>,
-    pub handling_rows: Vec<DecisionSnapshot>,
-    pub handling_count: Option<usize>,
-    pub handling_next: Option<DecisionId>,
-    pub handling_expanded: bool,
-    pub handling_load: HandlingLoadState,
     pub selected: Option<DecisionId>,
     direct_detail_id: Option<DecisionId>,
     direct_detail: Option<DecisionSnapshot>,
@@ -92,11 +79,6 @@ impl Default for InboxState {
         Self {
             filter: InboxTab::NeedsYou,
             rows: vec![],
-            handling_rows: vec![],
-            handling_count: None,
-            handling_next: None,
-            handling_expanded: false,
-            handling_load: HandlingLoadState::default(),
             selected: None,
             direct_detail_id: None,
             direct_detail: None,
@@ -140,11 +122,6 @@ impl InboxState {
             }
         }
         self.rows.clear();
-        self.handling_rows.clear();
-        self.handling_count = None;
-        self.handling_next = None;
-        self.handling_expanded = false;
-        self.handling_load = HandlingLoadState::default();
         self.selected = None;
         self.direct_detail_id = None;
         self.direct_detail = None;
@@ -178,12 +155,7 @@ impl InboxState {
     fn select_internal(&mut self, selected: Option<DecisionId>, clear_confirmation: bool) -> bool {
         if self.answer_in_flight
             || selected.is_some_and(|id| {
-                self.direct_detail_id != Some(id)
-                    && !self
-                        .rows
-                        .iter()
-                        .chain(&self.handling_rows)
-                        .any(|r| r.request.id == id)
+                self.direct_detail_id != Some(id) && !self.rows.iter().any(|r| r.request.id == id)
             })
         {
             return false;
@@ -261,7 +233,6 @@ impl InboxState {
                 if !self
                     .rows
                     .iter()
-                    .chain(&self.handling_rows)
                     .any(|r| Some(r.request.id) == self.selected)
                     && !self.selected_is_direct_detail()
                 {
@@ -311,7 +282,6 @@ impl InboxState {
         }
         self.rows
             .iter()
-            .chain(&self.handling_rows)
             .find(|r| Some(r.request.id) == self.selected)
     }
     pub fn direct_detail_id(&self) -> Option<DecisionId> {
@@ -358,12 +328,9 @@ impl InboxState {
         true
     }
     pub fn visible_rows(&self) -> impl Iterator<Item = &DecisionSnapshot> {
-        self.ordered_visible_ids().into_iter().filter_map(|id| {
-            self.rows
-                .iter()
-                .chain(&self.handling_rows)
-                .find(|row| row.request.id == id)
-        })
+        self.ordered_visible_ids()
+            .into_iter()
+            .filter_map(|id| self.rows.iter().find(|row| row.request.id == id))
     }
     pub(crate) fn grouped_visible_ids(&self) -> Vec<(String, Vec<DecisionId>)> {
         let mut groups = self
@@ -405,15 +372,10 @@ impl InboxState {
     }
 
     fn ordered_visible_ids(&self) -> Vec<DecisionId> {
-        let mut visible: Vec<_> = self
-            .grouped_visible_ids()
+        self.grouped_visible_ids()
             .into_iter()
             .flat_map(|(_, decisions)| decisions)
-            .collect();
-        if self.handling_expanded && self.filter == InboxTab::NeedsYou {
-            visible.extend(self.handling_rows.iter().map(|row| row.request.id));
-        }
-        visible
+            .collect()
     }
     pub fn selected_has_pending_answer(&self) -> bool {
         self.pending_answer
@@ -427,17 +389,8 @@ impl InboxState {
     pub(crate) fn answerable_selected(&self) -> bool {
         self.pending_answer.is_none()
             && self.selected().is_some_and(|r| {
-                let host = r.request.scope.project().is_none();
                 r.request.state == DecisionState::Open
-                    && (host
-                        || !self
-                            .handling_rows
-                            .iter()
-                            .any(|row| row.request.id == r.request.id))
                     && (self.selected_is_direct_detail() || self.filter == InboxTab::NeedsYou)
-                    && r.request
-                        .current_holder()
-                        .is_some_and(|holder| host || holder == Actor::User)
             })
     }
 
@@ -492,12 +445,7 @@ impl InboxState {
         };
         if input.answer.actor != Actor::User
             || input.answer.origin != hull_core::AnswerOrigin::Manual
-            || snapshot.request.current_holder().is_none_or(|holder| {
-                input
-                    .answer
-                    .validate_for(&snapshot.request, holder)
-                    .is_err()
-            })
+            || input.answer.validate_for(&snapshot.request).is_err()
         {
             self.answer_status =
                 Some("This answer no longer matches the question. Your draft is kept.".into());

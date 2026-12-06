@@ -65,8 +65,6 @@ pub struct DecisionRequest {
     pub scope: DecisionScope,
     pub created_at: Timestamp,
     pub origin: DecisionOrigin,
-    pub route: Vec<DecisionRouteHop>,
-    pub current_hop: Option<u32>,
     pub state: DecisionState,
     pub urgency: DecisionUrgency,
     pub blocked: BlockedWorkContext,
@@ -83,22 +81,6 @@ pub struct DecisionRequest {
 pub struct DecisionOrigin {
     pub task: Option<TaskId>,
     pub requester: SeatId,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DecisionRouteHop {
-    pub holder: Actor,
-    pub entered_at: Timestamp,
-    pub state: DecisionHopState,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DecisionHopState {
-    Waiting,
-    Current,
-    Answered,
-    Superseded,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -208,10 +190,6 @@ pub enum DecisionResponsePayload {
 pub enum DecisionError {
     #[error("decision question must not be empty")]
     EmptyQuestion,
-    #[error("decision route must not be empty")]
-    EmptyRoute,
-    #[error("decision current hop is invalid")]
-    InvalidCurrentHop,
     #[error("decision blocked-work context is required")]
     MissingBlockedContext,
     #[error("decision must provide a response option")]
@@ -226,7 +204,7 @@ pub enum DecisionError {
     ResponseKindMismatch,
     #[error("decision response violates an option constraint")]
     ResponseConstraintViolation,
-    #[error("answer actor is not the current holder")]
+    #[error("answer actor is not the user")]
     NotCurrentHolder,
     #[error("answer actor or delegated authority is not authorized")]
     ActorNotAuthorized,
@@ -255,9 +233,6 @@ impl DecisionRequest {
         if self.question.trim().is_empty() {
             return Err(DecisionError::EmptyQuestion);
         }
-        if self.route.is_empty() {
-            return Err(DecisionError::EmptyRoute);
-        }
         if self.response_options.is_empty() {
             return Err(DecisionError::NoResponseOptions);
         }
@@ -272,21 +247,6 @@ impl DecisionRequest {
             .any(|item| Some(item.scope.project()) != self.scope.project())
         {
             return Err(DecisionError::ScopeMismatch);
-        }
-
-        let current_hops: Vec<_> = self
-            .route
-            .iter()
-            .enumerate()
-            .filter(|(_, hop)| hop.state == DecisionHopState::Current)
-            .map(|(index, _)| index)
-            .collect();
-        match (self.state, self.current_hop, current_hops.as_slice()) {
-            (DecisionState::Open, Some(index), [current])
-                if usize::try_from(index).ok() == Some(*current) => {}
-            (DecisionState::Open, _, _) => return Err(DecisionError::InvalidCurrentHop),
-            (_, None, []) => {}
-            _ => return Err(DecisionError::InvalidCurrentHop),
         }
 
         for (index, option) in self.response_options.iter().enumerate() {
@@ -334,27 +294,15 @@ impl DecisionRequest {
         }
         review_link::validate(&self.review_links, &self.evidence)
     }
-
-    #[must_use]
-    pub fn current_holder(&self) -> Option<Actor> {
-        self.current_hop
-            .and_then(|index| self.route.get(index as usize))
-            .filter(|hop| hop.state == DecisionHopState::Current)
-            .map(|hop| hop.holder)
-    }
 }
 
 impl DecisionAnswer {
-    /// Validates option, typed payload, and current-holder authority before Store admission.
+    /// Validates option, typed payload, and the user's authority before Store admission.
     ///
     /// # Errors
     ///
     /// Returns a [`DecisionError`] when the request, option, payload, or authority is invalid.
-    pub fn validate_for(
-        &self,
-        request: &DecisionRequest,
-        current_holder: Actor,
-    ) -> Result<(), DecisionError> {
+    pub fn validate_for(&self, request: &DecisionRequest) -> Result<(), DecisionError> {
         request.validate()?;
         if request.state != DecisionState::Open {
             return Err(DecisionError::AlreadyAnswered);
@@ -362,22 +310,13 @@ impl DecisionAnswer {
         if self.decision != request.id {
             return Err(DecisionError::OptionNotAllowed);
         }
-        if request.current_holder() != Some(current_holder) {
-            return Err(DecisionError::NotCurrentHolder);
-        }
         match self.origin {
-            AnswerOrigin::Manual
-                if self.actor != current_holder
-                    && !(self.actor == Actor::User && request.scope == DecisionScope::Host) =>
-            {
+            AnswerOrigin::Manual if self.actor != Actor::User => {
                 return Err(DecisionError::NotCurrentHolder);
             }
             AnswerOrigin::Automatic {
                 delegating_authority,
-            } if self.actor != Actor::System
-                || (delegating_authority != current_holder
-                    && delegating_authority != Actor::User) =>
-            {
+            } if self.actor != Actor::System || delegating_authority != Actor::User => {
                 return Err(DecisionError::ActorNotAuthorized);
             }
             _ => {}

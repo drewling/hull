@@ -2,11 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hull_core::{
-    Actor, AnswerOrigin, BlockedWorkContext, CommandId, DecisionAnswer, DecisionHopState,
-    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
-    DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, ProjectId, Scope, SeatId,
-    Timestamp,
+    Actor, AnswerOrigin, BlockedWorkContext, CommandId, DecisionAnswer, DecisionId, DecisionOption,
+    DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
+    DecisionResponsePayload, DecisionRevision, DecisionState, DecisionUrgency, DecisionValue,
+    ProjectId, Scope, SeatId, Timestamp,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -286,12 +285,6 @@ pub(super) fn create_question(
             task: None,
             requester: seat,
         },
-        route: vec![DecisionRouteHop {
-            holder: Actor::User,
-            entered_at: now,
-            state: DecisionHopState::Current,
-        }],
-        current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {

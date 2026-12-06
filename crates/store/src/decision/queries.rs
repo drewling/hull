@@ -4,40 +4,22 @@ use super::{
     validate_read_context,
 };
 use crate::{Store, StoreError};
-use hull_core::{Actor, DecisionActivity, DecisionActivityKind, DecisionId, ProjectId};
+use hull_core::{DecisionActivity, DecisionActivityKind, DecisionId, ProjectId};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 type InboxCursorKey = (i64, String, String);
 
-struct InboxFilterQuery {
-    state: &'static str,
-    holder_json: Option<String>,
-    holder_equal: i64,
-}
-
-fn inbox_filter_query(
-    actor: Actor,
-    filter: DecisionInboxFilter,
-) -> Result<InboxFilterQuery, StoreError> {
-    let (state, holder_json, holder_equal) = match filter {
-        DecisionInboxFilter::WaitingOnYou | DecisionInboxFilter::InProgressElsewhere => (
-            "open",
-            Some(serde_json::to_string(&actor)?),
-            i64::from(filter == DecisionInboxFilter::WaitingOnYou),
-        ),
-        DecisionInboxFilter::Answered => ("answered", None, 0),
-    };
-    Ok(InboxFilterQuery {
-        state,
-        holder_json,
-        holder_equal,
-    })
+fn inbox_state(filter: DecisionInboxFilter) -> &'static str {
+    match filter {
+        DecisionInboxFilter::WaitingOnYou => "open",
+        DecisionInboxFilter::Answered => "answered",
+    }
 }
 
 fn load_inbox_candidates(
     transaction: &Transaction<'_>,
     authorization: (&str, bool),
-    filter: &InboxFilterQuery,
+    state: &str,
     after: Option<&InboxCursorKey>,
     limit: usize,
 ) -> Result<(Vec<hull_core::DecisionSnapshot>, bool), StoreError> {
@@ -50,19 +32,16 @@ fn load_inbox_candidates(
     })?;
     let mut statement = transaction.prepare(
         "SELECT d.* FROM decisions d
-         WHERE (d.project_id IN (SELECT value FROM json_each(?1)) OR (?9=1 AND d.project_id IS NULL)) AND d.state=?2
+         WHERE (d.project_id IN (SELECT value FROM json_each(?1)) OR (?7=1 AND d.project_id IS NULL)) AND d.state=?2
            AND (?3 IS NULL OR (CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id)>(?3,?4,?5))
-           AND (?6 IS NULL OR (?7=1 AND d.current_holder_json=?6) OR (?7=0 AND d.current_holder_json!=?6))
-         ORDER BY CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id LIMIT ?8",
+         ORDER BY CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id LIMIT ?6",
     )?;
     let mut rows = statement.query(params![
         project_ids,
-        filter.state,
+        state,
         after.map(|key| key.0),
         after.map(|key| key.1.as_str()),
         after.map(|key| key.2.as_str()),
-        filter.holder_json.as_deref(),
-        filter.holder_equal,
         query_limit,
         include_host,
     ])?;
@@ -79,7 +58,7 @@ fn load_inbox_candidates(
 fn load_single_project_inbox_candidates(
     transaction: &Transaction<'_>,
     project: ProjectId,
-    filter: &InboxFilterQuery,
+    state: &str,
     after: Option<&InboxCursorKey>,
     limit: usize,
 ) -> Result<(Vec<hull_core::DecisionSnapshot>, bool), StoreError> {
@@ -100,12 +79,10 @@ fn load_single_project_inbox_candidates(
         })?;
         let mut rows = statement.query(params![
             project_id,
-            filter.state,
+            state,
             urgency,
             bucket_cursor.map(|cursor| cursor.1.as_str()),
             bucket_cursor.map(|cursor| cursor.2.as_str()),
-            filter.holder_json.as_deref(),
-            filter.holder_equal,
             query_limit,
         ])?;
         while let Some(row) = rows.next()? {
@@ -154,7 +131,6 @@ impl Store {
     /// Returns an error for invalid context/cursors, unauthorized projects, or excessive limits.
     pub fn decision_inbox_page(
         &self,
-        actor: Actor,
         authorized_projects: &[ProjectId],
         include_host: bool,
         filter: DecisionInboxFilter,
@@ -166,7 +142,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             let project_ids = validate_read_context(&transaction, &projects)?;
-            let filter_query = inbox_filter_query(actor, filter)?;
+            let state = inbox_state(filter);
             let after = if let Some(after_id) = after_id {
                 let id = after_id.to_string();
                 let row: Option<(i64, String)> = transaction.query_row(
@@ -184,14 +160,14 @@ impl Store {
                 (false, [project]) => load_single_project_inbox_candidates(
                     &transaction,
                     *project,
-                    &filter_query,
+                    state,
                     after.as_ref(),
                     limit,
                 ),
                 _ => load_inbox_candidates(
                     &transaction,
                     (&project_ids, include_host),
-                    &filter_query,
+                    state,
                     after.as_ref(),
                     limit,
                 ),

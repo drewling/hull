@@ -1,10 +1,10 @@
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, ArtifactRef, CommandId, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
-    DecisionInboxFilter, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
-    DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, ProjectId,
-    ProjectRelativePath, ReviewLink, Scope, SeatId, TaskId, Timestamp,
+    Actor, ArtifactRef, CommandId, ContentHash, DecisionAnswer, DecisionId, DecisionInboxFilter,
+    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+    DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionState,
+    DecisionUrgency, DecisionValue, ProjectId, ProjectRelativePath, ReviewLink, Scope, SeatId,
+    TaskId, Timestamp,
 };
 use hull_store::{AnswerDecisionInput, CreateDecisionInput, Store, StoreError};
 use tempfile::TempDir;
@@ -281,12 +281,6 @@ fn request(project: ProjectId, requester: SeatId, task: TaskId, _item: TaskId) -
             task: Some(task),
             requester,
         },
-        route: vec![DecisionRouteHop {
-            holder: Actor::User,
-            entered_at: now,
-            state: DecisionHopState::Current,
-        }],
-        current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: hull_core::BlockedWorkContext {
@@ -305,11 +299,6 @@ fn request(project: ProjectId, requester: SeatId, task: TaskId, _item: TaskId) -
         proposal: None,
         review_links: Vec::new(),
     }
-}
-
-fn seat_held(mut request: DecisionRequest, seat: SeatId) -> DecisionRequest {
-    request.route[0].holder = Actor::Seat(seat);
-    request
 }
 
 fn two_open_decisions_with_option() -> (
@@ -465,7 +454,6 @@ fn decision_create_route_answer_and_history_survive_reopen() {
 
     let waiting = store
         .decision_inbox_page(
-            Actor::User,
             &[project],
             false,
             DecisionInboxFilter::WaitingOnYou,
@@ -476,7 +464,6 @@ fn decision_create_route_answer_and_history_survive_reopen() {
     assert_eq!(waiting.decisions.len(), 1);
     assert_eq!(waiting.decisions[0].request.id, decision);
     let routed = waiting.decisions[0].clone();
-    assert_eq!(routed.request.current_holder(), Some(Actor::User));
     let before = &created_record.snapshot;
     assert_eq!(&routed, before);
 
@@ -527,8 +514,6 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     let mut request = request(project, requester, task, item);
     request.state = DecisionState::Answered;
-    request.current_hop = None;
-    request.route[0].state = DecisionHopState::Answered;
     let id = request.id;
     let before = store.work_snapshot(project, task, 10).unwrap();
     let result = store.create_decision(CreateDecisionInput {
@@ -665,47 +650,10 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
 }
 
 #[test]
-fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
-    let (directory, store, project, requester, task, item, owner) = setup();
-    let foreign_project = ProjectId::new();
-    let foreign_seat = SeatId::new();
-    let foreign_root = directory.path().join(format!("project-{foreign_project}"));
-    std::fs::create_dir_all(&foreign_root).unwrap();
-    store
-        .create_project(foreign_project, "Foreign project", &foreign_root)
-        .unwrap();
-    store
-        .create_seat(foreign_project, foreign_seat, "Foreign holder", "worker")
-        .unwrap();
-    let mut request = request(project, requester, task, item);
-    request.route[0].holder = Actor::Seat(foreign_seat);
-    let before = store.work_snapshot(project, task, 10).unwrap();
-    let result = store.create_decision(CreateDecisionInput {
-        actor: Actor::Seat(requester),
-        owner,
-        request: request.clone(),
-    });
-    assert!(matches!(
-        result,
-        Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
-    ));
-    assert!(matches!(
-        store.get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project),),
-            request.id,
-        ),
-        Err(StoreError::Decision(
-            hull_store::DecisionErrorKind::NotFound
-        ))
-    ));
-    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
-}
-
-#[test]
 fn inbox_pages_continue_after_the_last_decision_id() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     for _ in 0..2 {
-        let request = seat_held(request(project, requester, task, item), requester);
+        let request = request(project, requester, task, item);
         store
             .create_decision(CreateDecisionInput {
                 actor: Actor::Seat(requester),
@@ -716,17 +664,16 @@ fn inbox_pages_continue_after_the_last_decision_id() {
     }
     let first = store
         .decision_inbox_page(
-            Actor::User,
             &[project],
             false,
-            DecisionInboxFilter::InProgressElsewhere,
+            DecisionInboxFilter::WaitingOnYou,
             None,
             1,
         )
         .unwrap();
     assert_eq!(first.decisions.len(), 1);
     let after_id = first.next_after_id.unwrap();
-    let after_page = seat_held(request(project, requester, task, item), requester);
+    let after_page = request(project, requester, task, item);
     let after_page_id = after_page.id;
     store
         .create_decision(CreateDecisionInput {
@@ -737,10 +684,9 @@ fn inbox_pages_continue_after_the_last_decision_id() {
         .unwrap();
     let second = store
         .decision_inbox_page(
-            Actor::User,
             &[project],
             false,
-            DecisionInboxFilter::InProgressElsewhere,
+            DecisionInboxFilter::WaitingOnYou,
             Some(after_id),
             10,
         )
@@ -748,10 +694,9 @@ fn inbox_pages_continue_after_the_last_decision_id() {
     assert_eq!(second.decisions.len(), 2);
     let repeated = store
         .decision_inbox_page(
-            Actor::User,
             &[project],
             false,
-            DecisionInboxFilter::InProgressElsewhere,
+            DecisionInboxFilter::WaitingOnYou,
             Some(after_id),
             10,
         )
@@ -767,10 +712,9 @@ fn inbox_pages_continue_after_the_last_decision_id() {
     );
     assert!(matches!(
         store.decision_inbox_page(
-            Actor::User,
             &[project],
             false,
-            DecisionInboxFilter::InProgressElsewhere,
+            DecisionInboxFilter::WaitingOnYou,
             Some(DecisionId::new()),
             1,
         ),
@@ -779,7 +723,6 @@ fn inbox_pages_continue_after_the_last_decision_id() {
     assert!(
         store
             .decision_inbox_page(
-                Actor::User,
                 &[project],
                 false,
                 DecisionInboxFilter::Answered,
@@ -793,7 +736,7 @@ fn inbox_pages_continue_after_the_last_decision_id() {
 }
 
 #[test]
-fn inbox_cursor_keeps_urgency_order_after_its_holder_changes() {
+fn inbox_cursor_keeps_urgency_order() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     let timestamp = Timestamp::now();
     let (mut urgent, mut normal) = (Vec::new(), None);
@@ -802,7 +745,7 @@ fn inbox_cursor_keeps_urgency_order_after_its_holder_changes() {
         DecisionUrgency::Urgent,
         DecisionUrgency::Normal,
     ] {
-        let mut question = seat_held(request(project, requester, task, item), requester);
+        let mut question = request(project, requester, task, item);
         question.created_at = timestamp;
         question.urgency = urgency;
         if urgency == DecisionUrgency::Urgent {
@@ -822,10 +765,9 @@ fn inbox_cursor_keeps_urgency_order_after_its_holder_changes() {
     let page = |after, limit| {
         store
             .decision_inbox_page(
-                Actor::User,
                 &[project],
                 false,
-                DecisionInboxFilter::InProgressElsewhere,
+                DecisionInboxFilter::WaitingOnYou,
                 after,
                 limit,
             )
@@ -869,7 +811,7 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
     for index in 0..105 {
         let (project, requester, task, item, owner) =
             decision_scopes[index % decision_scopes.len()];
-        let mut decision = seat_held(request(project, requester, task, item), requester);
+        let mut decision = request(project, requester, task, item);
         decision.urgency = if index % 2 == 0 {
             DecisionUrgency::Urgent
         } else {
@@ -886,10 +828,9 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
 
     let first = store
         .decision_inbox_page(
-            Actor::User,
             &projects,
             false,
-            DecisionInboxFilter::InProgressElsewhere,
+            DecisionInboxFilter::WaitingOnYou,
             None,
             100,
         )
@@ -909,10 +850,9 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
     let after_id = first.next_after_id;
     let second = store
         .decision_inbox_page(
-            Actor::User,
             &projects,
             false,
-            DecisionInboxFilter::InProgressElsewhere,
+            DecisionInboxFilter::WaitingOnYou,
             after_id,
             100,
         )
@@ -932,10 +872,9 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
     unauthorized.push(ProjectId::new());
     assert!(matches!(
         store.decision_inbox_page(
-            Actor::User,
             &unauthorized,
             false,
-            DecisionInboxFilter::InProgressElsewhere,
+            DecisionInboxFilter::WaitingOnYou,
             None,
             100,
         ),
@@ -952,10 +891,9 @@ fn inbox_page_respects_changed_authorized_membership(
     changed_membership.pop();
     let page = store
         .decision_inbox_page(
-            Actor::User,
             &changed_membership,
             false,
-            DecisionInboxFilter::InProgressElsewhere,
+            DecisionInboxFilter::WaitingOnYou,
             after_id,
             100,
         )

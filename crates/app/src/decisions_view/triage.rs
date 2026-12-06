@@ -1,7 +1,5 @@
 //! Ask Hull to review a question again.
 #[cfg(test)]
-mod host_tests;
-#[cfg(test)]
 mod tests;
 use super::{CommandId, Context, DecisionId, DecisionsView};
 use crate::components::{ActionSize, ActionVariant, action_button};
@@ -11,9 +9,7 @@ use crate::{
 };
 use gpui::{div, prelude::*, px};
 use gpui_component::{Disableable, ElementExt as _};
-use hull_core::{
-    Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, DecisionRevision, MessageId,
-};
+use hull_core::{AwayTriage, AwayTriageExpectation, AwayTriageRetry, DecisionRevision, MessageId};
 
 const TRIAGE_ERROR: &str = "Couldn’t ask Hull.";
 const TRIAGE_WARNING: &str = "An earlier attempt may still be running or may already have acted.";
@@ -48,10 +44,7 @@ impl DecisionsView {
                 }
             });
         }
-        if !self.state.can_answer()
-            || snapshot.request.current_holder() != Some(Actor::User)
-            || matches!(snapshot.away_triage, Some(AwayTriage::Ready))
-        {
+        if !self.state.can_answer() || matches!(snapshot.away_triage, Some(AwayTriage::Ready)) {
             return None;
         }
         let decision = snapshot.request.id;
@@ -115,10 +108,7 @@ impl DecisionsView {
         let Some(snapshot) = self.state.selected().cloned() else {
             return;
         };
-        if snapshot.request.id != decision
-            || snapshot.request.revision != revision
-            || snapshot.request.current_holder() != Some(Actor::User)
-        {
+        if snapshot.request.id != decision || snapshot.request.revision != revision {
             return;
         }
         let expected = match snapshot.away_triage {

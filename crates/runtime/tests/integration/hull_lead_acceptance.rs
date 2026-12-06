@@ -2641,7 +2641,6 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
         let store = Store::open(root.path().join("hull.sqlite")).unwrap();
         let inbox = store
             .decision_inbox_page(
-                Actor::User,
                 &[project],
                 false,
                 hull_core::DecisionInboxFilter::WaitingOnYou,

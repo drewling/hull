@@ -1,9 +1,9 @@
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, BlockedWorkContext, CommandId, CreateMissionInput, CreateSliceInput, DecisionHopState,
-    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
-    DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState,
-    DecisionUrgency, DecisionValue, ProjectId, Scope, SeatId, SliceId, TaskId, Timestamp,
+    Actor, BlockedWorkContext, CommandId, CreateMissionInput, CreateSliceInput, DecisionId,
+    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+    DecisionResponseKind, DecisionRevision, DecisionState, DecisionUrgency, DecisionValue,
+    ProjectId, Scope, SeatId, SliceId, TaskId, Timestamp,
 };
 use hull_store::{CreateDecisionInput, Store};
 use tempfile::TempDir;
@@ -120,8 +120,8 @@ fn mission_tree_counts_latest_user_decisions_and_survives_reopen() {
     assert_eq!(before_reopen.missions[0].id, first_mission);
     assert_eq!(before_reopen.missions[0].slices[0].id, slice);
     assert_eq!(before_reopen.missions[0].slices[1].id, second_slice);
-    assert_eq!(before_reopen.missions[0].needs_you_count, 1);
-    assert_eq!(before_reopen.missions[0].slices[0].needs_you_count, 1);
+    assert_eq!(before_reopen.missions[0].needs_you_count, 2);
+    assert_eq!(before_reopen.missions[0].slices[0].needs_you_count, 2);
     assert_eq!(before_reopen.missions[1].needs_you_count, 0);
     drop(store);
 
@@ -133,7 +133,7 @@ fn mission_tree_counts_latest_user_decisions_and_survives_reopen() {
     answer_decision(&reopened, decision, option);
     assert_eq!(
         reopened.project_mission_snapshot(project).unwrap().missions[0].needs_you_count,
-        0
+        1
     );
 }
 
@@ -212,8 +212,7 @@ fn create_slice_decisions(
             request,
         })
         .unwrap();
-    let mut second = decision_request(scope, seat, task, item);
-    second.route[0].holder = Actor::Seat(seat);
+    let second = decision_request(scope, seat, task, item);
     store
         .create_decision(CreateDecisionInput {
             actor: Actor::Seat(seat),
@@ -261,12 +260,6 @@ fn decision_request(
             task: Some(task),
             requester,
         },
-        route: vec![DecisionRouteHop {
-            holder: Actor::User,
-            entered_at: now,
-            state: DecisionHopState::Current,
-        }],
-        current_hop: Some(0),
         state: DecisionState::Open,
         urgency: DecisionUrgency::Normal,
         blocked: BlockedWorkContext {
