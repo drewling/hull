@@ -42,7 +42,6 @@ impl Composer {
             theme,
             self.focus.open_folder.is_focused(window) && window.last_input_was_keyboard(),
         )
-        .on_prepaint(gpui_kit::base::Root::observe_actionable_bounds)
         .child(
             div()
                 .flex()
