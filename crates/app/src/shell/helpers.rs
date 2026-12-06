@@ -151,19 +151,19 @@ pub(super) fn roster_handles_vertical_navigation(
 
 pub(super) fn watch_contrast_preference(cx: &mut Context<AppShell>) -> Task<()> {
     cx.spawn(async move |this, cx| {
+        // Follow changes of the system setting only, so the Settings toggle is not overwritten.
+        let mut last = this
+            .read_with(cx, |_, cx| current_increase_contrast(cx))
+            .ok();
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
-            let next = match this.read_with(cx, |_, cx| current_increase_contrast(cx)) {
-                Ok(next) => next,
-                Err(_) => break,
+            let Ok(next) = this.read_with(cx, |_, cx| current_increase_contrast(cx)) else {
+                break;
             };
-            if this
-                .read_with(cx, |shell, _| shell.ui.increase_contrast)
-                .ok()
-                == Some(next)
-            {
+            if last == Some(next) {
                 continue;
             }
+            last = Some(next);
             if this
                 .update(cx, |shell, cx| {
                     shell.ui.increase_contrast = next;
