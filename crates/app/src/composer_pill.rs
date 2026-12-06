@@ -22,7 +22,7 @@ mod outline;
 mod status;
 mod surface;
 
-const MIN_LINES: usize = 2;
+const MIN_LINES: usize = 3;
 const LINE_HEIGHT: f32 = 20.0;
 const CHIP_LABEL_MAX_CHARS: usize = 29;
 const CHIP_MAX_WIDTH: f32 = 240.0;
@@ -220,7 +220,11 @@ struct ComposerPillPresentation {
 
 fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> ComposerPillPresentation {
     // Fixed height: the editor scrolls instead of growing, so the composer never shifts layout.
-    let lines = MIN_LINES;
+    let lines = if status.attachment_name.is_some() || status.glow == ComposerGlow::Plain {
+        2
+    } else {
+        MIN_LINES
+    };
     let ask_is_empty = ask.trim().is_empty() && status.attachment_name.is_none();
     let send_disabled = status.sending
         || voice_busy
