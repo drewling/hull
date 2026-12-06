@@ -4,6 +4,7 @@
 # key handling; it does not test real focus or the OS key window, which need a native run.
 sleep:1000
 tab
+tab
 enter
 sleep:1000
 shot picker-open
