@@ -1,14 +1,4 @@
-//! Held-out user-model answer dataset mechanics only.
-//!
-//! The local owner dataset is never checked into the repository. Set
-//! `HULL_USER_MODEL_EVAL_DATASET` to an authorized local `holdout.jsonl` and
-//! `HULL_USER_MODEL_EVAL_HOLDOUT_START` to its frozen RFC 3339 boundary to run
-//! structural validation and emit aggregate counts. This checks rows against
-//! the declared boundary; it does not select the chronological split or prove
-//! D7 acceptance. Production proposal APIs and the accepted labeler call are
-//! not available yet, so no accuracy or baseline score is computed.
-//!
-//! The local-data test is ignored and kept outside the crate's integration-test target.
+//! Validate held-out dataset mechanics using synthetic records.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -18,7 +8,6 @@ use std::path::Path;
 use jiff::Timestamp;
 use serde::Deserialize;
 
-const HOLDOUT_START_ENV: &str = "HULL_USER_MODEL_EVAL_HOLDOUT_START";
 const MIN_HOLDOUT_ITEMS: usize = 50;
 
 #[derive(Debug, Deserialize)]
@@ -152,28 +141,6 @@ fn aggregate_summary(aggregate: &Aggregate) -> String {
         aggregate.source_families,
         aggregate.policy_lineages
     )
-}
-
-#[test]
-#[ignore = "private holdout validation must be explicitly invoked after the split is frozen"]
-fn local_owner_holdout_dataset_emits_aggregates_only_when_configured() {
-    let Some(path) = std::env::var_os("HULL_USER_MODEL_EVAL_DATASET") else {
-        eprintln!(
-            "SKIP: HULL_USER_MODEL_EVAL_DATASET is unset; local-only held-out evaluation data was not read"
-        );
-        return;
-    };
-
-    let holdout_start = std::env::var(HOLDOUT_START_ENV).unwrap_or_else(|_| {
-        panic!("{HOLDOUT_START_ENV} must declare the frozen RFC 3339 holdout boundary")
-    });
-    let holdout_start = parse_holdout_start(&holdout_start)
-        .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
-    let records = load_jsonl(Path::new(&path))
-        .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
-    let aggregate = validate_records(&records, &holdout_start)
-        .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
-    println!("{}", aggregate_summary(&aggregate));
 }
 
 #[cfg(test)]

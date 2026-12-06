@@ -41,7 +41,8 @@ python3 scripts/tests/smoke.py || fail=1
 python3 scripts/tests/native_smoke.py || fail=1
 python3 scripts/tests/sign_dev_run.py || fail=1
 python3 scripts/tests/ui_capture.py || fail=1
-python3 scripts/tests/main_download.py || fail=1
+python3 scripts/tests/release_validate.py || fail=1
+python3 scripts/tests/changelog_gate.py || fail=1
 python3 scripts/tests/ci_docs_fast_path.py || fail=1
 python3 scripts/tests/worktree_cargo_target.py || fail=1
 
@@ -90,7 +91,7 @@ metrics() {
   ' "$file"; done | awk '{ total += $1 } END { print total + 0 }')"
   # Doc guard: docs were 38% of commits. Only these Markdown paths may exist.
   printf 'docs_unlisted_md %s\n' "$(git ls-files '*.md' | grep -vcE \
-    '^(README|AGENTS|CLAUDE|GOAL|DECISIONS)\.md$|^docs/(architecture|usage|RUST|alpha-audit)\.md$|^docs/design/|^crates/[^/]+/(README\.md$|tests/fixtures/)|^scripts/.+/README\.md$|^vendor/|^\.github/' || true)"
+    '^(README|CHANGELOG|AGENTS|CLAUDE|GOAL|DECISIONS)\.md$|^docs/(architecture|usage|RUST|alpha-audit)\.md$|^docs/design/|^crates/[^/]+/(README\.md$|tests/fixtures/)|^scripts/.+/README\.md$|^vendor/|^\.github/' || true)"
   printf 'dead_pub_fn %s\n' "$(scripts/dead-pub | wc -l | tr -d ' ')"
   # Preserve fixed footprint caps when --update rewrites the other metrics.
   grep '^footprint_' "$base" || true

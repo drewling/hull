@@ -1,0 +1,79 @@
+name: Changelog
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  changelog:
+    name: Changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check changelog
+        shell: python
+        run: |
+          import re
+          import subprocess
+
+          roots = {"AGENTS.md", "CHANGELOG.md", "CLAUDE.md", "DECISIONS.md", "GOAL.md", "README.md"}
+          comments = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+          bullet = re.compile(r"^[ \t]*[-*][ \t]+(\S(?:.*\S)?)[ \t]*$", re.MULTILINE)
+          unreleased = re.compile(r"^## \[Unreleased\][ \t]*$", re.MULTILINE)
+          heading = re.compile(r"^##[ \t]+", re.MULTILINE)
+
+          def git(*arguments):
+              result = subprocess.run(("git", *arguments), capture_output=True, text=True)
+              return result.stdout if result.returncode == 0 else None
+
+          def internal(path):
+              if path.startswith(("vendor/", "scripts/macos/")):
+                  return False
+              return (
+                  path in roots or path.startswith((".github/", "docs/", "assets/readme/", "scripts/tests/", "scripts/ui-capture/", "scripts/ratchet/", "tests/", "fixtures/"))
+                  or "/tests/" in path or "/fixtures/" in path
+                  or (path.startswith("crates/") and path.rsplit("/", 1)[-1] in {"README.md", "tests.rs"})
+              )
+
+          def entries(revision, only_unreleased=False, optional=False):
+              text = git("show", f"{revision}:CHANGELOG.md")
+              if text is None:
+                  if optional:
+                      return []
+                  raise SystemExit("CHANGELOG.md is missing.")
+              text = comments.sub("", text)
+              if only_unreleased:
+                  matches = list(unreleased.finditer(text))
+                  if len(matches) != 1:
+                      raise SystemExit("CHANGELOG.md must contain exactly one ## [Unreleased] heading.")
+                  start = matches[0].end()
+                  following = heading.search(text, start)
+                  text = text[start:following.start() if following else len(text)]
+              notes = (item.group(1).strip() for item in bullet.finditer(text))
+              return [note for note in notes if any(character.isalnum() for character in note)]
+
+          base, head = "HEAD^1", "HEAD"
+          changed = git("diff", "--name-only", "--no-renames", "-z", base, head)
+          if changed is None:
+              raise SystemExit("Could not inspect the pull request merge tree.")
+          paths = [path for path in changed.rstrip("\0").split("\0") if path]
+          product = any(not internal(path) for path in paths)
+          changelog = "CHANGELOG.md" in paths
+          if product and not changelog:
+              raise SystemExit("Product changes need a new bullet under ## [Unreleased] in CHANGELOG.md.")
+          if not product and not changelog:
+              raise SystemExit(0)
+          head_all, head_unreleased = entries(head), entries(head, True)
+          base_unreleased = entries(base, True, optional=True)
+          if not head_all:
+              raise SystemExit("CHANGELOG.md must keep at least one nonempty visible bullet.")
+          if product and not any(item not in base_unreleased for item in head_unreleased):
+              raise SystemExit("Product changes need a new nonempty visible bullet under ## [Unreleased].")

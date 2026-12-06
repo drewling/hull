@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag to publish
+        description: Existing vMAJOR.MINOR.PATCH[-PRERELEASE] tag to publish
         required: true
         type: string
 
@@ -14,14 +14,60 @@ permissions:
 jobs:
   release:
     name: Build and publish macOS app
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: release-${{ github.event.inputs.tag }}
+      cancel-in-progress: false
     runs-on: [self-hosted, macOS, ARM64, hull-integrate]
     timeout-minutes: 90
     steps:
-      - name: Check out source
+      - name: Check out trusted release workflow
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release source and notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --force --tags origin '+refs/heads/main:refs/remotes/origin/main'
+          remote_records=$(git -c credential.helper= -c 'credential.helper=!gh auth git-credential' ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          tag_ref=$(printf '%s\n' "$remote_records" | awk -v ref="refs/tags/$TAG" '$2 == ref {print $1}')
+          tag_peeled=$(printf '%s\n' "$remote_records" | awk -v ref="refs/tags/$TAG^{}" '$2 == ref {print $1}')
+          if [ -z "$tag_ref" ]; then
+            echo "Release tag must already exist remotely." >&2
+            exit 1
+          fi
+          source_sha=$(git rev-parse "refs/tags/$TAG^{commit}")
+          [ "$source_sha" = "${tag_peeled:-$tag_ref}" ]
+          git merge-base --is-ancestor "$source_sha" origin/main
+          git show "$source_sha:CHANGELOG.md" > "$RUNNER_TEMP/hull-release-changelog.md"
+          python3 scripts/release_validate.py "$TAG" "$RUNNER_TEMP/hull-release-changelog.md" "$RUNNER_TEMP/hull-release-notes.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "A GitHub release already exists for $TAG; releases are immutable." >&2
+            exit 1
+          fi
+          version="${TAG#v}"
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.(0|[1-9][0-9]*)$ ]]; then
+            signing_mode=development
+          else
+            signing_mode=release
+          fi
+          {
+            printf 'SOURCE_SHA=%s\n' "$source_sha"
+            printf 'VERSION=%s\n' "$version"
+            printf 'SIGNING_MODE=%s\n' "$signing_mode"
+          } >> "$GITHUB_ENV"
+
+      - name: Check out approved tagged source
+        run: |
+          set -euo pipefail
+          git checkout --detach "$SOURCE_SHA"
+          [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]
 
       - name: Add cargo and homebrew to PATH
         run: echo "$HOME/.cargo/bin:/opt/homebrew/bin" >> "$GITHUB_PATH"
@@ -44,46 +90,97 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/hull-release-target
           RUSTC_WRAPPER: ""
           RUSTC_WORKSPACE_WRAPPER: ""
-        run: |
-          cargo build -j4 --locked --release -p hull-app
+        run: cargo build -j4 --locked --release -p hull-app
 
-      - name: Sign and package app
+      - name: Sign, package and verify app
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/hull-release-target
-          TAG: ${{ github.event.inputs.tag }}
+          VERSION: ${{ env.VERSION }}
+          SIGNING_MODE: ${{ env.SIGNING_MODE }}
           HULL_SIGN_IDENTITY: ${{ secrets.HULL_SIGN_IDENTITY }}
           HULL_NOTARY_PROFILE: ${{ secrets.HULL_NOTARY_PROFILE }}
         run: |
           set -euo pipefail
           app="$RUNNER_TEMP/Hull.app"
-          archive="$RUNNER_TEMP/Hull-$TAG-macos-arm64.zip"
-          tag_version="${TAG#v}"
-          bundle_version="${tag_version%%-*}"
-          if [[ "$TAG" != v* || ! "$bundle_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Expected a tag in vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-PRERELEASE form: $TAG" >&2
-            exit 1
-          fi
-          mkdir -p "$app/Contents/MacOS"
+          archive="$RUNNER_TEMP/Hull-v$VERSION-macos-arm64.zip"
+          bundle_version="${VERSION%%-*}"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp scripts/macos/Info.plist "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $bundle_version" "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $bundle_version" "$app/Contents/Info.plist"
           cp "$CARGO_TARGET_DIR/release/hull-app" "$app/Contents/MacOS/hull-app"
-          mkdir -p "$app/Contents/Resources"
           cp "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt" LICENSE "$app/Contents/Resources/"
           grep -q "Lucide Icons and Contributors" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           grep -q "Cole Bemis" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
-          scripts/sign-release "$app"
+          verify_common() {
+            local app_path="$1"
+            [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_path/Contents/Info.plist")" = "com.hull.desktop.app" ]
+            [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_path/Contents/Info.plist")" = "$bundle_version" ]
+            codesign --verify --deep --strict "$app_path"
+            codesign --verify --strict "$app_path/Contents/MacOS/hull-app"
+          }
+          verify_development_app() {
+            local app_path="$1" details authority
+            verify_common "$app_path"
+            details=$(codesign -dv --verbose=4 "$app_path" 2>&1)
+            authority=$(awk -F= '$1 == "Authority" && $2 ~ /^Apple Development:/ && !found { print $2; found = 1 }' <<< "$details")
+            [[ "$authority" == "Apple Development:"* ]]
+          }
+          verify_notarized_app() {
+            verify_common "$1"
+            xcrun stapler validate "$1"
+            spctl --assess --type execute --verbose=4 "$1"
+          }
+          case "$SIGNING_MODE" in
+            development)
+              scripts/sign-dev "$app"
+              verifier=verify_development_app
+              ;;
+            release)
+              scripts/sign-release "$app"
+              verifier=verify_notarized_app
+              ;;
+            *) echo "Unknown signing mode: $SIGNING_MODE" >&2; exit 1 ;;
+          esac
+          "$verifier" "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+          verification_dir=$(mktemp -d "$RUNNER_TEMP/hull-release-verification.XXXXXX")
+          ditto -x -k "$archive" "$verification_dir"
+          "$verifier" "$verification_dir/Hull.app"
+          (cd "$RUNNER_TEMP" && shasum -a 256 "$(basename "$archive")" > SHA256SUMS.txt)
 
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag }}
+          VERSION: ${{ env.VERSION }}
+          SIGNING_MODE: ${{ env.SIGNING_MODE }}
+          SOURCE_SHA: ${{ env.SOURCE_SHA }}
         run: |
           set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]
+          remote_records=$(git -c credential.helper= -c 'credential.helper=!gh auth git-credential' ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          tag_ref=$(printf '%s\n' "$remote_records" | awk -v ref="refs/tags/$TAG" '$2 == ref {print $1}')
+          tag_peeled=$(printf '%s\n' "$remote_records" | awk -v ref="refs/tags/$TAG^{}" '$2 == ref {print $1}')
+          [ "${tag_peeled:-$tag_ref}" = "$SOURCE_SHA" ]
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "A GitHub release already exists for $TAG; releases are immutable." >&2
+            exit 1
+          fi
+          {
+            printf '\n## Download\n\n'
+            printf 'Apple Silicon only. Requires macOS 26 or later.\n\n'
+            if [ "$SIGNING_MODE" = development ]; then
+              printf 'This alpha is signed with an Apple Development identity and is not notarized. Open it only if you trust this source.\n\n'
+            else
+              printf 'This release is signed with Developer ID and notarized by Apple.\n\n'
+            fi
+            printf 'Source commit: `%s`\n\n' "$SOURCE_SHA"
+            printf 'Download the zip and `SHA256SUMS.txt` together, then run `shasum -a 256 -c SHA256SUMS.txt` before opening the app.\n'
+          } >> "$RUNNER_TEMP/hull-release-notes.md"
           release_flags=(--verify-tag)
           if [[ "$TAG" == *-* ]]; then
             release_flags+=(--prerelease)
           fi
-          gh release create "$TAG" "$RUNNER_TEMP/Hull-$TAG-macos-arm64.zip" \
-            --title "$TAG" --notes "macOS app archive for $TAG." "${release_flags[@]}"
+          gh release create "$TAG" "$RUNNER_TEMP/Hull-v$VERSION-macos-arm64.zip" "$RUNNER_TEMP/SHA256SUMS.txt" \
+            --title "Hull v$VERSION" --notes-file "$RUNNER_TEMP/hull-release-notes.md" "${release_flags[@]}"
