@@ -32,7 +32,8 @@ impl gpui::Render for SettingsNavHost {
 async fn learned_tab_order_reaches_actions_and_returns_to_switch(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    test_cx.executor().allow_parking();
+    let clock = test_cx.executor();
+    clock.allow_parking();
     test_cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(crate::keymap::KeymapState::default());
@@ -112,8 +113,11 @@ async fn learned_tab_order_reaches_actions_and_returns_to_switch(
     .await;
     frame(window);
     window.simulate_keystrokes("enter");
+    // Enter on the default Cancel returns to Reset without changing the profile; the dialog
+    // restores focus once its exit transition ends.
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    clock.run_until_parked();
     frame(window);
-    // Enter on the default Cancel returns to Reset without changing the profile.
     // Shift-Tab from Reset reaches the direct Forget action without activating it.
     window.simulate_keystrokes("shift-tab tab space");
     crate::notification_test_support::wait_for_rendered_view(
