@@ -189,7 +189,10 @@ fn render_tool_call_card(
                 .mt(px(crate::theme::spacing::XS))
                 .pb(px(crate::theme::spacing::XS))
                 .child(result_block);
-            card = card.child(result_card);
+            card = card.child(crate::components::DisclosureReveal::new(
+                gpui::ElementId::Name(format!("tool-details-{}", call.id()).into()),
+                result_card,
+            ));
         }
     }
     card
