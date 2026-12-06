@@ -127,6 +127,14 @@ fn prepare_sidebar(
         });
         window.draw(cx).clear(cx);
     });
+    // Let the sidebar finish opening or closing, as it does within a moment in the app.
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    for _ in 0..3 {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    }
 }
 
 fn rail_tab_stops(

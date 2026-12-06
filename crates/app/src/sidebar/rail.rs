@@ -1,16 +1,13 @@
-use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 use crate::view_model::app_seat_status_for_view;
 use gpui::{
     AnyElement, Context, ElementId, FocusHandle, IntoElement, ParentElement, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName};
 
 use super::rows::status_dot;
-use super::{Active, RailFocusHandles, Sidebar, SidebarEvent, SidebarProps};
+use super::{Active, Sidebar, SidebarEvent, SidebarProps};
 use crate::hull_row::HullRow;
-use crate::sidebar::{SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH};
-use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, spacing};
 use crate::view_model::AppSeatStatus;
 
 const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
@@ -38,32 +35,6 @@ pub(super) fn rail_item(
         .accessibility_label(label.clone())
         .tooltip(label)
         .child(child)
-}
-
-pub(super) fn inbox_button(active: bool, focus: &FocusHandle, cx: &gpui::App) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    div()
-        .h(px(SEAT_ROW_HEIGHT + spacing::XXS))
-        .w(px(SIDEBAR_RAIL_WIDTH))
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .child(
-            rail_item(
-                "rail-inbox",
-                "Inbox",
-                active,
-                false,
-                Icon::new(IconName::Inbox)
-                    .size(px(ICON_SIZE))
-                    .text_color(theme.text_muted),
-            )
-            .track_focus(focus)
-            .on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
-            }),
-        )
 }
 
 fn seat_focus_handles(
@@ -223,143 +194,4 @@ fn rail_seat_row(
     .track_focus(&state.focus)
     .tooltip(tooltip)
     .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(seat_id), cx))
-}
-
-pub(super) fn footer(
-    state: AwayFooterState,
-    settings_active: bool,
-    weak: &WeakEntity<Sidebar>,
-    handles: &RailFocusHandles,
-    cx: &gpui::App,
-) -> AnyElement {
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XXS))
-        .pb(px(spacing::XS))
-        .child(away_footer(state, weak, handles, cx))
-        .child(super::rows::settings_row(
-            settings_active,
-            true,
-            Some(&handles.settings),
-            weak,
-            cx,
-        ))
-        .into_any_element()
-}
-
-fn away_footer(
-    state: AwayFooterState,
-    weak: &WeakEntity<Sidebar>,
-    handles: &RailFocusHandles,
-    cx: &gpui::App,
-) -> impl IntoElement {
-    let footer = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(spacing::XXS))
-        .child(away_item(state, &handles.away, weak, cx));
-    if let Some(briefing) = briefing_item(state.briefing, &handles.briefing, weak, cx) {
-        footer.child(briefing)
-    } else {
-        footer
-    }
-}
-
-fn away_item(
-    state: AwayFooterState,
-    focus: &FocusHandle,
-    weak: &WeakEntity<Sidebar>,
-    cx: &gpui::App,
-) -> HullRow {
-    let status = state.status;
-    let checked = status == AwayFooterStatus::Away;
-    let disabled =
-        state.busy || !matches!(status, AwayFooterStatus::Present | AwayFooterStatus::Away);
-    let theme = cx.hull_theme();
-    let icon = Icon::default()
-        .path("icons/moon.svg")
-        .size(px(ICON_SIZE))
-        .text_color(if checked {
-            theme.accent
-        } else {
-            theme.text_muted
-        });
-    let mut item = rail_item(
-        "rail-away",
-        status.accessible_label(),
-        checked,
-        false,
-        div()
-            .size(px(SIDEBAR_RAIL_BUTTON))
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon)
-            .when(checked, |icon| {
-                icon.child(
-                    div()
-                        .absolute()
-                        .right(px(spacing::XXS))
-                        .bottom(px(spacing::XXS))
-                        .size(px(crate::theme::STATUS_DOT_SIZE))
-                        .rounded_full()
-                        .bg(theme.accent),
-                )
-            }),
-    )
-    .track_focus(focus)
-    .tooltip(if checked {
-        "Away is on. Click to return."
-    } else {
-        status.tooltip()
-    });
-    if !disabled {
-        let toggle = weak.clone();
-        item = item.on_click(move |_, _, cx| {
-            Sidebar::send(&toggle, SidebarEvent::SetAway(!checked), cx);
-        });
-    }
-    item
-}
-
-fn briefing_item(
-    state: AwayBriefingState,
-    focus: &FocusHandle,
-    weak: &WeakEntity<Sidebar>,
-    cx: &gpui::App,
-) -> Option<AnyElement> {
-    if state == AwayBriefingState::Hidden {
-        return None;
-    }
-    let theme = cx.hull_theme();
-    let (_, label, tooltip) = crate::away::footer::briefing_copy();
-    let open = weak.clone();
-    Some(
-        div()
-            .w(px(SIDEBAR_RAIL_WIDTH))
-            .flex()
-            .justify_center()
-            .child(
-                rail_item(
-                    "rail-away-briefing",
-                    label,
-                    false,
-                    false,
-                    Icon::new(IconName::FileText)
-                        .size(px(ICON_SIZE))
-                        .text_color(theme.text_muted),
-                )
-                .track_focus(focus)
-                .tooltip(tooltip)
-                .on_click(move |_, _, cx| {
-                    Sidebar::send(&open, SidebarEvent::ShowAwayBriefing, cx);
-                }),
-            )
-            .into_any_element(),
-    )
 }

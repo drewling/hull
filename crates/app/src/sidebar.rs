@@ -6,7 +6,6 @@ pub(crate) const SIDEBAR_RAIL_WIDTH: f32 = 48.0;
 pub(crate) const SWITCHER_WIDTH: f32 = 259.0;
 pub(crate) const SEAT_ROW_HEIGHT: f32 = 36.0;
 pub(crate) const SIDEBAR_ROW_PAD_X: f32 = 12.0;
-pub(crate) const SIDEBAR_STATUS_SLOT: f32 = 16.0;
 pub(crate) const SIDEBAR_STATUS_GAP: f32 = 6.0;
 pub(crate) const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;
 pub(crate) const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
@@ -16,6 +15,7 @@ pub(crate) const SIDEBAR_ROW_INSET: f32 = 8.0;
 
 mod list;
 mod menu;
+mod nav;
 mod projects;
 mod rail;
 mod rows;
@@ -202,7 +202,16 @@ impl Sidebar {
         let Some(props) = self.props.clone() else {
             return div().into_any_element();
         };
-        self.render_rail(&props, window, cx, true)
+        self.render_panel(
+            &props,
+            nav::Morph {
+                progress: 0.,
+                rail: true,
+            },
+            true,
+            window,
+            cx,
+        )
     }
 
     pub(crate) fn titlebar_switcher(
@@ -317,144 +326,148 @@ impl Render for Sidebar {
         };
         let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let rail = props.collapsed || (!props.overlay && narrow);
-        if narrow || props.overlay {
-            return if rail {
-                self.render_rail(&props, window, cx, false)
-            } else {
-                self.render_expanded(&props, window, cx)
-            };
-        }
-        let progress =
-            crate::interaction_motion::panel_progress("sidebar-split", !rail, window, cx);
-        if progress == 0. {
-            return self.render_rail(&props, window, cx, false);
-        }
-        if progress == 1. {
-            return self.render_expanded(&props, window, cx);
-        }
-        // Whichever panel the sidebar is heading to renders last, so it owns focus and row handles.
-        let (expanded, rail_panel) = if rail {
-            let expanded = self.render_expanded(&props, window, cx);
-            (expanded, self.render_rail(&props, window, cx, false))
+        let progress = if narrow || props.overlay {
+            if rail { 0. } else { 1. }
         } else {
-            let rail_panel = self.render_rail(&props, window, cx, true);
-            (self.render_expanded(&props, window, cx), rail_panel)
+            crate::interaction_motion::panel_progress("sidebar-split", !rail, window, cx)
         };
-        sidebar_transition(self.width, progress, expanded, rail_panel, cx)
+        self.render_panel(&props, nav::Morph { progress, rail }, false, window, cx)
     }
 }
 
 impl Sidebar {
-    fn render_expanded(
+    /// The whole sidebar at `progress` (0 is the rail, 1 is expanded). Every entry is one element
+    /// whose geometry follows the progress; the project list and the seat rail cross-fade.
+    fn render_panel(
         &mut self,
         props: &SidebarProps,
+        morph: nav::Morph,
+        underlay: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.seat_focus_handles.clear();
+        let progress = morph.progress;
         let theme = cx.hull_theme();
+        let weak = cx.weak_entity();
         let width = if props.overlay {
             SIDEBAR_WIDTH
         } else {
             self.width
         };
-        let weak = cx.weak_entity();
-        let roster_focus =
+        let panel_width = nav::lerp(SIDEBAR_RAIL_WIDTH, width, progress);
+        let handles = RailFocusHandles::new(window, cx);
+        let rail_focus = props.keyboard_navigation && !props.narrow_detail_focus && !underlay;
+        let list_focus =
             props.keyboard_navigation && (props.overlay || props.wide_focus == WideFocus::Roster);
-        let chat = rows::hull_chat_row(window, cx, false, props, &weak);
-        let sidebar = div()
-            .w(px(width))
-            .h_full()
+        let nav = div()
+            .w_full()
+            .flex_none()
             .flex()
             .flex_col()
-            .flex_shrink_0()
-            .px(px(SIDEBAR_ROW_INSET))
+            .gap(px(nav::lerp(0., spacing::XXS, progress)))
             .pt(px(SIDEBAR_ROW_INSET))
-            .bg(sidebar_surface(props.overlay, cx))
-            .when(props.overlay, |sidebar| {
-                sidebar.border_r_1().border_color(theme.border)
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XXS))
-                    .child(chat)
-                    .child(rows::inbox_row(
-                        props.active == Active::Inbox,
-                        props.inbox,
-                        cx,
-                    )),
-            )
-            .child(self.project_list(
-                props,
-                (width - SIDEBAR_ROW_INSET * 2.0, roster_focus),
-                window,
+            .child(rows::hull_chat_row(window, cx, morph, props, &weak))
+            .child(rows::inbox_row(
+                props.active == Active::Inbox,
+                props.inbox,
+                morph,
+                &handles.inbox,
                 cx,
             ));
+        self.seat_focus_handles.clear();
+        let mut body = div().relative().flex_1().min_h_0().w_full();
+        if progress > 0. || !morph.rail {
+            body = body.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(width))
+                    .px(px(SIDEBAR_ROW_INSET))
+                    .flex()
+                    .flex_col()
+                    .opacity(progress)
+                    .child(self.project_list(
+                        props,
+                        (width - SIDEBAR_ROW_INSET * 2.0, list_focus),
+                        window,
+                        cx,
+                    )),
+            );
+        }
+        if progress < 1. || morph.rail {
+            let (seat_list, seat_focus_handles) =
+                rail::seat_list(props, rail_focus, &handles.seat_scroll, window, cx);
+            self.seat_focus_handles = seat_focus_handles;
+            body = body.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(SIDEBAR_RAIL_WIDTH))
+                    .flex()
+                    .flex_col()
+                    .opacity(1. - progress)
+                    .child(seat_list),
+            );
+        }
         let footer = div()
             .w_full()
+            .flex_none()
             .flex()
             .flex_col()
             .gap(px(spacing::XXS))
-            .pb(px(spacing::ICON_GAP))
-            .child(rows::away_footer(props.away, &weak, cx))
+            .pb(px(nav::lerp(spacing::XS, spacing::ICON_GAP, progress)))
+            .child(rows::away_row(props.away, morph, &handles.away, &weak, cx))
+            .children(rows::briefing_row(
+                props.away.briefing,
+                morph,
+                &handles.briefing,
+                &weak,
+                cx,
+            ))
             .child(rows::settings_row(
                 props.active == Active::Settings,
-                false,
-                None,
+                morph,
+                &handles.settings,
                 &weak,
                 cx,
             ));
         #[cfg(test)]
         let footer = footer.debug_selector(|| "sidebar-footer".to_owned());
-        sidebar.child(footer).into_any_element()
-    }
-
-    fn render_rail(
-        &mut self,
-        props: &SidebarProps,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        underlay: bool,
-    ) -> AnyElement {
-        let theme = cx.hull_theme();
-        let weak = cx.weak_entity();
-        let roster_focus = props.keyboard_navigation && !props.narrow_detail_focus && !underlay;
-        let handles = RailFocusHandles::new(window, cx);
-        let footer = rail::footer(
-            props.away,
-            props.active == Active::Settings,
-            &weak,
-            &handles,
-            cx,
-        );
-        let (seat_list, seat_focus_handles) =
-            rail::seat_list(props, roster_focus, &handles.seat_scroll, window, cx);
-        self.seat_focus_handles = seat_focus_handles;
-        let sidebar = div()
-            .w(px(SIDEBAR_RAIL_WIDTH))
+        let panel = div()
+            .relative()
+            .w(px(panel_width))
             .h_full()
             .flex()
             .flex_col()
-            .flex_shrink_0()
-            .bg(sidebar_surface(false, cx))
-            .pt(px(spacing::XS))
-            .border_r_1()
-            .border_color(theme.border)
-            .child(rows::hull_chat_row(window, cx, true, props, &weak))
-            .child(rail::inbox_button(
-                props.active == Active::Inbox,
-                &handles.inbox,
-                cx,
-            ))
-            .child(seat_list)
-            .child(div().flex_1())
-            .child(footer);
-        if underlay {
-            sidebar.into_any_element()
+            .flex_none()
+            .overflow_hidden()
+            .bg(sidebar_surface(props.overlay, cx))
+            .when(props.overlay, |panel| {
+                panel.border_r_1().border_color(theme.border)
+            })
+            .child(nav)
+            .child(body)
+            .child(footer)
+            .when(!props.overlay, |panel| {
+                // The rail's divider fades out as the sidebar opens.
+                panel.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .h_full()
+                        .w(px(1.))
+                        .bg(theme.border.opacity(1. - progress)),
+                )
+            });
+        if underlay || !morph.rail {
+            panel.into_any_element()
         } else {
-            sidebar
+            panel
                 .track_focus(&props.roster_focus)
                 .tab_group()
                 .tab_stop(false)
