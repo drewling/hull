@@ -150,4 +150,65 @@ mod tests {
             assert!(!window.has_active_dialog(cx));
         });
     }
+
+    /// Samples the dialog surface every 16ms of the test clock: it enters on a spring that
+    /// never overshoots, settles quickly, and leaves faster than it came.
+    #[gpui::test]
+    fn dialog_enters_smoothly_and_leaves_faster(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(false);
+        });
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host);
+            gpui_component::Root::new(host, window, cx)
+        });
+        let frame = |window: &mut gpui::VisualTestContext| {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            window.debug_bounds("dialog-0").map(|bounds| bounds.top())
+        };
+        let step = std::time::Duration::from_millis(16);
+        window.update(|window, cx| {
+            window.open_dialog(cx, |dialog, _, _| dialog.title("Motion"));
+        });
+        let mut tops = vec![frame(window).expect("dialog is painted")];
+        let mut entered = 0;
+        while entered < 40 {
+            window.executor().advance_clock(step);
+            tops.push(frame(window).expect("dialog stays painted"));
+            entered += 1;
+            if tops.len() > 4
+                && tops[tops.len() - 4..]
+                    .iter()
+                    .all(|top| *top == tops[tops.len() - 1])
+            {
+                break;
+            }
+        }
+        let rest = *tops.last().expect("sampled");
+        assert!(
+            tops.windows(2).all(|pair| pair[0] <= pair[1]),
+            "no overshoot: {tops:?}"
+        );
+        assert!(tops[0] < rest, "starts displaced: {tops:?}");
+        let enter_ms = (entered - 3) * 16;
+        assert!(
+            (100..=450).contains(&enter_ms),
+            "enter took {enter_ms}ms: {tops:?}"
+        );
+
+        window
+            .executor()
+            .advance_clock(*gpui_component::dialog::ANIMATION_DURATION);
+        frame(window);
+        window.update(|window, cx| window.close_dialog(cx));
+        let mut exited = 0;
+        while frame(window).is_some() && exited < 40 {
+            window.executor().advance_clock(step);
+            exited += 1;
+        }
+        let exit_ms = exited * 16;
+        assert!((100..=220).contains(&exit_ms), "exit took {exit_ms}ms");
+        eprintln!("dialog enter {enter_ms}ms exit {exit_ms}ms");
+    }
 }
