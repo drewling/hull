@@ -16,4 +16,4 @@ wait-for-button Dismiss
 shot effort-save-error
 click-button Dismiss
 sleep:500
-shot effort-save-recovery
+shot effort-save-dismissed

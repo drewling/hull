@@ -81,7 +81,6 @@ pub(crate) fn composer_config(show_model_chip: bool) -> ComposerConfig {
         show_schedule: false,
         show_model_chip,
         provider_sign_in: false,
-        reserve_model_status_line: false,
     }
 }
 
@@ -946,6 +945,8 @@ impl SeatView {
             self.provider_recovery_id = std::rc::Rc::new(());
             self.dismiss_provider_recovery_toast(cx);
             self.dismiss_effort_retry_toast(cx);
+            self.composer
+                .update(cx, |composer, cx| composer.clear_message_toasts(cx));
             self.transcript
                 .update(cx, |transcript, cx| transcript.hide_question_answers(cx));
         }

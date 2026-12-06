@@ -97,6 +97,7 @@ pub(crate) struct Notice {
     dismiss_id: Option<&'static str>,
     on_dismiss: Option<Builder<()>>,
     standalone: bool,
+    sticky: bool,
     action_focus: Option<FocusHandle>,
     action_was_focused: Rc<Cell<bool>>,
     status: Option<ToastTransitionStatus>,
@@ -155,6 +156,12 @@ impl Notice {
 
     pub(crate) fn with_dismiss(mut self, id: &'static str) -> Self {
         self.dismiss_id = Some(id);
+        self
+    }
+
+    /// Stays until it is dismissed or removed, for a failure the user still has to act on.
+    pub(crate) fn sticky(mut self) -> Self {
+        self.sticky = true;
         self
     }
 
@@ -643,6 +650,7 @@ impl ToastWindowExt for Window {
             return;
         };
         let key = notice.key.clone();
+        let timeout = (!notice.sticky).then_some(Duration::from_secs(8));
         let notice = cx.new(|_| notice);
         let key = key.unwrap_or(Key::Unique(notice.entity_id()));
         layer.update(cx, |layer, cx| {
@@ -651,14 +659,8 @@ impl ToastWindowExt for Window {
             if !lane.flow_focus.contains_focused(self, cx) {
                 lane.flow_scroll.scroll_to_bottom();
             }
-            lane.notices.push(
-                key,
-                notice,
-                ToastOptions {
-                    timeout: Some(Duration::from_secs(8)),
-                },
-                now,
-            );
+            lane.notices
+                .push(key, notice, ToastOptions { timeout }, now);
             lane.sync(cx);
             layer.start_timer(self, cx);
             cx.notify();

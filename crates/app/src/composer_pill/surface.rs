@@ -202,11 +202,16 @@ impl Composer {
         editor_height: gpui::Pixels,
         motion: ((f32, f32), f32),
         voice_busy: bool,
-        status_messages: Vec<gpui::AnyElement>,
         attachment_tray: Option<AnyElement>,
         cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
+        // The chip takes its row out of the editor's fixed height instead of adding to it.
+        let text_height = if attachment_tray.is_some() {
+            editor_height - px(CONTROL_HEIGHT + spacing::XXS)
+        } else {
+            editor_height
+        };
         div()
             .id(format!("{}.surface", self.config.id_prefix))
             .debug_selector(|| "composer-surface".into())
@@ -215,11 +220,7 @@ impl Composer {
             .max_w(px(self.config.max_width))
             .flex()
             .flex_col()
-            .gap(px(if self.config.reserve_model_status_line {
-                spacing::SM
-            } else {
-                spacing::XS
-            }))
+            .gap(px(spacing::XS))
             .px(px(spacing::MD))
             .py(px(spacing::SM))
             .rounded(px(COMPOSER_RADIUS))
@@ -243,36 +244,42 @@ impl Composer {
                     theme.raised,
                 ),
             ))
-            .children(status_messages)
             .child(
-                Textarea::new(&self.editor)
-                    .token(|token, _, cx| {
-                        let theme = cx.hull_theme();
-                        InputToken::new(token)
-                            .rounded(px(SKILL_TOKEN_RADIUS))
-                            .px(px(SKILL_TOKEN_HORIZONTAL_PADDING))
-                            .text_size(px(BODY_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .when(!token.is_selected(), |chip| {
-                                chip.bg(theme.surface)
-                                    .border_color(theme.border)
-                                    .text_color(theme.accent)
-                            })
-                    })
-                    .xsmall()
-                    .ml(px(-spacing::XXS))
-                    .appearance(false)
-                    .bordered(false)
-                    .disabled(self.status.editor_disabled || voice_busy)
-                    .bg(gpui::transparent_black())
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XXS))
                     .h(editor_height)
-                    .w_full()
-                    .text_size(px(crate::theme::LARGE_BODY_SIZE))
-                    .text_color(theme.text)
-                    .accessibility_id(format!("{}.input", self.config.id_prefix))
-                    .aria_label(self.status.input_label.clone()),
+                    .children(attachment_tray)
+                    .child(
+                        Textarea::new(&self.editor)
+                            .token(|token, _, cx| {
+                                let theme = cx.hull_theme();
+                                InputToken::new(token)
+                                    .rounded(px(SKILL_TOKEN_RADIUS))
+                                    .px(px(SKILL_TOKEN_HORIZONTAL_PADDING))
+                                    .text_size(px(BODY_SIZE))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .when(!token.is_selected(), |chip| {
+                                        chip.bg(theme.surface)
+                                            .border_color(theme.border)
+                                            .text_color(theme.accent)
+                                    })
+                            })
+                            .xsmall()
+                            .ml(px(-spacing::XXS))
+                            .appearance(false)
+                            .bordered(false)
+                            .disabled(self.status.editor_disabled || voice_busy)
+                            .bg(gpui::transparent_black())
+                            .h(text_height)
+                            .w_full()
+                            .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                            .text_color(theme.text)
+                            .accessibility_id(format!("{}.input", self.config.id_prefix))
+                            .aria_label(self.status.input_label.clone()),
+                    ),
             )
-            .children(attachment_tray)
             .children(
                 self.status
                     .recovery_notice

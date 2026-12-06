@@ -38,7 +38,6 @@ fn mounted_composer<'a>(
                     show_schedule: false,
                     show_model_chip: false,
                     provider_sign_in: false,
-                    reserve_model_status_line: false,
                 },
                 editor.clone(),
                 Some(dictation),

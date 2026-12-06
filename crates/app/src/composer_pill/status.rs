@@ -1,12 +1,23 @@
 use super::*;
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner;
-use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
+use crate::theme::{CONTROL_RADIUS, META_SIZE, spacing};
+use crate::toast_stack::{Notice, ToastWindowExt as _};
 use gpui::AnyElement;
 use gpui_component::{Disableable, Sizable};
-use gpui_kit::TestSupportExt;
 
-const FAILURE_MESSAGE_MAX_WIDTH: f32 = 480.0;
+struct ComposerToast;
+
+fn toast_keys(composer: gpui::EntityId) -> [(&'static str, gpui::EntityId); 2] {
+    [("composer-error", composer), ("composer-notice", composer)]
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub(super) struct ComposerMessage {
+    text: String,
+    error: bool,
+    action: Option<&'static str>,
+}
 
 #[cfg(test)]
 mod context_usage_tests;
@@ -83,51 +94,6 @@ pub(super) fn context_usage_presentation(
 }
 
 impl Composer {
-    pub(super) fn inline_recoveries(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        self.status
-            .effort_recovery
-            .clone()
-            .zip(self.focus.effort_recovery.as_ref())
-            .map(|(identity, focus)| {
-                let id = "composer-effort-content-retry";
-                let retry = crate::components::action_button(
-                    format!("{id}-{:p}", Rc::as_ptr(&identity)),
-                    crate::components::ActionVariant::Default,
-                    crate::components::ActionSize::Small,
-                )
-                .accessibility_id(id)
-                .label("Retry saving effort")
-                .disabled(self.status.effort_saving || self.status.sending)
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(ComposerEvent::RetryEffort(identity.clone()));
-                }));
-                let retry = crate::components::inset_focus_control(
-                    retry,
-                    focus,
-                    window,
-                    cx,
-                    (crate::theme::CONTROL_RADIUS, true),
-                );
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::SM))
-                    .child(crate::components::error_message(
-                        format!("{id}.message").into(),
-                        "Couldn’t save reasoning effort.".into(),
-                        cx,
-                    ))
-                    .child(retry)
-                    .into_any_element()
-            })
-            .into_iter()
-            .collect()
-    }
-
     pub(super) fn progress_indicator(progress: String, cx: &App) -> impl IntoElement + use<> {
         let theme = cx.hull_theme();
         div()
@@ -142,165 +108,127 @@ impl Composer {
             .child(progress)
     }
 
-    pub(super) fn error_view(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let theme = cx.hull_theme();
-        let (error, color) = if let Some(error) = &self.status.error {
-            (error.clone(), theme.status_error)
-        } else {
-            (
-                self.dictation
-                    .as_ref()
-                    .and_then(|dictation| dictation.read(cx).message().map(str::to_owned))?,
-                theme.text_muted,
-            )
-        };
-        let id_prefix = self.config.id_prefix;
-        let retry_id = format!("{id_prefix}.retry");
-        let action = self.status.error_action_identity.clone();
-        let control_id = match &action {
-            Some(super::ComposerErrorAction::SaveDraft(error)) => {
-                format!("{retry_id}.save.{:p}", std::sync::Arc::as_ptr(error))
-            }
-            _ => format!("{retry_id}.{action:?}"),
-        };
-        let retry = self.status.error_action.map(|label| {
-            let event = action.map_or(ComposerEvent::Retry, ComposerEvent::ErrorAction);
-            (label, Self::emit(cx, event))
-        });
-        Some(
-            div()
-                .id(format!("{id_prefix}.error"))
-                .w_full()
-                .min_w_0()
-                .role(gpui::Role::Status)
-                .aria_label(error.clone())
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(px(spacing::XS))
-                .text_size(px(META_SIZE))
-                .text_color(color)
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .max_w(px(FAILURE_MESSAGE_MAX_WIDTH))
-                        .child(error),
+    /// What the composer owes the user, as toasts above it: a failure, then a notice.
+    /// A failure with an action is not tied to a timer: it stays until it is resolved.
+    fn messages(&self, cx: &App) -> [Option<ComposerMessage>; 2] {
+        if self.status.initial_history_pending {
+            return [None, None];
+        }
+        let dictation = self.dictation.as_ref().map(|dictation| dictation.read(cx));
+        let error = self
+            .status
+            .error
+            .clone()
+            .or_else(|| dictation?.message().map(str::to_owned))
+            .map(|text| ComposerMessage {
+                text,
+                error: true,
+                action: self.status.error_action,
+            });
+        let notice = self
+            .status
+            .notice
+            .clone()
+            .or_else(|| dictation?.notice().map(str::to_owned))
+            .or_else(|| {
+                matches!(
+                    self.voice_state(cx),
+                    VoiceControlState::Draft | VoiceControlState::DraftEdited
                 )
-                .when_some(retry, |this, (label, handler)| {
-                    this.child(
-                        crate::components::action_button(
-                            control_id,
-                            crate::components::ActionVariant::Default,
-                            crate::components::ActionSize::Default,
-                        )
-                        .accessibility_id(retry_id)
-                        .debug_selector(|| "composer-retry".to_owned())
-                        .label(label)
-                        .on_click(move |event, window, cx| handler(event, window, cx)),
-                    )
-                })
-                .test_support(),
-        )
+                .then(|| dictation?.status_line(cx))
+                .flatten()
+            })
+            .map(|text| ComposerMessage {
+                text,
+                error: false,
+                action: None,
+            });
+        [error, notice]
     }
 
-    fn model_status_message(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let theme = cx.hull_theme();
-        let status = &self.status;
-        let reserve = self.config.reserve_model_status_line;
-        if !(reserve || status.model_status.is_some()) {
-            return None;
+    fn emit_error_action(&self, cx: &mut Context<Self>) {
+        cx.emit(
+            self.status
+                .error_action_identity
+                .clone()
+                .map_or(ComposerEvent::Retry, ComposerEvent::ErrorAction),
+        );
+    }
+
+    /// Called from render: the toasts follow the messages, and a message already shown is not shown again.
+    pub(super) fn sync_message_toasts(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let next = self.messages(cx);
+        if next == self.message_toasts {
+            return;
         }
-        let unavailable = status.model_chip_state == ModelChipState::Unavailable;
-        let mut row = div()
-            .id(format!("{}.model-status", self.config.id_prefix))
-            .debug_selector(|| "model-status-row".to_owned())
-            .w_full()
-            .min_h(px(CONTROL_HEIGHT_SM))
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(spacing::XS));
-        row = if let Some(text) = status.model_status.clone() {
-            row.child(
-                div()
-                    .id(format!("{}.model-status-text", self.config.id_prefix))
-                    .role(gpui::Role::Status)
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(META_SIZE))
-                    .text_color(if unavailable && !status.model_status_quiet {
-                        theme.status_waiting
-                    } else {
-                        theme.text_muted
-                    })
-                    .line_clamp(2)
-                    .child(text),
-            )
-        } else {
-            row.child(div().flex_1().min_w_0())
+        if self.toast_window.is_none() {
+            let handle = window.window_handle();
+            self.toast_window = Some(handle);
+            let entity = cx.entity_id();
+            cx.on_release(move |_, cx| {
+                cx.defer(move |cx| {
+                    // The window may be gone with the composer.
+                    drop(handle.update(cx, |_, window, cx| {
+                        for key in toast_keys(entity) {
+                            window.remove_toast1::<ComposerToast>(key, cx);
+                        }
+                    }));
+                });
+            })
+            .detach();
+        }
+        self.message_toasts = next.clone();
+        cx.defer_in(window, move |this, window, cx| {
+            if this.message_toasts != next {
+                return;
+            }
+            for (key, message) in toast_keys(cx.entity_id()).into_iter().zip(next) {
+                let Some(message) = message else {
+                    window.remove_toast1::<ComposerToast>(key, cx);
+                    continue;
+                };
+                let notice = if message.error {
+                    Notice::error()
+                } else {
+                    Notice::default()
+                };
+                let mut notice = notice.id1::<ComposerToast>(key).message(message.text);
+                if let Some(label) = message.action {
+                    let weak = cx.weak_entity();
+                    notice = notice.sticky().action(move |_, _| {
+                        let weak = weak.clone();
+                        crate::theme::toast_retry("composer-message-action")
+                            .label(label)
+                            .on_click(move |_, _, cx| {
+                                // The composer can close while its toast is still up.
+                                drop(weak.update(cx, |this, cx| this.emit_error_action(cx)));
+                            })
+                    });
+                } else if message.error {
+                    notice = notice.sticky().with_dismiss("composer-message-dismiss");
+                }
+                window.push_toast(notice, cx);
+            }
+        });
+    }
+
+    /// The seat is no longer showing: take the toasts down and put them back when the composer is shown again.
+    pub(crate) fn clear_message_toasts(&mut self, cx: &mut Context<Self>) {
+        let Some(handle) = self.toast_window else {
+            return;
         };
-        if unavailable
-            && !reserve
-            && let Some(sign_in) = self.provider_settings_control(window, cx)
-        {
-            row = row.child(sign_in);
+        if self.message_toasts.iter().all(Option::is_none) {
+            return;
         }
-        Some(row.into_any_element())
-    }
-
-    fn voice_status_messages(&self, cx: &App) -> Vec<AnyElement> {
-        let id_prefix = self.config.id_prefix;
-        let Some(text) = self
-            .dictation
-            .as_ref()
-            .and_then(|dictation| dictation.read(cx).status_line(cx))
-        else {
-            return Vec::new();
-        };
-        let recording = self.voice_state(cx) == VoiceControlState::Recording;
-        vec![crate::voice_controls::status_line(
-            text, id_prefix, !recording, cx,
-        )]
-    }
-
-    pub(super) fn status_messages(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let theme = cx.hull_theme();
-        let dictation_notice = self
-            .dictation
-            .as_ref()
-            .and_then(|dictation| dictation.read(cx).notice().map(str::to_owned));
-        if let Some(notice) = self.status.notice.clone().or(dictation_notice) {
-            return vec![
-                div()
-                    .id(format!("{}.status", self.config.id_prefix))
-                    .w_full()
-                    .min_w_0()
-                    .role(gpui::Role::Status)
-                    .aria_label(notice.clone())
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(notice)
-                    .test_support()
-                    .into_any_element(),
-            ];
-        }
-        if self.status.error_action.is_some() {
-            return Vec::new();
-        }
-        if let Some(error) = self.error_view(cx) {
-            return vec![error.into_any_element()];
-        }
-        if (self.config.reserve_model_status_line || self.status.model_status.is_some())
-            && let Some(model_status) = self.model_status_message(window, cx)
-        {
-            return vec![model_status];
-        }
-        self.voice_status_messages(cx).into_iter().take(1).collect()
+        self.message_toasts = [None, None];
+        let entity = cx.entity_id();
+        cx.defer(move |cx| {
+            drop(handle.update(cx, |_, window, cx| {
+                for key in toast_keys(entity) {
+                    window.remove_toast1::<ComposerToast>(key, cx);
+                }
+            }));
+        });
     }
 
     pub(super) fn recovery_action(

@@ -65,11 +65,9 @@ async fn recovery_limit_keeps_oldest_message_in_transcript(test_cx: &mut gpui::T
         project: None,
         seat: data.hull_seat_id(),
     };
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
-        SeatViewFocusHarness { view }
+    let (view, window) = super::add_rooted_seat(test_cx, |window, cx| {
+        SeatView::new(data.clone(), target, None, window, cx).unwrap()
     });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
     window
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
@@ -203,11 +201,9 @@ async fn two_failed_runs_keep_both_recovery_actions_without_resending(
         project: None,
         seat: data.hull_seat_id(),
     };
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
-        SeatViewFocusHarness { view }
+    let (view, window) = super::add_rooted_seat(test_cx, |window, cx| {
+        SeatView::new(data.clone(), target, None, window, cx).unwrap()
     });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
     window
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
@@ -249,6 +245,7 @@ async fn two_failed_runs_keep_both_recovery_actions_without_resending(
         })
         .await;
     server.join().unwrap();
+    super::settle_toasts(window);
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);

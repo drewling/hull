@@ -166,11 +166,9 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
         project: None,
         seat: data.hull_seat_id(),
     };
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
-        SeatViewFocusHarness { view }
+    let (view, window) = super::add_rooted_seat(test_cx, |window, cx| {
+        SeatView::new(data.clone(), target, None, window, cx).unwrap()
     });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
     window
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
@@ -207,11 +205,9 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
     std::fs::write(&scratch, b"{}trailing corruption").unwrap();
     let mut reopened = crate::runtime_data::test_support::start_test_host(data_dir).unwrap();
     let data = reopened.data();
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
-        SeatViewFocusHarness { view }
+    let (view, window) = super::add_rooted_seat(test_cx, |window, cx| {
+        SeatView::new(data.clone(), target, None, window, cx).unwrap()
     });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
     window
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
@@ -409,16 +405,19 @@ fn seat_composer_retries_draft_persistence_without_sending(test_cx: &mut gpui::T
     let preferences_path = directory.path().join("preferences.json");
     std::fs::create_dir(&preferences_path).unwrap();
 
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
-            data.host_data(),
-            target,
-            Some((data.clone(), seat)),
-            preferences_path.clone(),
-            window,
-            cx,
-        )
+    let (view, window) = super::add_rooted_seat(test_cx, |window, cx| {
+        cx.new(|cx| {
+            SeatView::new_with_draft_preferences_path(
+                data.host_data(),
+                target,
+                Some((data.clone(), seat)),
+                preferences_path.clone(),
+                window,
+                cx,
+            )
+        })
     });
+    super::settle_toasts(window);
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert_eq!(
@@ -428,15 +427,13 @@ fn seat_composer_retries_draft_persistence_without_sending(test_cx: &mut gpui::T
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|snapshot| {
-                    snapshot.role() == Some(gpui::Role::Status)
-                        && snapshot.label() == Some(DRAFT_LOAD_ERROR)
-                })
+                .any(|snapshot| snapshot.label() == Some(DRAFT_LOAD_ERROR))
         );
         view.read(cx).editor.focus_handle(cx).focus(window, cx);
     });
     window.simulate_input("keep this draft");
     window.simulate_input(" and keep the latest edit");
+    super::settle_toasts(window);
     let retry = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert_eq!(
@@ -446,27 +443,15 @@ fn seat_composer_retries_draft_persistence_without_sending(test_cx: &mut gpui::T
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|snapshot| {
-                    snapshot.role() == Some(gpui::Role::Status)
-                        && snapshot.label() == Some(DRAFT_SAVE_ERROR)
-                })
+                .any(|snapshot| snapshot.label() == Some(DRAFT_SAVE_ERROR))
         );
         assert_eq!(
             view.read(cx).editor.read(cx).value(),
             "keep this draft and keep the latest edit"
         );
-        let error = view.read(cx).composer_error.as_ref().unwrap();
-        let retry_id = gpui::ElementId::from(format!(
-            "seat-chat.retry.save.{:p}",
-            std::sync::Arc::as_ptr(error),
-        ));
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| {
-                item.role() == Some(gpui::Role::Button)
-                    && item.label() == Some("Retry")
-                    && item.path().last() == Some(&retry_id)
-            })
+            .find(|item| item.role() == Some(gpui::Role::Button) && item.label() == Some("Retry"))
             .expect("draft save failure offers composer Retry")
             .bounds()
     });
@@ -900,15 +885,17 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     assert_eq!(saved.text, "Run this tomorrow");
     assert!(saved.schedule);
     drop(first);
-    let (reopened, window) = test_cx.add_window_view(|window, cx| {
-        SeatView::new_with_draft_preferences_path(
-            data.host_data(),
-            target,
-            Some((data.clone(), seat.clone())),
-            path.clone(),
-            window,
-            cx,
-        )
+    let (reopened, window) = super::add_rooted_seat(test_cx, |window, cx| {
+        cx.new(|cx| {
+            SeatView::new_with_draft_preferences_path(
+                data.host_data(),
+                target,
+                Some((data.clone(), seat.clone())),
+                path.clone(),
+                window,
+                cx,
+            )
+        })
     });
     window.update(|window, cx| {
         reopened.update(cx, |view, cx| {
@@ -931,6 +918,7 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
         });
         window.draw(cx).clear(cx);
     });
+    super::settle_toasts(window);
     let run_now = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
