@@ -31,7 +31,14 @@ unsafe extern "C" {
         opacity: f32,
         radius: f32,
     );
-    fn hull_control_glass_tint(glass: *mut c_void, red: f32, green: f32, blue: f32, alpha: f32);
+    fn hull_control_glass_tint(
+        glass: *mut c_void,
+        red: f32,
+        green: f32,
+        blue: f32,
+        alpha: f32,
+        dark: bool,
+    );
     fn hull_control_glass_destroy(glass: *mut c_void);
 }
 
@@ -107,13 +114,24 @@ pub(crate) fn underlay(
                 }))
             });
             if let Some(glass) = glass.read(cx).0 {
+                // The glass rim draws a couple of points outside the control, so the
+                // overlay mask is outset or it cuts the circle's left and right edges.
+                let dark = crate::theme::ActiveHullTheme::hull_theme(&*cx).dark;
                 let clip = bounds.intersect(&window.content_mask().bounds);
                 let visible = opacity > 0.
                     && clip.size.width > gpui::px(0.)
                     && clip.size.height > gpui::px(0.);
+                let clip = clip.dilate(gpui::px(2.));
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
                 unsafe {
-                    hull_control_glass_tint(glass.as_ptr(), tint.r, tint.g, tint.b, tint.a * 0.65);
+                    hull_control_glass_tint(
+                        glass.as_ptr(),
+                        tint.r,
+                        tint.g,
+                        tint.b,
+                        tint.a * 0.65,
+                        dark,
+                    );
                     hull_control_glass_frame(
                         glass.as_ptr(),
                         view.as_ptr(),
