@@ -196,7 +196,7 @@ impl SettingsView {
     ) -> AnyElement {
         let theme = cx.hull_theme();
         let back = self.settings_back_button(compact, cx);
-        // Compact keeps its own rhythm; the wide sidebar follows FigCraft: back, heading and nav rows 29 pt apart.
+        // Compact keeps its own rhythm; the wide sidebar follows FigCraft: back, heading and nav rows 20 pt apart.
         let (top, gap, heading_top, heading_bottom, nav_top) = if compact {
             (
                 spacing::SM + spacing::XS,
@@ -206,7 +206,7 @@ impl SettingsView {
                 spacing::XXS + 3.0,
             )
         } else {
-            (spacing::SM, 0.0, 9.0, 0.0, 0.0)
+            (spacing::SM, 0.0, 25.0, 0.0, 16.0)
         };
         let items = SettingsPage::ALL
             .into_iter()
