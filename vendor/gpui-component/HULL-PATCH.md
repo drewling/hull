@@ -1,6 +1,6 @@
 # Hull patch to gpui-component 0.12.0
 
-Published `gpui-component` 0.12.0 plus `Button::underlay`, about 30 added lines, all in
+Published `gpui-component` 0.12.0 plus `Button::underlay` (about 30 lines) and the dialog surface overlay below. `Button::underlay` is in
 `src/button/button.rs`. `Cargo.lock` and `.cargo-ok` are dropped.
 
 Hull draws native glass behind a button. A glass layer added with `Button::child` lands inside the
@@ -16,3 +16,10 @@ so icon-only buttons lose their fixed square size.
   active (35%).
 
 Drop this patch when upstream offers an equivalent.
+
+## Dialog surface overlay
+
+`dialog::DialogSurfaceOverlay(fn(String, f32) -> AnyElement)`, a global the app may set. Dialog and
+AlertDialog share one render, which adds the returned element as the last child of the surface with
+the entrance progress (1 at the start, 0 once settled) so Hull can blur the surface while it enters.
+The patch is about 12 lines in `src/dialog/dialog.rs`. Drop it when upstream offers an equivalent.

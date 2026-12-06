@@ -12,6 +12,14 @@ use gpui::{
 use gpui_base::{ElementExt as _, LogicalStyledExt as _, TextSelectionScopeId, motion::Transition};
 use rust_i18n::t;
 
+/// Lets the host app lay one overlay over every dialog surface while it enters or exits.
+/// The function gets a key unique per stacked dialog and how far the surface is from its resting
+/// state, 1 at the start of the entrance and 0 once it has settled.
+#[derive(Clone, Copy)]
+pub struct DialogSurfaceOverlay(pub fn(String, f32) -> AnyElement);
+
+impl gpui::Global for DialogSurfaceOverlay {}
+
 use crate::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt, TITLE_BAR_HEIGHT, WindowExt as _,
     animation::cubic_bezier,
@@ -727,6 +735,12 @@ impl RenderOnce for Dialog {
             .motion
             .map_or(1.0, |motion| motion.visibility.clamp(0., 1.));
         let fade_overlay = closing && self.props.overlay_visible;
+        let surface_overlay = cx.try_global::<DialogSurfaceOverlay>().copied().map(|overlay| {
+            (overlay.0)(
+                format!("dialog-surface-overlay-{}", self.stack_depth),
+                1.0 - visibility,
+            )
+        });
         let travel = motion.distance_short.to_pixels(window.rem_size());
         let width = self
             .props
@@ -910,6 +924,7 @@ impl RenderOnce for Dialog {
                                                     .child(footer),
                                             )
                                         })
+                                        .children(surface_overlay)
                                         .children(self.props.close_button.then(|| {
                                             let top = (paddings.top - px(10.)).max(px(8.));
                                             let right = (paddings.right - px(10.)).max(px(8.));

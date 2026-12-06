@@ -100,3 +100,64 @@ void hull_control_glass_destroy(void *handle) {
     NSView *glass = (__bridge_transfer NSView *)handle;
     [glass removeFromSuperview];
 }
+
+// A backdrop blur laid over the app's Metal view. It blurs whatever the window shows beneath it,
+// so a dialog drawn by GPUI can enter out of focus. The blur filter is private Core Animation
+// API; if it is missing the view stays hidden and the dialog simply enters sharp.
+@interface HullBlurView : NSView
+@end
+
+@implementation HullBlurView
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (CALayer *)makeBackingLayer {
+    Class backdrop = NSClassFromString(@"CABackdropLayer");
+    return backdrop ? [backdrop layer] : [CALayer layer];
+}
+@end
+
+void *hull_blur_create(void *native_view) {
+    NSView *view = (__bridge NSView *)native_view;
+    if (view.superview == nil || NSClassFromString(@"CABackdropLayer") == nil
+        || NSClassFromString(@"CAFilter") == nil) return NULL;
+    HullBlurView *blur = [[HullBlurView alloc] initWithFrame:NSZeroRect];
+    blur.wantsLayer = YES;
+    blur.layer.masksToBounds = YES;
+    blur.hidden = YES;
+    [blur setAccessibilityElement:NO];
+    [view.superview addSubview:blur positioned:NSWindowAbove relativeTo:view];
+    return (__bridge_retained void *)blur;
+}
+
+void hull_blur_frame(void *handle, void *native_view, float x, float y, float width, float height,
+                     float radius, float corner) {
+    NSView *blur = (__bridge NSView *)handle;
+    NSView *view = (__bridge NSView *)native_view;
+    if (blur.superview == nil || blur.superview != view.superview) return;
+    blur.hidden = radius < 0.25;
+    if (blur.hidden) return;
+    NSRect bounds = view.bounds;
+    NSRect rect = NSMakeRect(NSMinX(bounds) + x,
+        view.isFlipped ? NSMinY(bounds) + y : NSMaxY(bounds) - y - height, width, height);
+    NSRect frame = [view convertRect:rect toView:blur.superview];
+    if (!NSEqualRects(blur.frame, frame)) blur.frame = frame;
+    blur.layer.cornerRadius = corner;
+    Class filter_class = NSClassFromString(@"CAFilter");
+    SEL make = NSSelectorFromString(@"filterWithType:");
+    if (![filter_class respondsToSelector:make]) return;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    id filter = [filter_class performSelector:make withObject:@"gaussianBlur"];
+#pragma clang diagnostic pop
+    @try {
+        [filter setValue:@(radius) forKey:@"inputRadius"];
+        [filter setValue:@YES forKey:@"inputNormalizeEdges"];
+        blur.layer.filters = @[filter];
+    } @catch (NSException *exception) {
+        blur.hidden = YES;
+    }
+}
+
+void hull_blur_destroy(void *handle) {
+    NSView *blur = (__bridge_transfer NSView *)handle;
+    [blur removeFromSuperview];
+}
