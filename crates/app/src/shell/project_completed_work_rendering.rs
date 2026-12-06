@@ -302,7 +302,7 @@ fn render_result(
         result_text,
     )
     .image_source(crate::transcript::links::suppress_image)
-    .muted_links(incomplete)
+    .link(move |link, _| (!incomplete).then(|| link.clone()))
     .on_link_click(move |url, _, _, cx| {
         if !incomplete
             && let Some(destination) = crate::transcript::links::review_web_destination(url)
