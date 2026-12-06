@@ -62,11 +62,11 @@ Press ⌘K to find seats and app actions. In a project, it also finds prompt com
 
 <img src="assets/readme/palette.webp" width="100%" alt="The command palette searching Settings, with actions to open settings or shortcuts">
 
-The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI seat and saves the run and transcript. See the [CLI guide](docs/usage.md#the-hull-cli) for setup and commands.
+The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI seat and saves the run and transcript. See the [CLI guide](docs/usage.md#cli) for setup and commands.
 
 ## Where it is today
 
-Hull is an alpha macOS app. [GOAL.md](GOAL.md) lists what it does and the open work is in GitHub issues.
+Hull is an alpha macOS app. [GOAL.md](GOAL.md) defines its capabilities. The [alpha audit](docs/alpha-audit.md) tracks remaining alpha work, and the [1.0 release plan](docs/v1-release.md) covers contributor setup, stable downloads and upgrade testing.
 
 ## Quick start
 
@@ -97,7 +97,7 @@ cargo build --release -p hull-cli
 ./target/release/hull -p "hi"
 ```
 
-`hull -p` runs one prompt through the CLI seat and saves its run and transcript in Hull's data. See [Using Hull](docs/usage.md#the-hull-cli) for the other commands and their effects.
+`hull -p` runs one prompt through the CLI seat and saves its run and transcript in Hull's data. See [Using Hull](docs/usage.md#cli) for the other commands and their effects.
 
 On first launch, Hull has no project open. Choose a project folder, then press ⌘N, describe a first job, and send it. The project lead can add a seat when the work needs one.
 
@@ -129,7 +129,8 @@ Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and
 | Crate | What lives there |
 | --- | --- |
 | [`crates/app`](crates/app) | The GPUI desktop app (`hull-app`): shell, sidebar, project home, seat view, inbox, composer, palette, theme tokens |
-| [`crates/runtime`](crates/runtime) | The headless runtime every surface talks to, plus the `hull` command line |
+| [`crates/runtime`](crates/runtime) | The headless runtime shared by every surface |
+| [`crates/cli`](crates/cli) | The `hull` command line |
 | [`crates/core`](crates/core) | Shared domain types: ids, events, messages, user model, usage |
 | [`crates/store`](crates/store) | SQLite storage for decisions, runs, routines, presence and the user model |
 | [`crates/providers`](crates/providers) | OpenAI and Anthropic adapters, sign-in and routing |
@@ -140,7 +141,7 @@ Other folders include [`scripts`](scripts), with the build gate, signing and UI 
 
 ### Workflow
 
-Pick an open GitHub issue and use `cargo check -p <crate>` while working. For the PR workflow, see [AGENTS.md](AGENTS.md#pull-requests).
+Pick an open GitHub issue and use `cargo check -p <crate>` while working. For the PR workflow, see [AGENTS.md](AGENTS.md#tests-and-delivery).
 
 ## Docs
 
