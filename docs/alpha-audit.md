@@ -46,12 +46,6 @@ Why: the layout lint reports zero problems but the structure lint, which nobody 
 - **C4b. Frames that disagree with the app.** Make the Away briefing frames use the app's 12 pt card gap and the Project home frames the app's title position, so one frame is the spec for each.
 - **C5. Keep it clean.** Make the watchdog run the structure lint as well as the layout lint. Done for the workstream: both lints report zero, and every screen page still looks right. Compare page exports before and after; small differences are fine when they come from more consistent components and auto layout, but anything that looks worse or loses a state needs fixing.
 
-## D. Architecture simplification
-
-Why: production Rust is about 165,000 lines, with another 150,000 of tests. The reference agent's loop passes through about 5 hops from prompt to provider; Hull's passes through about 11, across an app-side data adapter, three wrapper chains and several admission layers. `docs/RUST.md` already says this machinery is off by default. Each task below deletes one piece of it. Read `references/pi-rust/crates/pi-agent/src/agent_loop.rs` first for the target shape. Tasks are ordered safest first.
-
-- **D12. Tests.** After each task above, delete tests that only pinned the removed machinery. Then review the largest app test files (`shell/chrome_tests.rs`, `startup_tests`, `seat_view/tests/send.rs`, `transcript/tests/history.rs`) and keep only tests of user behaviour.
-
 ## E. Match the app to FigCraft
 
 Do this once, after B and C, on the signed Dev build with scratch data.
