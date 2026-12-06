@@ -260,12 +260,17 @@ fn main() {
 }
 
 fn sidebar_material_enabled() -> bool {
-    #[cfg(target_os = "macos")]
+    // Offscreen captures cannot render the native material; show the solid surface FigCraft draws.
+    #[cfg(feature = "offscreen-capture")]
+    {
+        false
+    }
+    #[cfg(all(target_os = "macos", not(feature = "offscreen-capture")))]
     {
         !objc2_app_kit::NSWorkspace::sharedWorkspace()
             .accessibilityDisplayShouldReduceTransparency()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(not(target_os = "macos"), not(feature = "offscreen-capture")))]
     {
         false
     }
