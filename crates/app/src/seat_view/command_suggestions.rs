@@ -348,7 +348,7 @@ impl SeatView {
         let target = self.target;
         let rendered_draft = text.to_string();
         Some(
-            crate::components::composer_menu_shell("seat-command-suggestions", cx)
+            crate::components::composer_menu_shell("seat-command-suggestions", window, cx)
                 .key_context("CommandSuggestions")
                 .on_action(
                     cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {

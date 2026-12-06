@@ -419,7 +419,7 @@ impl Render for ModelMenu {
             .collect();
         let no_matches = self.shows_no_matches(&query);
         let theme = cx.hull_theme();
-        crate::components::composer_menu_shell("model-menu", cx)
+        crate::components::composer_menu_shell("model-menu", window, cx)
             .when(!searchable, |menu| {
                 menu.track_focus(&self.menu_focus).focusable()
             })

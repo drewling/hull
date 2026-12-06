@@ -325,7 +325,7 @@ impl Render for SeatTodoView {
             .id("seat-work-plan-panel")
             .debug_selector(|| "seat-work-plan-panel".into())
             .w(px(WORK_PLAN_POPOVER_WIDTH))
-            .max_w_full()
+            .max_w(viewport.width - px(16.))
             .min_h_0()
             .map(|panel| crate::components::popup_fallback_scroll(panel, &self.fallback_scroll))
             .flex()

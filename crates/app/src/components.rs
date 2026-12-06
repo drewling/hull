@@ -558,7 +558,12 @@ pub(crate) fn composer_menu_row_focus<T: gpui::Styled>(row: T, cx: &gpui::App) -
     )])
 }
 
-pub(crate) fn composer_menu_shell(id: &'static str, cx: &gpui::App) -> gpui::Stateful<gpui::Div> {
+/// Menu panel capped to the window so a long list scrolls instead of running off screen.
+pub(crate) fn composer_menu_shell(
+    id: &'static str,
+    window: &gpui::Window,
+    cx: &gpui::App,
+) -> gpui::Stateful<gpui::Div> {
     use gpui_component::ActiveTheme as _;
     let glass = crate::composer_pill::control_glass::underlay(
         format!("{id}-glass"),
@@ -569,6 +574,7 @@ pub(crate) fn composer_menu_shell(id: &'static str, cx: &gpui::App) -> gpui::Sta
     div()
         .id(id)
         .min_h_0()
+        .max_h(window.viewport_size().height - px(16.))
         .menu_content_style()
         .flex()
         .flex_col()

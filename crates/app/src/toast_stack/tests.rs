@@ -107,6 +107,13 @@ fn scoped_toast_retry_and_escape_remain_in_popover_scope(cx: &mut gpui::TestAppC
     window.simulate_click(retry, Default::default());
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(clicks.get(), 1);
+    // A press on the toast closes the popover (base Popover has no outside-press filter),
+    // so reopen it for the Escape half.
+    window.simulate_click(trigger, Default::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
     assert!(window.debug_bounds("scope-popover").is_some());
     window.update(|window, cx| {
         let focus = view.read(cx).scope.focus().clone();
