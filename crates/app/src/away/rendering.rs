@@ -190,8 +190,8 @@ impl AwayView {
         let mut sections = div()
             .flex()
             .flex_col()
-            .gap(px(spacing::LG + spacing::SM))
-            .pt(px(spacing::MD + spacing::XXXS));
+            .gap(px(spacing::LG))
+            .pt(px(spacing::XXS));
         for (title, waiting) in [("Waiting", true), ("Updates", false)] {
             let items = self
                 .items
@@ -300,7 +300,7 @@ impl AwayView {
 }
 
 fn briefing_empty(cx: &gpui::App) -> gpui::Div {
-    div().pt(px(spacing::LG)).child(empty_state(
+    div().child(empty_state(
         IconName::Inbox,
         "Nothing to show",
         "No recorded updates or waiting items for this time away.",
@@ -314,7 +314,6 @@ fn briefing_loading(cx: &gpui::App) -> impl IntoElement {
         .id("away-briefing-loading")
         .role(gpui::Role::Status)
         .aria_label(label)
-        .pt(px(spacing::LG))
         .child(loading_state(label, cx))
 }
 
