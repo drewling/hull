@@ -297,20 +297,14 @@ fn child_checkpoint_args(
     readiness: std::net::SocketAddr,
 ) -> Vec<String> {
     vec![
-        "-ec".into(),
-        r#"
-            /bin/sleep 30 &
-            grandchild=$!
-            printf %s "$grandchild" > "$2"
-            printf %s "$$" > "$1"
-            exec 3>/dev/tcp/127.0.0.1/"$3"
-            wait "$grandchild"
-        "#
-        .into(),
-        "checkpoint".into(),
+        "--ignored".into(),
+        "--exact".into(),
+        "process_tool_acceptance::child_process_checkpoint_waits_for_parent_cancel".into(),
+        "--nocapture".into(),
+        "--".into(),
         marker.to_string_lossy().into_owned(),
         grandchild_pid.to_string_lossy().into_owned(),
-        readiness.port().to_string(),
+        readiness.to_string(),
     ]
 }
 
@@ -319,4 +313,35 @@ async fn wait_for_checkpoint(readiness: &tokio::net::TcpListener) {
         .await
         .expect("child and grandchild did not reach their checkpoint")
         .expect("could not accept checkpoint notification");
+}
+
+#[tokio::test]
+#[ignore = "launched as a child process by public_cancel_kills_started_process_and_persists_unknown_effect"]
+async fn child_process_checkpoint_waits_for_parent_cancel() {
+    let args = std::env::args_os()
+        .skip_while(|arg| arg != "--")
+        .skip(1)
+        .collect::<Vec<_>>();
+    let marker = args
+        .first()
+        .expect("parent must pass a marker path after --");
+    let grandchild_pid_path = args
+        .get(1)
+        .expect("parent must pass a grandchild pid path after --");
+    let readiness = args
+        .get(2)
+        .expect("parent must pass a readiness address after --");
+    let mut grandchild = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    fs::write(grandchild_pid_path, grandchild.id().to_string()).unwrap();
+    fs::write(marker, std::process::id().to_string()).unwrap();
+    let address = readiness.to_str().unwrap();
+    let _connection = tokio::net::TcpStream::connect(address).await.unwrap();
+    std::future::pending::<()>().await;
+    let _test_result = grandchild.wait();
 }

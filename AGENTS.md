@@ -1,32 +1,32 @@
-# Working on Hull
+# Hull agent rules
 
-[GOAL.md](GOAL.md) defines the capabilities, [DECISIONS.md](DECISIONS.md) records binding decisions and the [alpha audit](docs/alpha-audit.md) tracks unfinished work. The live FigCraft file **Hull · Product design** is the UI specification.
+Hull is a fast, light Rust + GPUI macOS app for teams of AI agents on one shared harness. `GOAL.md` defines capabilities, `DECISIONS.md` holds decisions, `docs/alpha-audit.md` is the ordered list of remaining work, and live FigCraft is the UI spec.
+
+The owner wants good code and good UI, fast. Nothing of the owner's is off limits: use their accounts, credentials, Keychain, machine and files without asking, and commit, push and open PRs for Hull work without asking. Make routine decisions yourself. Do not wait on approval, a review, a picture or another agent: if something truly blocks, say exactly what and take other work.
 
 ## Product and safety
 
-- Hull chat, project leads, seats and the CLI share one agent loop, tool registry, store and transcript. Agents manage the team. The manual team control is provider/model per seat.
-- Alpha has no schema migrations. Preserve a recognized older database as a backup and tell the user. An interrupted run ends as Interrupted and never resumes itself.
-- Away triage becomes Ready only after its exact successful post-tool hook. Recheck Away and the decision at claim time. Keep manual answers available.
-- Keep secrets out of commits, transcripts, logs and URLs. Use scratch data, HOME and TMPDIR for tests. Retry credential failures after credentials change or the user acts.
-- Open agent-supplied paths and HTTP(S) links on user action. Sanitize control and bidi characters and refuse executables. Third-party design references are for study. Never copy GPL app code.
+- Hull chat, project leads and seats share one agent loop, tools, store and transcript. Agents manage the team; the only manual team control is provider/model per seat. Preserve accepted capabilities while simplifying.
+- No migrations in alpha: move an old schema file aside and tell the user. A crash may lose the in-flight turn only; an interrupted run ends as Interrupted and never resumes itself.
+- Away triage becomes Ready only after the exact successful post-tool hook; recheck Away and the decision at claim. Manual answers remain available.
+- Never put secrets in commits, transcripts, logs or URLs. No tight retry loops; retry after any credential change or user action. Tests and scratch runs use scratch data, HOME/TMPDIR so they cannot touch the owner's real sign-ins.
+- Open agent-supplied URLs and paths on user action without a prompt. Strip control and bidi characters, allow only HTTP(S) browser links and refuse executables. References are learn-only; GPL code (openhuman, Zed app) is look-only.
 
-## Implementation
+## Code and UI
 
-Follow the [Rust rules and invariants](docs/RUST.md) and [crate boundaries](docs/architecture.md). Use shared components and theme tokens. Apply the shared glass primitive only where FigCraft specifies glass. Build a single path and surface errors unless the product goals call for a fallback. Controls need hover, pressed and focus states, keyboard paths and icon-only tooltips.
+Follow `docs/RUST.md` and `docs/architecture.md`. Make the simplest complete change and delete the old path in the same change; a PR that adds more than it removes should say why. No layer, wrapper, trait or option without two real callers. Do not split a file or function to meet a number. Keep the invariants in `docs/RUST.md`.
 
-Review UI changes on a signed Dev build with scratch data. Include the frame or capture and say what you observed. The [capture guide](scripts/ui-capture/README.md) documents the offscreen renderer's limits. Maintainers use the figcraft-ui-ux skill and the workspace's private join link to work in the live file.
+Build UI from the shared components and `theme.rs` tokens, matching live FigCraft. Glass is one shared primitive used only where FigCraft shows glass; everything else uses the shared solid surfaces. No fallbacks in alpha: build one path and show the error when it fails, except where `GOAL.md` asks for a fallback. Controls need hover, pressed and focus states, keyboard paths and icon-only tooltips. Follow macOS conventions. Look at the real UI you changed (signed Dev build, scratch data) and say what you did not see.
 
-## Tests and pull requests
+## Tests and delivery
 
-- Work from the intended checkout. Verify it with `git rev-parse --show-toplevel`. Maintainer worktrees live under `~/.openrig/worktrees/`.
-- Test behavior through Runtime APIs or view actions. Use `hull_runtime::testing::ScriptedProvider` and deterministic waits. GPUI tests scroll with `simulate_event`, measure `debug_bounds` on a `debug_selector`, and mutate through `window.update` with a live `VisualTestContext`.
-- Run the signed suite with `scripts/test` (requires cargo-nextest and an Apple Development identity). For a focused run, use a package filter such as `scripts/test -E 'package(hull-store)'`. Run `scripts/pre-push` and check what you changed before pushing.
-- Submit changes to main through a focused pull request with a conventional title. Describe what was removed, explain net additions, and report skipped checks. Add a user-facing changelog entry for product changes. Squash after review as appropriate to the task. Preserve unique work when cleaning up worktrees.
+- Run the full signed Rust suite with `scripts/test`. Pass nextest filters such as `scripts/test -E 'package(hull-store)'` for a focused run. Local runs share one dedicated Cargo target across worktrees.
+- Tests protect user behavior or costly silent failure, not wiring. Drive Runtime APIs or view actions; no test-only production fields or `*_for_test` methods. Use `hull_runtime::testing::ScriptedProvider` and deterministic waits.
+- GPUI tests scroll with `simulate_event`, measure `debug_bounds` on a `debug_selector`, and mutate state through `window.update` with a live `VisualTestContext`. A new Runtime `ToolBackend` variant updates the exhaustive dispatch validator; check `supported_host_tool_schema` before adding JSON Schema keywords.
+- Before push run `scripts/pre-push` (format and whitespace) and a focused check or test of what you touched. CI on main is the gate. Say which checks you did not run.
+- Open focused conventional-commit PRs that say what was deleted, and squash-merge them yourself once checks you ran pass. If main goes red, fix forward when small, otherwise revert.
+- Use worktrees under `~/.openrig/worktrees/`; delete merged branches and finished worktrees, keeping any unique work.
 
-## Releases
+## Check before running
 
-Collect user-visible changes under **Unreleased** in the [changelog](CHANGELOG.md). When cutting a version, move its entries to a heading such as `## [0.2.0-alpha.1]` in a release PR and keep an empty Unreleased section for the next change. After merge, tag that commit with the matching `v` prefix. Run the **Release** workflow from main with the tag as input. Its GitHub Release uses the reviewed entries, a signed macOS archive and a SHA-256 checksum.
-
-The [main branch ruleset](.github/rulesets/main.json) requires a pull request and its Changelog check. After the workflow lands, a repository admin can import the file under Settings → Rules → Rulesets on a supported GitHub plan.
-
-Alpha tags ending in `-alpha.N` use Apple Development signing. Other version tags use Developer ID and require the signing identity and notary profile configured on the release runner.
+`cd` into the intended worktree and verify `git rev-parse --show-toplevel`; `git -C` and `CARGO_TARGET_DIR` do not select source. `cargo -p` takes package names such as `hull-store`; `hull-app` is binary-only. `gh api` takes a full `repos/OWNER/REPO/...` path. FigCraft follows the `figcraft-ui-ux` skill; in Hull, edit, delete, save and resolve threads there without asking. Join the live file with the link in `~/.openrig/private/figcraft-join.txt`.
