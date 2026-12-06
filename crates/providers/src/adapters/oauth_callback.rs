@@ -48,15 +48,7 @@ pub(super) async fn parse_callback(
     redirect_uri: &str,
 ) -> Result<Callback, ()> {
     let parsed = parse_callback_request(&mut stream, redirect_uri).await;
-    let (status, message) = if parsed.is_ok() {
-        ("200 OK", "Hull sign-in received. Return to Hull.")
-    } else {
-        ("400 Bad Request", "Sign-in request rejected.")
-    };
-    let reply = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{message}",
-        message.len()
-    );
+    let reply = hull_core::sign_in_page::sign_in_response(parsed.is_ok());
     if let Err(error) = stream.write_all(reply.as_bytes()).await {
         tracing::warn!(kind = ?error.kind(), "could not send sign-in callback response");
     }

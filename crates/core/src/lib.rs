@@ -15,6 +15,7 @@ pub mod scope;
 pub mod seat_model;
 pub mod seat_view;
 pub mod seat_working_directory;
+pub mod sign_in_page;
 pub mod todo;
 pub mod usage;
 pub mod user_profile;
