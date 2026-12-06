@@ -2,6 +2,7 @@ use super::{
     CandidateInstallState, DiscoverSkillsView, safe_path_text, safe_text,
     source::{candidate_source_url, valid_commit},
 };
+use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
@@ -110,7 +111,7 @@ fn open_install_dialog(
         (app.focus_handle(), Rc::new(Cell::new(false))),
         (app.focus_handle(), Rc::new(Cell::new(false))),
     ];
-    window.open_dialog(app, move |dialog, _, app| {
+    window.open_owned_dialog(app, move |dialog, _, app| {
         let scroll = scroll.clone();
         let focus = focus.clone();
         let Some(view) = weak.upgrade() else {
@@ -119,8 +120,8 @@ fn open_install_dialog(
         let dialog = dialog
             .title("Add skill")
             .width(px(crate::components::STANDARD_DIALOG_WIDTH));
-        let footer =
-            DialogFooter::new().child(crate::components::dialog_close_action("Cancel", false));
+        let footer = crate::components::dialog_footer(app)
+            .child(crate::components::dialog_close_action("Cancel", false));
         if context.is_cancelled() {
             return dialog
                 .child("Reopen this skill in the current project to check its destination.")

@@ -420,7 +420,7 @@ pub const PAGE_TITLE_LINE: f32 = 28.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 pub(crate) const INPUT_RADIUS: f32 = 11.0;
 pub const SURFACE_RADIUS: f32 = 8.0;
-pub(crate) const MENU_RADIUS: f32 = 14.0;
+pub(crate) const MENU_RADIUS: f32 = gpui_component::MENU_RADIUS;
 pub const COMPOSER_RADIUS: f32 = 12.0;
 
 pub const WELCOME_CARD_HEIGHT: f32 = 59.0;

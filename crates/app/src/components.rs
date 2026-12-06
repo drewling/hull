@@ -16,6 +16,27 @@ pub(crate) const DIALOG_SECONDARY_ACTION_WIDTH: f32 = 68.0;
 pub(crate) const STANDARD_DIALOG_WIDTH: f32 = 504.0;
 pub(crate) const FOCUS_REVEAL_INSET: f32 = crate::theme::spacing::XXS;
 
+/// Horizontal inset every dialog uses; the footer separator reaches back over it.
+pub(crate) const DIALOG_INSET: f32 = 24.0;
+
+/// A dialog footer with FigCraft's full-width separator above the actions.
+pub(crate) fn dialog_footer(cx: &gpui::App) -> gpui_component::dialog::DialogFooter {
+    use gpui::{ParentElement as _, Styled as _};
+    gpui_component::dialog::DialogFooter::new()
+        .relative()
+        .pt(px(DIALOG_INSET - 1.))
+        .pb(px(DIALOG_INSET))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(px(-DIALOG_INSET))
+                .right(px(-DIALOG_INSET))
+                .h(px(1.))
+                .bg(cx.hull_theme().border),
+        )
+}
+
 pub(crate) fn dialog_close_action(
     label: &'static str,
     disabled: bool,

@@ -304,7 +304,6 @@ impl RoutinesView {
                 }
                 dialog
                     .title(title)
-                    .px(px(24.0))
                     .width(px(ROUTINES_EDITOR_MAX_WIDTH))
                     .keyboard(true)
                     .overlay_closable(false)

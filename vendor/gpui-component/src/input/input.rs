@@ -916,7 +916,14 @@ impl RenderOnce for Input {
                 styles.focused(|style| {
                     style.when(
                         self.appearance && self.bordered && self.focus_bordered,
-                        |style| style.border_1().border_color(cx.theme().ring),
+                        // A caller's border colour (the invalid state) stays visible while focused.
+                        |style| {
+                            style
+                                .border_1()
+                                .when(self.style.border_color.is_none(), |style| {
+                                    style.border_color(cx.theme().ring)
+                                })
+                        },
                     )
                 })
             })
