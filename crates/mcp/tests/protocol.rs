@@ -278,6 +278,7 @@ async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying
         session_key(project),
         endpoint,
         hull_mcp::HttpHeaders::default(),
+        None,
         CancellationToken::new(),
     )
     .await
@@ -304,6 +305,7 @@ async fn two_calls_to_a_slow_tool_run_at_the_same_time() {
         session_key(project),
         format!("http://127.0.0.1:{port}/mcp"),
         hull_mcp::HttpHeaders::default(),
+        None,
         CancellationToken::new(),
     )
     .await
@@ -321,4 +323,32 @@ async fn two_calls_to_a_slow_tool_run_at_the_same_time() {
 
     first.unwrap();
     second.unwrap();
+}
+
+#[tokio::test]
+async fn a_401_from_the_server_is_reported_as_needing_sign_in() {
+    if !python_available() {
+        eprintln!("skipped: python3 not found on PATH");
+        return;
+    }
+    let root = temp_root();
+    let auth_log = root.join("auth.log");
+    let (_child, port) = start_http_fixture(&[
+        ("MCP_EXPECT_BEARER", "secret".as_ref()),
+        ("MCP_AUTH_LOG", auth_log.as_os_str()),
+    ])
+    .await;
+
+    let result = McpSession::connect_http(
+        session_key(ProjectId::new()),
+        format!("http://127.0.0.1:{port}/mcp"),
+        hull_mcp::HttpHeaders::default(),
+        Some(&root.join("auth")),
+        CancellationToken::new(),
+    )
+    .await;
+
+    assert!(
+        matches!(result, Err(hull_mcp::McpError::Caused { context, .. }) if matches!(*context, hull_mcp::McpError::SignInNeeded))
+    );
 }

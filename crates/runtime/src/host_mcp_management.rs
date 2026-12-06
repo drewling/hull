@@ -50,12 +50,16 @@ impl Runtime {
                         .any(|session| session.key().server() == name)
                 {
                     HostMcpRecordedStatus::Registered
-                } else if server_enabled(&server)
-                    && failures
-                        .get(&None)
-                        .is_some_and(|entries| entries.iter().any(|entry| entry.server == name))
+                } else if let Some(failure) = failures
+                    .get(&None)
+                    .and_then(|entries| entries.iter().find(|entry| entry.server == name))
+                    .filter(|_| server_enabled(&server))
                 {
-                    HostMcpRecordedStatus::Skipped
+                    if failure.reason == crate::tools::SIGN_IN_NEEDED {
+                        HostMcpRecordedStatus::NeedsSignIn
+                    } else {
+                        HostMcpRecordedStatus::Skipped
+                    }
                 } else {
                     HostMcpRecordedStatus::NotObserved
                 };
@@ -98,6 +102,48 @@ impl Runtime {
             Ok(changes)
         })
         .await
+    }
+
+    /// Signs in to a host HTTP server in the browser, then reconnects it. The wait for the
+    /// browser does not hold the MCP mutation gate.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::McpSignInFailed`] when sign-in does not complete and
+    /// [`RuntimeError::McpSavedRefreshFailed`] when the reconnect fails.
+    pub async fn sign_in_host_mcp(&self, name: String) -> Result<(), RuntimeError> {
+        let operation = self.begin_public_operation()?;
+        let directory = self.host_mcp_directory()?;
+        let runtime = self.clone();
+        tokio::spawn(async move {
+            let _operation = operation;
+            let registry_dir = directory.clone();
+            let endpoint = runtime
+                .blocking_call(move || read_registry(&registry_dir))
+                .await?
+                .get(&name)
+                .and_then(|server| server.get("url")?.as_str().map(str::to_owned))
+                .ok_or(RuntimeError::McpRegistryChanged)?;
+            hull_mcp::sign_in(
+                &endpoint,
+                &crate::host_mcp_lifecycle::auth_directory(&directory),
+                crate::auth::launch_browser,
+            )
+            .await
+            .map_err(|_| RuntimeError::McpSignInFailed)?;
+            let _permit = runtime
+                .inner
+                .host_mcp_mutation_gate
+                .acquire()
+                .await
+                .map_err(|_| RuntimeError::ShuttingDown)?;
+            runtime.ensure_host_mcp_refresh_available()?;
+            runtime
+                .refresh_host_mcp()
+                .await
+                .map_err(|_| RuntimeError::McpSavedRefreshFailed)
+        })
+        .await
+        .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     /// Sets the enabled flag only if the displayed entry still matches.

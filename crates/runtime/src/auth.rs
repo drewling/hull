@@ -523,7 +523,7 @@ where
         .inspect_err(|_| log_auth_failure("browser", "browser_open_failed"))
 }
 
-fn launch_browser(url: &str) -> Result<bool, std::io::Error> {
+pub(crate) fn launch_browser(url: &str) -> Result<bool, std::io::Error> {
     let mut command = Command::new("open");
     let status = command
         .arg(url)

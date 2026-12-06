@@ -5,12 +5,16 @@
 //! transport dispatch. A transport error or cancellation after that point is uncertain and is
 //! never retried here. Calls share one connection and run concurrently.
 
+mod oauth;
+
+pub use oauth::sign_in;
+
 use std::{
     collections::HashMap,
     error::Error as StdError,
     ffi::OsString,
     fmt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -26,7 +30,10 @@ use rmcp::{
     ClientHandler, ClientLifecycleMode, ClientServiceExt, Peer, RoleClient,
     model::{CallToolRequestParams, ProtocolVersion},
     service::{NotificationContext, RunningService},
-    transport::{StreamableHttpClientTransport, TokioChildProcess, TransportAdapterIdentity},
+    transport::{
+        StreamableHttpClientTransport, TokioChildProcess, TransportAdapterIdentity,
+        auth::AuthClient,
+    },
 };
 use thiserror::Error;
 use tokio::{
@@ -156,6 +163,11 @@ struct Catalog {
 pub enum McpError {
     #[error("MCP connection failed: {0}")]
     Connection(String),
+    /// The server answered 401: it needs [`sign_in`] first.
+    #[error("MCP server needs sign-in")]
+    SignInNeeded,
+    #[error("MCP sign-in failed: {0}")]
+    SignIn(String),
     #[error("MCP discovery failed: {0}")]
     Discovery(String),
     #[error("MCP call failed after dispatch: {0}")]
@@ -213,6 +225,16 @@ impl StdError for McpErrorSource {
 }
 
 impl McpError {
+    /// True when the server rejected the connection with 401 and [`sign_in`] can fix it.
+    #[must_use]
+    pub fn needs_sign_in(&self) -> bool {
+        match self {
+            Self::SignInNeeded => true,
+            Self::Caused { context, .. } => context.needs_sign_in(),
+            _ => false,
+        }
+    }
+
     fn caused(context: Self, source: impl StdError + Send + Sync + 'static) -> Self {
         Self::Caused {
             context: Box::new(context),
@@ -252,13 +274,16 @@ impl McpSession {
     /// Connect to a Streamable HTTP MCP endpoint. `headers` are kept out
     /// of the session key and diagnostics. RMCP's expired-session POST replay
     /// is disabled because tool execution can have external side effects.
+    /// Tokens saved by [`sign_in`] under `auth_directory` are sent and refreshed.
     ///
     /// # Errors
-    /// Returns an error if the HTTP transport cannot be initialized.
+    /// Returns [`McpError::SignInNeeded`] when the server answers 401, and another error if
+    /// the HTTP transport cannot be initialized.
     pub async fn connect_http(
         key: SessionKey,
         endpoint: impl Into<Arc<str>>,
         headers: HttpHeaders,
+        auth_directory: Option<&Path>,
         cancellation: CancellationToken,
     ) -> Result<Self, McpError> {
         let endpoint = endpoint.into();
@@ -269,8 +294,21 @@ impl McpSession {
         config.reinit_on_expired_session = false;
         config.allow_stateless = false;
         config.custom_headers = headers.0;
-        let transport = StreamableHttpClientTransport::from_config(config);
-        Self::from_transport(key, transport, cancellation).await
+        let stored = match auth_directory {
+            Some(directory) => oauth::stored_manager(&endpoint, directory).await?,
+            None => None,
+        };
+        match stored {
+            Some(manager) => {
+                let client = AuthClient::new(reqwest::Client::new(), manager);
+                let transport = StreamableHttpClientTransport::with_client(client, config);
+                Self::from_transport(key, transport, cancellation).await
+            }
+            None => {
+                let transport = StreamableHttpClientTransport::from_config(config);
+                Self::from_transport(key, transport, cancellation).await
+            }
+        }
     }
 
     async fn from_transport<T, E>(
@@ -293,7 +331,12 @@ impl McpSession {
             () = cancellation.cancelled() => Err(McpError::Closed),
             result = handler.serve_with_lifecycle(transport, lifecycle) => {
                 result.map_err(|source| {
-                    McpError::caused(McpError::Connection("MCP initialization failed".into()), source)
+                    let context = if source.is_authorization_required() {
+                        McpError::SignInNeeded
+                    } else {
+                        McpError::Connection("MCP initialization failed".into())
+                    };
+                    McpError::caused(context, source)
                 })
             }
         }?;

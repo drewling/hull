@@ -42,6 +42,7 @@ grep-searcher = "=0.1.17"
 ignore = "=0.4.33"
 getrandom = { version = "=0.4.3", features = ["std"] }
 hmac = { version = "=0.13.0", default-features = false }
+async-trait = "=0.1.92"
 http = "=1.5.0"
 httpdate = "=1.0.3"
 html2md-rs = "=0.10.2"
@@ -50,7 +51,7 @@ libc = "=0.2.191"
 jsonwebtoken = { version = "=11.1.0", default-features = false, features = ["rust_crypto"] }
 reqwest = { version = "=0.13.5", default-features = false, features = ["form", "http2", "json", "rustls", "stream", "system-proxy"] }
 rquickjs = { version = "=0.14.0", default-features = false, features = ["std"] }
-rmcp = { version = "=3.7.0", default-features = false, features = ["client", "reqwest", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "=3.7.0", default-features = false, features = ["auth", "client", "reqwest", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"

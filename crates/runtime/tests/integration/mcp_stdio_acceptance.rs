@@ -322,13 +322,15 @@ fn stdio_registration(
 async fn start_http_fixture(
     call_log: &Path,
     call_gate: Option<std::net::SocketAddr>,
+    environment: &[(&str, &Path)],
 ) -> (tokio::process::Child, String) {
     let mut command = Command::new("python3");
     command
         .arg(fixture())
         .arg("http")
         .env("MCP_CALL_LOG", call_log)
-        .env_remove("MCP_CALL_GATE");
+        .env_remove("MCP_CALL_GATE")
+        .envs(environment.iter().copied());
     if let Some(address) = call_gate {
         command.env("MCP_CALL_GATE", address.to_string());
     }
@@ -436,7 +438,7 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
     );
 
     let http_log = root.path().join("http-calls.jsonl");
-    let (mut http_child, endpoint) = start_http_fixture(&http_log, None).await;
+    let (mut http_child, endpoint) = start_http_fixture(&http_log, None, &[]).await;
     let http_project = ProjectId::new();
     let registration = McpServerRegistration::streamable_http(
         http_project,
