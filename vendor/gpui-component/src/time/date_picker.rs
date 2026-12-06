@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 use gpui::{
     App, AppContext, Bounds, ClickEvent, Context, ElementId, Empty, Entity, EventEmitter,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
     ParentElement as _, Pixels, Render, RenderOnce, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, Subscription, Window, deferred, div, prelude::FluentBuilder as _, px,
 };
+use jiff::civil::{self, Weekday};
 use rust_i18n::t;
 
 use crate::ThemeStyled as _;
@@ -50,18 +50,18 @@ pub enum DatePickerEvent {
 /// [`DatePickerState::default_time`], `00:00` unless configured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DateTime {
-    Single(Option<NaiveDateTime>),
-    Range(Option<NaiveDateTime>, Option<NaiveDateTime>),
+    Single(Option<civil::DateTime>),
+    Range(Option<civil::DateTime>, Option<civil::DateTime>),
 }
 
-impl From<NaiveDateTime> for DateTime {
-    fn from(value: NaiveDateTime) -> Self {
+impl From<civil::DateTime> for DateTime {
+    fn from(value: civil::DateTime) -> Self {
         Self::Single(Some(value))
     }
 }
 
-impl From<(NaiveDateTime, NaiveDateTime)> for DateTime {
-    fn from((start, end): (NaiveDateTime, NaiveDateTime)) -> Self {
+impl From<(civil::DateTime, civil::DateTime)> for DateTime {
+    fn from((start, end): (civil::DateTime, civil::DateTime)) -> Self {
         Self::Range(Some(start), Some(end))
     }
 }
@@ -75,13 +75,13 @@ impl DateTime {
         self.date().is_complete()
     }
 
-    pub fn start(&self) -> Option<NaiveDateTime> {
+    pub fn start(&self) -> Option<civil::DateTime> {
         match self {
             Self::Single(v) | Self::Range(v, _) => *v,
         }
     }
 
-    pub fn end(&self) -> Option<NaiveDateTime> {
+    pub fn end(&self) -> Option<civil::DateTime> {
         match self {
             Self::Range(_, v) => *v,
             Self::Single(_) => None,
@@ -99,9 +99,9 @@ impl DateTime {
     /// Format a complete value, joining a range with ` - `.
     pub fn format(&self, format: &str) -> Option<SharedString> {
         match self {
-            Self::Single(Some(v)) => Some(v.format(format).to_string().into()),
+            Self::Single(Some(v)) => Some(v.strftime(format).to_string().into()),
             Self::Range(Some(a), Some(b)) => {
-                Some(format!("{} - {}", a.format(format), b.format(format)).into())
+                Some(format!("{} - {}", a.strftime(format), b.strftime(format)).into())
             }
             _ => None,
         }
@@ -111,8 +111,8 @@ impl DateTime {
 /// Preset value for DateRangePreset.
 #[derive(Clone)]
 pub enum DateRangePresetValue {
-    Single(NaiveDate),
-    Range(NaiveDate, NaiveDate),
+    Single(civil::Date),
+    Range(civil::Date, civil::Date),
     DateTime(DateTime),
 }
 
@@ -125,14 +125,14 @@ pub struct DateRangePreset {
 
 impl DateRangePreset {
     /// Creates a new DateRangePreset with a date.
-    pub fn single(label: impl Into<SharedString>, date: NaiveDate) -> Self {
+    pub fn single(label: impl Into<SharedString>, date: civil::Date) -> Self {
         DateRangePreset {
             label: label.into(),
             value: DateRangePresetValue::Single(date),
         }
     }
     /// Creates a new DateRangePreset with a range of dates.
-    pub fn range(label: impl Into<SharedString>, start: NaiveDate, end: NaiveDate) -> Self {
+    pub fn range(label: impl Into<SharedString>, start: civil::Date, end: civil::Date) -> Self {
         DateRangePreset {
             label: label.into(),
             value: DateRangePresetValue::Range(start, end),
@@ -155,25 +155,23 @@ pub struct DatePickerState {
     date: Date,
     open: bool,
     calendar: Entity<CalendarState>,
-    popup_scroll: gpui::ScrollHandle,
     date_format: Option<SharedString>,
     number_of_months: usize,
     disabled_matcher: Option<Rc<Matcher>>,
     /// `None` edits dates only.
     time_precision: Option<TimePrecision>,
     hour_cycle: HourCycle,
-    default_time: NaiveTime,
-    start_time: NaiveTime,
+    default_time: civil::Time,
+    start_time: civil::Time,
     /// The time of a range's end. Only [`DatePickerState::set_date_time`]
     /// sets it, since a range picker edits dates only.
-    end_time: NaiveTime,
+    end_time: civil::Time,
     time_field: Entity<TimeFieldState>,
     time_field_pushed: bool,
     _subscriptions: Vec<Subscription>,
     /// The first day of the week. Defaults to Sunday.
     first_day_of_week: Weekday,
     bounds: Bounds<Pixels>,
-    trigger_visible: bool,
 }
 
 impl Focusable for DatePickerState {
@@ -201,11 +199,9 @@ impl DatePickerState {
             Date::Single(None)
         };
 
-        let popup_scroll = gpui::ScrollHandle::new();
         let calendar = cx.new(|cx| {
             let mut this = CalendarState::new(window, cx);
             this.set_date(date, window, cx);
-            this.set_outer_scroll(popup_scroll.clone());
             this
         });
         let time_field = cx.new(|cx| TimeFieldState::new(window, cx));
@@ -236,22 +232,20 @@ impl DatePickerState {
             focus_handle: cx.focus_handle(),
             date,
             calendar,
-            popup_scroll,
             open: false,
             date_format: None,
             number_of_months: 1,
             disabled_matcher: None,
             time_precision: None,
             hour_cycle: HourCycle::default(),
-            default_time: NaiveTime::MIN,
-            start_time: NaiveTime::MIN,
-            end_time: NaiveTime::MIN,
+            default_time: civil::Time::midnight(),
+            start_time: civil::Time::midnight(),
+            end_time: civil::Time::midnight(),
             time_field,
             time_field_pushed: false,
             _subscriptions,
-            first_day_of_week: Weekday::Sun,
+            first_day_of_week: Weekday::Sunday,
             bounds: Bounds::default(),
-            trigger_visible: false,
         }
     }
 
@@ -289,7 +283,7 @@ impl DatePickerState {
     }
 
     /// Set the time given to a date before the user edits it, default: `00:00`.
-    pub fn default_time(mut self, time: NaiveTime) -> Self {
+    pub fn default_time(mut self, time: civil::Time) -> Self {
         let time = self.truncate_time(time);
         self.default_time = time;
         self.start_time = time;
@@ -318,10 +312,10 @@ impl DatePickerState {
     /// Get the value, combining the date with its time of day.
     pub fn date_time(&self) -> DateTime {
         match self.date {
-            Date::Single(date) => DateTime::Single(date.map(|d| d.and_time(self.start_time))),
+            Date::Single(date) => DateTime::Single(date.map(|d| d.to_datetime(self.start_time))),
             Date::Range(start, end) => DateTime::Range(
-                start.map(|d| d.and_time(self.start_time)),
-                end.map(|d| d.and_time(self.end_time)),
+                start.map(|d| d.to_datetime(self.start_time)),
+                end.map(|d| d.to_datetime(self.end_time)),
             ),
         }
     }
@@ -366,15 +360,15 @@ impl DatePickerState {
         self.time_precision.filter(|_| self.date.is_single())
     }
 
-    fn truncate_time(&self, time: NaiveTime) -> NaiveTime {
+    fn truncate_time(&self, time: civil::Time) -> civil::Time {
         self.time_precision
             .map_or(time, |precision| precision.truncate(time))
     }
 
     fn set_times(
         &mut self,
-        start: NaiveTime,
-        end: NaiveTime,
+        start: civil::Time,
+        end: civil::Time,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -450,31 +444,9 @@ impl DatePickerState {
     fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !open {
             self.focus_back_if_need(window, cx);
-        } else {
-            self.popup_scroll.set_offset(gpui::point(px(0.), px(0.)));
-            let keyboard = window.last_input_was_keyboard();
-            self.calendar
-                .update(cx, |calendar, cx| calendar.open_popup(false, window, cx));
-            if keyboard {
-                cx.on_next_frame(window, |this, window, cx| {
-                    if this.open && this.focus_handle.is_focused(window) {
-                        this.calendar
-                            .update(cx, |calendar, cx| calendar.open_popup(true, window, cx));
-                    }
-                });
-            }
         }
         self.open = open;
         cx.notify();
-    }
-
-    /// Dismisses the open calendar before its containing dialog handles Escape.
-    pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.open {
-            return false;
-        }
-        self.set_open(false, window, cx);
-        true
     }
 
     fn on_escape(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
@@ -501,11 +473,8 @@ impl DatePickerState {
         }
 
         if let Some(focused) = window.focused(cx) {
-            let calendar_focus = &self.calendar.read(cx).focus_handle;
             if focused.contains(&self.focus_handle, window)
                 || self.focus_handle.contains_focused(window, cx)
-                || focused == *calendar_focus
-                || calendar_focus.contains_focused(window, cx)
             {
                 self.focus_handle.focus(window, cx);
             }
@@ -676,7 +645,6 @@ impl DatePicker {
 
     fn render_time_field(size: Size, state: &DatePickerState, cx: &App) -> impl IntoElement {
         h_flex()
-            .flex_shrink_0()
             .map(|this| match size {
                 Size::Small => this.mt_2().pt_2(),
                 _ => this.mt_3().pt_3(),
@@ -708,11 +676,6 @@ impl RenderOnce for DatePicker {
             state.sync_children(window, cx);
         });
         let month_count = self.number_of_months.max(1) as f32;
-        let calendar_width = px(match self.size {
-            Size::Small => 196.,
-            Size::Large => 280.,
-            _ => 224.,
-        }) * month_count;
 
         // This for keep focus border style, when click on the popup.
         let is_focused = self.focus_handle(cx).contains_focused(window, cx);
@@ -725,44 +688,13 @@ impl RenderOnce for DatePicker {
         let display_title = state
             .date_time()
             .format(&state.display_format())
-            .unwrap_or(placeholder.clone());
+            .unwrap_or(placeholder);
 
         let (bg, fg) = input_style(self.disabled, cx);
 
         let picker_state = self.state.clone();
-        let available = gpui_base::Positioner::available_size(window, px(8.));
-        let calendar_height = available.height;
-        let rem = window.rem_size();
-        let row_height = rem
-            * match self.size {
-                Size::Small => 1.75,
-                Size::Large => 2.5,
-                _ => 2.,
-            };
-        let padding = rem * 1.5;
-        let time_height = if state.edited_time_precision().is_some() {
-            px(1.)
-                + rem
-                    * match self.size {
-                        Size::Small => 2.5,
-                        Size::Large => 4.25,
-                        Size::Medium => 3.5,
-                        Size::XSmall => 2.75,
-                        Size::Size(_) => 3.,
-                    }
-        } else {
-            px(0.)
-        };
-        let preset_height = self
-            .presets
-            .as_ref()
-            .map_or(px(0.), |presets| rem * (2. * presets.len() as f32));
-        let pin_calendar_header = self.number_of_months <= 1
-            && calendar_height >= padding + row_height * 3. + rem * 0.125 + time_height
-            && calendar_height >= padding + preset_height;
 
         BaseDatePicker::new(self.id, &state.focus_handle)
-            .aria_label("Date")
             .open(state.open)
             .when(state.date.is_some(), |this| {
                 this.aria_value(display_title.clone())
@@ -778,26 +710,7 @@ impl RenderOnce for DatePicker {
             .relative()
             .on_prepaint({
                 let state = self.state.clone();
-                move |bounds, window, cx| {
-                    let visible = bounds.intersects(&window.content_mask().bounds);
-                    let dismiss = state.update(cx, |state, _| {
-                        state.bounds = bounds;
-                        state.trigger_visible = visible;
-                        state.open && !visible
-                    });
-                    if dismiss {
-                        let state = state.downgrade();
-                        window.defer(cx, move |window, cx| {
-                            if let Some(state) = state.upgrade() {
-                                state.update(cx, |state, cx| {
-                                    if state.open && !state.trigger_visible {
-                                        state.dismiss(window, cx);
-                                    }
-                                });
-                            }
-                        });
-                    }
-                }
+                move |bounds, _, cx| state.update(cx, |state, _| state.bounds = bounds)
             })
             .input_text_size(self.size)
             .refine_style(&self.style)
@@ -877,16 +790,9 @@ impl RenderOnce for DatePicker {
                         ("date-picker-popup", self.state.entity_id()),
                         state.bounds,
                         div()
-                            .id("date-picker-calendar-scroll")
-                            .max_h(calendar_height)
-                            .max_w(available.width)
-                            .track_scroll(&state.popup_scroll)
-                            .overflow_x_scroll()
-                            .overflow_y_scroll()
                             .occlude()
                             .p_3()
                             .popover_style(cx)
-                            .on_action(window.listener_for(&self.state, DatePickerState::on_escape))
                             .on_mouse_up_out(
                                 MouseButton::Left,
                                 window.listener_for(&self.state, |view, _, window, cx| {
@@ -896,8 +802,7 @@ impl RenderOnce for DatePicker {
                             .child(
                                 h_flex()
                                     .gap_3()
-                                    .min_w(calendar_width)
-                                    .flex_none()
+                                    .h_full()
                                     .items_start()
                                     .when_some(self.presets.clone(), |this, presets| {
                                         this.child(v_flex().my_1().gap_2().justify_end().children(
@@ -918,20 +823,22 @@ impl RenderOnce for DatePicker {
                                     })
                                     .child(
                                         v_flex()
-                                            .when(pin_calendar_header, |column| {
-                                                column.max_h(calendar_height - padding).min_h_0()
-                                            })
                                             .child(
                                                 Calendar::new(&state.calendar)
                                                     .number_of_months(self.number_of_months)
                                                     .first_day_of_week(state.first_day_of_week)
                                                     .border_0()
-                                                    .when(pin_calendar_header, |calendar| {
-                                                        calendar.min_h_0().flex_1()
-                                                    })
                                                     .rounded_none()
                                                     .p_0()
-                                                    .w(calendar_width)
+                                                    .map(|this| match self.size {
+                                                        Size::Small => {
+                                                            this.w(px(196.) * month_count)
+                                                        }
+                                                        Size::Large => {
+                                                            this.w(px(280.) * month_count)
+                                                        }
+                                                        _ => this.w(px(224.) * month_count),
+                                                    })
                                                     .with_size(self.size),
                                             )
                                             .when_some(state.edited_time_precision(), |this, _| {

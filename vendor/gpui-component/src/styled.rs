@@ -9,7 +9,7 @@ pub use gpui_base::{FocusableExt, RoleOverride, StyledExt, box_shadow, h_flex, v
 use crate::ActiveTheme as _;
 
 pub(crate) const FOCUS_RING_WIDTH: Pixels = px(3.);
-const FOCUS_RING_OPACITY: f32 = 0.5;
+pub(crate) const FOCUS_RING_OPACITY: f32 = 0.5;
 /// Gap between a borderless element's edge and a focus line drawn off it, in rem.
 const FOCUS_LINE_GAP: f32 = 0.125;
 
@@ -154,15 +154,6 @@ pub trait ThemeStyled: Styled + Sized {
     /// drift apart. See [`popover_shadow`] for what the shadow is modelled on.
     fn popover_style(self, cx: &App) -> Self;
 
-    /// Apply the shared menu surface and row geometry.
-    fn menu_surface_style(self, cx: &App) -> Self;
-    /// Apply the shared menu content inset and item gap.
-    fn menu_content_style(self, cx: &App) -> Self;
-    /// Apply the shared menu row radius and horizontal inset.
-    fn menu_row_style(self, cx: &App) -> Self;
-    /// Apply the shared gap between menu icons and labels.
-    fn menu_icon_gap(self, cx: &App) -> Self;
-
     /// Round this element as far as its size allows — a circle if it is square,
     /// a pill if it is not — unless the theme squares its corners.
     ///
@@ -190,42 +181,6 @@ impl<T: Styled + Sized> ThemeStyled for T {
         Self: ParentElement,
     {
         focus_style(self, FocusLine::Edge, window, cx)
-    }
-
-    fn menu_surface_style(self, cx: &App) -> Self {
-        self.popover_style(cx)
-            .rounded(cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius))
-    }
-
-    fn menu_content_style(self, cx: &App) -> Self {
-        let content = if cx.theme().popup_menu_radius.is_some() {
-            self.p(px(4.))
-        } else {
-            self.p_1()
-        };
-        content.gap_y_1()
-    }
-
-    fn menu_row_style(self, cx: &App) -> Self {
-        let theme = cx.theme();
-        let radius = theme
-            .popup_menu_radius
-            .map(|radius| (radius - px(4.)).max(px(0.)))
-            .unwrap_or_else(|| theme.radius.min(px(8.)));
-        let row = self.rounded(radius);
-        if theme.popup_menu_radius.is_some() {
-            row.px(px(8.))
-        } else {
-            row.px_2()
-        }
-    }
-
-    fn menu_icon_gap(self, cx: &App) -> Self {
-        if cx.theme().popup_menu_radius.is_some() {
-            self.gap_x(px(8.))
-        } else {
-            self.gap_x_2()
-        }
     }
 
     fn popover_style(self, cx: &App) -> Self {
@@ -325,12 +280,21 @@ pub(crate) fn focus_style<T: Styled + ParentElement>(
     // the element's own corners.
     let radius =
         corner_radii(element.style(), rem_size).map(|value| (*value - inset).max(Pixels::ZERO));
-    element.child(focus_ring_outline(
-        Edges::all(inset),
-        radius,
-        px(1.),
-        color,
-    ))
+    element.child(
+        div()
+            .when(cfg!(test), |this| {
+                this.debug_selector(|| "focus-ring".into())
+            })
+            .flex_none()
+            .absolute()
+            .top(inset)
+            .left(inset)
+            .right(inset)
+            .bottom(inset)
+            .border_1()
+            .border_color(color)
+            .refine_style(&corner_radii_refinement(radius)),
+    )
 }
 
 /// Paint only the outside band, preserving translucent control backgrounds.
@@ -342,55 +306,22 @@ pub(crate) fn focus_ring<T: Styled + ParentElement>(
     let rem_size = window.rem_size();
     let border_widths = border_widths(element.style(), rem_size);
     let radius = corner_radii(element.style(), rem_size).map(|value| *value + FOCUS_RING_WIDTH);
-    element.child(focus_ring_outline(
-        border_widths.map(|width| -(FOCUS_RING_WIDTH + *width)),
-        radius,
-        FOCUS_RING_WIDTH,
-        color,
-    ))
-}
+    let ring_style = corner_radii_refinement(radius);
+    let inset = FOCUS_RING_WIDTH;
 
-/// The contrast outlines shared by focused Primary actions.
-pub fn primary_focus_outlines(rounding: Pixels, cx: &App) -> [gpui::Div; 3] {
-    let theme = cx.theme();
-    [
-        focus_ring_outline(
-            Edges::all(-px(3.)),
-            Corners::all(rounding + px(3.)),
-            px(3.),
-            theme.foreground,
-        ),
-        focus_ring_outline(
-            Edges::all(-px(2.)),
-            Corners::all(rounding + px(2.)),
-            px(2.),
-            theme.primary_foreground,
-        ),
-        focus_ring_outline(
-            Edges::all(px(2.)),
-            Corners::all((rounding - px(2.)).max(Pixels::ZERO)),
-            px(2.),
-            theme.foreground,
-        ),
-    ]
-}
-
-/// Shared outline painter for compound controls that supply their own ring geometry.
-pub fn focus_ring_outline(
-    insets: Edges<Pixels>,
-    radius: Corners<Pixels>,
-    width: Pixels,
-    color: Hsla,
-) -> gpui::Div {
-    div()
-        .when(cfg!(test), |this| this.debug_selector(|| "focus-ring".into()))
-        .flex_none()
-        .absolute()
-        .top(insets.top)
-        .left(insets.left)
-        .right(insets.right)
-        .bottom(insets.bottom)
-        .border(width)
-        .border_color(color)
-        .refine_style(&corner_radii_refinement(radius))
+    element.child(
+        div()
+            .when(cfg!(test), |this| {
+                this.debug_selector(|| "focus-ring".into())
+            })
+            .flex_none()
+            .absolute()
+            .top(-(inset + border_widths.top))
+            .left(-(inset + border_widths.left))
+            .right(-(inset + border_widths.right))
+            .bottom(-(inset + border_widths.bottom))
+            .border(FOCUS_RING_WIDTH)
+            .border_color(color)
+            .refine_style(&ring_style),
+    )
 }

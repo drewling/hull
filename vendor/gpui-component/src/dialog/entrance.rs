@@ -1,24 +1,26 @@
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, Window, point, px,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+    Pixels, Window, point, px,
 };
 use serde::{Deserialize, Serialize};
 
 /// The entrance presentation shared by Dialog and AlertDialog.
 ///
-/// Closing remains immediate. Reduced motion displays the final state for every option.
+/// Closing animates the surface and backdrop back out. Reduced motion displays
+/// the final state for every option, and [`DialogEntrance::None`] opens and
+/// closes in a single frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum DialogEntrance {
     /// Slide down from the window top while fading in, preserving the legacy entrance.
+    #[default]
     SlideDown,
     /// Fade in at the final position without movement.
     Fade,
-    /// Fade in while rising from just below the final position.
+    /// Fade in while settling from just above the final position.
     ///
-    /// Travel is twice the theme's medium motion distance and is limited by
-    /// the space below the resolved surface inside the window.
-    #[default]
+    /// Travel comes from the theme's short motion distance and is limited by
+    /// the space above the resolved surface inside the window.
     FadeSlide,
     /// Show the surface and backdrop immediately without entrance animation.
     None,
@@ -29,26 +31,18 @@ pub enum DialogEntrance {
 pub(super) struct EntranceSurface {
     child: AnyElement,
     travel: Pixels,
-    bottom_limit: Pixels,
+    top_limit: Pixels,
     pub(super) progress: f32,
 }
 
 impl EntranceSurface {
-    pub(super) fn new(child: AnyElement, travel: Pixels, bottom_limit: Pixels) -> Self {
+    pub(super) fn new(child: AnyElement, travel: Pixels, top_limit: Pixels) -> Self {
         Self {
             child,
             travel,
-            bottom_limit,
+            top_limit,
             progress: 0.,
         }
-    }
-}
-
-impl IntoElement for EntranceSurface {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 
@@ -83,9 +77,9 @@ impl Element for EntranceSurface {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let available = (self.bottom_limit - bounds.bottom()).max(px(0.));
+        let available = (bounds.top() - self.top_limit).max(px(0.));
         let travel = self.travel.max(px(0.)).min(available);
-        let offset = point(px(0.), travel * (1. - self.progress.clamp(0., 1.)));
+        let offset = point(px(0.), -travel * (1. - self.progress.clamp(0., 1.)));
         window.with_element_offset(offset, |window| self.child.prepaint(window, cx));
     }
 
@@ -106,6 +100,7 @@ impl Element for EntranceSurface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::IntoElement as _;
     use gpui::{
         Anchor, Context, InteractiveElement as _, ParentElement as _, Render,
         StatefulInteractiveElement as _, Styled as _, TestAppContext, div, size,
@@ -118,7 +113,7 @@ mod tests {
     }
 
     impl Render for SurfaceProbe {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
             let mut surface = EntranceSurface::new(
                 div()
                     .id("surface")
@@ -128,7 +123,7 @@ mod tests {
                     .on_click(cx.listener(|probe, _, _, _| probe.clicks += 1))
                     .into_any_element(),
                 px(8.),
-                px(384.),
+                px(16.),
             );
             surface.progress = self.progress;
             div().size_full().child(
@@ -151,9 +146,9 @@ mod tests {
         cx.simulate_resize(size(px(400.), px(400.)));
         // Requested y=200 resolves to y=84 because the surface is 300px tall.
         for (requested_y, positions) in [
-            (px(200.), [px(84.), px(84.), px(84.)]),
-            (px(20.), [px(28.), px(24.), px(20.)]),
-            (px(0.), [px(24.), px(20.), px(16.)]),
+            (px(200.), [px(76.), px(80.), px(84.)]),
+            (px(20.), [px(16.), px(18.), px(20.)]),
+            (px(0.), [px(16.), px(16.), px(16.)]),
         ] {
             for (progress, expected_y) in [0., 0.5, 1.].into_iter().zip(positions) {
                 cx.update(|window, cx| {
@@ -168,7 +163,7 @@ mod tests {
                 assert_eq!(bounds.top(), expected_y);
                 assert!(bounds.top() >= px(16.) && bounds.bottom() <= px(384.));
                 // At the beginning of the clamped entrance this point is
-                // below the resting surface, so the hitbox must travel too.
+                // above the resting surface, so the hitbox must travel too.
                 cx.simulate_click(bounds.origin + point(px(10.), px(2.)), Default::default());
             }
         }

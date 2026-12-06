@@ -1,4 +1,4 @@
-use gpui::{ParentElement as _, Styled, transparent_black};
+use gpui::{Styled, transparent_black};
 use gpui_component::{ActiveTheme as _, button::Button};
 
 use crate::composer_pill::control_glass;
@@ -34,5 +34,5 @@ pub(crate) fn glass(button: Button, tint: GlassTint) -> Button {
     button
         .bg(transparent_black())
         .border_0()
-        .child(GlassLayer(tint))
+        .underlay(GlassLayer(tint))
 }

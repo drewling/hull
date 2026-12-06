@@ -3,18 +3,13 @@ use std::rc::Rc;
 use gpui::{
     Anchor, AnyElement, App, Context, DismissEvent, Element, ElementId, Entity, FocusHandle,
     Focusable, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
-    Pixels, RenderOnce, SharedString, Styled, Window, prelude::FluentBuilder,
+    RenderOnce, SharedString, Styled, Window, prelude::FluentBuilder,
 };
 
 use crate::{Selectable, button::Button, menu::PopupMenu, popover::Popover};
 
 /// A dropdown menu trait for buttons and other interactive elements
 pub trait DropdownMenu: Styled + Selectable + InteractiveElement + IntoElement + 'static {
-    #[doc(hidden)]
-    fn bind_dropdown_focus(&mut self, _: &FocusHandle) -> bool {
-        false
-    }
-
     /// Create a dropdown menu with the given items, anchored to the TopLeft corner
     fn dropdown_menu(
         self,
@@ -35,25 +30,21 @@ pub trait DropdownMenu: Styled + Selectable + InteractiveElement + IntoElement +
     }
 }
 
-impl DropdownMenu for Button {
-    fn bind_dropdown_focus(&mut self, focus: &FocusHandle) -> bool {
-        self.focus_handle = Some(focus.clone());
-        true
-    }
-}
+impl DropdownMenu for Button {}
 
 #[derive(IntoElement)]
-pub struct DropdownMenuPopover<T: DropdownMenu> {
+pub struct DropdownMenuPopover<T: Selectable + IntoElement + 'static> {
     id: ElementId,
     anchor: Anchor,
-    offset: Option<Pixels>,
-    match_trigger_width: bool,
     trigger: T,
     builder: Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>,
     on_open_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
 }
 
-impl<T: DropdownMenu> DropdownMenuPopover<T> {
+impl<T> DropdownMenuPopover<T>
+where
+    T: Selectable + IntoElement + 'static,
+{
     fn new(
         id: ElementId,
         anchor: impl Into<Anchor>,
@@ -63,8 +54,6 @@ impl<T: DropdownMenu> DropdownMenuPopover<T> {
         Self {
             id: SharedString::from(format!("dropdown-menu:{:?}", id)).into(),
             anchor: anchor.into(),
-            offset: None,
-            match_trigger_width: false,
             trigger,
             builder: Rc::new(builder),
             on_open_change: None,
@@ -74,18 +63,6 @@ impl<T: DropdownMenu> DropdownMenuPopover<T> {
     /// Set the anchor corner for the dropdown menu popover.
     pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
         self.anchor = anchor.into();
-        self
-    }
-
-    /// Set the gap from the trigger along the popup's placement direction.
-    pub fn offset(mut self, offset: Pixels) -> Self {
-        self.offset = Some(offset);
-        self
-    }
-
-    /// Match the menu width to the measured trigger, capped by the viewport.
-    pub fn match_trigger_width(mut self, enabled: bool) -> Self {
-        self.match_trigger_width = enabled;
         self
     }
 
@@ -106,38 +83,37 @@ struct DropdownMenuState {
     menu: Option<Entity<PopupMenu>>,
 }
 
-impl<T: DropdownMenu> RenderOnce for DropdownMenuPopover<T> {
-    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
+impl<T> RenderOnce for DropdownMenuPopover<T>
+where
+    T: Selectable + IntoElement + 'static,
+{
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         TriggerFocus::new(self.id.clone(), move |trigger_focus, window, cx| {
-            let focusable = self.trigger.bind_dropdown_focus(&trigger_focus);
-            let popover = self.render_popover(trigger_focus, focusable, window, cx);
-            (popover.into_any_element(), !focusable)
+            self.render_popover(trigger_focus, window, cx)
+                .into_any_element()
         })
     }
 }
 
-impl<T: DropdownMenu> DropdownMenuPopover<T> {
+impl<T> DropdownMenuPopover<T>
+where
+    T: Selectable + IntoElement + 'static,
+{
     fn render_popover(
         self,
         trigger_focus: FocusHandle,
-        focusable: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Popover {
         let builder = self.builder.clone();
-        let match_trigger_width = self.match_trigger_width;
         let menu_state =
             window.use_keyed_state(self.id.clone(), cx, |_, _| DropdownMenuState::default());
 
         Popover::new(SharedString::from(format!("popover:{}", self.id)))
-            .toggle_on_click()
             .appearance(false)
             .overlay_closable(false)
             .trigger(self.trigger)
             .anchor(self.anchor)
-            .when_some(self.offset, |popover, offset| popover.offset(offset))
-            .match_trigger_width(match_trigger_width)
-            .constrain_height(true)
             .when_some(self.on_open_change, |this, callback| {
                 this.on_open_change(move |open, window, cx| callback(open, window, cx))
             })
@@ -154,14 +130,9 @@ impl<T: DropdownMenu> DropdownMenuPopover<T> {
                         let builder = builder.clone();
                         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
                             builder(menu, window, cx)
-                                .match_trigger_width(match_trigger_width)
-                                .scrollable(true)
                         });
                         menu.update(cx, |menu, cx| {
-                            menu.set_trigger_focus(Some(trigger_focus.clone()), cx);
-                            if focusable {
-                                menu.keyboard_return_focus = Some(trigger_focus.clone());
-                            }
+                            menu.set_trigger_focus(Some(trigger_focus.clone()), cx)
                         });
                         menu_state.update(cx, |state, _| {
                             state.menu = Some(menu.clone());
@@ -180,37 +151,29 @@ impl<T: DropdownMenu> DropdownMenuPopover<T> {
                         window
                             .subscribe(&menu, cx, {
                                 let menu_state = menu_state.downgrade();
-                                move |menu, _: &DismissEvent, window, cx| {
-                                    let Some(menu_state) = menu_state.upgrade() else {
-                                        return;
-                                    };
-                                    if !menu_state.read(cx).menu.as_ref().is_some_and(|current| current.entity_id() == menu.entity_id()) {
-                                        return;
-                                    }
+                                move |_, _: &DismissEvent, window, cx| {
                                     if let Some(popover_state) = popover_state.upgrade() {
                                         popover_state.update(cx, |state, cx| {
                                             state.dismiss(window, cx);
                                         });
                                     }
-                                    menu_state.update(cx, |state, _| {
-                                        if state.menu.as_ref().is_some_and(|current| current.entity_id() == menu.entity_id()) {
-                                            state.menu = None;
-                                        }
+                                    _ = menu_state.update(cx, |state, _| {
+                                        state.menu = None;
                                     });
                                 }
                             })
                             .detach();
 
-                        menu.clone()
+                        menu
                     }
                 };
 
-                menu.clone()
+                menu
             })
     }
 }
 
-type TriggerFocusBuild = Box<dyn FnOnce(FocusHandle, &mut Window, &mut App) -> (AnyElement, bool)>;
+type TriggerFocusBuild = Box<dyn FnOnce(FocusHandle, &mut Window, &mut App) -> AnyElement>;
 
 /// Registers a focus handle on the trigger's dispatch node without ever
 /// focusing it, so the menu opened from the trigger can resolve its shortcut
@@ -228,27 +191,19 @@ struct TriggerFocusState {
 }
 
 struct TriggerFocusFrame {
-    focus_proxy: Option<FocusHandle>,
+    focus_handle: FocusHandle,
     child: AnyElement,
 }
 
 impl TriggerFocus {
     fn new(
         id: ElementId,
-        build: impl FnOnce(FocusHandle, &mut Window, &mut App) -> (AnyElement, bool) + 'static,
+        build: impl FnOnce(FocusHandle, &mut Window, &mut App) -> AnyElement + 'static,
     ) -> Self {
         Self {
             id,
             build: Some(Box::new(build)),
         }
-    }
-}
-
-impl IntoElement for TriggerFocus {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 
@@ -281,13 +236,13 @@ impl Element for TriggerFocus {
                 (focus_handle, Some(state))
             });
         let build = self.build.take().expect("TriggerFocus is laid out once");
-        let (mut child, needs_proxy) = build(focus_handle.clone(), window, cx);
+        let mut child = build(focus_handle.clone(), window, cx);
         let layout_id = child.request_layout(window, cx);
 
         (
             layout_id,
             TriggerFocusFrame {
-                focus_proxy: needs_proxy.then_some(focus_handle),
+                focus_handle,
                 child,
             },
         )
@@ -302,9 +257,7 @@ impl Element for TriggerFocus {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(proxy) = &frame.focus_proxy {
-            window.set_focus_handle(proxy, cx);
-        }
+        window.set_focus_handle(&frame.focus_handle, cx);
         frame.child.prepaint(window, cx);
     }
 
@@ -363,54 +316,6 @@ mod tests {
         }
     }
 
-    struct WidthRoot;
-
-    impl Render for WidthRoot {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(
-                Button::new("width-trigger")
-                    .label("Choose")
-                    .w(px(240.))
-                    .h(px(30.))
-                    .dropdown_menu(|menu, _, _| menu.menu("First", Box::new(CopyText)))
-                    .match_trigger_width(true),
-            )
-        }
-    }
-
-    #[gpui::test]
-    fn matched_menu_uses_the_trigger_width(cx: &mut TestAppContext) {
-        cx.update(|cx| crate::init(cx));
-        let (_, cx) = cx.add_window_view(|_, _| WidthRoot);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.simulate_mouse_down(
-            point(px(10.), px(10.)),
-            MouseButton::Left,
-            Default::default(),
-        );
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            assert!(gpui_base::test_support::snapshots(window)
-                .iter()
-                .all(|item| item.role() != Some(gpui::Role::Menu)));
-        });
-        cx.simulate_mouse_up(
-            point(px(10.), px(10.)),
-            MouseButton::Left,
-            Default::default(),
-        );
-        cx.update(|window, cx| {
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-            let snapshots = gpui_base::test_support::snapshots(window);
-            let menu = snapshots
-                .iter()
-                .find(|item| item.role() == Some(gpui::Role::Menu))
-                .expect("menu");
-            assert_eq!(menu.bounds().size.width, px(240.));
-        });
-    }
-
     /// Records the `PopupMenu` the dropdown builds, so a test can observe
     /// its release through a weak handle.
     struct MenuProbeRoot {
@@ -453,7 +358,11 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
 
             // Click the trigger; the menu opens and is left open.
-            cx.simulate_click(point(px(10.), px(10.)), Default::default());
+            cx.simulate_mouse_down(
+                point(px(10.), px(10.)),
+                MouseButton::Left,
+                Default::default(),
+            );
             cx.run_until_parked();
             assert!(
                 menu.borrow()
@@ -496,13 +405,9 @@ mod tests {
         });
         // The popup host captures its trigger bounds on the first frame.
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.simulate_mouse_down(
-            point(px(10.), px(10.)),
-            MouseButton::Left,
-            Default::default(),
-        );
         let frames_before_open = frames.get();
-        cx.simulate_mouse_up(
+
+        cx.simulate_mouse_down(
             point(px(10.), px(10.)),
             MouseButton::Left,
             Default::default(),

@@ -1,7 +1,9 @@
 use gpui::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px, relative,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, relative,
 };
+
+use gpui_base::LogicalStyledExt as _;
 
 use crate::{
     ActiveTheme as _, StyledExt as _,
@@ -48,14 +50,11 @@ impl Styled for DialogFooter {
 
 impl RenderOnce for DialogFooter {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Mirrored in RTL: the primary action stays on the end edge.
         h_flex()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .px(px(24.))
-            .pt(px(23.))
-            .pb(px(24.))
-            .gap_3()
-            .justify_end()
+            .flex_row_dir(cx)
+            .gap_2()
+            .justify_flex_end()
             .line_height(relative(1.25))
             .rounded_b(cx.theme().radius_lg)
             .refine_style(&self.style)
@@ -101,7 +100,7 @@ impl ParentElement for DialogClose {
 
 impl RenderOnce for DialogClose {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.base
+        div().size_full().child(self.base)
     }
 }
 
@@ -128,7 +127,7 @@ impl RenderOnce for DialogAction {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let anchor = DialogDispatchAnchor::new("dialog-action-anchor", window, cx);
         div()
-            .flex_none()
+            .size_full()
             .id("dialog-action")
             .child(anchor.element())
             .on_click(move |_, window, cx| {
