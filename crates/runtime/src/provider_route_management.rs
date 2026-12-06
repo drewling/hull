@@ -384,6 +384,47 @@ impl Runtime {
         self.apply_provider_route_add(data_dir, draft, selected_model_id, document)
     }
 
+    /// Adds the subscription sign-in route for `provider` when it is not configured yet.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime cannot admit the operation or the route file cannot be saved.
+    pub fn add_subscription_route(
+        &self,
+        data_dir: &Path,
+        provider: crate::auth::AuthProvider,
+    ) -> Result<ProviderRouteSnapshot, HostProviderConfigError> {
+        let _operation = self
+            .begin_public_operation()
+            .map_err(HostProviderConfigError::Runtime)?;
+        let _writes = self
+            .inner
+            .provider_config_writes
+            .lock()
+            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
+        crate::initialize_host_provider_routes(data_dir)?;
+        let Some((_file, mut document)) = read_host_provider_route_document(data_dir)? else {
+            return Err(HostProviderConfigError::Invalid);
+        };
+        let route = crate::host_config::default_oauth_route(provider)?;
+        let routes = document["routes"]
+            .as_array_mut()
+            .ok_or(HostProviderConfigError::Invalid)?;
+        if !routes.iter().any(|existing| existing["id"] == route["id"]) {
+            routes.push(route);
+        }
+        let bytes =
+            serde_json::to_vec_pretty(&document).map_err(HostProviderConfigError::InvalidJson)?;
+        crate::host_config::write_route_config_atomically(
+            &crate::host_provider_routes_path(data_dir),
+            &bytes,
+        )
+        .map_err(HostProviderConfigError::Read)?;
+        self.refresh_host_provider_routes_admitted(data_dir)?;
+        let file =
+            read_host_provider_route_file(data_dir)?.ok_or(HostProviderConfigError::Invalid)?;
+        snapshot_from_file(file)
+    }
+
     fn apply_provider_route_add(
         &self,
         data_dir: &Path,

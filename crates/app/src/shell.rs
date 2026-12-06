@@ -396,12 +396,20 @@ impl AppShell {
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
-        let rename_subscription = cx.subscribe(&rename_input, |shell, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
+        let rename_subscription = cx.subscribe(&rename_input, |shell, _, event, cx| match event {
+            InputEvent::Change => {
                 shell.project_notice = None;
                 shell.rename_failure = None;
                 cx.notify();
             }
+            InputEvent::PressEnter { .. } => {
+                if let (Some(project), Some((_, intent))) =
+                    (shell.rename_project, shell.rename_dialog.clone())
+                {
+                    shell.save_project_rename(project, &intent, cx);
+                }
+            }
+            _ => {}
         });
         let sidebar = cx.new(|_| Sidebar::new(project_items));
         cx.subscribe_in(&sidebar, window, Self::on_sidebar_event)

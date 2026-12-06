@@ -149,7 +149,6 @@ fn folder_dialog_content(
                     &state.add_focus.1,
                 )
                 .flex_shrink_0()
-                .pr(px(spacing::XXS))
                 .child(add_folder_button(&state)),
             )
         });
@@ -184,7 +183,6 @@ fn folder_dialog_content(
             .w_full()
             .flex_1()
             .overflow_y_scrollbar()
-            .scrollbar_focus_clearance(px(spacing::XXS))
             .scroll_handle(&state.scroll)
             .child(body),
     )

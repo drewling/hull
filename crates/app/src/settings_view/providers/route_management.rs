@@ -202,6 +202,38 @@ impl RouteManagement {
         cx.notify();
     }
 
+    /// Adds a subscription sign-in row, closes the dialog and leaves Connect on the new row.
+    pub(super) fn add_subscription(
+        &mut self,
+        provider: hull_runtime::auth::AuthProvider,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        gpui_component::WindowExt::close_dialog(window, cx);
+        self.operation = RouteOperation::Adding;
+        self.notice = Some("Adding provider…");
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let result = data.add_subscription_route(provider).await;
+            this.update_in(cx, |view, window, cx| {
+                let added = result.is_ok();
+                view.provider_profiles
+                    .route_management
+                    .apply_add_result(result, window, cx);
+                if added {
+                    // Rows are built from the saved routes, so rebuild them to show Connect.
+                    let data = view.provider_profiles.data.clone();
+                    view.provider_profiles.set_data(data, cx);
+                }
+            })
+            .ok();
+        });
+        self.add_task = Some(task);
+        cx.notify();
+    }
+
     fn choose_provider(
         &mut self,
         provider: ProviderRouteSetupKind,

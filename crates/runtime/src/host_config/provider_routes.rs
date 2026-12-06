@@ -60,6 +60,23 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
   ]
 }"#;
 
+/// The seeded subscription route for `provider`, as a JSON route entry.
+pub(crate) fn default_oauth_route(
+    provider: AuthProvider,
+) -> Result<serde_json::Value, HostProviderConfigError> {
+    let id = match provider {
+        AuthProvider::OpenAi => "openai_siwc",
+        AuthProvider::Anthropic => "anthropic_subscription_oauth",
+    };
+    let defaults: serde_json::Value = serde_json::from_str(&default_oauth_routes())
+        .map_err(HostProviderConfigError::InvalidJson)?;
+    defaults["routes"]
+        .as_array()
+        .and_then(|routes| routes.iter().find(|route| route["id"] == id))
+        .cloned()
+        .ok_or(HostProviderConfigError::Invalid)
+}
+
 fn default_oauth_routes() -> String {
     DEFAULT_OAUTH_ROUTES
         .replace("OPENAI_DEFAULT_MODEL", hull_providers::DEFAULT_OPENAI_MODEL)
