@@ -930,6 +930,8 @@ pub enum BorderStyle {
     Solid = 0,
     /// A dashed border.
     Dashed = 1,
+    /// Hull patch: not a border. Marks a glass cutout quad that clears the scene.
+    Clear = 2,
 }
 
 /// A data type representing a 2 dimensional transformation that can be applied to an element.
