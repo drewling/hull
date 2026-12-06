@@ -592,3 +592,62 @@ fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disab
     window.simulate_keystrokes("escape");
     window.run_until_parked();
 }
+
+#[gpui::test]
+fn long_catalog_renders_only_visible_rows_and_keeps_keyboard_selection_in_view(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::theme::init_test_app);
+    let mut choices: Vec<_> = (0..400)
+        .map(|i| ModelPickerChoice {
+            heading: (i % 100 == 0).then(|| format!("Provider {}", i / 100)),
+            label: format!("Model {i}"),
+            route_label: Some(format!("Provider {} 1", i / 100)),
+            target: Some(ModelChoiceTarget::Configured(
+                hull_core::SeatModelRoute::new(format!("p{}:m{i}", i / 100)).expect("route"),
+            )),
+            selected: i == 250,
+            ..Default::default()
+        })
+        .collect();
+    choices.push(ModelPickerChoice {
+        label: "Manage providers…".to_owned(),
+        target: Some(ModelChoiceTarget::OpenSettings),
+        ..Default::default()
+    });
+    let (menu, window) =
+        cx.add_window_view(|window, cx| super::ModelMenu::new(choices, None, None, window, cx));
+    let labels = |window: &mut VisualTestContext| {
+        window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .filter_map(|item| item.label().map(str::to_owned))
+                .collect::<Vec<_>>()
+        })
+    };
+    for _ in 0..3 {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
+    }
+    let shown = labels(window);
+    assert!(
+        shown.iter().any(|label| label == "Model 250"),
+        "saved model is revealed"
+    );
+    assert!(
+        !shown.iter().any(|label| label == "Model 0"),
+        "rows far away are not built"
+    );
+    assert!(
+        shown.len() < 60,
+        "built {} rows for 400 models",
+        shown.len()
+    );
+    window.simulate_keystrokes("down down");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let selected = window.update(|_, cx| menu.read(cx).selected);
+    assert_eq!(selected, 252);
+    assert!(labels(window).iter().any(|label| label == "Model 252"));
+}
