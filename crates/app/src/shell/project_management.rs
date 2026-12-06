@@ -498,7 +498,17 @@ impl AppShell {
                         }
                     }
                     Ok(ProjectCommandOutcome::Saved) => {
-                        if shell.rename_project.take().is_some() {
+                        if let Some(renamed) = shell.rename_project.take() {
+                            // Seat headers read the name from here, so keep it current.
+                            let name = shell.rename_input.read(cx).value().trim().to_owned();
+                            if shell
+                                .runtime_data
+                                .as_ref()
+                                .is_some_and(|data| data.project() == renamed)
+                                && let Some(host) = shell.host_runtime_data()
+                            {
+                                shell.runtime_data = Some(host.for_project(renamed, name));
+                            }
                             shell.project_notice = None;
                             shell.rename_failure = None;
                             rename_owner = shell.rename_dialog.take().map(|(owner, _)| owner);
@@ -521,6 +531,9 @@ impl AppShell {
                 cx.update_window(window_handle, |_, window, app| {
                     use gpui_component::WindowExt as _;
                     window.close_owned_dialog(&owner, app);
+                    // An open seat view shows the project name, so refresh it.
+                    this.update(app, |shell, cx| shell.sync_seat_view(window, cx))
+                        .ok();
                 })
                 .ok();
             }

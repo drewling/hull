@@ -48,7 +48,7 @@ pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
         .hover(move |style| {
             let style = style.bg(hover_fill).border_color(hover_border);
             if keyboard_focused {
-                style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
+                style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
             } else if theme.dark {
                 style
             } else {
@@ -67,7 +67,7 @@ pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
             }
         })
         .focus_visible(move |style| {
-            style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
+            style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
         })
 }
 
@@ -318,7 +318,7 @@ pub(crate) fn select_trigger(
                 gpui_component::button::PointerBorderPlacement::Inside,
             )
             .focus_visible(move |style| {
-                style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
+                style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
             })
     })
 }

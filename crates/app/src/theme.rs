@@ -16,12 +16,15 @@ pub(crate) const WIDE_RETRY_WIDTH: f32 = 144.0;
 
 use crate::view_model::AppSeatStatus;
 
+/// Every keyboard-focus ring is the focus colour at this strength: one soft ring, no halo.
+const FOCUS_RING_ALPHA: f32 = 0.6;
+
 pub(crate) fn focus_outline(radius: f32, inset: f32, color: Rgba) -> gpui::Div {
     gpui_component::focus_ring_outline(
         gpui::Edges::all(px(inset)),
         gpui::Corners::all(px(radius)),
         px(2.),
-        color.into(),
+        color.opacity(FOCUS_RING_ALPHA).into(),
     )
 }
 
@@ -46,11 +49,14 @@ pub(crate) fn focus_ring_on<T: gpui::InteractiveElement + Styled>(
         .tab_stop(true)
         .rounded(px(CONTROL_RADIUS))
         .border_1()
-        .border_color(if focus.is_focused(window) {
-            theme.focus
-        } else {
-            rgba(0x0000_0000)
-        })
+        // Keyboard focus only: a click or a focus restored after one shows no ring.
+        .border_color(
+            if focus.is_focused(window) && window.last_input_was_keyboard() {
+                theme.focus.opacity(FOCUS_RING_ALPHA)
+            } else {
+                rgba(0x0000_0000)
+            },
+        )
 }
 
 /// Inset keyboard-focus ring for circular composer controls.
@@ -73,11 +79,9 @@ pub(crate) fn round_focus_ring(
         )
 }
 
-pub(crate) fn outer_focus_shadow(focus: Rgba, surface: Rgba) -> Vec<gpui::BoxShadow> {
-    vec![
-        gpui::BoxShadow::new(px(0.), px(0.), focus.into()).spread_radius(px(spacing::XXS)),
-        gpui::BoxShadow::new(px(0.), px(0.), surface.into()).spread_radius(px(spacing::XXXS)),
-    ]
+pub(crate) fn outer_focus_shadow(focus: Rgba) -> gpui::BoxShadow {
+    gpui::BoxShadow::new(px(0.), px(0.), focus.opacity(FOCUS_RING_ALPHA).into())
+        .spread_radius(px(spacing::XXXS))
 }
 
 /// Inset keyboard-focus ring for sidebar rows that are buttons.
@@ -89,9 +93,13 @@ pub(crate) fn inset_focus_ring(
 }
 
 pub(crate) fn inset_focus_shadow(cx: &gpui::App, width: gpui::Pixels) -> gpui::BoxShadow {
-    gpui::BoxShadow::new(px(0.), px(0.), cx.hull_theme().focus.into())
-        .spread_radius(width)
-        .inset()
+    gpui::BoxShadow::new(
+        px(0.),
+        px(0.),
+        cx.hull_theme().focus.opacity(FOCUS_RING_ALPHA).into(),
+    )
+    .spread_radius(width)
+    .inset()
 }
 
 #[derive(Clone, Copy)]
