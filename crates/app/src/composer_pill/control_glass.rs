@@ -153,9 +153,11 @@ pub(crate) fn underlay(
                 (false, radius)
             }
         },
-        // BLOCKED: punching the scene so the native glass shows through needs the engine's
-        // clear-quad primitive (`Window::paint_glass_cutout` in the old vendored GPUI).
-        |_, _, _, _| {},
+        move |bounds, (visible, radius), window, _| {
+            if visible {
+                window.paint_glass_cutout(bounds, gpui::px(radius));
+            }
+        },
     )
     .absolute()
     .inset_0()
