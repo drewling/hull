@@ -17,7 +17,7 @@ pub(crate) const WIDE_RETRY_WIDTH: f32 = 144.0;
 use crate::view_model::AppSeatStatus;
 
 /// Every keyboard-focus ring is the focus colour at this strength: one soft ring, no halo.
-const FOCUS_RING_ALPHA: f32 = 0.6;
+const FOCUS_RING_ALPHA: f32 = 0.5;
 
 pub(crate) fn focus_outline(radius: f32, inset: f32, color: Rgba) -> gpui::Div {
     div()
@@ -85,7 +85,7 @@ pub(crate) fn round_focus_ring(
 
 pub(crate) fn outer_focus_shadow(focus: Rgba) -> gpui::BoxShadow {
     gpui::BoxShadow::new(px(0.), px(0.), focus.opacity(FOCUS_RING_ALPHA).into())
-        .spread_radius(px(spacing::XXXS))
+        .spread_radius(px(3.))
 }
 
 /// Inset keyboard-focus ring for sidebar rows that are buttons.
