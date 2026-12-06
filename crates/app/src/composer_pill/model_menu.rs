@@ -6,7 +6,7 @@ use gpui::{
     ScrollHandle, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::tooltip::{ManagedTooltipExt as _, Tooltip};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable, ThemeStyled as _};
 use gpui_kit::TestSupportExt;
 
@@ -282,9 +282,7 @@ impl ModelMenu {
                     .text_ellipsis()
                     .whitespace_nowrap()
                     .child(choice.label.clone())
-                    .managed_tooltip(move |window, cx| {
-                        Tooltip::new(tooltip.clone()).build(window, cx)
-                    }),
+                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
             )
             .when_some(self.route_suffix(choice), |row, suffix| {
                 row.child(div().flex_none().text_color(theme.text_muted).child(suffix))

@@ -2,6 +2,7 @@
 use super::labels::weekday_label;
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::dialogs::WindowDialogExt as _;
 use gpui_kit::TestSupportExt as _;
 
 const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
@@ -131,7 +132,7 @@ impl RoutinesView {
         let slot = mounted.clone();
         let rendered_intent = intent.clone();
         let view = cx.weak_entity();
-        let owner = window.open_owned_dialog(cx, move |dialog, _, app| {
+        let owner = window.open_owned_alert_dialog(cx, move |dialog, _, app| {
             let Some(owner) = slot.borrow().clone() else {
                 return dialog;
             };
@@ -148,11 +149,11 @@ impl RoutinesView {
 
     fn render_delete_dialog(
         &self,
-        dialog: gpui_component::dialog::Dialog,
+        dialog: gpui_component::dialog::AlertDialog,
         owner: &FocusHandle,
         intent: &Rc<()>,
         cx: &mut Context<Self>,
-    ) -> gpui_component::dialog::Dialog {
+    ) -> gpui_component::dialog::AlertDialog {
         let Some(routine) = self.confirm_delete.as_ref() else {
             return dialog;
         };
@@ -175,7 +176,6 @@ impl RoutinesView {
         let cancel_owner = owner.clone();
         let confirm_owner = owner.clone();
         dialog
-            .alert(cx)
             .title("Delete routine?")
             .width(px(crate::components::STANDARD_DIALOG_WIDTH))
             .keyboard(false)

@@ -1,8 +1,8 @@
+use gpui::StatefulInteractiveElement as _;
 use gpui::{
     Div, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, WeakEntity, Window,
     div, px,
 };
-use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{Icon, IconName};
 
 use super::nav::{Morph, NavItem};
@@ -166,12 +166,15 @@ pub(super) fn away_row(
     let (toggle, rail_toggle) = (weak.clone(), weak.clone());
     let switch = crate::components::toggle("away-mode", checked, disabled, cx)
         .accessibility_label(label)
-        .managed_tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(status.tooltip()).build(window, cx)
-        })
         .on_change(move |checked, _, _, cx| {
             Sidebar::send(&toggle, SidebarEvent::SetAway(checked), cx);
         });
+    let switch = div()
+        .id("away-mode-switch")
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(status.tooltip()).build(window, cx)
+        })
+        .child(switch);
     let mut item = NavItem::new(
         "sidebar-away",
         Icon::default().path("icons/moon.svg"),

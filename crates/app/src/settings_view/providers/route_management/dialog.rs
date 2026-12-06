@@ -1,4 +1,5 @@
 use crate::components::{focus_reveal_region, reveal_focused};
+use crate::dialogs::WindowDialogExt as _;
 use gpui::{
     AnyElement, App, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
     Styled, div, prelude::FluentBuilder as _, px,
@@ -63,7 +64,7 @@ fn open_add_dialog(
     weak_content: gpui::WeakEntity<SettingsView>,
     weak_close: gpui::WeakEntity<SettingsView>,
 ) {
-    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
+    window.open_owned_dialog(app, move |dialog, _, app| {
         configured_add_dialog(
             dialog,
             display.clone(),
@@ -100,21 +101,13 @@ fn configured_add_dialog(
             app,
         ));
     }
-    let back = display
-        .provider
-        .map(|_| render_back_button(weak_content.clone(), &display));
     dialog
-        .when_some(back, |dialog, back| {
-            dialog.header(h_flex().w_full().justify_start().child(back))
-        })
         .title(title)
         .width(px(crate::components::STANDARD_DIALOG_WIDTH))
         .px(px(spacing::LG))
         .content(move |content, _window, app| {
             render_add_content(content, &display, weak_content.clone(), app)
         })
-        // Enter activates the focused provider choice; it must not confirm-close this chooser.
-        .confirm_on_enter(false)
         .on_ok(|_, _, _| false)
         .footer(footer)
         .on_close(move |_, window, app| {
@@ -165,14 +158,23 @@ fn render_add_content(
     } else {
         render_provider_choices(&weak, cx)
     };
-    content.min_h_0().overflow_hidden().child(
-        div()
-            .w_full()
-            .flex_1()
-            .overflow_y_scrollbar()
-            .scroll_handle(&display.scroll)
-            .child(body),
-    )
+    let back = display
+        .provider
+        .map(|_| render_back_button(weak.clone(), display));
+    content
+        .min_h_0()
+        .overflow_hidden()
+        .when_some(back, |content, back| {
+            content.child(h_flex().w_full().justify_start().child(back))
+        })
+        .child(
+            div()
+                .w_full()
+                .flex_1()
+                .overflow_y_scrollbar()
+                .scroll_handle(&display.scroll)
+                .child(body),
+        )
 }
 
 fn render_submit_action(

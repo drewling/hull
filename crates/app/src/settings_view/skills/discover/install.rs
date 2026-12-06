@@ -2,6 +2,7 @@ use super::{
     CandidateInstallState, DiscoverSkillsView, safe_path_text, safe_text,
     source::{candidate_source_url, valid_commit},
 };
+use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
@@ -14,7 +15,7 @@ use gpui_component::{
     dialog::{DialogAction, DialogContent, DialogFooter},
     menu::{DropdownMenu, PopupMenuItem},
     scroll::ScrollableElement as _,
-    tooltip::{ManagedTooltipExt as _, Tooltip},
+    tooltip::Tooltip,
 };
 use gpui_kit::TestSupportExt as _;
 use hull_runtime::skills::discovery::{GitHubSkillCandidate, GitHubSkillInstallIssue};
@@ -79,20 +80,17 @@ pub(super) fn render_candidate_install_dialog(
             }
         });
     let candidate = candidate.clone();
-    gpui_kit::base::DialogTrigger::new(
-        gpui::ElementId::from(format!("skill-install-{candidate_key}")),
-        trigger,
-    )
-    .on_open(move |window, app| {
-        open_install_dialog(
-            window,
-            app,
-            weak.clone(),
-            candidate.clone(),
-            candidate_key.clone(),
-        );
-    })
-    .into_any_element()
+    gpui_kit::base::DialogTrigger::new(trigger)
+        .on_open(move |window, app| {
+            open_install_dialog(
+                window,
+                app,
+                weak.clone(),
+                candidate.clone(),
+                candidate_key.clone(),
+            );
+        })
+        .into_any_element()
 }
 
 fn open_install_dialog(
@@ -113,7 +111,7 @@ fn open_install_dialog(
         (app.focus_handle(), Rc::new(Cell::new(false))),
         (app.focus_handle(), Rc::new(Cell::new(false))),
     ];
-    window.open_dialog(app, move |dialog, _, app| {
+    window.open_owned_dialog(app, move |dialog, _, app| {
         let scroll = scroll.clone();
         let focus = focus.clone();
         let Some(view) = weak.upgrade() else {
@@ -342,7 +340,7 @@ fn render_install_content(
                                 .flex_col()
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.text)
-                                .managed_tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
                                 .whitespace_normal()
                                 .child(path)
                                 .test_support(),

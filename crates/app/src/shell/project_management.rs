@@ -1,4 +1,5 @@
 use super::*;
+use crate::dialogs::WindowDialogExt as _;
 use gpui::Focusable as _;
 
 use crate::toast_stack::ToastWindowExt as _;
