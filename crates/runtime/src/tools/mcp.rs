@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 use hull_core::{ContentHash, ProjectId};
 use hull_mcp::{HttpHeaders, McpSession, McpToolCatalog, SessionKey, StdioServer};
@@ -77,6 +77,9 @@ impl McpServerRegistration {
     }
 }
 
+/// Failure reason of an HTTP server that answered 401 and can be fixed by signing in.
+pub(crate) const SIGN_IN_NEEDED: &str = "Sign in needed";
+
 /// A configured server that could not be used. Reasons never include credentials.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct McpServerFailure {
@@ -93,6 +96,7 @@ pub(crate) struct ConnectedMcpServer {
 pub(crate) async fn connect_mcp_servers(
     registrations: Vec<McpServerRegistration>,
     shell_environment: Option<&crate::ShellEnvironment>,
+    auth_directory: Option<&Path>,
     cancellation: CancellationToken,
 ) -> (
     Vec<ConnectedMcpServer>,
@@ -105,7 +109,13 @@ pub(crate) async fn connect_mcp_servers(
         let server = registration.key.server().to_owned();
         let project = registration.key.project();
         let result = if seen.insert(registration.key.clone()) {
-            connect_one(registration, shell_environment, cancellation.clone()).await
+            connect_one(
+                registration,
+                shell_environment,
+                auth_directory,
+                cancellation.clone(),
+            )
+            .await
         } else {
             Err("MCP server could not connect.")
         };
@@ -126,6 +136,7 @@ pub(crate) async fn connect_mcp_servers(
 async fn connect_one(
     registration: McpServerRegistration,
     shell_environment: Option<&crate::ShellEnvironment>,
+    auth_directory: Option<&Path>,
     cancellation: CancellationToken,
 ) -> Result<ConnectedMcpServer, &'static str> {
     let session = match registration.transport {
@@ -140,11 +151,21 @@ async fn connect_one(
         )
         .await
         .map_err(|_| "MCP server could not connect.")?,
-        McpTransportConfig::StreamableHttp { endpoint, headers } => {
-            McpSession::connect_http(registration.key, endpoint, headers, cancellation)
-                .await
-                .map_err(|_| "MCP server could not connect.")?
-        }
+        McpTransportConfig::StreamableHttp { endpoint, headers } => McpSession::connect_http(
+            registration.key,
+            endpoint,
+            headers,
+            auth_directory,
+            cancellation,
+        )
+        .await
+        .map_err(|error| {
+            if error.needs_sign_in() {
+                SIGN_IN_NEEDED
+            } else {
+                "MCP server could not connect."
+            }
+        })?,
     };
     let session = Arc::new(session);
     match session.discover_tools().await {

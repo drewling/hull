@@ -2,6 +2,11 @@ use std::{collections::HashMap, sync::Arc};
 
 use crate::{McpServerFailure, McpSession, Runtime, RuntimeError, ToolRegistration};
 
+/// Where OAuth tokens for HTTP servers live, next to `mcp.json`.
+pub(crate) fn auth_directory(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("mcp-auth")
+}
+
 impl Runtime {
     pub(super) fn ensure_host_mcp_refresh_available(&self) -> Result<(), RuntimeError> {
         let context = self
@@ -34,6 +39,7 @@ impl Runtime {
             .as_ref()
             .map(|paths| paths.user_data_dir.clone())
             .ok_or(RuntimeError::InvalidToolRegistration)?;
+        let auth_directory = auth_directory(&data_dir);
         let (registrations, mut failures) = self
             .blocking_call(move || {
                 let registry = crate::host_mcp_registry::read_host_mcp_registry(&data_dir)
@@ -76,6 +82,7 @@ impl Runtime {
         let (connected, failed) = crate::tools::connect_mcp_servers(
             to_connect,
             self.inner.shell_environment.as_ref(),
+            Some(&auth_directory),
             tokio_util::sync::CancellationToken::new(),
         )
         .await;

@@ -187,6 +187,8 @@ pub enum RuntimeError {
         "MCP settings were saved, but the server state could not be refreshed. Restart Hull before making further MCP changes."
     )]
     McpSavedRefreshFailed,
+    #[error("MCP sign-in did not complete.")]
+    McpSignInFailed,
     #[error(
         "MCP server state could not be safely refreshed. Restart Hull before making MCP changes."
     )]

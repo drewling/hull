@@ -12,7 +12,7 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
     let call_log = root.path().join("http-calls.jsonl");
     let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (mut child, endpoint) =
-        start_http_fixture(&call_log, Some(gate.local_addr().unwrap())).await;
+        start_http_fixture(&call_log, Some(gate.local_addr().unwrap()), &[]).await;
     let project = ProjectId::new();
     let registration = McpServerRegistration::streamable_http(
         project,
@@ -112,7 +112,7 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
     let call_log = root.path().join("http-calls.jsonl");
     let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (mut child, endpoint) =
-        start_http_fixture(&call_log, Some(gate.local_addr().unwrap())).await;
+        start_http_fixture(&call_log, Some(gate.local_addr().unwrap()), &[]).await;
     let project = ProjectId::new();
     let registration = McpServerRegistration::streamable_http(
         project,

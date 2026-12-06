@@ -113,3 +113,34 @@ async fn hull_and_project_seats_share_one_host_mcp_session() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert!(exit.exists());
 }
+
+#[tokio::test]
+async fn an_http_server_that_answers_401_is_listed_as_needing_sign_in() {
+    let root = tempfile::tempdir().unwrap();
+    let auth_log = root.path().join("auth.log");
+    let (_child, endpoint) = start_http_fixture(
+        &root.path().join("calls"),
+        None,
+        &[
+            ("MCP_EXPECT_BEARER", Path::new("secret")),
+            ("MCP_AUTH_LOG", &auth_log),
+        ],
+    )
+    .await;
+    let registry =
+        serde_json::json!({"mcpServers": {"granola": {"type": "http", "url": endpoint}}});
+    fs::write(
+        root.path().join("mcp.json"),
+        serde_json::to_vec(&registry).unwrap(),
+    )
+    .unwrap();
+
+    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    assert_eq!(rows[0].status, HostMcpRecordedStatus::NeedsSignIn);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

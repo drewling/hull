@@ -291,6 +291,44 @@ impl McpSettingsView {
         });
     }
 
+    pub(super) fn sign_in(&mut self, item: HostMcpSummary, cx: &mut Context<Self>) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        if self.busy || self.restart_required || !self.current(&item) {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        let context = self.context.clone();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = data
+                .submit_project_command(move |runtime| async move {
+                    runtime.sign_in_host_mcp(item.name).await
+                })
+                .await;
+            if context.is_cancelled() {
+                return;
+            }
+            drop(this.update(cx, |view, cx| {
+                view.task = None;
+                view.busy = false;
+                if saved_refresh_failed(&result) {
+                    view.restart_required = true;
+                    view.notice = Some(
+                        "Signed in, but refresh failed. Restart Hull before changing MCP settings."
+                            .into(),
+                    );
+                } else if result.is_err() {
+                    view.set_error("Couldn’t sign in to MCP server.");
+                }
+                view.refresh(cx);
+                cx.notify();
+            }));
+        }));
+        cx.notify();
+    }
+
     fn run_action(&mut self, action: PendingAction, cx: &mut Context<Self>) {
         let Some(data) = self.data.clone() else {
             return;

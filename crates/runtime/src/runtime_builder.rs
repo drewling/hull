@@ -242,6 +242,10 @@ impl Runtime {
         let (connected, failures) = connect_mcp_servers(
             servers,
             shell_environment.as_ref(),
+            hook_config_paths
+                .as_ref()
+                .map(|paths| crate::host_mcp_lifecycle::auth_directory(&paths.user_data_dir))
+                .as_deref(),
             tokio_util::sync::CancellationToken::new(),
         )
         .await;

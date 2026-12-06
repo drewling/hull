@@ -133,6 +133,7 @@ class Handler(BaseHTTPRequestHandler):
                 log.write(("authorized" if authorized else "denied") + "\n")
             if not authorized:
                 self.send_response(401)
+                self.send_header("WWW-Authenticate", "Bearer")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
