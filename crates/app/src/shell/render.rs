@@ -341,9 +341,21 @@ impl AppShell {
             .on_drag_move(cx.listener(AppShell::resize_sidebar));
 
         // Settings uses the sidebar in wide layouts and the existing overlay in compact layouts.
+        // In wide layouts it opens and closes with the same cross-fade as the main sidebar.
+        let wide_settings = self.destination == AppDestination::Settings
+            && layout.sidebar_visible
+            && !layout.narrow;
+        let split = wide_settings.then(|| {
+            crate::interaction_motion::panel_progress(
+                "sidebar-split",
+                !layout.sidebar_collapsed,
+                window,
+                cx,
+            )
+        });
         let settings_sidebar = self.destination == AppDestination::Settings
             && layout.sidebar_visible
-            && !layout.sidebar_collapsed
+            && split.map_or(!layout.sidebar_collapsed, |progress| progress > 0.)
             && (!layout.narrow
                 || window.bounds().size.width >= px(NARROW_SETTINGS_SIDEBAR_MIN_WIDTH));
         if settings_sidebar && let Some(settings) = self.settings_view.clone() {
@@ -352,16 +364,30 @@ impl AppShell {
             } else {
                 self.sidebar.read(cx).width()
             };
+            let panel =
+                settings.update(cx, |view, cx| view.render_sidebar(width, layout.narrow, cx));
+            let panel = match split.filter(|progress| *progress < 1.) {
+                Some(progress) => {
+                    let rail = self
+                        .sidebar
+                        .update(cx, |sidebar, cx| sidebar.compact_rail_underlay(window, cx));
+                    crate::sidebar::sidebar_transition(
+                        width,
+                        progress,
+                        panel.into_any_element(),
+                        rail,
+                        cx,
+                    )
+                }
+                None => panel.into_any_element(),
+            };
             body = body.child(
                 div()
                     .relative()
                     .flex_shrink_0()
                     .track_focus(&self.sidebar_region_focus)
                     .tab_stop(false)
-                    .child(
-                        settings
-                            .update(cx, |view, cx| view.render_sidebar(width, layout.narrow, cx)),
-                    ),
+                    .child(panel),
             );
         } else if layout.sidebar_visible {
             if layout.narrow || layout.sidebar_collapsed {

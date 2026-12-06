@@ -278,6 +278,38 @@ fn sidebar_surface(overlay: bool, cx: &App) -> gpui::Rgba {
     }
 }
 
+/// The sidebar while it opens or closes: the expanded panel and the rail share one clipped frame
+/// and cross-fade as its width moves, so labels and icons fade instead of snapping.
+pub(crate) fn sidebar_transition(
+    width: f32,
+    progress: f32,
+    expanded: AnyElement,
+    rail: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    let layer = |panel: AnyElement, opacity: f32| {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .h_full()
+            .opacity(opacity)
+            .child(panel)
+    };
+    div()
+        .relative()
+        .w(px(
+            SIDEBAR_RAIL_WIDTH + (width - SIDEBAR_RAIL_WIDTH) * progress
+        ))
+        .h_full()
+        .flex_none()
+        .overflow_hidden()
+        .bg(sidebar_surface(false, cx))
+        .child(layer(rail, 1. - progress))
+        .child(layer(expanded, progress))
+        .into_any_element()
+}
+
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(props) = self.props.clone() else {
@@ -285,32 +317,30 @@ impl Render for Sidebar {
         };
         let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let rail = props.collapsed || (!props.overlay && narrow);
-        let panel = if rail {
-            self.render_rail(&props, window, cx, false)
-        } else {
-            self.render_expanded(&props, window, cx)
-        };
         if narrow || props.overlay {
-            return panel;
+            return if rail {
+                self.render_rail(&props, window, cx, false)
+            } else {
+                self.render_expanded(&props, window, cx)
+            };
         }
         let progress =
             crate::interaction_motion::panel_progress("sidebar-split", !rail, window, cx);
-        if (rail && progress == 0.) || (!rail && progress == 1.) {
-            return panel;
+        if progress == 0. {
+            return self.render_rail(&props, window, cx, false);
         }
-        let width = SIDEBAR_RAIL_WIDTH + (self.width - SIDEBAR_RAIL_WIDTH) * progress;
-        div()
-            .w(px(width))
-            .min_w_0()
-            .h_full()
-            .flex_none()
-            .flex()
-            .overflow_hidden()
-            .child(panel)
-            .when(rail, |frame| {
-                frame.child(div().flex_1().h_full().bg(sidebar_surface(false, cx)))
-            })
-            .into_any_element()
+        if progress == 1. {
+            return self.render_expanded(&props, window, cx);
+        }
+        // Whichever panel the sidebar is heading to renders last, so it owns focus and row handles.
+        let (expanded, rail_panel) = if rail {
+            let expanded = self.render_expanded(&props, window, cx);
+            (expanded, self.render_rail(&props, window, cx, false))
+        } else {
+            let rail_panel = self.render_rail(&props, window, cx, true);
+            (self.render_expanded(&props, window, cx), rail_panel)
+        };
+        sidebar_transition(self.width, progress, expanded, rail_panel, cx)
     }
 }
 
