@@ -191,34 +191,28 @@ impl SeatView {
             .offset(px(WORK_PLAN_VERTICAL_GAP))
             .horizontal_offset(px(WORK_PLAN_HORIZONTAL_OFFSET))
             .open(open)
-            .content(crate::content_region::ContentRegion::popup(
-                move |_, window, cx| {
-                    content_scope.attach(cx.entity().downgrade());
-                    let popover = cx.entity().downgrade();
-                    let todo = open_content.clone();
-                    // Dropping the popup or replacing its todo removes the subscription.
-                    window.use_keyed_state(
-                        format!("seat-work-plan-dismiss-{:?}", todo.entity_id()),
-                        cx,
-                        move |window, cx| {
-                            window.subscribe(
-                                &todo,
-                                cx,
-                                move |_, _: &gpui::DismissEvent, window, cx| {
-                                    if let Some(popover) = popover.upgrade() {
-                                        popover.update(cx, |state, cx| state.dismiss(window, cx));
-                                    }
-                                },
-                            )
-                        },
-                    );
-                    div()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .child(open_content.clone())
-                },
-            ))
+            .content(move |_, window, cx| {
+                content_scope.attach(cx.entity().downgrade());
+                let popover = cx.entity().downgrade();
+                let todo = open_content.clone();
+                // Dropping the popup or replacing its todo removes the subscription.
+                window.use_keyed_state(
+                    format!("seat-work-plan-dismiss-{:?}", todo.entity_id()),
+                    cx,
+                    move |window, cx| {
+                        window.subscribe(&todo, cx, move |_, _: &gpui::DismissEvent, window, cx| {
+                            if let Some(popover) = popover.upgrade() {
+                                popover.update(cx, |state, cx| state.dismiss(window, cx));
+                            }
+                        })
+                    },
+                );
+                div()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(open_content.clone())
+            })
             .on_open_change(move |open, window, cx| {
                 drop(weak.update(cx, |this, cx| {
                     if owns_plan(this, *open, cx) {

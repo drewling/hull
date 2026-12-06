@@ -8,7 +8,7 @@ use crate::{
     theme::{ActiveHullTheme as _, META_SIZE, spacing},
 };
 use gpui::{div, prelude::*, px};
-use gpui_component::{Disableable, ElementExt as _};
+use gpui_component::Disableable;
 use hull_core::{AwayTriage, AwayTriageExpectation, AwayTriageRetry, DecisionRevision, MessageId};
 
 const TRIAGE_ERROR: &str = "Couldn’t ask Hull.";

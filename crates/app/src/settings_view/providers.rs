@@ -10,7 +10,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use gpui_component::input::InputState;
-use gpui_component::{Disableable, ElementExt as _, h_flex, popover::Popover};
+use gpui_component::{Disableable, h_flex, popover::Popover};
 
 mod completion;
 mod model_page;

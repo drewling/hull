@@ -6,7 +6,6 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::input::TextareaState;
-use gpui_kit::base::ElementExt as _;
 use hull_core::SeatModelRoute;
 
 use crate::keymap::{self, ActionId, KeymapState};

@@ -423,14 +423,12 @@ impl Composer {
                 }
                 open_handler(open, window, cx);
             })
-            .content(crate::content_region::ContentRegion::popup(
-                move |_, _, _| {
-                    content_menu.borrow().as_ref().map_or_else(
-                        || div().into_any_element(),
-                        |menu| menu.clone().into_any_element(),
-                    )
-                },
-            ));
+            .content(move |_, _, _| {
+                content_menu.borrow().as_ref().map_or_else(
+                    || div().into_any_element(),
+                    |menu| menu.clone().into_any_element(),
+                )
+            });
         let trigger = popover.into_any_element();
         self.model_menu_keyboard_wrapper(id, can_open, trigger, &focus, window, cx)
     }
