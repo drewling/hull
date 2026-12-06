@@ -504,6 +504,11 @@ impl TranscriptView {
                                         .w_full()
                                         .flex()
                                         .flex_col()
+                                        // FigCraft leaves a clear band between the header and the first row.
+                                        .when(index == 0, |row| {
+                                            row.pt(px(crate::theme::spacing::XL
+                                                + crate::theme::spacing::XXS))
+                                        })
                                         .child(message)
                                         .child(super::questions::render_question_answers(
                                             row,

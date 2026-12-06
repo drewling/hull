@@ -705,7 +705,8 @@ impl RenderOnce for Input {
         state.set_editor_style(
             gpui_base::input::InputEditorStyle {
                 foreground: cx.theme().foreground,
-                muted_foreground: cx.theme().muted_foreground,
+                // Hull: the editor uses this color only for placeholder text, which FigCraft draws lighter than muted text.
+                muted_foreground: cx.theme().muted_foreground.opacity(0.7),
                 background: cx.theme().editor_background(),
                 border: cx.theme().border,
                 selection: cx.theme().selection,

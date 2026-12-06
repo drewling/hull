@@ -52,8 +52,6 @@ const TOAST_RADIUS: f32 = 24.;
 
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
 type FullMessageCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-type SecondaryActionBuilder =
-    Rc<dyn Fn(Option<gpui::Bounds<gpui::Pixels>>, &Window, &App) -> AnyElement>;
 
 #[derive(Clone)]
 pub(crate) struct ToastScope {
@@ -95,7 +93,6 @@ pub(crate) struct Notice {
     on_full_message: Option<FullMessageCallback>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
-    secondary_action: Option<SecondaryActionBuilder>,
     pill_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     dismiss_id: Option<&'static str>,
     on_dismiss: Option<Builder<()>>,
@@ -153,14 +150,6 @@ impl Notice {
         build: impl Fn(&mut Window, &mut Context<Self>) -> Button + 'static,
     ) -> Self {
         self.action = Some(Rc::new(build));
-        self
-    }
-
-    pub(crate) fn secondary_action(
-        mut self,
-        build: impl Fn(Option<gpui::Bounds<gpui::Pixels>>, &Window, &App) -> AnyElement + 'static,
-    ) -> Self {
-        self.secondary_action = Some(Rc::new(build));
         self
     }
 
@@ -232,10 +221,6 @@ impl Render for Notice {
                 .flex_shrink_0()
         });
         let pill_bounds = self.pill_bounds.clone();
-        let secondary_action = self
-            .secondary_action
-            .as_ref()
-            .map(|build| build(pill_bounds.get(), window, cx));
         let dismiss = self.dismiss_id.map(|id| {
             crate::components::action_button(
                 id,
@@ -256,7 +241,7 @@ impl Render for Notice {
                 }
             }))
         });
-        let has_actions = action.is_some() || secondary_action.is_some() || dismiss.is_some();
+        let has_actions = action.is_some() || dismiss.is_some();
         let content = self.content.as_ref().map(|build| build(window, cx));
         let mut card = Toast::new("hull-toast");
         if let Some(message) = &self.message {
@@ -283,7 +268,6 @@ impl Render for Notice {
                 .flex_shrink_0()
                 .gap(px(spacing::XS))
                 .children(action)
-                .children(secondary_action)
                 .children(dismiss);
             let Some(layer) = layer.filter(|_| in_flow && !self.standalone) else {
                 return buttons.into_any_element();

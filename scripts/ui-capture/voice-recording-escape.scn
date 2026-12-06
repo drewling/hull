@@ -1,18 +1,10 @@
 # shot, 760x800, HULL_VOICE_CAPTURE=recording-draft; no microphone or send.
-click:23,133
-sleep:600
-click:165,100
 wait-for-button Stop and transcribe
 shot recording-draft
-# Move focus from the transcript back to the composer before sending Escape.
-tab
-tab
-tab
-tab
-tab
-tab
-log-focus
+# Focus the composer text before sending Escape.
+click:300,426
+sleep:300
 esc
 wait-for-visible Dictation discarded
-wait-for-input-value Message Builder = Keep this unsent draft
+wait-for-input-value Message Hull = Keep this unsent draft
 shot after-escape

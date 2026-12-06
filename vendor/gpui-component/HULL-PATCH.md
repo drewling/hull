@@ -23,3 +23,7 @@ Drop this patch when upstream offers an equivalent.
 AlertDialog share one render, which adds the returned element as the last child of the surface with
 the entrance progress (1 at the start, 0 once settled) so Hull can blur the surface while it enters.
 The patch is about 12 lines in `src/dialog/dialog.rs`. Drop it when upstream offers an equivalent.
+
+## Input placeholder tone
+
+`src/input/input.rs` passes `muted_foreground.opacity(0.7)` as the editor style's `muted_foreground`, which the editor uses for placeholder text only, to match FigCraft's lighter placeholder. Drop it when the editor style gains a placeholder color.
