@@ -2,7 +2,6 @@ use super::{
     CandidateInstallState, DiscoverSkillsView, safe_path_text, safe_text,
     source::{candidate_source_url, valid_commit},
 };
-use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
@@ -110,7 +109,7 @@ fn open_install_dialog(
         (app.focus_handle(), Rc::new(Cell::new(false))),
         (app.focus_handle(), Rc::new(Cell::new(false))),
     ];
-    window.open_owned_dialog(app, move |dialog, _, app| {
+    window.open_dialog(app, move |dialog, _, app| {
         let scroll = scroll.clone();
         let focus = focus.clone();
         let Some(view) = weak.upgrade() else {

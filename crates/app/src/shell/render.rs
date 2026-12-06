@@ -3,7 +3,6 @@ use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, pro
 use super::widgets::{detail_header, empty_state, main_region, sidebar_overlay};
 use super::*;
 use crate::components::{loading_state, loading_status};
-use crate::dialogs::WindowDialogExt as _;
 use crate::settings_view::SettingsView;
 use crate::theme::ActiveHullTheme as _;
 use gpui::App;
@@ -48,7 +47,7 @@ fn startup_details_dialog(
             let guidance = guidance.clone();
             let dismiss_view = dismiss_view.clone();
             let failure = failure.clone();
-            window.open_owned_dialog(cx, move |dialog, _, _| {
+            window.open_dialog(cx, move |dialog, _, _| {
                 let failure = failure.clone();
                 dialog
                     .title(

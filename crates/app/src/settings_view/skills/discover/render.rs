@@ -1,6 +1,5 @@
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
-use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
@@ -381,7 +380,7 @@ impl DiscoverSkillsView {
         let host = self.data.clone();
         let project = self.project;
         let context = self.install_context.clone();
-        window.open_owned_dialog(cx, move |dialog, _, cx| {
+        window.open_dialog(cx, move |dialog, _, cx| {
             let host = host.clone();
             let context = context.clone();
             let current = move |view: &DiscoverSkillsView| {
@@ -482,7 +481,7 @@ fn render_manage_button(
         }
         let weak = weak.clone();
         let context = context.clone();
-        window.open_owned_dialog(cx, move |dialog, _, cx| {
+        window.open_dialog(cx, move |dialog, _, cx| {
             let theme = cx.hull_theme();
             let current = !context.is_cancelled();
             let rows = weak
