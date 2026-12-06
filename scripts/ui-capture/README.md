@@ -22,7 +22,7 @@ capture_root="$(mktemp -d)"
 scripts/ui-capture/dev.sh recording "$capture_root/voice" scripts/ui-capture/voice-recording-escape.scn dark 760x800
 ```
 
-The runner prints the app revision and build time before every capture. Inspect each PNG before using it in documentation or a release. Offscreen captures use the FigCraft solid sidebar because native sidebar material and glass are unavailable, so inspect the signed app for those macOS surfaces. `capture.sh` is an internal worker. Do not run it directly or pass `--data-dir` to `shot`.
+The runner prints the app revision and build time before every capture. Inspect each PNG before using it in documentation or a release. The capture build uses a solid sidebar and can render native glass black. For images that include the composer or glass controls, capture the window of a signed build compiled without the `offscreen-capture` feature. `capture.sh` is an internal worker. Do not run it directly or pass `--data-dir` to `shot`.
 
 ## Scenarios and fixtures
 

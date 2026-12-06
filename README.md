@@ -6,7 +6,7 @@ Hull is a native macOS app for running a team of AI agents. Open a project folde
 
 ![Project home with active tasks, assigned seats and the number of questions waiting in Inbox](assets/readme/hero.webp)
 
-*Screenshots show a signed development build from `55f443c27c` with sample project data.*
+*Screenshots show signed macOS development builds with sample project data.*
 
 ## Install the alpha
 
