@@ -541,7 +541,7 @@ impl Dialog {
         self
     }
 
-    /// Sets how the dialog enters, defaulting to [`DialogEntrance::SlideDown`].
+    /// Sets how the dialog enters, defaulting to [`DialogEntrance::FadeSlide`].
     ///
     /// This controls the surface and backdrop together. Reduced motion skips
     /// the entrance and immediately shows the final state. Closing remains immediate.
@@ -906,7 +906,7 @@ impl RenderOnce for Dialog {
                                                 EntranceSurface::new(
                                                     surface,
                                                     travel,
-                                                    window_paddings.top + margin,
+                                                    window_paddings.top + view_size.height - margin,
                                                 )
                                                 .with_animation(
                                                     "dialog-settle",
@@ -1121,7 +1121,7 @@ pub(crate) mod tests {
     fn test_dialog_entrance_builder(cx: &mut TestAppContext) {
         cx.update(crate::init);
         cx.update(|cx| {
-            assert_eq!(Dialog::new(cx).props.entrance, DialogEntrance::SlideDown);
+            assert_eq!(Dialog::new(cx).props.entrance, DialogEntrance::FadeSlide);
             for entrance in [
                 DialogEntrance::SlideDown,
                 DialogEntrance::Fade,
