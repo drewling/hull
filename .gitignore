@@ -11,3 +11,6 @@
 !.agents/skills/**
 .rig-handoffs/
 __pycache__/
+
+# Scratch project state written by CLI runs
+.hull/
