@@ -1,7 +1,5 @@
 use super::*;
-use crate::components::{
-    ActionSize, ActionVariant, ButtonStyle as _, action_button, inset_focus_control,
-};
+use crate::components::{ActionSize, ActionVariant, action_button, inset_focus_control};
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner_inked;
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
@@ -68,10 +66,7 @@ impl Composer {
                         Icon::new(gpui_kit::assets::IconName::CalendarClock)
                     })
                     .when(available && selected, |button| {
-                        button
-                            .border_color(theme.accent)
-                            .bg(theme.selected)
-                            .pointer_border(theme.accent, theme.accent)
+                        button.border_color(theme.accent).bg(theme.selected)
                     })
                     .tooltip(if available {
                         "Schedule this message"

@@ -261,7 +261,7 @@ mod toggle;
 pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal};
 pub(crate) use toggle::{checkbox, toggle};
 
-pub(crate) use button_style::{ButtonStyle, GlassTint};
+use button_style::{GlassTint, glass};
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
     empty_state, empty_state_note, error_message, error_row, error_state, error_state_with_button,
@@ -314,11 +314,9 @@ pub(crate) fn select_trigger(
     .border_1()
     .border_color(theme.border)
     .when(!disabled, |button| {
-        button
-            .pointer_border(theme.border_strong, theme.text_muted)
-            .focus_visible(move |style| {
-                style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
-            })
+        button.focus_visible(move |style| {
+            style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
+        })
     })
 }
 
@@ -353,10 +351,10 @@ pub(crate) fn variant_button(id: impl Into<gpui::ElementId>, variant: ActionVari
 
 fn apply_action_variant(button: Button, variant: ActionVariant) -> Button {
     match variant {
-        ActionVariant::Primary => button.primary().glass(GlassTint::Primary),
-        ActionVariant::Default => button.outline().glass(GlassTint::Outline),
-        ActionVariant::Destructive => button.danger().glass(GlassTint::Danger),
-        ActionVariant::Selector => button.ghost().glass(GlassTint::Clear),
+        ActionVariant::Primary => glass(button.primary(), GlassTint::Primary),
+        ActionVariant::Default => glass(button.outline(), GlassTint::Outline),
+        ActionVariant::Destructive => glass(button.danger(), GlassTint::Danger),
+        ActionVariant::Selector => glass(button.ghost(), GlassTint::Clear),
         ActionVariant::Quiet | ActionVariant::QuietIcon | ActionVariant::Icon => button.ghost(),
     }
 }
