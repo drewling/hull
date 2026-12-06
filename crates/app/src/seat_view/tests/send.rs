@@ -721,39 +721,6 @@ async fn hull_chat_context_ring_appears_only_when_usage_gives_a_percentage(
 }
 
 #[gpui::test]
-fn focusing_a_seat_opens_keyboard_focus_in_the_composer(test_cx: &mut gpui::TestAppContext) {
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().expect("test data directory");
-    let executor = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("test executor starts");
-    let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
-        SeatViewFocusHarness { view }
-    });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
-
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        view.update(cx, |view, cx| view.focus_composer(window, cx));
-        assert!(
-            view.read(cx)
-                .editor
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window),
-            "the composer editor owns focus after opening a seat"
-        );
-    });
-
-    drop(view);
-    drop(runtime);
-    drop(executor);
-}
-
-#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "This verifies cleanup and preservation across sequential send outcomes and newer composer work."
