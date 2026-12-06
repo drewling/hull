@@ -135,6 +135,27 @@ impl RuntimeHostData {
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
+
+    /// Adds a subscription sign-in route that is not configured yet.
+    pub(crate) async fn add_subscription_route(
+        &self,
+        provider: hull_runtime::auth::AuthProvider,
+    ) -> Result<ProviderRouteSnapshot, ProviderConnectionError> {
+        let data_dir = provider_data_dir(self)?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn_blocking(move || {
+                let _guard = guard;
+                runtime.add_subscription_route(&data_dir, provider)
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+    }
 }
 
 fn provider_data_dir(data: &RuntimeHostData) -> Result<PathBuf, ProviderConnectionError> {

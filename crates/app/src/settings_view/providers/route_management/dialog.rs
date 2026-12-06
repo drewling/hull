@@ -11,7 +11,7 @@ use gpui_component::{
     input::{Input, InputContentType},
     scroll::ScrollableElement,
 };
-use hull_runtime::ProviderRouteSetupKind;
+use hull_runtime::{ProviderRouteSetupKind, auth::AuthProvider};
 
 use crate::{
     settings_view::SettingsView,
@@ -242,37 +242,62 @@ fn render_submit_action(
 
 fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) -> AnyElement {
     let theme = cx.hull_theme();
-    let choices = [
+    let configured = |provider| {
+        weak.read_with(cx, |view, _| {
+            view.provider_profiles
+                .rows
+                .iter()
+                .any(|row| row.option.provider == provider)
+        })
+        .unwrap_or(true)
+    };
+    let subscriptions = [
         (
-            ProviderRouteSetupKind::OpenAiApiKey,
+            AuthProvider::OpenAi,
+            "ChatGPT",
+            "Sign in with your ChatGPT subscription",
+        ),
+        (
+            AuthProvider::Anthropic,
+            "Claude",
+            "Sign in with your Claude subscription",
+        ),
+    ]
+    .into_iter()
+    .filter(|(provider, ..)| !configured(*provider))
+    .map(|(provider, title, description)| {
+        (ProviderChoice::Subscription(provider), title, description)
+    });
+    let choices = subscriptions.chain([
+        (
+            ProviderChoice::Setup(ProviderRouteSetupKind::OpenAiApiKey),
             "OpenAI",
             "Connect with an API key",
         ),
         (
-            ProviderRouteSetupKind::AnthropicApiKey,
+            ProviderChoice::Setup(ProviderRouteSetupKind::AnthropicApiKey),
             "Anthropic",
             "Connect with an API key",
         ),
         (
-            ProviderRouteSetupKind::OpenRouterApiKey,
+            ProviderChoice::Setup(ProviderRouteSetupKind::OpenRouterApiKey),
             "OpenRouter",
             "Access models through OpenRouter",
         ),
         (
-            ProviderRouteSetupKind::OpenAiCompatible,
+            ProviderChoice::Setup(ProviderRouteSetupKind::OpenAiCompatible),
             "OpenAI-compatible",
             "Local servers and compatible APIs",
         ),
-    ];
+    ]);
     let rows = choices
-        .into_iter()
         .enumerate()
-        .map(|(index, (provider, title, description))| {
+        .map(|(index, (choice, title, description))| {
             div()
                 .relative()
                 .w_full()
                 .child(render_provider_choice(
-                    provider,
+                    choice,
                     title,
                     description,
                     weak.clone(),
@@ -304,8 +329,37 @@ fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) 
         .into_any_element()
 }
 
+#[derive(Clone, Copy)]
+enum ProviderChoice {
+    Setup(ProviderRouteSetupKind),
+    Subscription(AuthProvider),
+}
+
+impl ProviderChoice {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Setup(provider) => provider_key(provider),
+            Self::Subscription(AuthProvider::OpenAi) => "chatgpt-subscription",
+            Self::Subscription(AuthProvider::Anthropic) => "claude-subscription",
+        }
+    }
+
+    fn choose(
+        self,
+        view: &mut SettingsView,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<SettingsView>,
+    ) {
+        let management = &mut view.provider_profiles.route_management;
+        match self {
+            Self::Setup(provider) => management.choose_provider(provider, window, cx),
+            Self::Subscription(provider) => management.add_subscription(provider, window, cx),
+        }
+    }
+}
+
 fn render_provider_choice(
-    provider: ProviderRouteSetupKind,
+    provider: ProviderChoice,
     title: &'static str,
     description: &'static str,
     weak: gpui::WeakEntity<SettingsView>,
@@ -316,7 +370,7 @@ fn render_provider_choice(
     let theme = cx.hull_theme();
     let keyboard_weak = weak.clone();
     let button = variant_button(
-        format!("provider-choice-{}", provider_key(provider)),
+        format!("provider-choice-{}", provider.key()),
         ActionVariant::Quiet,
     )
     .focus_ring(false)
@@ -366,23 +420,15 @@ fn render_provider_choice(
             ),
     )
     .on_click(move |_, window, app| {
-        weak.update(app, |view, cx| {
-            view.provider_profiles
-                .route_management
-                .choose_provider(provider, window, cx);
-        })
-        .ok();
+        weak.update(app, |view, cx| provider.choose(view, window, cx))
+            .ok();
     });
     // The dialog's Confirm action consumes Enter, so route it to the focused choice first.
     div()
         .w_full()
         .on_action(move |_: &Confirm, window, app| {
             keyboard_weak
-                .update(app, |view, cx| {
-                    view.provider_profiles
-                        .route_management
-                        .choose_provider(provider, window, cx);
-                })
+                .update(app, |view, cx| provider.choose(view, window, cx))
                 .ok();
             app.stop_propagation();
         })

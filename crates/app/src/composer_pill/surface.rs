@@ -19,7 +19,6 @@ const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
 const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 const COMPOSER_ATTACHMENT_NAME_WIDTH: f32 = 116.0;
 const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;
-const SKILL_TOKEN_HEIGHT: f32 = 18.0;
 const SKILL_TOKEN_RADIUS: f32 = 4.0;
 const SKILL_TOKEN_HORIZONTAL_PADDING: f32 = 6.0;
 
@@ -260,7 +259,6 @@ impl Composer {
                     .token(|token, _, cx| {
                         let theme = cx.hull_theme();
                         InputToken::new(token)
-                            .h(px(SKILL_TOKEN_HEIGHT))
                             .rounded(px(SKILL_TOKEN_RADIUS))
                             .px(px(SKILL_TOKEN_HORIZONTAL_PADDING))
                             .text_size(px(BODY_SIZE))
