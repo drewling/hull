@@ -271,6 +271,7 @@ impl McpSettingsView {
             HostMcpRecordedStatus::NotObserved => "Not observed",
             HostMcpRecordedStatus::Registered => "Registered",
             HostMcpRecordedStatus::Skipped => "Skipped",
+            HostMcpRecordedStatus::NeedsSignIn => "Sign in needed",
         };
         let name = safe_server_name(Some(&server.name));
         let name_tooltip = name.clone();
@@ -278,6 +279,8 @@ impl McpSettingsView {
         let status_tooltip = status_label.clone();
         let remove = server.clone();
         let toggle = server.clone();
+        let sign_in = server.clone();
+        let sign_in_context = self.context.clone();
         let weak = cx.weak_entity();
         let toggle_context = self.context.clone();
         let remove_context = self.context.clone();
@@ -330,6 +333,24 @@ impl McpSettingsView {
                             .child(status_label),
                     ),
             )
+            .when(server.status == HostMcpRecordedStatus::NeedsSignIn, |row| {
+                row.child(
+                    action_button(
+                        format!("mcp-sign-in-{index}"),
+                        ActionVariant::Primary,
+                        ActionSize::Small,
+                    )
+                    .label("Sign in")
+                    .flex_shrink_0()
+                    .accessibility_label(format!("Sign in to {name}"))
+                    .disabled(self.busy || self.restart_required)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if !sign_in_context.is_cancelled() {
+                            view.sign_in(sign_in.clone(), cx);
+                        }
+                    })),
+                )
+            })
             .child(
                 crate::components::toggle(
                     format!("mcp-enabled-{index}"),

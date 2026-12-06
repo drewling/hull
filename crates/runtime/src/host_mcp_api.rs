@@ -33,6 +33,7 @@ pub enum HostMcpRecordedStatus {
     NotObserved,
     Registered,
     Skipped,
+    NeedsSignIn,
 }
 
 /// Write-only field update. Values may contain credentials and must not be logged.
