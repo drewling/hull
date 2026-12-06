@@ -1,4 +1,5 @@
 use super::*;
+use crate::dialogs::WindowDialogExt as _;
 
 type SaveFailureContext = (
     Option<Rc<()>>,
@@ -309,7 +310,6 @@ impl RoutinesView {
                     .px(px(24.0))
                     .width(px(ROUTINES_EDITOR_MAX_WIDTH))
                     .keyboard(true)
-                    .confirm_on_enter(false)
                     .overlay_closable(false)
                     .close_button(false)
                     .on_ok(|_, _, _| false)
@@ -321,12 +321,7 @@ impl RoutinesView {
                             }) {
                                 return;
                             }
-                            if !view
-                                .date_picker
-                                .update(cx, |picker, cx| picker.dismiss(window, cx))
-                            {
-                                view.close_editor(window, cx);
-                            }
+                            view.close_editor(window, cx);
                         }));
                         false
                     })
@@ -345,8 +340,14 @@ impl RoutinesView {
                             Err(_) => content,
                         }
                     })
-                    .footer(footer)
-                    .when_some(notice, |dialog, notice| dialog.below_surface(notice))
+                    .footer(
+                        gpui::div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            .when_some(notice, |footer, notice| footer.child(notice))
+                            .child(footer),
+                    )
             })
         });
         *mounted_owner.borrow_mut() = Some(owner.clone());
@@ -487,12 +488,13 @@ impl RoutinesView {
                 || event.keystroke.modifiers.function,
         );
         if key == EditorKeyAction::Close {
+            // The date picker closes its own calendar on Escape and passes
+            // Escape on to the dialog only when the calendar is already closed.
             if self
                 .date_picker
-                .update(cx, |picker, cx| picker.dismiss(window, cx))
+                .focus_handle(cx)
+                .contains_focused(window, cx)
             {
-                window.prevent_default();
-                cx.stop_propagation();
                 return;
             }
             self.close_editor(window, cx);

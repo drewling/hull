@@ -6,6 +6,7 @@ mod loading;
 mod paging;
 mod presentation;
 
+use crate::dialogs::WindowDialogExt as _;
 use presentation::{
     EditorKeyAction, editor_key_action, one_off_schedule, parse_clock, recurrence_time,
     recurring_schedule,

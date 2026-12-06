@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{META_SIZE, spacing};
 use gpui::{
@@ -10,7 +11,7 @@ use gpui_component::{
     Disableable, h_flex,
     menu::{DropdownMenu, PopupMenuItem},
     scroll::ScrollableElement as _,
-    tooltip::{ManagedTooltipExt as _, Tooltip},
+    tooltip::Tooltip,
     v_flex,
 };
 use hull_runtime::SkillSourceView;
@@ -70,7 +71,7 @@ fn open_folder_dialog(
         .upgrade()
         .is_some_and(|entity| entity.read(app).data.is_some());
     let context = Rc::new(RefCell::new(bound.then_some(context)));
-    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
+    window.open_owned_dialog(app, move |dialog, _, app| {
         let Some(entity) = weak.upgrade() else {
             return dialog;
         };
@@ -368,7 +369,7 @@ fn render_folder_row(
                 .flex_1()
                 .role(gpui::Role::Label)
                 .aria_label(label.clone())
-                .managed_tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+                .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
                 .child(format!("{scope} · {path}")),
         )
         .when(!source.can_unregister, |row| {

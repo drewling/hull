@@ -6,6 +6,7 @@ mod composer_pill;
 mod content_region;
 mod decisions;
 mod decisions_view;
+mod dialogs;
 mod dictation;
 #[cfg(test)]
 mod focus_test_support;

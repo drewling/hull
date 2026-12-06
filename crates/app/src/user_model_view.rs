@@ -4,6 +4,7 @@ mod render;
 #[cfg(test)]
 mod tests;
 
+use crate::dialogs::WindowDialogExt as _;
 use gpui::{AppContext as _, Context, FocusHandle, Task, Window};
 use hull_core::{EventId, UserProfileSnapshot};
 use std::{collections::HashMap, rc::Rc};
@@ -396,7 +397,7 @@ impl UserModelView {
         let view = cx.weak_entity();
         let cancel_focus = self.cancel_focus.clone();
         let confirm_focus = self.confirm_focus.clone();
-        window.open_dialog(cx, move |dialog, window, app| {
+        window.open_owned_dialog(cx, move |dialog, window, app| {
             use gpui::ParentElement as _;
             use gpui_component::dialog::DialogFooter;
 

@@ -1,7 +1,7 @@
 use crate::theme::{ActiveHullTheme as _, spacing};
+use gpui::StatefulInteractiveElement as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{InteractiveElement, IntoElement, ParentElement, Styled, div, px};
-use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, tooltip::Tooltip};
 use hull_core::{RoutineId, SeatId};
 
@@ -158,7 +158,7 @@ pub(super) fn render_seat(
                 .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                 .text_color(theme.text_muted)
                 .child(name.clone())
-                .managed_tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx)),
+                .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx)),
         )
 }
 
@@ -177,8 +177,6 @@ pub(super) fn render_schedule(
             .line_height(px(crate::theme::BODY_LINE_HEIGHT))
             .text_color(theme.text)
             .child(schedule)
-            .managed_tooltip(move |window, cx| {
-                Tooltip::new(full_schedule.clone()).build(window, cx)
-            }),
+            .tooltip(move |window, cx| Tooltip::new(full_schedule.clone()).build(window, cx)),
     )
 }
