@@ -417,7 +417,7 @@ impl AppShell {
         let mut main_panel = div()
             .debug_selector(|| "shell-main-content".to_owned())
             .relative()
-            .on_prepaint(crate::content_region::ContentRegion::begin)
+            .on_prepaint(crate::content_region::ContentRegion::set)
             .flex_1()
             .min_h_0()
             .min_w_0()

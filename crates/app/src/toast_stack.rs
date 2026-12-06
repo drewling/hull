@@ -1,5 +1,5 @@
 use crate::components::focus_reveal_region;
-use crate::content_region::{ContentRegion, clipped_deferred};
+use crate::content_region::ContentRegion;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, ElementId,
@@ -22,7 +22,7 @@ use std::{
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
 const WIDE_TOAST_WIDTH: f32 = 440.0;
-const TOAST_OBSTRUCTION_GAP: f32 = 12.0;
+const TOAST_TOP_GAP: f32 = 12.0;
 pub(crate) const COMPACT_SHELF_MAX_HEIGHT: f32 = 480.0;
 
 pub(crate) fn compact_shelf_viewport_height(window: &Window, cx: &App) -> Option<gpui::Pixels> {
@@ -483,8 +483,8 @@ impl Lane {
         }
     }
 
-    fn advance(&mut self, window: &mut Window, cx: &mut App, paused: bool) -> bool {
-        let advance = self.notices.advance(cx.background_executor().now(), paused);
+    fn advance(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        let advance = self.notices.advance(cx.background_executor().now(), false);
         if advance.removed.iter().any(|(_, notice)| {
             notice
                 .read(cx)
@@ -571,8 +571,7 @@ impl ToastLayer {
                     .timer(Duration::from_millis(50))
                     .await;
                 let active = layer.update_in(cx, |layer, window, cx| {
-                    let paused = Self::flow_host(window, cx) && layer.popup_blocks(window, cx);
-                    if layer.top.advance(window, cx, paused) {
+                    if layer.top.advance(window, cx) {
                         cx.notify();
                         cx.refresh_windows();
                     }

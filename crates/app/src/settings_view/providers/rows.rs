@@ -22,7 +22,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{Disableable, ElementExt as _, h_flex};
+use gpui_component::{Disableable, h_flex};
 use gpui_kit::TestSupportExt;
 use hull_runtime::RouteId;
 use hull_runtime::auth::{
