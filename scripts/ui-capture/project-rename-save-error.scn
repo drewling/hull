@@ -3,7 +3,7 @@ click:51,158
 wait-for-button Message lead
 hover:225,158
 click:225,158
-click:114,214
+click:165,211
 wait-for-button Save
 cmd+a
 text:Renamed capture project

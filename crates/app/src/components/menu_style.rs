@@ -13,7 +13,7 @@ pub(crate) trait MenuStyle: Styled + Sized {
 
     /// Inset and row gap of the menu content.
     fn menu_content_style(self) -> Self {
-        self.p(px(4.)).gap_y_1()
+        self.p(px(4.)).gap(px(2.))
     }
 
     /// Corner radius and horizontal inset of one menu row, concentric with the surface.

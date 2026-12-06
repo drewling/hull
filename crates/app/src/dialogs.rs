@@ -5,10 +5,12 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use gpui::{App, FocusHandle, Global, Window, WindowId};
+use gpui::{App, FocusHandle, Global, Styled as _, Window, WindowId, px};
+
+use crate::components::DIALOG_INSET;
 use gpui_component::{
     WindowExt as _,
-    dialog::{AlertDialog, Dialog},
+    dialog::{AlertDialog, Dialog, DialogEntrance},
 };
 
 /// Per window, the dialogs opened here from oldest to newest. A dialog is gone
@@ -44,7 +46,16 @@ impl WindowDialogExt for Window {
         let alive = Rc::downgrade(&guard);
         self.open_dialog(cx, move |dialog, window, app| {
             let _guard = &guard;
-            build(dialog, window, app)
+            build(
+                dialog
+                    .centered()
+                    .entrance(DialogEntrance::FadeSlide)
+                    .px(px(DIALOG_INSET))
+                    .pt(px(23.))
+                    .pb_0(),
+                window,
+                app,
+            )
         });
         register_opened_dialog(self, alive, cx)
     }
@@ -57,7 +68,11 @@ impl WindowDialogExt for Window {
         let alive = Rc::downgrade(&guard);
         self.open_alert_dialog(cx, move |alert, window, app| {
             let _guard = &guard;
-            build(alert, window, app)
+            build(
+                alert.centered().entrance(DialogEntrance::FadeSlide),
+                window,
+                app,
+            )
         });
         register_opened_dialog(self, alive, cx)
     }

@@ -5,7 +5,6 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _,
-    dialog::DialogFooter,
     input::Input,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
@@ -18,7 +17,7 @@ use crate::{
 };
 
 pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSettingsView>) {
-    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
+    crate::dialogs::WindowDialogExt::open_owned_dialog(window, app, move |dialog, _, app| {
         let Some(entity) = weak.upgrade() else {
             return dialog;
         };
@@ -35,7 +34,7 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
         let close_context = context.clone();
         let save_weak = weak.clone();
         let save_context = context.clone();
-        let footer = DialogFooter::new()
+        let footer = crate::components::dialog_footer(app)
             .child(crate::components::dialog_close_action("Cancel", busy))
             .child(
                 action_button(

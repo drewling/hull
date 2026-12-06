@@ -1,4 +1,4 @@
-use gpui::{Styled, transparent_black};
+use gpui::{IntoElement as _, Styled, transparent_black};
 use gpui_component::{ActiveTheme as _, button::Button};
 
 use crate::composer_pill::control_glass;
@@ -24,8 +24,26 @@ impl gpui::RenderOnce for GlassLayer {
             GlassTint::Danger => theme.danger,
             GlassTint::Clear => transparent_black(),
         };
+        // Native glass here samples the window backdrop, not the painted page: in the real window it
+        // reads black in both themes and swallows the accent and the label. Tones draw their solid
+        // fill; only the clear selector keeps native glass.
+        if !matches!(self.0, GlassTint::Clear) {
+            let edge = if matches!(self.0, GlassTint::Outline) {
+                theme.border
+            } else {
+                tint
+            };
+            return gpui::div()
+                .absolute()
+                .inset_0()
+                .rounded(gpui::px(1000.))
+                .border_1()
+                .border_color(edge)
+                .bg(tint)
+                .into_any_element();
+        }
         // The radius is clamped to half the shorter side: every glass button is a pill or circle.
-        control_glass::underlay("button-glass".into(), 1000., tint, 1.)
+        control_glass::underlay("button-glass".into(), 1000., tint, 1.).into_any_element()
     }
 }
 

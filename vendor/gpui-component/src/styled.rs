@@ -194,6 +194,9 @@ impl<T: Styled + Sized> ThemeStyled for T {
     }
 }
 
+/// Corner radius of menu, select and combobox popups; the app's `MENU_RADIUS` is this value.
+pub const MENU_RADIUS: f32 = 14.;
+
 fn border_widths(style: &StyleRefinement, rem_size: Pixels) -> Edges<Pixels> {
     let width = |value: Option<gpui::AbsoluteLength>| {
         value.map(|v| v.to_pixels(rem_size)).unwrap_or_default()
