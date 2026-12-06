@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::*, px,
 };
-use gpui_component::{ElementExt as _, Icon, IconName};
+use gpui_component::{Icon, IconName};
 
 use super::{SettingsEvent, SettingsView};
 use crate::hull_row::HullRow;
@@ -210,13 +210,8 @@ impl SettingsView {
         };
         let items = SettingsPage::ALL
             .into_iter()
-            .zip(
-                self.nav_focus
-                    .clone()
-                    .into_iter()
-                    .zip(self.nav_was_focused.clone()),
-            )
-            .map(|(page, (focus, was_focused))| self.nav_row(page, &focus, &was_focused, cx));
+            .zip(self.nav_focus.clone())
+            .map(|(page, focus)| self.nav_row(page, &focus, cx));
         div()
             .debug_selector(|| "settings-sidebar".to_owned())
             .w(px(width))
@@ -273,7 +268,6 @@ impl SettingsView {
         &self,
         page: SettingsPage,
         focus: &FocusHandle,
-        was_focused: &std::rc::Rc<std::cell::Cell<bool>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
@@ -322,11 +316,6 @@ impl SettingsView {
             .debug_selector(|| format!("settings-nav-{}", page.label()))
             .w_full()
             .px(px(SIDEBAR_ROW_INSET))
-            .on_prepaint(crate::components::reveal_focused(
-                self.nav_scroll.clone(),
-                focus.clone(),
-                was_focused.clone(),
-            ))
             .child(row)
             .into_any_element()
     }

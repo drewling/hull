@@ -125,7 +125,6 @@ pub(crate) struct SettingsView {
     appearance: Option<gpui::WindowAppearance>,
     appearance_failure: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     nav_focus: Vec<FocusHandle>,
-    nav_was_focused: Vec<std::rc::Rc<std::cell::Cell<bool>>>,
     back_focus: FocusHandle,
     nav_scroll: gpui::ScrollHandle,
 }
@@ -213,10 +212,6 @@ impl SettingsView {
             appearance: None,
             appearance_failure: None,
             nav_focus,
-            nav_was_focused: SettingsPage::ALL
-                .iter()
-                .map(|_| Default::default())
-                .collect(),
             back_focus: cx.focus_handle().tab_stop(true),
             nav_scroll: gpui::ScrollHandle::new(),
         }
