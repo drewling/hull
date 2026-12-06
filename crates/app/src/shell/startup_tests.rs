@@ -645,24 +645,12 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
     ] {
         if expire {
             window.run_until_parked();
-            let details = window.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                gpui_kit::base::test_support::snapshots(window)
-                    .iter()
-                    .find(|item| item.label() == Some("Details"))
-                    .expect("startup Details")
-                    .bounds()
-                    .center()
-            });
-            window.simulate_click(details, Modifiers::default());
-            window.update(|window, cx| window.draw(cx).clear(cx));
-            std::thread::sleep(std::time::Duration::from_millis(400));
             let dismiss = window.update(|window, cx| {
                 window.draw(cx).clear(cx);
                 gpui_kit::base::test_support::snapshots(window)
                     .iter()
-                    .find(|item| item.label() == Some("Dismiss notice"))
-                    .expect("startup Dismiss notice")
+                    .find(|item| item.label() == Some("Dismiss"))
+                    .expect("startup Dismiss")
                     .bounds()
                     .center()
             });
@@ -759,10 +747,9 @@ async fn failed_startup_keeps_inbox_recovery_in_the_shared_toast(
         },
     )
     .await;
-    for label in ["Retry", "Details"] {
+    for label in ["Retry", "Dismiss"] {
         assert!(items.iter().any(|item| item.label() == Some(label)));
     }
-    assert!(!items.iter().any(|item| item.label() == Some("Dismiss")));
     let settings = items
         .iter()
         .find(|item| item.label() == Some("Open Settings"))

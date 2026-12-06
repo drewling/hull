@@ -1,8 +1,9 @@
 # 1280x1000, HULL_CAPTURE_VIEWER=1. Select the scratch Markdown through the project tree.
 click:75,186
 wait-for-button Browse project files
-click:367,19
+click-button Browse project files
+sleep:1200
 sleep:750
-click:934,412
-wait-for-button Hide project files
+click:952,440
+sleep:750
 shot file-viewer

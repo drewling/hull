@@ -9,7 +9,7 @@ use crate::theme::{
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::{ElementExt as _, IconName};
 
-const INBOX_QUESTION_SIZE: f32 = 20.0;
+const INBOX_QUESTION_SIZE: f32 = 19.0;
 const INBOX_QUESTION_LINE_HEIGHT: f32 = 24.0;
 const INBOX_HEADING_LINE_HEIGHT: f32 = 15.0;
 const INBOX_DETAIL_WIDTH: f32 = 647.0;
@@ -279,7 +279,7 @@ impl DecisionsView {
                 .min_w_0()
                 .items_center()
                 .gap(px(spacing::XS))
-                .text_size(px(META_SIZE))
+                .text_size(px(LABEL_SIZE))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.text_muted)
                 .child(requester_icon(
@@ -348,7 +348,7 @@ impl DecisionsView {
             .child(
                 div()
                     .w_full()
-                    .text_size(px(META_SIZE))
+                    .text_size(px(LABEL_SIZE))
                     .line_height(px(crate::theme::META_LINE_HEIGHT))
                     .text_color(theme.text_muted)
                     .child(if self.inline {
@@ -604,7 +604,7 @@ impl DecisionsView {
                             .bg(gpui::transparent_black())
                             .border_color(gpui::transparent_black())
                             .w_full()
-                            .text_size(px(crate::theme::BODY_SIZE))
+                            .text_size(px(crate::theme::META_SIZE))
                             .aria_label("Your answer")
                             .readonly(!self.state.can_answer())
                             .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
@@ -730,7 +730,7 @@ impl DecisionsView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(BODY_SIZE))
+                    .text_size(px(META_SIZE))
                     .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                     .child(label),
             );

@@ -1,5 +1,0 @@
-# HULL_CAPTURE_SIWC_SETTINGS=1 and HULL_CAPTURE_CONFIGURED_MODEL=siwc-catalog.
-# Scratch-only direct entry: no saved session, sign-in, network or model turn.
-cmd+,
-wait-for-visible Model list may be incomplete. Availability is unverified.
-shot siwc-builtin
