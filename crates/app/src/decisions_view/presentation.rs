@@ -2,7 +2,8 @@ use super::*;
 use crate::components::page_title;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT};
-use gpui_component::{FocusableExt as _, button::ButtonVariants as _};
+use gpui_component::{ActiveTheme as _, FocusableExt as _};
+use gpui_kit::base::spring;
 
 const INBOX_COUNT_SIZE: f32 = 20.0;
 
@@ -50,10 +51,44 @@ impl DecisionsView {
         self.reload(false, cx);
     }
 
-    fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let (tabs, track) = inbox_tab_shell(cx);
-        let mut segments = track.track_focus(&self.segment_group_focus);
+        // The selected segment's pill slides between the two equal halves of the track.
+        let slide = spring(
+            "inbox-tab-pill",
+            if self.state.filter == InboxTab::Answered {
+                1.0_f32
+            } else {
+                0.0
+            },
+            cx.theme().motion_tokens().spring_control,
+            window,
+            cx,
+        );
+        let pill = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(gpui::relative(slide * 0.5))
+            .w(gpui::relative(0.5))
+            .child(
+                div()
+                    .size_full()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(if theme.dark {
+                        theme.selected
+                    } else {
+                        theme.raised
+                    }),
+            );
+        let mut segments = track
+            .relative()
+            .gap_0()
+            .track_focus(&self.segment_group_focus)
+            .child(pill);
         let count = self.inbox_count(cx);
         let waiting_label = waiting_tab_label(count);
         for (index, label, filter) in [
@@ -61,7 +96,7 @@ impl DecisionsView {
             (1, INBOX_FILTER_ORDER[1], InboxTab::Answered),
         ] {
             let selected = self.state.filter == filter;
-            let mut button = action_button(
+            let button = action_button(
                 ("inbox-tab", index),
                 ActionVariant::Quiet,
                 ActionSize::Default,
@@ -145,15 +180,6 @@ impl DecisionsView {
                     cx.stop_propagation();
                 },
             ));
-            if selected {
-                button = button.custom(
-                    gpui_component::button::ButtonCustomVariant::new(cx)
-                        .color(theme.raised.into())
-                        .hover(theme.raised.into())
-                        .active(theme.raised.into())
-                        .foreground(theme.text.into()),
-                );
-            }
             segments = segments.child(button.tooltip("Switch tabs · ←/→"));
         }
         tabs.child(segments)
@@ -228,7 +254,7 @@ impl Render for DecisionsView {
             .border_r_1()
             .border_color(theme.border)
             .child(Self::render_header())
-            .child(self.render_tabs(cx))
+            .child(self.render_tabs(window, cx))
             .child(self.render_list(window, cx).w_full().flex_1().min_h_0());
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
         let detail = self.render_detail(narrow, window, cx);

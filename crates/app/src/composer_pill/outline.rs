@@ -115,6 +115,36 @@ impl GlowLevel {
     }
 }
 
+/// The animated glow blur, glow opacity and keyboard-ring opacity: each eases to the level's value so a
+/// focus change fades the glow and the ring instead of switching them.
+pub(super) fn motion(
+    (glow, focused, keyboard_ring): (ComposerGlow, bool, bool),
+    id: &str,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> ((f32, f32), f32) {
+    use gpui_component::ActiveTheme as _;
+    let spring_control = cx.theme().motion_tokens().spring_control;
+    let (blur, alpha) = GlowLevel::of(glow, focused).strength();
+    let channel = |name: &'static str| {
+        gpui::ElementId::from((gpui::ElementId::Name(format!("{id}.glow").into()), name))
+    };
+    let blur = gpui_kit::base::spring(channel("blur"), blur, spring_control, window, cx);
+    let alpha = gpui_kit::base::spring(channel("alpha"), alpha, spring_control, window, cx);
+    let ring = gpui_kit::base::spring(
+        channel("ring"),
+        if keyboard_ring_visible(glow, keyboard_ring) {
+            1.0_f32
+        } else {
+            0.0
+        },
+        spring_control,
+        window,
+        cx,
+    );
+    ((blur, alpha), ring)
+}
+
 /// Seat and lead composers draw a 2px outline for keyboard focus only; the Hull chat
 /// has no ring because its glow carries focus, and a click gives no ring.
 pub(super) fn keyboard_ring_visible(glow: ComposerGlow, keyboard_focus: bool) -> bool {
@@ -124,14 +154,14 @@ pub(super) fn keyboard_ring_visible(glow: ComposerGlow, keyboard_focus: bool) ->
 /// Layers in paint order. The Hull chat composer gets the glow (largest first) and the 1px gradient
 /// outline. An unfocused plain composer gets a neutral outline, then the card fill.
 pub(super) fn outline_layers(
-    glow: GlowLevel,
-    plain_border: Option<Rgba>,
+    glow: ComposerGlow,
+    ((blur, alpha), ring): ((f32, f32), f32),
+    (border, accent): (Rgba, Rgba),
     (glass_id, fill): (String, Rgba),
 ) -> Vec<Div> {
-    let (blur, alpha) = glow.strength();
     let slices = (0..GLOW_ROWS).flat_map(|row| (0..GLOW_COLUMNS).map(move |column| (row, column)));
     let mut layers: Vec<Div> = slices
-        .filter(|_| glow != GlowLevel::None)
+        .filter(|_| alpha > 0.001)
         .map(|(row, column)| {
             let height = (row as f32 + 0.5) / GLOW_ROWS as f32;
             let color = Rgba {
@@ -154,8 +184,22 @@ pub(super) fn outline_layers(
                 ])
         })
         .collect();
-    if glow == GlowLevel::None {
-        layers.extend(plain_border.map(edge));
+    if glow == ComposerGlow::Plain {
+        // The neutral edge fades out as the focus ring fades in over it.
+        layers.push(edge(Rgba {
+            a: border.a * (1.0 - ring),
+            ..border
+        }));
+        if ring > 0.001 {
+            layers.push(
+                edge(gpui::transparent_black())
+                    .border_2()
+                    .border_color(Rgba {
+                        a: accent.a * ring,
+                        ..accent
+                    }),
+            );
+        }
     } else {
         layers.extend(three_stops(|color| color).map(edge));
     }
