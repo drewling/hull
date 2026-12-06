@@ -1,0 +1,39 @@
+# Motion
+
+One token set drives every animation. Tokens live in `vendor/gpui-component/src/theme/motion.rs` (`MotionTokens`, read with `cx.theme().motion_tokens()`) and `crates/app/src/interaction_motion.rs` (panel spring, loader). New animation uses a token; add a token only for a second real caller.
+
+## Principles (sources below)
+
+- Springs are the default for movement: continuous position and velocity, and a retarget keeps velocity, so interrupted motion turns around instead of snapping. Linear is for spinners only. [1]
+- Default to bounce 0 (critically damped). Small bounce is about 0.15; above about 0.4 is too exaggerated for UI. Hull uses none. [1]
+- The duration of a spring is perceptual (its period), not its settling time. Never wait on settling to act; the tail is long. [1]
+- Dialog exits are shorter than entrances so the UI under them is usable sooner. This is a design choice: Apple's own app open and close springs are 0.24s and 0.336s [4]. Menus and dropdowns are near instant, 150ms or less. [4]
+- Reduce Motion replaces movement with a fade or an instant change; never keep the travel. [3]
+- GPUI has no element scale transform (images and SVGs only), so surfaces fade and travel a few points rather than scaling from 0.97 as AppKit and SwiftUI sheets do.
+
+## Tokens
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `surface_enter` | critically damped spring, 320ms perceptual (about 99% at 320ms) | dialog and alert entrance, fade plus 8pt travel, blur settle follows the same progress |
+| `surface_exit` + `easing_exit` | 180ms, cubic-bezier(0.4, 0, 1, 1) | dialog and alert exit |
+| `spring_control` | critically damped, 180ms | checkbox, disclosure chevron and reveal, composer glow and focus ring |
+| `spring_move` | 280ms, damping 0.85 | toggle thumb, tab indicator, slider |
+| `SMOOTH` (panel spring) | critically damped, 350ms | sidebar collapse, panels, programmatic scroll |
+| `duration_fast` / `easing_exit` | 120ms | toast exit |
+| `duration_normal` / `easing_enter` | 180ms, cubic-bezier(0.16, 1, 0.3, 1) | toast enter |
+| dropdown enter | 150ms ease-out cubic, 8pt slide, fade | select, combobox, date picker |
+| loader | 2s orbit, 4s trail | spinner, voice |
+
+SwiftUI presets for reference [1][2]: `.smooth` duration 0.5 bounce 0, `.snappy` 0.5 bounce 0.15, `.bouncy` 0.5 bounce 0.3. Conversion: stiffness = (2π/duration)², damping = 2·sqrt(stiffness) at bounce 0. Hull's `Spring::new(duration)` and `SpringConfig::new(k, 2·sqrt(k), 1)` are that spring.
+
+## Verification
+
+`dialogs::tests::dialog_enters_smoothly_and_leaves_faster` steps the test clock at 16ms: the surface never overshoots and the exit takes about 180ms.
+
+## Sources
+
+1. Apple, WWDC23 "Animate with springs" (10158): perceptual duration and bounce, bounce 0 default, settling duration, velocity preservation on retarget.
+2. Apple, WWDC23 "Explore SwiftUI animation" (10156) and "Wind your way through advanced animations" (10157): presets and custom springs.
+3. Apple HIG, Motion and Accessibility: make motion optional, honor Reduce Motion (`accessibilityDisplayShouldReduceMotion`). The HIG pages are script-rendered and could not be fetched here; this is from memory and unverified. Dialogs currently show instantly under Reduce Motion rather than crossfading.
+4. AppKit `NSAnimationContext` default duration 0.25s (from memory, not re-fetched). Menu timing is a convention, not a measured Apple number. App open and close springs are from third-party recordings (Salaja, "The Apple Doesn't Fall Far From the Tree", Nov 2026), not primary.

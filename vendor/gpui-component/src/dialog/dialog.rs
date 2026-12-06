@@ -22,15 +22,25 @@ impl gpui::Global for DialogSurfaceOverlay {}
 
 use crate::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt, TITLE_BAR_HEIGHT, WindowExt as _,
-    animation::cubic_bezier,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::{DialogContent, DialogDispatchAnchor, DialogTitle},
     scroll::ScrollableElement as _,
     styled::FOCUS_RING_WIDTH,
+    theme::MotionTokens,
     v_flex,
 };
 
-pub static ANIMATION_DURATION: LazyLock<Duration> = LazyLock::new(|| Duration::from_secs_f64(0.25));
+/// How long a dialog's entrance spring takes to settle at the default motion tokens. Exits are
+/// shorter, so this bounds both.
+pub static ANIMATION_DURATION: LazyLock<Duration> =
+    LazyLock::new(|| enter_spring(MotionTokens::default().surface_enter).0);
+
+/// The entrance curve: a critically damped spring whose period is `perceptual`, like SwiftUI's
+/// `.spring(duration:)` with no bounce, sampled over its settling time.
+fn enter_spring(perceptual: Duration) -> (Duration, impl Fn(f32) -> f32) {
+    let omega = std::f32::consts::TAU / perceptual.as_secs_f32().max(f32::EPSILON);
+    gpui::sampled_easing(gpui::SpringConfig::new(omega * omega, 2. * omega, 1.), 0.002)
+}
 pub use gpui_base::actions::{Cancel, Confirm};
 
 type OkHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static>;
@@ -596,7 +606,7 @@ impl Dialog {
         self
     }
 
-    /// Sets how the dialog enters, defaulting to [`DialogEntrance::SlideDown`].
+    /// Sets how the dialog enters, defaulting to [`DialogEntrance::FadeSlide`].
     ///
     /// This controls the surface and backdrop together, and closing animates
     /// both back out. Reduced motion skips both and shows the final state
@@ -611,26 +621,25 @@ impl Dialog {
     /// Mirrors the entrance: [`DialogEntrance::None`], reduced motion, and a
     /// zero theme duration leave nothing to animate out.
     pub(crate) fn exit_duration(&self, cx: &App) -> Duration {
-        if cx.reduce_motion() {
+        if cx.reduce_motion() || self.props.entrance == DialogEntrance::None {
             return Duration::ZERO;
         }
-
-        match self.props.entrance {
-            DialogEntrance::None => Duration::ZERO,
-            DialogEntrance::SlideDown => *ANIMATION_DURATION,
-            _ => cx.theme().motion_tokens().duration_normal,
-        }
+        cx.theme().motion_tokens().surface_exit
     }
 
-    pub(crate) fn motion_transition(&self, cx: &App) -> Transition {
-        let transition = Transition::new(self.exit_duration(cx));
-        // Use the same curve in both directions: changing the curve at the
-        // reversal would resample the entrance at a different position.
-        if self.props.entrance == DialogEntrance::SlideDown {
-            transition.ease(cubic_bezier(1. / 3., 0.72, 2. / 3., 1.))
+    /// Enter on a critically damped spring and leave faster on an ease-in curve. Each
+    /// direction continues from the position it was interrupted at.
+    pub(crate) fn motion_transition(&self, closing: bool, cx: &App) -> Transition {
+        let tokens = cx.theme().motion_tokens();
+        if closing {
+            let easing = tokens.easing_exit.clone();
+            Transition::new(self.exit_duration(cx))
+                .ease(move |delta| easing.sample(delta).clamp(0., 1.))
+        } else if cx.reduce_motion() || self.props.entrance == DialogEntrance::None {
+            Transition::new(Duration::ZERO)
         } else {
-            let easing = cx.theme().motion_tokens().easing_enter.clone();
-            transition.ease(move |delta| easing.sample(delta).clamp(0., 1.))
+            let (duration, easing) = enter_spring(tokens.surface_enter);
+            Transition::new(duration).ease(easing)
         }
     }
 
@@ -741,7 +750,7 @@ impl RenderOnce for Dialog {
                 1.0 - visibility,
             )
         });
-        let travel = motion.distance_short.to_pixels(window.rem_size());
+        let travel = motion.distance_medium.to_pixels(window.rem_size());
         let width = self
             .props
             .width
@@ -1248,7 +1257,7 @@ pub(crate) mod tests {
     fn test_dialog_entrance_builder(cx: &mut TestAppContext) {
         cx.update(crate::init);
         cx.update(|cx| {
-            assert_eq!(Dialog::new(cx).props.entrance, DialogEntrance::SlideDown);
+            assert_eq!(Dialog::new(cx).props.entrance, DialogEntrance::FadeSlide);
             for entrance in [
                 DialogEntrance::SlideDown,
                 DialogEntrance::Fade,

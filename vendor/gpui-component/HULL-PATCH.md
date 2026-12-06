@@ -27,3 +27,7 @@ The patch is about 12 lines in `src/dialog/dialog.rs`. Drop it when upstream off
 ## Input placeholder tone
 
 `src/input/input.rs` passes `muted_foreground.opacity(0.7)` as the editor style's `muted_foreground`, which the editor uses for placeholder text only, to match FigCraft's lighter placeholder. Drop it when the editor style gains a placeholder color.
+
+## Dialog motion
+
+`theme::MotionTokens` gains `surface_enter` (320ms) and `surface_exit` (180ms). Dialogs and alerts enter on a critically damped spring of that perceptual duration (`FadeSlide`, now the default, with the medium travel) and leave on `easing_exit` over `surface_exit`. `Dialog::motion_transition` takes `closing`. `ANIMATION_DURATION` is the entrance's settling time. Numbers and sources are in `docs/design/motion.md`.
