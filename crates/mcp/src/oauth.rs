@@ -198,15 +198,7 @@ async fn wait_for_callback(listener: &TcpListener) -> Option<String> {
             }
         }
         let target = std::str::from_utf8(&request).ok().and_then(callback_target);
-        let (status, message) = if target.is_some() {
-            ("200 OK", "Hull sign-in received. Return to Hull.")
-        } else {
-            ("400 Bad Request", "Sign-in request rejected.")
-        };
-        let reply = format!(
-            "HTTP/1.1 {status}\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{message}",
-            message.len()
-        );
+        let reply = hull_core::sign_in_page::sign_in_response(target.is_some());
         if let Err(error) = stream.write_all(reply.as_bytes()).await {
             tracing::warn!(kind = ?error.kind(), "could not answer the MCP sign-in callback");
         }
