@@ -329,7 +329,7 @@ impl OffscreenCapture {
                         next_frame(window, cx);
                         let focused: Vec<_> = gpui_kit::base::test_support::snapshots(window)
                             .into_iter()
-                            .filter(|item| item.tracked_focus() == Some(true))
+                            .filter(|item| item.focused() == Some(true))
                             .take(32)
                             .map(|item| {
                                 (
@@ -467,7 +467,7 @@ async fn wait_for_control(
                                     && matches!(scope.last(), Some(gpui::ElementId::FocusHandle(_)))
                                     && item.path().len() > scope.len()
                                     && item.path().starts_with(scope)
-                                    && wrapper.tracked_focus() == Some(true)
+                                    && wrapper.focused() == Some(true)
                             }))
                 })
             })
@@ -546,7 +546,7 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
         }
         Step::Scroll { dx, dy } => {
             window.dispatch_event(
-                PlatformInput::ScrollWheel(ScrollEvent {
+                PlatformInput::Scroll(ScrollEvent {
                     position: window.mouse_position(),
                     delta: ScrollDelta::Pixels(point(px(*dx), px(*dy))),
                     ..Default::default()
@@ -709,7 +709,7 @@ fn parse_token(token: &str) -> Result<Step, String> {
         "esc" => "escape",
         key => key,
     };
-    Keystroke::parse(&format!("{modifiers}{key}"))
+    crate::keymap::parse_chord(&format!("{modifiers}{key}"))
         .map(Step::Key)
         .map_err(|_| format!("unknown token {token}"))
 }
