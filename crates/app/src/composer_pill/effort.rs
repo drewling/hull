@@ -3,12 +3,13 @@ use gpui::{
     Window, prelude::*, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Selectable as _, Sizable as _, ThemeStyled as _,
+    Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
 };
 use gpui_kit::TestSupportExt as _;
 use hull_runtime::{ProviderEffort, RouteId};
 
 use super::{Composer, ComposerEvent};
+use crate::components::MenuStyle as _;
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE, spacing};
 
 const EFFORT_MENU_WIDTH: f32 = 160.0;
@@ -118,7 +119,7 @@ impl Render for EffortMenu {
                             Some(checked),
                             label,
                         )
-                        .menu_row_style(cx)
+                        .menu_row_style()
                         .px_0()
                         .hover(|row| row.bg(theme.hover))
                         .active(|row| row.bg(theme.selected))

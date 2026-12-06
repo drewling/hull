@@ -534,9 +534,7 @@ fn render_destination_picker(
                         )
                     },
                 )
-                .scroll_to_checked()
         })
-        .match_trigger_width(true)
         .into_any_element()
 }
 

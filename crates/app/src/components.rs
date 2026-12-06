@@ -1,7 +1,7 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::{
-    Disableable, ElementExt as _, FocusableExt as _, Sizable, ThemeStyled as _,
+    Disableable, ElementExt as _, FocusableExt as _, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
@@ -252,18 +252,22 @@ fn reveal_bounds(
     }
 }
 
+mod button_style;
 mod copy_button;
 mod disclosure;
 mod list_state;
+mod menu_style;
 mod toggle;
 pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal};
 pub(crate) use toggle::{checkbox, toggle};
 
+pub(crate) use button_style::{ButtonStyle, GlassTint};
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
     empty_state, empty_state_note, error_message, error_row, error_state, error_state_with_button,
     loading_state, loading_status,
 };
+pub(crate) use menu_style::MenuStyle;
 
 pub(crate) fn text_input_state(
     input: Input,
@@ -278,9 +282,7 @@ pub(crate) fn text_input_state(
             input.bg(theme.disabled_surface.opacity(0.6))
         })
         .when(invalid && !disabled, |input| {
-            input
-                .border_color(theme.status_error)
-                .focus_border_color(theme.status_error.into())
+            input.border_color(theme.status_error)
         })
 }
 
@@ -313,12 +315,7 @@ pub(crate) fn select_trigger(
     .border_color(theme.border)
     .when(!disabled, |button| {
         button
-            .pointer_border(
-                theme.border_strong,
-                theme.text_muted,
-                (theme.bg, theme.bg),
-                gpui_component::button::PointerBorderPlacement::Inside,
-            )
+            .pointer_border(theme.border_strong, theme.text_muted)
             .focus_visible(move |style| {
                 style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
             })
@@ -356,10 +353,10 @@ pub(crate) fn variant_button(id: impl Into<gpui::ElementId>, variant: ActionVari
 
 fn apply_action_variant(button: Button, variant: ActionVariant) -> Button {
     match variant {
-        ActionVariant::Primary => button.primary().glass(),
-        ActionVariant::Default => button.outline().glass(),
-        ActionVariant::Destructive => button.danger().glass(),
-        ActionVariant::Selector => button.ghost().glass(),
+        ActionVariant::Primary => button.primary().glass(GlassTint::Primary),
+        ActionVariant::Default => button.outline().glass(GlassTint::Outline),
+        ActionVariant::Destructive => button.danger().glass(GlassTint::Danger),
+        ActionVariant::Selector => button.ghost().glass(GlassTint::Clear),
         ActionVariant::Quiet | ActionVariant::QuietIcon | ActionVariant::Icon => button.ghost(),
     }
 }
@@ -441,7 +438,7 @@ pub(crate) fn composer_menu_row(keyboard_highlight: bool, cx: &gpui::App) -> gpu
         .w_full()
         .flex()
         .items_center()
-        .menu_row_style(cx)
+        .menu_row_style()
         .text_size(px(crate::theme::BODY_SIZE))
         .text_color(cx.hull_theme().text)
         .when(keyboard_highlight, |row| composer_menu_row_focus(row, cx))
@@ -475,28 +472,23 @@ pub(crate) fn composer_menu_row_focus<T: gpui::Styled>(row: T, cx: &gpui::App) -
 }
 
 pub(crate) fn composer_menu_shell(id: &'static str, cx: &gpui::App) -> gpui::Stateful<gpui::Div> {
-    #[cfg(target_os = "macos")]
-    let glass = Some(
-        crate::composer_pill::control_glass::underlay(
-            format!("{id}-glass"),
-            crate::theme::MENU_RADIUS,
-            gpui_component::ActiveTheme::theme(cx).popover,
-            1.,
-        )
-        .into_any_element(),
+    use gpui_component::ActiveTheme as _;
+    let glass = crate::composer_pill::control_glass::underlay(
+        format!("{id}-glass"),
+        crate::theme::MENU_RADIUS,
+        cx.theme().popover,
+        1.,
     );
-    #[cfg(not(target_os = "macos"))]
-    let glass: Option<gpui::AnyElement> = None;
     div()
         .id(id)
         .min_h_0()
-        .menu_content_style(cx)
+        .menu_content_style()
         .flex()
         .flex_col()
         .menu_surface_style(cx)
         .relative()
-        .when(glass.is_some(), |shell| shell.bg(gpui::transparent_black()))
-        .children(glass)
+        .bg(gpui::transparent_black())
+        .child(glass)
 }
 
 pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {

@@ -12,7 +12,6 @@ use super::{RuntimeSeatView, SeatView};
 
 const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
 const SEAT_ACTIONS_TRIGGER_SIZE: f32 = 32.0;
-const SEAT_ACTIONS_MENU_GAP: f32 = 24.0;
 
 const HEADER_HEIGHT: f32 = 49.0;
 const WORK_PLAN_TRIGGER_SIZE: f32 = 32.0;
@@ -66,8 +65,7 @@ impl SeatView {
                         }
                     }),
             )
-        })
-        .offset(px(SEAT_ACTIONS_MENU_GAP));
+        });
         crate::theme::focus_ring(div().child(overflow), &self.overflow_focus, window, cx)
     }
 
