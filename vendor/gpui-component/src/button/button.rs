@@ -961,7 +961,11 @@ impl RenderOnce for Button {
             .children(children)
             .when(self.dropdown_caret, |this| {
                 this.when(has_content, |this| this.justify_between())
-                    .child(Caret::new(self.size).text_color(normal_style.fg.opacity(0.75)))
+                    .child(
+                    Caret::new((self.id.clone(), "caret"), self.size)
+                        .open(selected)
+                        .text_color(normal_style.fg.opacity(0.75)),
+                )
             });
         root.role(self.role.resolve(|| {
             if self.variant.is_link() {

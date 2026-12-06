@@ -652,7 +652,8 @@ where
                 .text_color(cx.theme().muted_foreground)
                 .into_any_element()
         } else {
-            Caret::new(size)
+            Caret::new(("caret", cx.entity_id()), size)
+                .open(self.state.open)
                 .text_color(cx.theme().muted_foreground)
                 .into_any_element()
         };

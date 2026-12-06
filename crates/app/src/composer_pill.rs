@@ -444,10 +444,21 @@ impl Render for Composer {
             status_messages.extend(self.inline_recoveries(window, cx));
         }
         let attachment_tray = self.attachment_tray(window, cx);
+        let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
+        let motion = outline::motion(
+            (
+                status.glow,
+                editor_focused,
+                editor_focused && window.last_input_was_keyboard(),
+            ),
+            &self.config.id_prefix,
+            window,
+            cx,
+        );
         let pill = self
             .surface(
                 editor_height,
-                window,
+                motion,
                 voice_busy,
                 status_messages,
                 attachment_tray,

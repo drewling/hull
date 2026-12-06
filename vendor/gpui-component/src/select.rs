@@ -38,14 +38,27 @@ pub use crate::searchable_list::SearchableVec;
 
 #[derive(IntoElement)]
 pub struct Caret {
+    id: ElementId,
     size: Size,
+    open: bool,
     color: Option<Hsla>,
 }
 
 impl Caret {
     /// Create a select caret sized for its trigger.
-    pub fn new(size: Size) -> Self {
-        Self { size, color: None }
+    pub fn new(id: impl Into<ElementId>, size: Size) -> Self {
+        Self {
+            id: id.into(),
+            size,
+            open: false,
+            color: None,
+        }
+    }
+
+    /// Turn the caret upside down while its menu is open.
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
     }
 
     /// Set the caret color.
@@ -56,8 +69,16 @@ impl Caret {
 }
 
 impl RenderOnce for Caret {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let turn = gpui_base::spring(
+            (self.id, "caret-turn"),
+            if self.open { std::f32::consts::PI } else { 0.0 },
+            cx.theme().motion_tokens().spring_control,
+            window,
+            cx,
+        );
         Icon::new(IconName::ChevronDown)
+            .rotate(gpui::Radians(turn))
             .with_size(match self.size {
                 Size::XSmall => Size::XSmall,
                 Size::Small => Size::Small,
@@ -623,7 +644,8 @@ where
                                             .xsmall()
                                             .text_color(cx.theme().muted_foreground)
                                             .into_any_element(),
-                                        None => Caret::new(self.state.size)
+                                        None => Caret::new(("caret", cx.entity_id()), self.state.size)
+                                            .open(self.state.open)
                                             .text_color(cx.theme().muted_foreground)
                                             .into_any_element(),
                                     };
