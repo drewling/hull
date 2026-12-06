@@ -6,7 +6,7 @@ use gpui::{
 use gpui_component::{
     Disableable, ElementExt as _, FocusableExt as _, Sizable, StyledExt as _,
     button::Button,
-    dialog::{Confirm, Dialog, DialogContent, DialogFooter},
+    dialog::{Confirm, Dialog, DialogContent},
     h_flex,
     input::{Input, InputContentType},
 };
@@ -62,7 +62,7 @@ fn open_add_dialog(
     weak_content: gpui::WeakEntity<SettingsView>,
     weak_close: gpui::WeakEntity<SettingsView>,
 ) {
-    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
+    crate::dialogs::WindowDialogExt::open_owned_dialog(window, app, move |dialog, _, app| {
         configured_add_dialog(
             dialog,
             display.clone(),
@@ -89,8 +89,8 @@ fn configured_add_dialog(
     });
     let (display, enabled) = current.unwrap_or((display, false));
     let title = display.provider.map_or("Add provider", setup_title);
-    let mut footer =
-        DialogFooter::new().child(crate::components::dialog_close_action("Cancel", false));
+    let mut footer = crate::components::dialog_footer(app)
+        .child(crate::components::dialog_close_action("Cancel", false));
     if display.provider.is_some() {
         footer = footer.child(render_submit_action(
             &display,
@@ -102,7 +102,6 @@ fn configured_add_dialog(
     dialog
         .title(title)
         .width(px(crate::components::STANDARD_DIALOG_WIDTH))
-        .px(px(spacing::LG))
         .content(move |content, _window, app| {
             render_add_content(content, &display, weak_content.clone(), app)
         })

@@ -69,7 +69,7 @@ fn open_folder_dialog(
         .upgrade()
         .is_some_and(|entity| entity.read(app).data.is_some());
     let context = Rc::new(RefCell::new(bound.then_some(context)));
-    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
+    crate::dialogs::WindowDialogExt::open_owned_dialog(window, app, move |dialog, _, app| {
         let Some(entity) = weak.upgrade() else {
             return dialog;
         };
@@ -87,7 +87,7 @@ fn open_folder_dialog(
             .title("Skill folders")
             .width(px(crate::components::DIALOG_WIDTH))
             .footer(
-                gpui_component::dialog::DialogFooter::new()
+                crate::components::dialog_footer(app)
                     .child(crate::components::dialog_close_action("Done", false)),
             )
             .on_close(move |_, _, _| {
