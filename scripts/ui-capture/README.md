@@ -113,7 +113,7 @@ For a local provider-check failure, set `HULL_CAPTURE_PROVIDER_CHECK_FAILURE=1` 
 
 For effort-save recovery, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` and use `effort-save-failure.scn` at 1280×800. After the synthetic loopback route loads, the scenario corrupts only the marked scratch provider-routes file, chooses an effort, and dismisses the resulting notice. It does not activate Retry or Send.
 
-For Settings provider models, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` and use `providers-catalog-search.scn` at 1280×800 for the populated loopback catalog filtered to `mini`. It waits for the catalog to finish and for a matching row without saving. Set `HULL_CAPTURE_MODEL_RESPONSE=500` and use `providers-catalog-error.scn` for the failure and Retry; the scenario does not activate Retry. Both use only scratch data and the loopback provider.
+For model search, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` and use `providers-catalog-search.scn` at 1280×800: it opens the composer model picker and filters the loopback catalog to `mini` without selecting a model. Set `HULL_CAPTURE_MODEL_RESPONSE=500` and use `providers-catalog-error.scn` for the failure and Retry; the scenario does not activate Retry. Both use only scratch data and the loopback provider.
 
 For an Inbox read failure, set `HULL_CAPTURE_INBOX_READ_ERROR=1` and use `inbox-read-error.scn` at 760×480. The runner preserves one seeded user-held decision's original route in its scratch data, then substitutes an invalid route shape. The scenario waits for Retry but does not activate it; a successful capture must still be inspected to distinguish the Inbox error from another notice.
 

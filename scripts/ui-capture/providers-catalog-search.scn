@@ -1,12 +1,10 @@
 # Use 1280x800 with HULL_CAPTURE_CONFIGURED_MODEL=ready and the default successful catalog.
-cmd+,
-wait-for-button Add provider
-click:1076,234
-# Find models returns only after the list finishes loading.
-wait-for-button Find models
-click:650,326
+# Model search now lives in the composer model picker; open it with the keyboard and filter to `mini`.
+sleep:1000
+tab
+tab
+enter
+sleep:1000
 text:mini
-wait-for-input-value Search models = mini
-# Save appears only with a matching row; never activate it.
-wait-for-button Save
+sleep:800
 shot providers-catalog-search
