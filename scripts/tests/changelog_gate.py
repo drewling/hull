@@ -66,11 +66,12 @@ try:
     repository.commit("product with note")
     assert repository.check().returncode == 0
 
-    repository.git("reset", "--hard", base)
-    repository.write("crates/app/src/lib.rs", "pub fn changed() {}\n")
-    repository.write("CHANGELOG.md", changelog + "<!-- - Hidden feature. -->\n")
-    repository.commit("hidden note")
-    expect_failure(repository)
+    for hidden in ("<!--\n- Hidden feature.\n-->\n", "<!--\n- Hidden feature.\n", "- ...\n"):
+        repository.git("reset", "--hard", base)
+        repository.write("crates/app/src/lib.rs", "pub fn changed() {}\n")
+        repository.write("CHANGELOG.md", changelog + hidden)
+        repository.commit("no visible note")
+        expect_failure(repository)
 
     repository.git("reset", "--hard", base)
     repository.write("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n## [0.1.0]\n\n- Existing feature.\n")

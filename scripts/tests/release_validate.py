@@ -23,6 +23,8 @@ with tempfile.TemporaryDirectory(prefix="hull-release-validation-") as temporary
     result = validate(directory, "v0.2.0-alpha.1", changelog)
     assert result.returncode == 0, result.stderr
     assert (directory / "notes.md").read_text(encoding="utf-8") == "- Reviewed change.\n"
+    for empty in ("<!--\n## [0.2.0]\n- Hidden note.\n-->", "## [0.2.0]\n\n## Install\n- Other section."):
+        assert validate(directory, "v0.2.0", empty).returncode != 0
     for tag in ("0.2.0", "v02.2.0", "v0.2.0-01", "v0.2.0+build.1"):
         result = validate(directory, tag, changelog)
         assert result.returncode != 0, tag
