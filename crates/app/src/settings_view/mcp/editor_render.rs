@@ -1,4 +1,3 @@
-use crate::dialogs::WindowDialogExt as _;
 use gpui::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, prelude::FluentBuilder as _,
@@ -19,7 +18,7 @@ use crate::{
 };
 
 pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSettingsView>) {
-    window.open_owned_dialog(app, move |dialog, _, app| {
+    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
         let Some(entity) = weak.upgrade() else {
             return dialog;
         };

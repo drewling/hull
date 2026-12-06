@@ -1,6 +1,5 @@
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
-use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{META_SIZE, spacing};
 use gpui::{
@@ -71,7 +70,7 @@ fn open_folder_dialog(
         .upgrade()
         .is_some_and(|entity| entity.read(app).data.is_some());
     let context = Rc::new(RefCell::new(bound.then_some(context)));
-    window.open_owned_dialog(app, move |dialog, _, app| {
+    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
         let Some(entity) = weak.upgrade() else {
             return dialog;
         };

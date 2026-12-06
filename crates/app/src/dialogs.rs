@@ -1,5 +1,4 @@
-//! Every Hull dialog opens through here: it gets the Hull entrance, and its
-//! opener can later close that dialog and no other.
+//! Dialogs whose opener must later close that dialog and no other.
 
 use std::{
     collections::HashMap,
@@ -9,7 +8,7 @@ use std::{
 use gpui::{App, FocusHandle, Global, Window, WindowId};
 use gpui_component::{
     WindowExt as _,
-    dialog::{AlertDialog, Dialog, DialogEntrance},
+    dialog::{AlertDialog, Dialog},
 };
 
 /// Per window, the dialogs opened here from oldest to newest. A dialog is gone
@@ -20,12 +19,12 @@ struct OpenDialogs(HashMap<WindowId, Vec<(FocusHandle, Weak<()>)>>);
 impl Global for OpenDialogs {}
 
 pub(crate) trait WindowDialogExt {
-    /// Opens a dialog with the Hull entrance and returns its owner handle.
+    /// Opens a dialog and returns its owner handle.
     fn open_owned_dialog<F>(&mut self, cx: &mut App, build: F) -> FocusHandle
     where
         F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static;
 
-    /// Opens an alert dialog with the Hull entrance and returns its owner handle.
+    /// Opens an alert dialog and returns its owner handle.
     fn open_owned_alert_dialog<F>(&mut self, cx: &mut App, build: F) -> FocusHandle
     where
         F: Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static;
@@ -45,7 +44,7 @@ impl WindowDialogExt for Window {
         let alive = Rc::downgrade(&guard);
         self.open_dialog(cx, move |dialog, window, app| {
             let _guard = &guard;
-            build(dialog, window, app).entrance(DialogEntrance::FadeSlide)
+            build(dialog, window, app)
         });
         register_opened_dialog(self, alive, cx)
     }
@@ -58,7 +57,7 @@ impl WindowDialogExt for Window {
         let alive = Rc::downgrade(&guard);
         self.open_alert_dialog(cx, move |alert, window, app| {
             let _guard = &guard;
-            build(alert, window, app).entrance(DialogEntrance::FadeSlide)
+            build(alert, window, app)
         });
         register_opened_dialog(self, alive, cx)
     }

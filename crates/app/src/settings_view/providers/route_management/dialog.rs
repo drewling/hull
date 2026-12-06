@@ -1,5 +1,4 @@
 use crate::components::{focus_reveal_region, reveal_focused};
-use crate::dialogs::WindowDialogExt as _;
 use gpui::{
     AnyElement, App, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
     Styled, div, prelude::FluentBuilder as _, px,
@@ -64,7 +63,7 @@ fn open_add_dialog(
     weak_content: gpui::WeakEntity<SettingsView>,
     weak_close: gpui::WeakEntity<SettingsView>,
 ) {
-    window.open_owned_dialog(app, move |dialog, _, app| {
+    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
         configured_add_dialog(
             dialog,
             display.clone(),
