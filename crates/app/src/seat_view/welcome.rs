@@ -126,7 +126,7 @@ pub(crate) fn welcome_scroll(
                 .flex_col()
                 .items_center()
                 .when(compact_height.is_none(), |view| view.justify_center())
-                .px(px(spacing::LG))
+                .px(px(spacing::MD))
                 .py(px(spacing::MD))
                 .child(content),
         )

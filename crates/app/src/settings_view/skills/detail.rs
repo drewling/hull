@@ -34,12 +34,7 @@ impl SkillsView {
             .flex()
             .flex_col()
             .gap(px(spacing::MD))
-            .child(
-                div()
-                    .text_size(px(crate::theme::PAGE_TITLE_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(detail.name.clone()),
-            )
+            .child(crate::components::page_title(detail.name.clone()))
             .child(
                 div()
                     .text_size(px(BODY_SIZE))
