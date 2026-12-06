@@ -380,6 +380,7 @@ fn render_provider_choice(
     })
     .w_full()
     .h_auto()
+    .rounded_none()
     .min_h(px(PROVIDER_CHOICE_MIN_HEIGHT))
     .px(px(spacing::SM))
     .py(px(spacing::XS))

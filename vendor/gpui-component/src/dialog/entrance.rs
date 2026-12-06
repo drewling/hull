@@ -16,7 +16,7 @@ pub enum DialogEntrance {
     Fade,
     /// Fade in while rising from just below the final position.
     ///
-    /// Travel comes from the theme's short motion distance and is limited by
+    /// Travel is twice the theme's medium motion distance and is limited by
     /// the space below the resolved surface inside the window.
     #[default]
     FadeSlide,
