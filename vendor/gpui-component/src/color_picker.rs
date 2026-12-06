@@ -809,7 +809,7 @@ impl ColorPickerButton {
                         ),
                     }),
             )
-            .child(Caret::new(self.size).text_color(cx.theme().muted_foreground))
+            .child(Caret::new("color-picker-caret", self.size).text_color(cx.theme().muted_foreground))
             .into_any_element()
     }
 }
