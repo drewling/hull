@@ -13,7 +13,6 @@ use gpui_component::{
     button::Button,
     dialog::{DialogAction, DialogContent, DialogFooter},
     menu::{DropdownMenu, PopupMenuItem},
-    scroll::ScrollableElement as _,
     tooltip::{ManagedTooltipExt as _, Tooltip},
 };
 use gpui_kit::TestSupportExt as _;
@@ -357,15 +356,14 @@ fn render_install_content(
                 )
             })
             .child(div().text_color(theme.text_muted).child(display.message.clone()));
-    content.min_h_0().overflow_hidden().child(
-        div()
-            .id("skill-install-preview-scroll")
-            .w_full()
-            .flex_1()
-            .overflow_y_scrollbar()
-            .scroll_handle(scroll)
-            .child(body),
-    )
+    content
+        .min_h_0()
+        .overflow_hidden()
+        .child(crate::components::scroll_region_y(
+            "skill-install-preview-scroll",
+            scroll,
+            div().w_full().flex_1().child(body),
+        ))
 }
 
 pub(super) fn render_candidate_metadata(

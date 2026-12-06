@@ -9,7 +9,6 @@ use gpui_component::{
     dialog::{Confirm, Dialog, DialogContent, DialogFooter},
     h_flex,
     input::{Input, InputContentType},
-    scroll::ScrollableElement,
 };
 use hull_runtime::{ProviderRouteSetupKind, auth::AuthProvider};
 
@@ -165,14 +164,14 @@ fn render_add_content(
     } else {
         render_provider_choices(&weak, cx)
     };
-    content.min_h_0().overflow_hidden().child(
-        div()
-            .w_full()
-            .flex_1()
-            .overflow_y_scrollbar()
-            .scroll_handle(&display.scroll)
-            .child(body),
-    )
+    content
+        .min_h_0()
+        .overflow_hidden()
+        .child(crate::components::scroll_region_y(
+            "provider-route-scroll",
+            &display.scroll,
+            div().w_full().flex_1().child(body),
+        ))
 }
 
 fn render_submit_action(
@@ -637,9 +636,10 @@ fn render_model_list(
                     .font_semibold()
                     .child("Available models"),
             )
-            .child(
+            .child(crate::components::scroll_region_y(
+                "provider-preview-models",
+                &display.model_scroll,
                 div()
-                    .id("provider-preview-models")
                     .w_full()
                     .px(px(spacing::XXS))
                     .h(px(match display.models.len() {
@@ -647,10 +647,8 @@ fn render_model_list(
                         2 => 56.,
                         _ => 84.,
                     }))
-                    .overflow_y_scrollbar()
-                    .scroll_handle(&display.model_scroll)
                     .children(rows),
-            )
+            ))
             .into_any_element(),
     )
 }

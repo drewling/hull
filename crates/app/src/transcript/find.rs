@@ -41,6 +41,15 @@ struct FindSegment {
     rich: Option<Entity<TextViewState>>,
 }
 
+impl FindSegment {
+    /// The rich view still shows an older parse than the text it was given.
+    fn is_parsing(&self, cx: &gpui::App) -> bool {
+        self.rich
+            .as_ref()
+            .is_some_and(|rich| rich.read(cx).rendered_text().source() != self.text)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct FindMatch {
     row: usize,
@@ -186,7 +195,7 @@ impl TranscriptView {
                 find.results.pending_query_reveal.extend(
                     find.results.segments.values().filter_map(|segment| {
                         let rich = segment.rich.as_ref()?;
-                        rich.read(cx).is_parsing().then(|| rich.entity_id())
+                        segment.is_parsing(cx).then(|| rich.entity_id())
                     }),
                 );
             }
@@ -203,12 +212,13 @@ impl TranscriptView {
                 })
             });
         if let Some(id) = changed_rich
-            && find
-                .results
-                .segments
-                .values()
-                .filter_map(|segment| segment.rich.as_ref())
-                .any(|rich| rich.entity_id() == id && !rich.read(cx).is_parsing())
+            && find.results.segments.values().any(|segment| {
+                segment
+                    .rich
+                    .as_ref()
+                    .is_some_and(|rich| rich.entity_id() == id)
+                    && !segment.is_parsing(cx)
+            })
         {
             find.results.pending_query_reveal.remove(&id);
         }
@@ -547,8 +557,7 @@ mod tests {
                         find.results
                             .segments
                             .values()
-                            .filter_map(|segment| segment.rich.as_ref())
-                            .any(|rich| rich.read(cx).is_parsing())
+                            .any(|segment| segment.is_parsing(cx))
                     );
                     let input = find.input.clone();
                     input.update(cx, |input, cx| {
@@ -584,12 +593,12 @@ mod tests {
                     .results
                     .segments
                     .values()
-                    .filter_map(|segment| segment.rich.clone())
+                    .filter_map(|segment| Some((segment.rich.clone()?, segment.text.clone())))
                     .collect()
             });
-            for rich in rich_segments {
+            for (rich, text) in rich_segments {
                 window
-                    .condition(&rich, |state, _| !state.is_parsing())
+                    .condition(&rich, |state, _| state.rendered_text().source() == text)
                     .await;
             }
             window.update(|window, cx| {

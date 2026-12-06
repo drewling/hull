@@ -633,7 +633,6 @@ impl SeatView {
                 TextView::markdown("file-viewer-markdown", text.clone())
                     .style(
                         TextViewStyle::from_theme(&PreviewTheme::global(cx))
-                            .with_section_gap(px(44.))
                             .with_heading(|level| match level {
                                 1 => div()
                                     .text_size(px(crate::theme::PAGE_TITLE_SIZE))
@@ -647,11 +646,7 @@ impl SeatView {
                                     .clone(),
                                 _ => gpui::StyleRefinement::default(),
                             })
-                            .with_code_block(code_block)
-                            .with_code_block_top_insets(
-                                px(spacing::XL),
-                                px(spacing::SM - spacing::XXXS / 2.),
-                            ),
+                            .with_code_block(code_block),
                     )
                     .image_source(crate::transcript::links::suppress_image)
                     .on_link_click(move |url, _, window, cx| {
@@ -724,8 +719,7 @@ fn file_content(
         | "py" | "sh" | "css" | "html" | "c" | "h" | "cpp" | "hpp" | "go" | "java" | "swift"
         | "sql" | "xml" | "csv" | "log" => {
             String::from_utf8(bytes).map_or(FileContent::Unsupported, |text| {
-                let language = if text.len() <= gpui_component::text::MAX_CODE_BLOCK_HIGHLIGHT_BYTES
-                {
+                let language = if text.len() <= crate::components::MAX_CODE_BLOCK_HIGHLIGHT_BYTES {
                     let name = match extension.as_str() {
                         "h" => "c",
                         "hpp" => "cpp",

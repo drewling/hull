@@ -1,7 +1,7 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::{
-    Disableable, ElementExt as _, FocusableExt as _, Sizable, ThemeStyled as _,
+    Disableable, ElementExt as _, FocusableExt as _, Sizable, StyledExt as _, ThemeStyled as _,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
@@ -80,6 +80,95 @@ pub(crate) fn outlined_surface<T: gpui::Styled>(surface: T, theme: crate::theme:
 
 pub(crate) fn raised_surface(theme: crate::theme::Theme) -> gpui::Div {
     outlined_surface(div(), theme).bg(theme.raised)
+}
+
+/// Code larger than this is shown as plain text so highlighting stays cheap on the UI thread.
+pub(crate) const MAX_CODE_BLOCK_HIGHLIGHT_BYTES: usize = 16 * 1024;
+
+/// A vertical scroll region with a scrollbar over a caller-owned handle, laid out like
+/// `overflow_y_scrollbar()` (which keeps its handle private). `content` carries the
+/// caller's size and children.
+pub(crate) fn scroll_region_y(
+    id: &'static str,
+    handle: &gpui::ScrollHandle,
+    mut content: gpui::Div,
+) -> impl IntoElement {
+    use gpui::{Overflow, PointRefinement, StyleRefinement};
+    use gpui_component::scroll::{Scrollbar, ScrollbarAxis};
+    let style = content.style();
+    let root_style = StyleRefinement {
+        size: style.size.clone(),
+        min_size: style.min_size.clone(),
+        max_size: style.max_size.clone(),
+        flex_grow: style.flex_grow,
+        flex_shrink: style.flex_shrink,
+        flex_basis: style.flex_basis,
+        align_self: style.align_self,
+        overflow: PointRefinement {
+            x: None,
+            y: Some(Overflow::Hidden),
+        },
+        ..Default::default()
+    };
+    // The wrapper holds the maximum height; left on the content it would stop it overflowing.
+    content.style().max_size.height = None;
+    let content = content
+        .id((gpui::ElementId::from(id), "content"))
+        .flex_none()
+        .h_auto()
+        .min_h_full();
+    let area = div()
+        .id((gpui::ElementId::from(id), "area"))
+        .size_full()
+        .flex()
+        .flex_col()
+        .track_scroll(handle)
+        .overflow_y_scroll()
+        .child(content);
+    div()
+        .id(id)
+        .size_full()
+        .refine_style(&root_style)
+        .relative()
+        .flex()
+        .flex_col()
+        .child(gpui_kit::base::ScrollBounce::new(
+            (gpui::ElementId::from(id), "bounce"),
+            handle,
+            area,
+        ))
+        .child(
+            div().absolute().inset_0().child(
+                Scrollbar::new(handle)
+                    .id((gpui::ElementId::from(id), "scrollbar"))
+                    .axis(ScrollbarAxis::Vertical)
+                    .viewport_from_layout(),
+            ),
+        )
+}
+
+/// Scrolls only as far as needed to bring `bounds` inside the viewport with `inset` to spare.
+fn reveal_scroll_bounds(
+    scroll: &gpui::ScrollHandle,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    inset: gpui::Pixels,
+) -> bool {
+    let viewport = scroll.bounds();
+    let delta = if bounds.top() < viewport.top() + inset {
+        viewport.top() + inset - bounds.top()
+    } else if bounds.bottom() > viewport.bottom() - inset {
+        viewport.bottom() - inset - bounds.bottom()
+    } else {
+        px(0.)
+    };
+    let mut offset = scroll.offset();
+    let next_y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+    if next_y == offset.y {
+        return false;
+    }
+    offset.y = next_y;
+    scroll.set_offset(offset);
+    true
 }
 
 pub(crate) enum RevealScroll {
@@ -229,7 +318,7 @@ fn reveal_bounds(
                 bounds.origin.y -= clearance;
                 bounds.size.height += clearance;
             }
-            if gpui_kit::base::reveal_scroll_bounds(scroll, bounds, px(FOCUS_REVEAL_INSET), false) {
+            if reveal_scroll_bounds(scroll, bounds, px(FOCUS_REVEAL_INSET)) {
                 cx.refresh_windows();
             }
             return;
