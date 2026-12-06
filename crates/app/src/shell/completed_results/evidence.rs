@@ -393,7 +393,10 @@ impl CompletedResults {
             && let Some(text) = &state.text
         {
             let visible: String = text.chars().take(state.visible_chars).collect();
-            content = content.child(
+            content = content.child(crate::components::DisclosureReveal::new(
+                gpui::ElementId::Name(
+                    format!("completed-result-evidence-reveal-{}-{index}", item.task).into(),
+                ),
                 div()
                     .id("completed-result-evidence-content")
                     .role(gpui::Role::Label)
@@ -403,7 +406,7 @@ impl CompletedResults {
                     .text_color(cx.hull_theme().text)
                     .child(visible)
                     .test_support(),
-            );
+            ));
             let total_chars = text.chars().count();
             if total_chars > state.visible_chars {
                 let weak = cx.weak_entity();

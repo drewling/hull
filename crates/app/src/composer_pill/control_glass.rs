@@ -40,6 +40,29 @@ unsafe extern "C" {
         dark: bool,
     );
     fn hull_control_glass_destroy(glass: *mut c_void);
+    fn hull_blur_create(view: *mut c_void) -> *mut c_void;
+    fn hull_blur_frame(
+        blur: *mut c_void,
+        view: *mut c_void,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        radius: f32,
+        corner: f32,
+    );
+    fn hull_blur_destroy(blur: *mut c_void);
+}
+
+struct Blur(Option<NonNull<c_void>>);
+
+impl Drop for Blur {
+    fn drop(&mut self) {
+        if let Some(blur) = self.0 {
+            // SAFETY: Frame state is dropped on the UI thread; the shim owns a retained view.
+            unsafe { hull_blur_destroy(blur.as_ptr()) };
+        }
+    }
 }
 
 struct Glass(Option<NonNull<c_void>>);
@@ -158,6 +181,43 @@ pub(crate) fn underlay(
                 window.paint_glass_cutout(bounds, gpui::px(radius));
             }
         },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Blur in points at the start of a dialog's entrance.
+const ENTRANCE_BLUR_RADIUS: f32 = 28.;
+
+/// Blurs what the window shows under the parent's bounds by `amount` (1 is fully out of focus,
+/// 0 is sharp). Dialogs use it to enter out of focus and settle.
+pub(crate) fn entrance_blur(id: String, amount: f32) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let Some(view) = native_view(window) else {
+                return;
+            };
+            let blur = window.use_keyed_state(id, cx, |_, _| {
+                // SAFETY: The NSView handle is live; the shim returns an owned reference.
+                Blur(NonNull::new(unsafe { hull_blur_create(view.as_ptr()) }))
+            });
+            if let Some(blur) = blur.read(cx).0 {
+                // SAFETY: Both pointers refer to live AppKit views on the UI thread.
+                unsafe {
+                    hull_blur_frame(
+                        blur.as_ptr(),
+                        view.as_ptr(),
+                        bounds.origin.x.into(),
+                        bounds.origin.y.into(),
+                        bounds.size.width.into(),
+                        bounds.size.height.into(),
+                        ENTRANCE_BLUR_RADIUS * amount.clamp(0., 1.),
+                        gpui_component::ActiveTheme::theme(&*cx).radius_lg.into(),
+                    );
+                }
+            }
+        },
+        |_, _, _, _| {},
     )
     .absolute()
     .inset_0()
