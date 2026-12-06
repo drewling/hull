@@ -52,9 +52,6 @@ pub(crate) fn welcome_column(
                 .flex()
                 .flex_col()
                 .items_center()
-                .on_prepaint(|bounds, window, cx| {
-                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-                })
                 .when(!compact, |hero| {
                     hero.child(
                         svg()
@@ -160,13 +157,6 @@ impl SeatView {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XS))
-                    .when(!first_run, |controls| {
-                        controls.on_prepaint(|bounds, window, cx| {
-                            gpui_kit::base::Root::observe_content_obstruction(
-                                bounds, false, window, cx,
-                            );
-                        })
-                    })
                     .child(self.composer_with_suggestions(true, window, cx))
                     .children(self.render_model_save_recovery(window, cx)),
                 cx,
@@ -185,9 +175,6 @@ impl SeatView {
         div()
             .w_full()
             .mt(px(spacing::LG))
-            .on_prepaint(|bounds, window, cx| {
-                gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-            })
             .flex()
             .flex_col()
             .gap(px(spacing::SM))

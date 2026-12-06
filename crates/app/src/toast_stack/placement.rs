@@ -94,16 +94,13 @@ impl ToastLayer {
     }
 
     pub(super) fn popup_blocks(&self, window: &Window, cx: &App) -> bool {
-        let Some(root) = window.root::<Root>().flatten() else {
-            return false;
-        };
-        let Some(content) = root.read(cx).content_bounds() else {
+        let Some(content) = ContentRegion::bounds(window, cx) else {
             return false;
         };
         let (_, minimum) = self.shelf_metrics(content.size.height, cx);
         shelf_placement(
             content,
-            window.popup_obstructions(),
+            ContentRegion::popups(window, cx).into_iter(),
             minimum,
             minimum,
             false,
@@ -119,9 +116,7 @@ impl ToastLayer {
         {
             return None;
         }
-        let root = window.root::<Root>().flatten()?;
-        let root = root.read(cx);
-        let content = root.content_bounds().unwrap_or(gpui::Bounds {
+        let content = ContentRegion::bounds(window, cx).unwrap_or(gpui::Bounds {
             origin: gpui::point(px(0.), px(0.)),
             size: window.viewport_size(),
         });
@@ -129,8 +124,13 @@ impl ToastLayer {
             .max(px(TOAST_MAX_HEIGHT))
             .min(content.size.height);
         let (height, minimum) = layer.shelf_metrics(content.size.height, cx);
-        let (width, shelf_top, available) =
-            shelf_placement(content, window.popup_obstructions(), minimum, height, true)?;
+        let (width, shelf_top, available) = shelf_placement(
+            content,
+            ContentRegion::popups(window, cx).into_iter(),
+            minimum,
+            height,
+            true,
+        )?;
         let top = shelf_top - content.top();
         cap = cap.min(available);
         let max_height = cap.min((content.size.height - top).max(px(0.)));
@@ -186,10 +186,7 @@ impl ToastLayer {
             .children(self.top.notices.iter().map(|(_, notice, _)| {
                 let item = div().flex_shrink_0().child(notice.clone());
                 if notice.read(cx).scope.is_some() {
-                    gpui::deferred(item)
-                        .with_priority(gpui_kit::base::POPUP_PRIORITY + 1)
-                        .preserve_content_mask()
-                        .into_any_element()
+                    clipped_deferred(item, gpui_kit::base::POPUP_PRIORITY + 1).into_any_element()
                 } else {
                     item.into_any_element()
                 }

@@ -648,9 +648,6 @@ impl Render for RoutinesView {
                 }
             })
             .id("routines-view")
-            .on_prepaint(|bounds, window, cx| {
-                gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-            })
             .size_full()
             .track_scroll(&self.list_scroll)
             .track_focus(&self.list_focus)

@@ -86,7 +86,6 @@ impl Sidebar {
             .unwrap_or_default();
         let content_scroll = fallback_scroll.clone();
         Popover::new("hull-project-switcher-popover")
-            .notice_obstruction()
             .fallback_active(fallback_scroll.1)
             .constrain_height(true)
             .minimum_chrome_height(px(switcher::ROW_HEIGHT * 3. + spacing::XXS * 2. + 3.))
@@ -94,70 +93,72 @@ impl Sidebar {
             .trigger(button)
             .anchor(Anchor::TopLeft)
             .open(menu_open)
-            .content(move |_, window, cx| {
-                if let Some(menu) = content_menu.borrow().clone() {
-                    menu.update(cx, |menu, cx| menu.update_data(data.clone(), window, cx));
-                    return menu;
-                }
-                let menu = cx.new(|cx| {
-                    SwitcherMenu::new(
-                        data.clone(),
-                        menu_sidebar.clone(),
-                        return_focus.clone(),
-                        content_scroll.clone(),
-                        cx,
-                    )
-                });
-                let focus_menu = menu.downgrade();
-                let current_menu = std::rc::Rc::downgrade(&content_menu);
-                let focus_sidebar = menu_sidebar.clone();
-                let popover = cx.entity().downgrade();
-                let focus_popover = popover.clone();
-                let starting_focus = window.focused(cx);
-                let menu_id = menu.entity_id();
-                window.on_next_frame(move |window, cx| {
-                    let (Some(menu), Some(cache), Some(popover), Some(sidebar)) = (
-                        focus_menu.upgrade(),
-                        current_menu.upgrade(),
-                        focus_popover.upgrade(),
-                        focus_sidebar.upgrade(),
-                    ) else {
-                        return;
-                    };
-                    let current = cache
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|menu| menu.entity_id() == menu_id);
-                    let focus = menu.focus_handle(cx);
-                    if sidebar.read(cx).switcher_open
-                        && popover.read(cx).is_open()
-                        && current
-                        && popover.focus_handle(cx).contains(&focus, window)
-                        && window.focused(cx) == starting_focus
-                    {
-                        focus.focus(window, cx);
+            .content(crate::content_region::ContentRegion::popup(
+                move |_, window, cx| {
+                    if let Some(menu) = content_menu.borrow().clone() {
+                        menu.update(cx, |menu, cx| menu.update_data(data.clone(), window, cx));
+                        return menu;
                     }
-                });
-                let dismiss_menu = std::rc::Rc::downgrade(&content_menu);
-                window
-                    .subscribe(&menu, cx, move |menu, _: &DismissEvent, window, cx| {
-                        let current = dismiss_menu.upgrade().is_some_and(|cache| {
-                            cache
-                                .borrow()
-                                .as_ref()
-                                .is_some_and(|current| current.entity_id() == menu.entity_id())
-                        });
-                        if current
-                            && let Some(popover) = popover.upgrade()
+                    let menu = cx.new(|cx| {
+                        SwitcherMenu::new(
+                            data.clone(),
+                            menu_sidebar.clone(),
+                            return_focus.clone(),
+                            content_scroll.clone(),
+                            cx,
+                        )
+                    });
+                    let focus_menu = menu.downgrade();
+                    let current_menu = std::rc::Rc::downgrade(&content_menu);
+                    let focus_sidebar = menu_sidebar.clone();
+                    let popover = cx.entity().downgrade();
+                    let focus_popover = popover.clone();
+                    let starting_focus = window.focused(cx);
+                    let menu_id = menu.entity_id();
+                    window.on_next_frame(move |window, cx| {
+                        let (Some(menu), Some(cache), Some(popover), Some(sidebar)) = (
+                            focus_menu.upgrade(),
+                            current_menu.upgrade(),
+                            focus_popover.upgrade(),
+                            focus_sidebar.upgrade(),
+                        ) else {
+                            return;
+                        };
+                        let current = cache
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|menu| menu.entity_id() == menu_id);
+                        let focus = menu.focus_handle(cx);
+                        if sidebar.read(cx).switcher_open
                             && popover.read(cx).is_open()
+                            && current
+                            && popover.focus_handle(cx).contains(&focus, window)
+                            && window.focused(cx) == starting_focus
                         {
-                            popover.update(cx, |state, cx| state.dismiss(window, cx));
+                            focus.focus(window, cx);
                         }
-                    })
-                    .detach();
-                *content_menu.borrow_mut() = Some(menu.clone());
-                menu
-            })
+                    });
+                    let dismiss_menu = std::rc::Rc::downgrade(&content_menu);
+                    window
+                        .subscribe(&menu, cx, move |menu, _: &DismissEvent, window, cx| {
+                            let current = dismiss_menu.upgrade().is_some_and(|cache| {
+                                cache
+                                    .borrow()
+                                    .as_ref()
+                                    .is_some_and(|current| current.entity_id() == menu.entity_id())
+                            });
+                            if current
+                                && let Some(popover) = popover.upgrade()
+                                && popover.read(cx).is_open()
+                            {
+                                popover.update(cx, |state, cx| state.dismiss(window, cx));
+                            }
+                        })
+                        .detach();
+                    *content_menu.borrow_mut() = Some(menu.clone());
+                    menu
+                },
+            ))
             .on_open_change(move |open, _, cx| {
                 let open = *open;
                 if !open {

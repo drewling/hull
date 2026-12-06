@@ -731,9 +731,6 @@ fn render_provider_card(
     let expanded = profiles.model_page.as_ref() == Some(route);
     div()
         .w_full()
-        .on_prepaint(|bounds, window, cx| {
-            gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-        })
         .flex()
         .flex_col()
         .child(header)

@@ -1,4 +1,5 @@
 use crate::components::focus_reveal_region;
+use crate::content_region::{ContentRegion, clipped_deferred};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, ElementId,
@@ -8,8 +9,8 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, button::Button};
 use gpui_kit::base::{
-    ElementExt as _, Root, RootPlugin, Toast, ToastManager, ToastMotion, ToastOptions, ToastStack,
-    ToastStackState, ToastTransitionStatus,
+    Root, RootPlugin, Toast, ToastManager, ToastMotion, ToastOptions, ToastStack, ToastStackState,
+    ToastTransitionStatus,
 };
 use std::{
     any::TypeId,
@@ -25,8 +26,7 @@ const TOAST_OBSTRUCTION_GAP: f32 = 12.0;
 pub(crate) const COMPACT_SHELF_MAX_HEIGHT: f32 = 480.0;
 
 pub(crate) fn compact_shelf_viewport_height(window: &Window, cx: &App) -> Option<gpui::Pixels> {
-    let root = window.root::<Root>().flatten()?;
-    let height = root.read(cx).content_bounds()?.size.height;
+    let height = ContentRegion::bounds(window, cx)?.size.height;
     (height <= px(COMPACT_SHELF_MAX_HEIGHT)).then_some(height)
 }
 
@@ -224,7 +224,6 @@ impl Render for Notice {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let theme = cx.hull_theme();
         let entity_id = cx.entity_id();
-        let key = self.key.clone().unwrap_or(Key::Unique(entity_id));
         let action = self.action.as_ref().map(|build| {
             build(window, cx)
                 .h(px(crate::theme::CONTROL_HEIGHT))
@@ -337,27 +336,6 @@ impl Render for Notice {
             (self.front || in_flow).then(|| format!("hull-toast-glass-{:?}", cx.entity_id()));
         div()
             .debug_selector(|| "hull-toast-content".to_owned())
-            .on_prepaint(move |bounds, window, cx| {
-                let visible = bounds.intersect(&window.content_mask().bounds);
-                if visible.size.width <= px(0.) || visible.size.height <= px(0.) {
-                    return;
-                }
-                if let Some(layer) = ToastLayer::get(window, cx) {
-                    layer.update(cx, |layer, cx| {
-                        let notices = &mut layer.top.notices;
-                        if notices
-                            .get(&key)
-                            .is_some_and(|notice| notice.entity_id() == entity_id)
-                        {
-                            notices.start_timeout(
-                                &key,
-                                Duration::from_secs(8),
-                                cx.background_executor().now(),
-                            );
-                        }
-                    });
-                }
-            })
             .w_full()
             .flex()
             .justify_center()
@@ -685,7 +663,14 @@ impl ToastWindowExt for Window {
             if !lane.flow_focus.contains_focused(self, cx) {
                 lane.flow_scroll.scroll_to_bottom();
             }
-            lane.notices.push(key, notice, ToastOptions::default(), now);
+            lane.notices.push(
+                key,
+                notice,
+                ToastOptions {
+                    timeout: Some(Duration::from_secs(8)),
+                },
+                now,
+            );
             lane.sync(cx);
             layer.start_timer(self, cx);
             cx.notify();

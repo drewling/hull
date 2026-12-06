@@ -3,6 +3,7 @@ mod assets;
 mod away;
 mod components;
 mod composer_pill;
+mod content_region;
 mod decisions;
 mod decisions_view;
 mod dictation;
@@ -50,8 +51,6 @@ mod voice_controls;
 mod voice_preferences;
 
 use about::AboutWindow;
-#[cfg(target_os = "macos")]
-use gpui::IntoElement as _;
 use gpui::{
     App, AppContext, Bounds, KeyBinding, Menu, MenuItem, PromptButton, PromptLevel, Styled as _,
     SystemMenuType, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, point, px, size,
@@ -192,13 +191,7 @@ fn main() {
         .run(move |cx: &mut App| {
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
-            #[cfg(target_os = "macos")]
-            cx.set_global(gpui_component::GlassSurface(|_, id, radius, tint| {
-                Some(
-                    composer_pill::control_glass::underlay(id, radius.into(), tint, 1.)
-                        .into_any_element(),
-                )
-            }));
+            content_region::ContentRegion::register(cx);
             toast_stack::ToastLayer::register(cx);
             #[cfg(target_os = "macos")]
             cx.set_reduce_motion(

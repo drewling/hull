@@ -474,12 +474,19 @@ pub(crate) fn composer_menu_row_focus<T: gpui::Styled>(row: T, cx: &gpui::App) -
     )])
 }
 
-pub(crate) fn composer_menu_shell(
-    id: &'static str,
-    window: &gpui::Window,
-    cx: &gpui::App,
-) -> gpui::Stateful<gpui::Div> {
-    let glass = gpui_component::menu::menu_glass(window, format!("{id}-glass"), cx);
+pub(crate) fn composer_menu_shell(id: &'static str, cx: &gpui::App) -> gpui::Stateful<gpui::Div> {
+    #[cfg(target_os = "macos")]
+    let glass = Some(
+        crate::composer_pill::control_glass::underlay(
+            format!("{id}-glass"),
+            crate::theme::MENU_RADIUS,
+            gpui_component::ActiveTheme::theme(cx).popover,
+            1.,
+        )
+        .into_any_element(),
+    );
+    #[cfg(not(target_os = "macos"))]
+    let glass: Option<gpui::AnyElement> = None;
     div()
         .id(id)
         .min_h_0()
@@ -519,9 +526,6 @@ pub(crate) fn settings_section(
                 .flex()
                 .flex_col()
                 .gap(px(crate::theme::spacing::XS))
-                .on_prepaint(|bounds, window, cx| {
-                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-                })
                 .child(
                     h_flex()
                         .w_full()

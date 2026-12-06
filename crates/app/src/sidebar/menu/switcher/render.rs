@@ -293,7 +293,7 @@ impl SwitcherMenu {
     }
 
     fn menu_header(&self, window: &Window, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
-        crate::components::composer_menu_shell("project-switcher-menu", window, cx)
+        crate::components::composer_menu_shell("project-switcher-menu", cx)
             .debug_selector(|| "project-switcher-menu".into())
             .role(gpui::Role::Menu)
             .aria_label("Switch project")

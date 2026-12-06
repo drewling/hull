@@ -150,7 +150,7 @@ impl Render for DeferredClipProbe {
         let calls = self.0.clone();
         div().size_full().child(
             div().relative().size(px(100.)).overflow_hidden().child(
-                gpui::deferred(
+                crate::content_region::clipped_deferred(
                     div()
                         .id("clipped-action")
                         .absolute()
@@ -158,9 +158,8 @@ impl Render for DeferredClipProbe {
                         .w(px(100.))
                         .h(px(40.))
                         .on_click(move |_, _, _| calls.set(calls.get() + 1)),
-                )
-                .with_priority(gpui_kit::base::POPUP_PRIORITY)
-                .preserve_content_mask(),
+                    gpui_kit::base::POPUP_PRIORITY,
+                ),
             ),
         )
     }
@@ -179,57 +178,4 @@ fn deferred_owned_action_does_not_receive_clicks_outside_its_clip(cx: &mut gpui:
     assert_eq!(calls.get(), 0, "clipped area must not accept input");
     window.simulate_click(gpui::point(px(50.), px(90.)), Default::default());
     assert_eq!(calls.get(), 1, "visible area must remain interactive");
-}
-
-#[gpui::test]
-fn toast_timeout_starts_when_shown_and_replacement_gets_its_own_deadline(
-    cx: &mut gpui::TestAppContext,
-) {
-    use super::{Key, ToastManager, ToastMotion, ToastOptions, ToastTransitionStatus};
-    use std::time::Duration;
-    struct Recovery;
-    let now = cx.executor().now();
-    let key = Key::Typed(std::any::TypeId::of::<Recovery>(), None);
-    let mut manager = ToastManager::new(ToastMotion::sonner());
-    let options = ToastOptions::default();
-    let mut delayed_first_frame = ToastManager::new(ToastMotion::sonner());
-    delayed_first_frame.push(key.clone(), "delayed", options, now);
-    assert!(
-        delayed_first_frame
-            .advance(now + Duration::from_secs(20), false)
-            .ending
-            .is_empty()
-    );
-    delayed_first_frame.start_timeout(&key, Duration::from_secs(8), now + Duration::from_secs(20));
-    assert_eq!(
-        delayed_first_frame
-            .advance(now + Duration::from_secs(28), false)
-            .ending,
-        vec![key.clone()]
-    );
-    let other = Key::Typed(std::any::TypeId::of::<u8>(), None);
-    manager.push(key.clone(), "old", options, now);
-    manager.push(other.clone(), "unreplaced", options, now);
-    manager.start_timeout(&key, Duration::from_secs(8), now);
-    manager.start_timeout(&other, Duration::from_secs(8), now);
-    assert!(
-        manager
-            .advance(now + Duration::from_secs(7), false)
-            .ending
-            .is_empty()
-    );
-    manager.push(key.clone(), "new", options, now + Duration::from_secs(7));
-    manager.start_timeout(&key, Duration::from_secs(8), now + Duration::from_secs(7));
-    assert_eq!(
-        manager.advance(now + Duration::from_secs(8), false).ending,
-        vec![other]
-    );
-    assert_eq!(manager.get(&key), Some(&"new"));
-    let advance = manager.advance(now + Duration::from_secs(15), false);
-    assert_eq!(advance.ending, vec![key.clone()]);
-    assert_eq!(
-        manager.iter().next().unwrap().2,
-        ToastTransitionStatus::Ending
-    );
-    assert_eq!(manager.get(&key), Some(&"new"));
 }

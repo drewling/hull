@@ -537,14 +537,7 @@ impl ProviderProfiles {
         let theme = cx.hull_theme();
         let add_provider = route_management::render_add_dialog(&self.route_management, cx);
         let routes = self.route_management.routes().unwrap_or(&[]);
-        let observe = |content: gpui::AnyElement| {
-            div()
-                .w_full()
-                .on_prepaint(|bounds, window, cx| {
-                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-                })
-                .child(content)
-        };
+        let observe = |content: gpui::AnyElement| div().w_full().child(content);
         let has_route = routes.iter().any(|route| {
             route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
         });

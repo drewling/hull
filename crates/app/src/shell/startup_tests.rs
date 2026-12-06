@@ -240,11 +240,9 @@ async fn flow_popup_pauses_transient_and_reveals_recovery_actions(
         assert!(ToastLayer::flow_host(window, cx));
     });
     let (initial_shelf, initial_content) = window.update(|window, cx| {
-        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
         (
             window.toast_shelf_bounds(cx).expect("flow shelf bounds"),
-            root.read(cx)
-                .content_bounds()
+            crate::content_region::ContentRegion::bounds(window, cx)
                 .expect("AppShell content bounds"),
         )
     });
@@ -273,10 +271,9 @@ async fn flow_popup_pauses_transient_and_reveals_recovery_actions(
         }
     });
     let (content, popup_count) = window.update(|window, cx| {
-        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
         (
-            root.read(cx).content_bounds(),
-            window.popup_obstructions().count(),
+            crate::content_region::ContentRegion::bounds(window, cx),
+            crate::content_region::ContentRegion::popups(window, cx).len(),
         )
     });
     let popup = window
@@ -337,7 +334,7 @@ async fn flow_popup_pauses_transient_and_reveals_recovery_actions(
         for _ in 0..4 {
             window.draw(cx).clear(cx);
         }
-        assert!(window.popup_obstructions().next().is_none());
+        assert!(crate::content_region::ContentRegion::popups(window, cx).is_empty());
         assert!(shell.read(cx).sidebar_switcher_focus.is_focused(window));
     });
     let (retry, dismiss) = window.update(|window, _| {
