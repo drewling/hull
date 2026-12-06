@@ -3,7 +3,6 @@ use super::super::oauth_common::OAuthError;
 #[derive(Clone, Copy)]
 pub(super) enum BeginFailureStep {
     ProfileRead,
-    ProfileMissing,
     Entropy,
     LoopbackBind,
     LoopbackAddress,
@@ -14,7 +13,6 @@ impl BeginFailureStep {
     const fn as_str(self) -> &'static str {
         match self {
             Self::ProfileRead => "profile_read",
-            Self::ProfileMissing => "profile_missing",
             Self::Entropy => "entropy",
             Self::LoopbackBind => "loopback_bind",
             Self::LoopbackAddress => "loopback_address",
