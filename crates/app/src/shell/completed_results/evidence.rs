@@ -288,13 +288,14 @@ impl CompletedResults {
                         .child(name),
                 )
                 .child(
-                    Icon::new(if selected {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .size(px(crate::theme::ICON_SIZE))
-                    .text_color(glyph_color),
+                    crate::components::DisclosureChevron::new(
+                        gpui::ElementId::Name(
+                            format!("evidence-chevron-{}-{index}", item.task).into(),
+                        ),
+                        selected,
+                        crate::theme::ICON_SIZE,
+                    )
+                    .color(glyph_color),
                 ),
         )
         .on_click(move |_, window, cx| {
