@@ -7,7 +7,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable,
+    Disableable, WindowExt as _,
     dialog::{DialogAction, DialogFooter},
     h_flex,
     input::Input,
