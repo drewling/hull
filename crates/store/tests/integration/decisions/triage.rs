@@ -22,7 +22,7 @@ fn make_ready(store: &Store, project: ProjectId, requester: SeatId, task: TaskId
             model: "model".into(),
         })
         .unwrap();
-    let mut question = request(project, requester, task, TaskId::new());
+    let question = request(project, requester, task, TaskId::new());
     let decision = question.id;
     let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
     let assistant = MessageId::new();

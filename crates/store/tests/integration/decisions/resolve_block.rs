@@ -69,7 +69,7 @@ fn history(store: &Store, project: ProjectId, decision: DecisionId) -> DecisionH
 
 #[test]
 fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
+    let (_directory, store, project, requester, task, item, _owner) = setup();
     let (decision, option) = blocked_decision(&store, project, requester, task, item);
     let record = store
         .get_decision(
@@ -116,7 +116,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     let before = store.work_snapshot(project, task, 10).unwrap();
     let profile_before = store.user_profile().unwrap();
     let history_before = history(&store, project, decision);
-    let mut answer = answer(decision, option, WakeId::new());
+    let answer = answer(decision, option, WakeId::new());
     assert!(matches!(
         store.answer_decision(answer.clone()),
         Err(StoreError::Decision(
@@ -155,7 +155,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
 
 #[test]
 fn duplicate_wake_rolls_back_unblock_and_answer() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
+    let (_directory, store, project, requester, task, item, _owner) = setup();
     let wake = WakeId::new();
     let (decision, option) = blocked_decision(&store, project, requester, task, item);
     store

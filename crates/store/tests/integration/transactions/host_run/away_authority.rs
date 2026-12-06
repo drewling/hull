@@ -472,7 +472,7 @@ fn project_seat_answers_seat_held_host_question_once_while_away() {
         option: hull_core::DecisionOptionId::new(),
         owner: SeatId::HULL_LEAD,
     };
-    let mut request = host_decision_request(decision.id, decision.owner, decision.option);
+    let request = host_decision_request(decision.id, decision.owner, decision.option);
     store
         .create_decision(hull_store::CreateDecisionInput {
             actor: Actor::Seat(decision.owner),
