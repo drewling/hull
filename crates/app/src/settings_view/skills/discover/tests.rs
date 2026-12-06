@@ -5,6 +5,15 @@ use hull_core::ProjectId;
 use hull_runtime::{HostProviderRouteSettings, Runtime, ShutdownMode, SkillSourceScope};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
+/// The dialog title is also labelled "Add skill"; only the confirm button counts.
+fn is_add_skill_button(item: &gpui_kit::base::test_support::ElementSnapshot) -> bool {
+    item.label() == Some("Add skill")
+        && item
+            .path()
+            .last()
+            .is_some_and(|id| id.to_string().starts_with("confirm-add-github-skill"))
+}
+
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
@@ -424,7 +433,7 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Add skill") && item.disabled() != Some(true)),
+                .any(|item| is_add_skill_button(item) && item.disabled() != Some(true)),
             "ready preview exposes explicit Add skill"
         );
     });
@@ -618,7 +627,7 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
                 .any(|item| item.label() == Some("Check destination"))
         );
         assert!(
-            !items.iter().any(|item| item.label() == Some("Add skill")),
+            !items.iter().any(is_add_skill_button),
             "changed source must be checked again"
         );
         view.update(cx, |view, cx| {
@@ -647,7 +656,7 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Add skill") && item.disabled() != Some(true))
+                .any(|item| is_add_skill_button(item) && item.disabled() != Some(true))
         );
         let data = view.update(cx, |view, cx| {
             view.install = Some(CandidateInstall {
@@ -703,7 +712,7 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
                 .iter()
                 .any(|item| item.label() == Some("Check destination"))
         );
-        assert!(!items.iter().any(|item| item.label() == Some("Add skill")));
+        assert!(!items.iter().any(is_add_skill_button));
     });
     assert!(std::fs::read_dir(&target_path).unwrap().next().is_none());
     executor

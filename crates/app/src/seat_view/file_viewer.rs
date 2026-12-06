@@ -8,7 +8,7 @@ use gpui_component::{
     Icon, Selectable as _,
     button::Button,
     input::{Editor, EditorState},
-    tooltip::{ManagedTooltipExt as _, Tooltip},
+    tooltip::Tooltip,
 };
 use gpui_kit::{
     TestSupportExt as _,
@@ -33,7 +33,6 @@ const FILE_VIEWER_HEADER_ICON_RADIUS: f32 = 7.0;
 const FILE_VIEWER_RETRY_GAP: f32 = 11.0;
 const FILE_VIEWER_RETRY_WIDTH: f32 = 64.0;
 const FILE_VIEWER_SOURCE_LINE_HEIGHT: f32 = 20.0;
-const FILE_VIEWER_GUTTER_WIDTH: f32 = 43.0;
 const FILE_VIEWER_MARKDOWN_LINE_HEIGHT: f32 = 22.0;
 const FILE_VIEWER_MARKDOWN_MAX_WIDTH: f32 = 560.0;
 const FILE_VIEWER_STATUS_ICON_SIZE: f32 = 24.0;
@@ -253,7 +252,7 @@ impl SeatView {
                             .id("file-viewer-path")
                             .role(gpui::Role::Label)
                             .aria_label(label.clone())
-                            .managed_tooltip(move |window, cx| {
+                            .tooltip(move |window, cx| {
                                 Tooltip::new(tooltip.clone()).build(window, cx)
                             })
                             .flex_1()
@@ -633,7 +632,6 @@ impl SeatView {
                 TextView::markdown("file-viewer-markdown", text.clone())
                     .style(
                         TextViewStyle::from_theme(&PreviewTheme::global(cx))
-                            .with_section_gap(px(44.))
                             .with_heading(|level| match level {
                                 1 => div()
                                     .text_size(px(crate::theme::PAGE_TITLE_SIZE))
@@ -647,11 +645,7 @@ impl SeatView {
                                     .clone(),
                                 _ => gpui::StyleRefinement::default(),
                             })
-                            .with_code_block(code_block)
-                            .with_code_block_top_insets(
-                                px(spacing::XL),
-                                px(spacing::SM - spacing::XXXS / 2.),
-                            ),
+                            .with_code_block(code_block),
                     )
                     .image_source(crate::transcript::links::suppress_image)
                     .on_link_click(move |url, _, window, cx| {
@@ -724,8 +718,7 @@ fn file_content(
         | "py" | "sh" | "css" | "html" | "c" | "h" | "cpp" | "hpp" | "go" | "java" | "swift"
         | "sql" | "xml" | "csv" | "log" => {
             String::from_utf8(bytes).map_or(FileContent::Unsupported, |text| {
-                let language = if text.len() <= gpui_component::text::MAX_CODE_BLOCK_HIGHLIGHT_BYTES
-                {
+                let language = if text.len() <= crate::components::MAX_CODE_BLOCK_HIGHLIGHT_BYTES {
                     let name = match extension.as_str() {
                         "h" => "c",
                         "hpp" => "cpp",
@@ -740,8 +733,6 @@ fn file_content(
                 };
                 FileContent::Source(cx.new(|cx| {
                     let editor = EditorState::new(window, cx)
-                        .gutter_geometry(px(FILE_VIEWER_GUTTER_WIDTH), px(spacing::SM))
-                        .top_inset(px(spacing::MD))
                         .soft_wrap(false)
                         .folding(false)
                         .default_value(text);

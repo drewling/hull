@@ -550,7 +550,7 @@ async fn project_archive_menu_focus_survives_row_reorder(cx: &mut gpui::TestAppC
                 .collect::<Vec<_>>()
         );
     });
-    window.simulate_event(gpui::ScrollWheelEvent {
+    window.simulate_event(gpui::ScrollEvent {
         position: point(px(40.), px(250.)),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-3000.))),
         ..Default::default()

@@ -515,7 +515,7 @@ impl RenderOnce for ColorPicker {
                         tooltip: if display_title.is_empty() || self.field {
                             None
                         } else {
-                            Some(display_title.clone())
+                            Some(display_title)
                         },
                         icon: self.icon.clone(),
                         selected: false,
@@ -809,7 +809,7 @@ impl ColorPickerButton {
                         ),
                     }),
             )
-            .child(Caret::new("color-picker-caret", self.size).text_color(cx.theme().muted_foreground))
+            .child(Caret::new(self.size).text_color(cx.theme().muted_foreground))
             .into_any_element()
     }
 }

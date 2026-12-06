@@ -6,7 +6,6 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::input::TextareaState;
-use gpui_kit::base::ElementExt as _;
 use hull_core::SeatModelRoute;
 
 use crate::keymap::{self, ActionId, KeymapState};
@@ -470,21 +469,7 @@ impl Render for Composer {
             .then(|| self.open_folder_element(window, cx))
             .flatten();
         let composer = self.container(open_folder, pill);
-        // First-run controls sit in the Welcome column, not at the window bottom.
-        let anchor_above = !status.show_open_folder;
-        self.attach_focus_handlers(composer, focus_order, cx).when(
-            !status.ordinary_welcome,
-            |composer| {
-                composer.on_prepaint(move |bounds, window, cx| {
-                    gpui_kit::base::Root::observe_content_obstruction(
-                        bounds,
-                        anchor_above,
-                        window,
-                        cx,
-                    );
-                })
-            },
-        )
+        self.attach_focus_handlers(composer, focus_order, cx)
     }
 }
 

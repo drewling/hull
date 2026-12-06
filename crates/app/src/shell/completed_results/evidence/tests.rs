@@ -429,10 +429,11 @@ async fn completed_result_links_open_safely_and_evidence_retries_reject_stale_ou
         },
     )
     .await;
-    clock.advance_clock(std::time::Duration::from_secs(8));
-    window.run_until_parked();
-    clock.advance_clock(std::time::Duration::from_millis(300));
-    window.run_until_parked();
+    // The toast layer re-arms a 50ms timer after each tick, so step the clock past expiry.
+    for _ in 0..200 {
+        clock.advance_clock(std::time::Duration::from_millis(50));
+        window.run_until_parked();
+    }
     let retry = window.update(|window, cx| {
         assert!(
             results

@@ -3,8 +3,10 @@ mod assets;
 mod away;
 mod components;
 mod composer_pill;
+mod content_region;
 mod decisions;
 mod decisions_view;
+mod dialogs;
 mod dictation;
 #[cfg(test)]
 mod focus_test_support;
@@ -50,8 +52,6 @@ mod voice_controls;
 mod voice_preferences;
 
 use about::AboutWindow;
-#[cfg(target_os = "macos")]
-use gpui::IntoElement as _;
 use gpui::{
     App, AppContext, Bounds, KeyBinding, Menu, MenuItem, PromptButton, PromptLevel, Styled as _,
     SystemMenuType, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, point, px, size,
@@ -192,13 +192,7 @@ fn main() {
         .run(move |cx: &mut App| {
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
-            #[cfg(target_os = "macos")]
-            cx.set_global(gpui_component::GlassSurface(|_, id, radius, tint| {
-                Some(
-                    composer_pill::control_glass::underlay(id, radius.into(), tint, 1.)
-                        .into_any_element(),
-                )
-            }));
+            content_region::ContentRegion::register(cx);
             toast_stack::ToastLayer::register(cx);
             #[cfg(target_os = "macos")]
             cx.set_reduce_motion(
@@ -349,6 +343,7 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.bind_keys(seat_view::file_divider_bindings());
     cx.bind_keys(seat_view::file_tree_bindings());
     cx.bind_keys(routines_view::editor_tab_bindings());
+    cx.bind_keys(components::error_row_bindings());
     cx.bind_keys(transcript::navigator_bindings());
     cx.bind_keys(transcript::code_scroll_bindings());
     cx.bind_keys(sidebar::switcher_bindings());

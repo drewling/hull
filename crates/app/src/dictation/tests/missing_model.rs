@@ -22,7 +22,7 @@ impl Render for Harness {
 
 fn press(window: &mut gpui::VisualTestContext, key: &str) {
     window.simulate_event(KeyDownEvent {
-        keystroke: Keystroke::parse(key).unwrap(),
+        keystroke: crate::keymap::parse_chord(key).unwrap(),
         is_held: false,
         prefer_character_input: false,
     });

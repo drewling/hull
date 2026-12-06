@@ -10,7 +10,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use gpui_component::input::InputState;
-use gpui_component::{Disableable, ElementExt as _, h_flex, popover::Popover};
+use gpui_component::{Disableable, h_flex, popover::Popover};
 
 mod completion;
 mod model_page;
@@ -350,8 +350,6 @@ impl ProviderProfiles {
                     }
                 });
             Popover::new("settings-default-model-popover")
-                .constrain_height(true)
-                .minimum_chrome_height(px(crate::theme::CONTROL_HEIGHT + spacing::SM * 2.))
                 .appearance(false)
                 .trigger(select)
                 .on_open_change(move |open, _, _| {
@@ -537,14 +535,7 @@ impl ProviderProfiles {
         let theme = cx.hull_theme();
         let add_provider = route_management::render_add_dialog(&self.route_management, cx);
         let routes = self.route_management.routes().unwrap_or(&[]);
-        let observe = |content: gpui::AnyElement| {
-            div()
-                .w_full()
-                .on_prepaint(|bounds, window, cx| {
-                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-                })
-                .child(content)
-        };
+        let observe = |content: gpui::AnyElement| div().w_full().child(content);
         let has_route = routes.iter().any(|route| {
             route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
         });

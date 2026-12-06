@@ -1,4 +1,5 @@
 use super::*;
+use crate::dialogs::WindowDialogExt as _;
 
 type SaveFailureContext = (
     Option<Rc<()>>,
@@ -216,7 +217,6 @@ impl RoutinesView {
     }
 
     pub(super) fn open_editor_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use gpui_component::WindowExt as _;
         if let Some((Some(owner), _)) = self.editor_dialog.take() {
             window.close_owned_dialog(&owner, cx);
         }
@@ -229,7 +229,6 @@ impl RoutinesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use gpui_component::WindowExt as _;
         if visible {
             if let Some((None, intent)) = self.editor_dialog.as_ref() {
                 self.mount_editor_dialog(intent.clone(), window, cx);
@@ -244,7 +243,6 @@ impl RoutinesView {
     }
 
     fn mount_editor_dialog(&mut self, intent: Rc<()>, window: &mut Window, cx: &mut Context<Self>) {
-        use gpui_component::WindowExt as _;
         let rendered_intent = intent.clone();
         let mounted_owner = Rc::new(std::cell::RefCell::new(None::<FocusHandle>));
         let owner_slot = mounted_owner.clone();
@@ -309,7 +307,6 @@ impl RoutinesView {
                     .px(px(24.0))
                     .width(px(ROUTINES_EDITOR_MAX_WIDTH))
                     .keyboard(true)
-                    .confirm_on_enter(false)
                     .overlay_closable(false)
                     .close_button(false)
                     .on_ok(|_, _, _| false)
@@ -321,12 +318,7 @@ impl RoutinesView {
                             }) {
                                 return;
                             }
-                            if !view
-                                .date_picker
-                                .update(cx, |picker, cx| picker.dismiss(window, cx))
-                            {
-                                view.close_editor(window, cx);
-                            }
+                            view.close_editor(window, cx);
                         }));
                         false
                     })
@@ -345,8 +337,14 @@ impl RoutinesView {
                             Err(_) => content,
                         }
                     })
-                    .footer(footer)
-                    .when_some(notice, |dialog, notice| dialog.below_surface(notice))
+                    .footer(
+                        gpui::div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            .when_some(notice, |footer, notice| footer.child(notice))
+                            .child(footer),
+                    )
             })
         });
         *mounted_owner.borrow_mut() = Some(owner.clone());
@@ -446,7 +444,6 @@ impl RoutinesView {
         }
         self.editor_open = false;
         if let Some((Some(owner), _)) = self.editor_dialog.take() {
-            use gpui_component::WindowExt as _;
             window.close_owned_dialog(&owner, cx);
         }
         self.editing = None;
@@ -487,12 +484,13 @@ impl RoutinesView {
                 || event.keystroke.modifiers.function,
         );
         if key == EditorKeyAction::Close {
+            // The date picker closes its own calendar on Escape and passes
+            // Escape on to the dialog only when the calendar is already closed.
             if self
                 .date_picker
-                .update(cx, |picker, cx| picker.dismiss(window, cx))
+                .focus_handle(cx)
+                .contains_focused(window, cx)
             {
-                window.prevent_default();
-                cx.stop_propagation();
                 return;
             }
             self.close_editor(window, cx);

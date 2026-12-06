@@ -8,7 +8,7 @@ use crate::{
     theme::{ActiveHullTheme as _, META_SIZE, spacing},
 };
 use gpui::{div, prelude::*, px};
-use gpui_component::{Disableable, ElementExt as _};
+use gpui_component::Disableable;
 use hull_core::{AwayTriage, AwayTriageExpectation, AwayTriageRetry, DecisionRevision, MessageId};
 
 const TRIAGE_ERROR: &str = "Couldn’t ask Hull.";
@@ -58,9 +58,6 @@ impl DecisionsView {
             div()
                 .debug_selector(|| "inbox-triage-obstruction".to_owned())
                 .w_full()
-                .on_prepaint(|bounds, window, cx| {
-                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-                })
                 .px(px(spacing::LG))
                 .pb(px(spacing::LG))
                 .flex()

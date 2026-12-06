@@ -1,5 +1,4 @@
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::tooltip::ManagedTooltipExt as _;
 use std::{
     cell::Cell,
     rc::Rc,
@@ -269,7 +268,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     let control = if spec.suffix == "voice-record" && !props.record_enabled {
         div()
             .id(tooltip_id)
-            .managed_tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .child(control)
             .into_any_element()
     } else {
@@ -321,8 +320,8 @@ fn status_element(status: String, id_prefix: &str, announce: bool, cx: &gpui::Ap
         .truncate();
     if announce {
         let full_status = status.clone();
-        let element = element
-            .managed_tooltip(move |window, cx| Tooltip::new(full_status.clone()).build(window, cx));
+        let element =
+            element.tooltip(move |window, cx| Tooltip::new(full_status.clone()).build(window, cx));
         element
             .role(gpui::Role::Status)
             .child(status)

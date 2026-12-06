@@ -219,8 +219,6 @@ fn solid_quad(
     Quad {
         order: 0,
         border_style: BorderStyle::Solid,
-        #[cfg(target_os = "macos")]
-        clear: false.into(),
         bounds,
         content_mask: *content_mask,
         background: color.into(),

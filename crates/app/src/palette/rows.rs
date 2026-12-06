@@ -10,8 +10,8 @@ use crate::theme::{
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Context, FontWeight, InteractiveElement, IntoElement, Keystroke, ParentElement,
-    RenderOnce, Styled, Task, WeakEntity, Window, div, px,
+    App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled,
+    Task, WeakEntity, Window, div, px,
 };
 use gpui_component::kbd::Kbd;
 use gpui_component::list::{ListDelegate, ListState};
@@ -407,7 +407,7 @@ fn result_row(
         )
     } else if matches!(&result.availability, Availability::Available)
         && let Some(shortcut) = &result.shortcut
-        && let Ok(stroke) = Keystroke::parse(shortcut)
+        && let Ok(stroke) = crate::keymap::parse_chord(shortcut)
     {
         row.child(
             div().flex().gap(px(spacing::XXXS)).children(

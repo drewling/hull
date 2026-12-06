@@ -9,8 +9,7 @@ use gpui::{
 use gpui_component::{
     Disableable, h_flex,
     menu::{DropdownMenu, PopupMenuItem},
-    scroll::ScrollableElement as _,
-    tooltip::{ManagedTooltipExt as _, Tooltip},
+    tooltip::Tooltip,
     v_flex,
 };
 use hull_runtime::SkillSourceView;
@@ -178,14 +177,14 @@ fn folder_dialog_content(
                     .child("Removing a folder stops discovery; its files stay in place."),
             );
     }
-    content.min_h_0().overflow_hidden().child(
-        div()
-            .w_full()
-            .flex_1()
-            .overflow_y_scrollbar()
-            .scroll_handle(&state.scroll)
-            .child(body),
-    )
+    content
+        .min_h_0()
+        .overflow_hidden()
+        .child(crate::components::scroll_region_y(
+            "skill-folders-scroll",
+            &state.scroll,
+            div().w_full().flex_1().child(body),
+        ))
 }
 
 fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyElement> {
@@ -368,7 +367,7 @@ fn render_folder_row(
                 .flex_1()
                 .role(gpui::Role::Label)
                 .aria_label(label.clone())
-                .managed_tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+                .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
                 .child(format!("{scope} · {path}")),
         )
         .when(!source.can_unregister, |row| {

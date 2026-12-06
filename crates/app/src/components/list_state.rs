@@ -117,8 +117,20 @@ pub(crate) fn error_state_with_button(
     error_row(error_message(message_id, message.into(), cx), retry_button)
 }
 
+/// Enter on a focused Retry must activate it, not reach an enclosing dialog's Confirm binding.
+pub(crate) fn error_row_bindings() -> [gpui::KeyBinding; 1] {
+    [gpui::KeyBinding::new(
+        "enter",
+        gpui::NoAction,
+        Some(ERROR_ROW_CONTEXT),
+    )]
+}
+
+const ERROR_ROW_CONTEXT: &str = "ErrorRow";
+
 pub(crate) fn error_row(content: impl IntoElement, retry_button: Button) -> gpui::Div {
     h_flex()
+        .key_context(ERROR_ROW_CONTEXT)
         .items_center()
         .gap(px(spacing::SM))
         .child(div().min_w_0().flex_shrink(1.).child(content))

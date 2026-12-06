@@ -22,7 +22,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{Disableable, ElementExt as _, h_flex};
+use gpui_component::{Disableable, h_flex};
 use gpui_kit::TestSupportExt;
 use hull_runtime::RouteId;
 use hull_runtime::auth::{
@@ -731,9 +731,6 @@ fn render_provider_card(
     let expanded = profiles.model_page.as_ref() == Some(route);
     div()
         .w_full()
-        .on_prepaint(|bounds, window, cx| {
-            gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-        })
         .flex()
         .flex_col()
         .child(header)

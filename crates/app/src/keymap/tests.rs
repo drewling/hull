@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn defaults_parse_and_have_no_conflicts() {
     for binding in ACTION_BINDINGS {
-        assert!(Keystroke::parse(binding.chord).is_ok(), "{}", binding.label);
+        assert!(parse_chord(binding.chord).is_ok(), "{}", binding.label);
     }
     assert_eq!(KeymapState::default().conflicts(), Vec::new());
     assert_eq!(chord(ActionId::Dictate), Some("secondary-shift-d"));

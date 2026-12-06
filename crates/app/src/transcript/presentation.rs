@@ -587,7 +587,7 @@ impl TranscriptView {
                     continue;
                 }
                 let code = block.code();
-                let large = code.len() > gpui_component::text::MAX_CODE_BLOCK_HIGHLIGHT_BYTES;
+                let large = code.len() > crate::components::MAX_CODE_BLOCK_HIGHLIGHT_BYTES;
                 let mut numbers = String::new();
                 if !large {
                     for number in 1..=code.split('\n').count() {
@@ -599,6 +599,7 @@ impl TranscriptView {
                 }
                 if let Some(control) = self.code_scroll_controls.get_mut(&target) {
                     control.block = block;
+                    control.syntax.take();
                     control.line_numbers = numbers.into();
                     control.large = large;
                 } else {
@@ -612,6 +613,7 @@ impl TranscriptView {
                             block,
                             line_numbers: numbers.into(),
                             large,
+                            syntax: Default::default(),
                         },
                     );
                 }

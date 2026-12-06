@@ -255,7 +255,6 @@ impl SettingsView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.nav_scroll)
-                    .reveal_focused_descendant_vertically()
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XXS))

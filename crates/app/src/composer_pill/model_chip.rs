@@ -10,9 +10,7 @@ use super::{
     CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, Composer, ComposerEvent,
     ModelChipState, model_menu,
 };
-use crate::theme::{
-    CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing,
-};
+use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing};
 
 const CHIP_STABLE_WIDTH: f32 = CHIP_LABEL_MAX_WIDTH + ICON_SIZE_SM + spacing::ICON_GAP * 2.0;
 
@@ -402,9 +400,6 @@ impl Composer {
             .map(|menu| menu.focus_handle(cx));
         let popover = Popover::new(format!("{id}.popover"))
             .offset(px(spacing::XXS))
-            .notice_obstruction()
-            .constrain_height(true)
-            .minimum_chrome_height(px(CONTROL_HEIGHT * 2. + spacing::SM * 2.))
             .appearance(false)
             .trigger(trigger)
             .trigger_style(gpui::StyleRefinement::default().min_w_0().flex_shrink_1())

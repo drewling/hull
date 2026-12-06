@@ -103,7 +103,7 @@ fn base_dialog_owns_modal_actions_and_alert_defaults() {
     let _ = gpui_base::DialogTitle::new().child("Title");
     let _ = gpui_base::DialogDescription::new().child("Description");
     let _ = gpui_base::DialogClose::new().child(gpui::div());
-    let _ = gpui_base::AlertDialogTrigger::new("base-compat-alert-trigger", gpui::div());
+    let _ = gpui_base::AlertDialogTrigger::new(gpui::div());
     let _ = gpui_base::AlertDialogTitle::new().child("Title");
     let _ = gpui_base::AlertDialogDescription::new().child("Description");
     let _ = gpui_base::AlertDialogAction::new().child(gpui::div());

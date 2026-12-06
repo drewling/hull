@@ -95,7 +95,7 @@ pub(crate) fn failed_image_runtime(
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, BorrowAppContext as _, KeyUpEvent, Keystroke,
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
-    ScrollDelta, ScrollWheelEvent, Size, Window, point, px, size,
+    ScrollDelta, ScrollEvent, Size, Window, point, px, size,
 };
 
 /// Time for the first frame and Runtime load before the first step, as `capture.sh` waits.
@@ -546,7 +546,7 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
         }
         Step::Scroll { dx, dy } => {
             window.dispatch_event(
-                PlatformInput::ScrollWheel(ScrollWheelEvent {
+                PlatformInput::ScrollWheel(ScrollEvent {
                     position: window.mouse_position(),
                     delta: ScrollDelta::Pixels(point(px(*dx), px(*dy))),
                     ..Default::default()

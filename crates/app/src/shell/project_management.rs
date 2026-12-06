@@ -1,4 +1,5 @@
 use super::*;
+use crate::dialogs::WindowDialogExt as _;
 use gpui::Focusable as _;
 
 use crate::toast_stack::ToastWindowExt as _;
@@ -529,7 +530,6 @@ impl AppShell {
             .ok();
             if let Some(owner) = rename_owner {
                 cx.update_window(window_handle, |_, window, app| {
-                    use gpui_component::WindowExt as _;
                     window.close_owned_dialog(&owner, app);
                     // An open seat view shows the project name, so refresh it.
                     this.update(app, |shell, cx| shell.sync_seat_view(window, cx))

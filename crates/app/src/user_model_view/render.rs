@@ -197,9 +197,6 @@ impl UserModelView {
         let learning = profile.learning_enabled;
         let weak = cx.weak_entity();
         h_flex()
-            .on_prepaint(|bounds, window, cx| {
-                gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-            })
             .w_full()
             .justify_between()
             .items_center()
@@ -255,9 +252,6 @@ impl UserModelView {
     fn render_empty_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .w_full()
-            .on_prepaint(|bounds, window, cx| {
-                gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-            })
             .flex()
             .flex_col()
             .items_center()
@@ -278,9 +272,6 @@ impl UserModelView {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .on_prepaint(|bounds, window, cx| {
-                gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-            })
             .child(
                 h_flex()
                     .w_full()
@@ -370,9 +361,6 @@ impl UserModelView {
         h_flex()
             .w_full()
             .mt(px(spacing::LG))
-            .on_prepaint(|bounds, window, cx| {
-                gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-            })
             .on_prepaint(crate::components::reveal_focused(
                 self.scroll.clone(),
                 self.reset_focus.clone(),
@@ -434,9 +422,6 @@ impl UserModelView {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .on_prepaint(|bounds, window, cx| {
-                gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-            })
             .child(
                 h_flex()
                     .items_baseline()

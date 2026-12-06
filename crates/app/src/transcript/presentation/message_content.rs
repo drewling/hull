@@ -257,7 +257,7 @@ fn render_code_block(
         div()
     };
     let copy_action = copy_wrapper.child(copy_action);
-    let large = code.len() > gpui_component::text::MAX_CODE_BLOCK_HIGHLIGHT_BYTES;
+    let large = code.len() > crate::components::MAX_CODE_BLOCK_HIGHLIGHT_BYTES;
     let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
 
     div()
@@ -326,10 +326,19 @@ fn render_code_viewport(
     let suffix = key.suffix();
     let syntax = control
         .filter(|control| !control.large)
-        .and_then(|control| {
-            gpui_kit::base::text::TextViewDefaults::global(context.cx)
-                .code_block_highlighter()
-                .map(|highlighter| control.block.highlighted_styles(&highlighter))
+        .map(|control| {
+            let theme = &context.cx.theme().highlight_theme;
+            let mut cache = control.syntax.borrow_mut();
+            if cache
+                .as_ref()
+                .is_none_or(|(cached, _)| !std::sync::Arc::ptr_eq(cached, theme))
+            {
+                *cache = Some((theme.clone(), highlight_code_block(&control.block, theme)));
+            }
+            cache
+                .as_ref()
+                .map(|(_, styles)| styles.clone())
+                .unwrap_or_default()
         })
         .unwrap_or_default();
     let matches = context.find.map_or_else(Vec::new, |find| {
@@ -508,4 +517,17 @@ pub(super) fn role_label(role: Role) -> &'static str {
         Role::Assistant => "Assistant",
         Role::Tool => "Tool",
     }
+}
+
+fn highlight_code_block(
+    block: &gpui_kit::base::text::CodeBlock,
+    theme: &gpui_component::highlighter::HighlightTheme,
+) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
+    let Some(language) = block.lang() else {
+        return Vec::new();
+    };
+    let code = block.code();
+    let mut highlighter = gpui_component::highlighter::SyntaxHighlighter::new(&language);
+    highlighter.update(None, &gpui_component::Rope::from_str(&code), None);
+    highlighter.styles(&(0..code.len()), theme)
 }

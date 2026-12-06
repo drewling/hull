@@ -4,7 +4,6 @@ use crate::theme::{
     INLINE_ICON_SIZE, META_SIZE, spacing,
 };
 use gpui::AnyElement;
-use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     input::{InputToken, Textarea},
@@ -170,7 +169,7 @@ impl Composer {
             .text_size(px(crate::theme::BODY_SIZE))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme.text)
-            .managed_tooltip(move |window, cx| Tooltip::new(tooltip_name.clone()).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(tooltip_name.clone()).build(window, cx))
             .child(name.to_owned())
             .test_support();
         let chip = crate::components::outlined_surface(

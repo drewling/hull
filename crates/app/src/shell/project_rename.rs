@@ -1,7 +1,8 @@
 use super::*;
+use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
 use gpui::{Focusable as _, px};
-use gpui_component::{WindowExt as _, dialog::DialogFooter};
+use gpui_component::dialog::DialogFooter;
 
 impl AppShell {
     pub(super) fn retry_project_rename(
@@ -126,10 +127,16 @@ pub(super) fn open_project_rename(
             .close_button(false)
             .on_ok(|_, _, _| false)
             .child(content)
-            .footer(footer)
-            .when_some(view.rename_failure.as_ref(), |dialog, (_, notice)| {
-                dialog.below_surface(notice.clone())
-            })
+            .footer(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .when_some(view.rename_failure.as_ref(), |footer, (_, notice)| {
+                        footer.child(notice.clone())
+                    })
+                    .child(footer),
+            )
     })
 }
 

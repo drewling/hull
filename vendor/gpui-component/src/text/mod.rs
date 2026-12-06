@@ -11,8 +11,8 @@ pub use frontmatter::FrontmatterPlugin;
 pub use gpui_base::text::{
     InlineElement, InlineRenderContext, MarkdownBlockParserFn, MarkdownBlockRenderFn,
     MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, RangeHighlight,
-    RangeHighlightError, RenderedText, SelectionFormat, TableData, TextViewMotion, TextViewState,
-    markdown_ast,
+    RangeHighlightError, RenderedText, SelectionFormat, TableData, TaskToggleEvent, TextViewMotion,
+    TextViewState, markdown_ast,
 };
 pub use style::TextViewStyle;
 
@@ -29,9 +29,6 @@ use ropey::Rope;
 
 #[cfg(feature = "tree-sitter")]
 use crate::highlighter::{LanguageRegistry, SyntaxHighlighter};
-
-/// Provisional synchronous highlighting bound; larger blocks remain fully visible as plain text.
-pub const MAX_CODE_BLOCK_HIGHLIGHT_BYTES: usize = 16 * 1024;
 
 #[cfg(test)]
 mod window_selection;
@@ -54,15 +51,16 @@ pub(crate) fn base_text_view_style(theme: &crate::Theme) -> gpui_base::TextViewS
         .with_foreground(theme.foreground)
         .with_muted_foreground(theme.muted_foreground)
         .with_link(theme.link)
+        .with_link_hover(theme.link_hover)
         .with_selection(theme.selection)
         .with_code_background(theme.muted)
         .with_border(theme.border)
-        .with_strong_border(theme.strong_border.unwrap_or(theme.border))
         .with_code_block(code_block)
         .with_table(table)
         .with_table_head(table_head)
+        .with_table_row_hover(theme.table_hover)
         .with_inline_code(gpui::HighlightStyle {
-            background_color: Some(theme.transparent),
+            background_color: Some(theme.accent),
             ..Default::default()
         })
         .with_dark(theme.is_dark())
@@ -100,21 +98,15 @@ pub(crate) fn component_code_block_highlighter(
             return Vec::new();
         };
         let code = block.code();
-        if code.len() > MAX_CODE_BLOCK_HIGHLIGHT_BYTES {
-            return Vec::new();
-        }
-        let registry = LanguageRegistry::singleton();
-        let Some(config) = registry.language(lang.as_ref()) else {
-            return Vec::new();
-        };
-        let language = registry.editing_language_name(lang.as_ref());
         HIGHLIGHTERS.with(|cache| {
             let mut cache = cache.borrow_mut();
             let highlighter = cache
-                .entry(language.clone())
-                .or_insert_with(|| SyntaxHighlighter::new(language.as_ref()));
-            if highlighter.language() != &config.name {
-                *highlighter = SyntaxHighlighter::new(language.as_ref());
+                .entry(lang.clone())
+                .or_insert_with(|| SyntaxHighlighter::new(lang.as_ref()));
+            if let Some(config) = LanguageRegistry::singleton().language(lang.as_ref())
+                && highlighter.language() != &config.name
+            {
+                *highlighter = SyntaxHighlighter::new(lang.as_ref());
             }
 
             let old_end_byte = highlighter.text().len();
@@ -388,10 +380,8 @@ mod tests {
         assert_eq!(style.muted_foreground(), theme.muted_foreground);
         assert_eq!(style.link(), theme.link);
         assert_eq!(style.selection(), theme.selection);
-        assert_eq!(
-            style.inline_code().background_color,
-            Some(theme.transparent)
-        );
+        assert_eq!(style.inline_code().background_color, Some(theme.accent));
+        assert_eq!(style.table_row_hover(), Some(theme.table_hover));
         let radius = theme.semantic_tokens().radius.md;
         assert_eq!(style.table().corner_radii.top_left, Some(radius.into()));
         assert_eq!(style.table().corner_radii.top_right, Some(radius.into()));
@@ -423,14 +413,16 @@ mod tests {
     }
 
     #[test]
-    fn legacy_text_paths_reexport_base_implementation() {
+    fn test_text_view_builder() {
         let mut style = super::TextViewStyle::default();
         style.highlight_theme = crate::highlighter::HighlightTheme::default_dark();
 
         let _: super::TextView = super::markdown("# compatible")
             .style(style)
             .selectable(true)
-            .scrollable(true);
+            .scrollable(true)
+            .image_source(|uri| gpui::ImageSource::from(std::path::PathBuf::from(uri.as_ref())))
+            .on_task_toggle(|_event, _, _| {});
     }
 
     #[test]
@@ -506,10 +498,7 @@ mod tests {
             style.table_head().text.font_weight,
             Some(gpui::FontWeight::BOLD)
         );
-        assert_eq!(
-            style.inline_code().background_color,
-            Some(theme.transparent)
-        );
+        assert_eq!(style.inline_code().background_color, Some(theme.accent));
         assert_eq!(
             style.inline_code().font_style,
             Some(gpui::FontStyle::Italic)

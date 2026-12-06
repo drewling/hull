@@ -377,10 +377,16 @@ impl Sidebar {
             );
         let context = weak.clone();
         let owner = focus.clone();
+        let press_focus = focus.clone();
         let wrapper = div()
             .id(format!("project-row-context-menu-{id:?}"))
             .track_focus(focus)
             .tab_stop(false)
+            // The context menu suppresses the default press focus, so the row takes it here and
+            // the menu hands focus back to the row when it closes.
+            .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+                window.focus(&press_focus, cx);
+            })
             .w(px(width))
             .h(px(PROJECT_LIST_ROW_HEIGHT));
         #[cfg(test)]

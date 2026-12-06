@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, IntoElement, ParentElement, RenderOnce, StyleRefinement, Styled, Window,
-    px,
+    relative,
 };
 use gpui_base::DialogTitle as BaseDialogTitle;
 
@@ -39,9 +39,9 @@ impl Styled for DialogTitle {
 impl RenderOnce for DialogTitle {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         self.base
-            .text_size(px(16.))
+            .text_base()
             .font_semibold()
-            .line_height(px(20.))
+            .line_height(relative(1.25))
             .refine_style(&self.style)
             .children(self.children)
     }

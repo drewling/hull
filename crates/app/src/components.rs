@@ -1,7 +1,7 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::{
-    Disableable, ElementExt as _, FocusableExt as _, Sizable, ThemeStyled as _,
+    Disableable, ElementExt as _, FocusableExt as _, Sizable, StyledExt as _,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
@@ -80,6 +80,95 @@ pub(crate) fn outlined_surface<T: gpui::Styled>(surface: T, theme: crate::theme:
 
 pub(crate) fn raised_surface(theme: crate::theme::Theme) -> gpui::Div {
     outlined_surface(div(), theme).bg(theme.raised)
+}
+
+/// Code larger than this is shown as plain text so highlighting stays cheap on the UI thread.
+pub(crate) const MAX_CODE_BLOCK_HIGHLIGHT_BYTES: usize = 16 * 1024;
+
+/// A vertical scroll region with a scrollbar over a caller-owned handle, laid out like
+/// `overflow_y_scrollbar()` (which keeps its handle private). `content` carries the
+/// caller's size and children.
+pub(crate) fn scroll_region_y(
+    id: &'static str,
+    handle: &gpui::ScrollHandle,
+    mut content: gpui::Div,
+) -> impl IntoElement {
+    use gpui::{Overflow, PointRefinement, StyleRefinement};
+    use gpui_component::scroll::{Scrollbar, ScrollbarAxis};
+    let style = content.style();
+    let root_style = StyleRefinement {
+        size: style.size.clone(),
+        min_size: style.min_size.clone(),
+        max_size: style.max_size.clone(),
+        flex_grow: style.flex_grow,
+        flex_shrink: style.flex_shrink,
+        flex_basis: style.flex_basis,
+        align_self: style.align_self,
+        overflow: PointRefinement {
+            x: None,
+            y: Some(Overflow::Hidden),
+        },
+        ..Default::default()
+    };
+    // The wrapper holds the maximum height; left on the content it would stop it overflowing.
+    content.style().max_size.height = None;
+    let content = content
+        .id((gpui::ElementId::from(id), "content"))
+        .flex_none()
+        .h_auto()
+        .min_h_full();
+    let area = div()
+        .id((gpui::ElementId::from(id), "area"))
+        .size_full()
+        .flex()
+        .flex_col()
+        .track_scroll(handle)
+        .overflow_y_scroll()
+        .child(content);
+    div()
+        .id(id)
+        .size_full()
+        .refine_style(&root_style)
+        .relative()
+        .flex()
+        .flex_col()
+        .child(gpui_kit::base::ScrollBounce::new(
+            (gpui::ElementId::from(id), "bounce"),
+            handle,
+            area,
+        ))
+        .child(
+            div().absolute().inset_0().child(
+                Scrollbar::new(handle)
+                    .id((gpui::ElementId::from(id), "scrollbar"))
+                    .axis(ScrollbarAxis::Vertical)
+                    .viewport_from_layout(),
+            ),
+        )
+}
+
+/// Scrolls only as far as needed to bring `bounds` inside the viewport with `inset` to spare.
+fn reveal_scroll_bounds(
+    scroll: &gpui::ScrollHandle,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    inset: gpui::Pixels,
+) -> bool {
+    let viewport = scroll.bounds();
+    let delta = if bounds.top() < viewport.top() + inset {
+        viewport.top() + inset - bounds.top()
+    } else if bounds.bottom() > viewport.bottom() - inset {
+        viewport.bottom() - inset - bounds.bottom()
+    } else {
+        px(0.)
+    };
+    let mut offset = scroll.offset();
+    let next_y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+    if next_y == offset.y {
+        return false;
+    }
+    offset.y = next_y;
+    scroll.set_offset(offset);
+    true
 }
 
 pub(crate) enum RevealScroll {
@@ -174,7 +263,7 @@ pub(crate) fn popup_fallback_scroll(
 pub(crate) fn wheel_moved_scroll(
     scroll: &gpui::ScrollHandle,
     fallback: &(gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
-    event: &gpui::ScrollWheelEvent,
+    event: &gpui::ScrollEvent,
     window: &gpui::Window,
 ) -> bool {
     let scroll = if fallback.1.get() {
@@ -229,7 +318,7 @@ fn reveal_bounds(
                 bounds.origin.y -= clearance;
                 bounds.size.height += clearance;
             }
-            if gpui_kit::base::reveal_scroll_bounds(scroll, bounds, px(FOCUS_REVEAL_INSET), false) {
+            if reveal_scroll_bounds(scroll, bounds, px(FOCUS_REVEAL_INSET)) {
                 cx.refresh_windows();
             }
             return;
@@ -252,18 +341,22 @@ fn reveal_bounds(
     }
 }
 
+mod button_style;
 mod copy_button;
 mod disclosure;
 mod list_state;
+mod menu_style;
 mod toggle;
 pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal};
 pub(crate) use toggle::{checkbox, toggle};
 
+use button_style::{GlassTint, glass};
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
-    empty_state, empty_state_note, error_message, error_row, error_state, error_state_with_button,
-    loading_state, loading_status,
+    empty_state, empty_state_note, error_message, error_row, error_row_bindings, error_state,
+    error_state_with_button, loading_state, loading_status,
 };
+pub(crate) use menu_style::MenuStyle;
 
 pub(crate) fn text_input_state(
     input: Input,
@@ -278,9 +371,7 @@ pub(crate) fn text_input_state(
             input.bg(theme.disabled_surface.opacity(0.6))
         })
         .when(invalid && !disabled, |input| {
-            input
-                .border_color(theme.status_error)
-                .focus_border_color(theme.status_error.into())
+            input.border_color(theme.status_error)
         })
 }
 
@@ -312,16 +403,9 @@ pub(crate) fn select_trigger(
     .border_1()
     .border_color(theme.border)
     .when(!disabled, |button| {
-        button
-            .pointer_border(
-                theme.border_strong,
-                theme.text_muted,
-                (theme.bg, theme.bg),
-                gpui_component::button::PointerBorderPlacement::Inside,
-            )
-            .focus_visible(move |style| {
-                style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
-            })
+        button.focus_visible(move |style| {
+            style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
+        })
     })
 }
 
@@ -356,10 +440,10 @@ pub(crate) fn variant_button(id: impl Into<gpui::ElementId>, variant: ActionVari
 
 fn apply_action_variant(button: Button, variant: ActionVariant) -> Button {
     match variant {
-        ActionVariant::Primary => button.primary().glass(),
-        ActionVariant::Default => button.outline().glass(),
-        ActionVariant::Destructive => button.danger().glass(),
-        ActionVariant::Selector => button.ghost().glass(),
+        ActionVariant::Primary => glass(button.primary(), GlassTint::Primary),
+        ActionVariant::Default => glass(button.outline(), GlassTint::Outline),
+        ActionVariant::Destructive => glass(button.danger(), GlassTint::Danger),
+        ActionVariant::Selector => glass(button.ghost(), GlassTint::Clear),
         ActionVariant::Quiet | ActionVariant::QuietIcon | ActionVariant::Icon => button.ghost(),
     }
 }
@@ -441,7 +525,7 @@ pub(crate) fn composer_menu_row(keyboard_highlight: bool, cx: &gpui::App) -> gpu
         .w_full()
         .flex()
         .items_center()
-        .menu_row_style(cx)
+        .menu_row_style()
         .text_size(px(crate::theme::BODY_SIZE))
         .text_color(cx.hull_theme().text)
         .when(keyboard_highlight, |row| composer_menu_row_focus(row, cx))
@@ -474,22 +558,30 @@ pub(crate) fn composer_menu_row_focus<T: gpui::Styled>(row: T, cx: &gpui::App) -
     )])
 }
 
+/// Menu panel capped to the window so a long list scrolls instead of running off screen.
 pub(crate) fn composer_menu_shell(
     id: &'static str,
     window: &gpui::Window,
     cx: &gpui::App,
 ) -> gpui::Stateful<gpui::Div> {
-    let glass = gpui_component::menu::menu_glass(window, format!("{id}-glass"), cx);
+    use gpui_component::ActiveTheme as _;
+    let glass = crate::composer_pill::control_glass::underlay(
+        format!("{id}-glass"),
+        crate::theme::MENU_RADIUS,
+        cx.theme().popover,
+        1.,
+    );
     div()
         .id(id)
         .min_h_0()
-        .menu_content_style(cx)
+        .max_h(window.viewport_size().height - px(16.))
+        .menu_content_style()
         .flex()
         .flex_col()
         .menu_surface_style(cx)
         .relative()
-        .when(glass.is_some(), |shell| shell.bg(gpui::transparent_black()))
-        .children(glass)
+        .bg(gpui::transparent_black())
+        .child(glass)
 }
 
 pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
@@ -519,9 +611,6 @@ pub(crate) fn settings_section(
                 .flex()
                 .flex_col()
                 .gap(px(crate::theme::spacing::XS))
-                .on_prepaint(|bounds, window, cx| {
-                    gpui_kit::base::Root::observe_content_obstruction(bounds, false, window, cx);
-                })
                 .child(
                     h_flex()
                         .w_full()
@@ -572,210 +661,4 @@ pub(crate) fn section_heading(
         .gap(px(crate::theme::spacing::XS))
         .child(label)
         .when_some(trailing, gpui::ParentElement::child)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[gpui::test]
-    fn retiring_a_lower_dialog_keeps_top_focus_and_restores_original_focus(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use gpui::AppContext as _;
-        use gpui_component::WindowExt as _;
-        struct Host(gpui::FocusHandle);
-        impl gpui::Render for Host {
-            fn render(
-                &mut self,
-                _: &mut gpui::Window,
-                _: &mut gpui::Context<Self>,
-            ) -> impl IntoElement {
-                div().id("host").size_full().track_focus(&self.0)
-            }
-        }
-        cx.update(crate::theme::init_test_app);
-        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
-        let capture = slot.clone();
-        let (_, window) = cx.add_window_view(move |window, cx| {
-            let host = cx.new(|cx| Host(cx.focus_handle()));
-            *capture.borrow_mut() = Some(host.clone());
-            gpui_component::Root::new(host, window, cx)
-        });
-        let host = slot.borrow().clone().unwrap();
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            host.read(cx).0.clone().focus(window, cx);
-        });
-        let (lower, upper) = window.update(|window, cx| {
-            let lower = window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Lower"));
-            window.draw(cx).clear(cx);
-            let upper = window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Upper"));
-            window.draw(cx).clear(cx);
-            (lower, upper)
-        });
-        window.update(|window, cx| {
-            assert!(upper.is_focused(window));
-            window.close_owned_dialog(&lower, cx);
-            assert!(
-                upper.is_focused(window),
-                "removing a lower dialog must not steal focus"
-            );
-            window.close_owned_dialog(&upper, cx);
-            assert!(
-                host.read(cx).0.is_focused(window),
-                "closing the survivor restores original focus"
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn retiring_a_dialog_preserves_newer_focus_outside_it(cx: &mut gpui::TestAppContext) {
-        use gpui::AppContext as _;
-        use gpui_component::WindowExt as _;
-        struct Host(gpui::FocusHandle, gpui::FocusHandle);
-        impl gpui::Render for Host {
-            fn render(
-                &mut self,
-                _: &mut gpui::Window,
-                _: &mut gpui::Context<Self>,
-            ) -> impl IntoElement {
-                div()
-                    .size_full()
-                    .child(div().id("original").track_focus(&self.0))
-                    .child(div().id("newer").track_focus(&self.1))
-            }
-        }
-        cx.update(crate::theme::init_test_app);
-        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
-        let capture = slot.clone();
-        let (_, window) = cx.add_window_view(move |window, cx| {
-            let host = cx.new(|cx| Host(cx.focus_handle(), cx.focus_handle()));
-            *capture.borrow_mut() = Some(host.clone());
-            gpui_component::Root::new(host, window, cx)
-        });
-        let host = slot.borrow().clone().unwrap();
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            let original = host.read(cx).0.clone();
-            let newer = host.read(cx).1.clone();
-            original.focus(window, cx);
-            let owner = window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Owned"));
-            window.draw(cx).clear(cx);
-            newer.focus(window, cx);
-            window.close_owned_dialog(&owner, cx);
-            assert!(
-                newer.is_focused(window),
-                "closing the old dialog must not steal newer focus"
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn retiring_a_dialog_preserves_deferred_focus_restoration(cx: &mut gpui::TestAppContext) {
-        use gpui::AppContext as _;
-        use gpui_component::WindowExt as _;
-        struct Host(gpui::FocusHandle, gpui::FocusHandle);
-        impl gpui::Render for Host {
-            fn render(
-                &mut self,
-                _: &mut gpui::Window,
-                _: &mut gpui::Context<Self>,
-            ) -> impl IntoElement {
-                div()
-                    .id("host")
-                    .size_full()
-                    .track_focus(&self.0)
-                    .child(div().id("newer").track_focus(&self.1))
-            }
-        }
-        cx.update(|cx| {
-            crate::theme::init_test_app(cx);
-            cx.set_reduce_motion(false);
-        });
-        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
-        let capture = slot.clone();
-        let (_, window) = cx.add_window_view(move |window, cx| {
-            let host = cx.new(|cx| Host(cx.focus_handle(), cx.focus_handle()));
-            *capture.borrow_mut() = Some(host.clone());
-            gpui_component::Root::new(host, window, cx)
-        });
-        let host = slot.borrow().clone().unwrap();
-        let lower = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            host.read(cx).0.clone().focus(window, cx);
-            let lower = window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Lower"));
-            window.draw(cx).clear(cx);
-            window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Upper"));
-            window.draw(cx).clear(cx);
-            lower
-        });
-        window.simulate_keystrokes("enter");
-        let replacement = window.update(|window, cx| {
-            window.close_owned_dialog(&lower, cx);
-            let replacement =
-                window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Replacement"));
-            window.draw(cx).clear(cx);
-            replacement
-        });
-        window
-            .executor()
-            .advance_clock(std::time::Duration::from_secs(1));
-        window.run_until_parked();
-        window.update(|window, cx| {
-            assert!(
-                replacement.is_focused(window),
-                "old deferred restore must not steal replacement focus"
-            );
-            window.close_owned_dialog(&replacement, cx);
-            assert!(
-                host.read(cx).0.is_focused(window),
-                "replacement restores the original focus"
-            );
-        });
-        let lower = window.update(|window, cx| {
-            let lower = window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Lower"));
-            window.draw(cx).clear(cx);
-            window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Upper"));
-            window.draw(cx).clear(cx);
-            lower
-        });
-        window.simulate_keystrokes("enter");
-        window.update(|window, cx| window.close_owned_dialog(&lower, cx));
-        window
-            .executor()
-            .advance_clock(std::time::Duration::from_secs(1));
-        window.run_until_parked();
-        window.update(|window, cx| {
-            assert!(
-                host.read(cx).0.is_focused(window),
-                "retiring the pending target restores original focus without a replacement"
-            );
-        });
-        let lower = window.update(|window, cx| {
-            let lower = window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Lower"));
-            window.draw(cx).clear(cx);
-            window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Upper"));
-            window.draw(cx).clear(cx);
-            lower
-        });
-        window.simulate_keystrokes("enter");
-        window.update(|window, cx| {
-            host.read(cx).1.clone().focus(window, cx);
-            window.close_owned_dialog(&lower, cx);
-            let replacement =
-                window.open_owned_dialog(cx, |dialog, _, _| dialog.title("Replacement"));
-            window.draw(cx).clear(cx);
-            window.close_owned_dialog(&replacement, cx);
-            assert!(
-                host.read(cx).1.is_focused(window),
-                "replacement must restore newer external focus"
-            );
-        });
-        window
-            .executor()
-            .advance_clock(std::time::Duration::from_secs(1));
-        window.run_until_parked();
-        window.update(|window, cx| assert!(host.read(cx).1.is_focused(window)));
-    }
 }
