@@ -61,6 +61,8 @@ impl SeatView {
             ),
         };
         let focus = focus.clone();
+        let focused = focus.clone();
+        let base_appearance = gpui_component::resizable::resize_handle_appearance();
         let owner = match divider {
             FileDivider::Viewer => Some(self.file_viewer_resize_owner.clone()),
             FileDivider::Tree => self.file_tree.as_ref().map(|tree| tree.identity.clone()),
@@ -99,7 +101,25 @@ impl SeatView {
                             id,
                             gpui::Axis::Horizontal,
                         )
-                        .with_appearance(gpui_component::resizable::resize_handle_appearance())
+                        .with_appearance(Rc::new(move |handle, window, cx| {
+                            let keyboard_focused =
+                                focused.is_focused(window) && window.last_input_was_keyboard();
+                            let ring = crate::theme::ActiveHullTheme::hull_theme(cx).focus;
+                            let line = base_appearance(handle, window, cx);
+                            Some(
+                                div()
+                                    .relative()
+                                    .h_full()
+                                    .children(line)
+                                    .when(keyboard_focused, |handle| {
+                                        handle.child(
+                                            crate::theme::focus_outline(3., -3., ring)
+                                                .debug_selector(|| "resize-keyboard-focus".into()),
+                                        )
+                                    })
+                                    .into_any_element(),
+                            )
+                        }))
                         .debug_selector(move || id.to_owned())
                         .on_mouse_down(
                             gpui::MouseButton::Left,
