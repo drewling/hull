@@ -82,7 +82,7 @@ pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx
     } else if theme.increase_contrast {
         cx.theme().tokens.switch
     } else {
-        gpui_component::theme::ThemeToken::from(gpui::Hsla::from(theme.border))
+        gpui_component::theme::ThemeToken::from(gpui::Hsla::from(theme.border_strong))
     };
     let track_edge = |color: gpui::Rgba| {
         gpui::BoxShadow::new(px(0.), px(0.), color.into())
