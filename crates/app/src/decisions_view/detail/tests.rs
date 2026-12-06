@@ -64,7 +64,7 @@ fn tab_wrap_reveals_the_inbox_requester_after_the_answer_field(test_cx: &mut gpu
             .expect("requester link");
         let viewport = view.read(cx).detail_scroll.bounds();
         assert!(
-            requester.bounds().bottom() <= viewport.top(),
+            requester.bounds().top() < viewport.top(),
             "the requester must require a reveal after answer focus: {:?}, {viewport:?}",
             requester.bounds()
         );

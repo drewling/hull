@@ -1,5 +1,6 @@
 use crate::components::focus_reveal_region;
 use crate::content_region::ContentRegion;
+use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, ElementId,
@@ -355,6 +356,10 @@ impl Render for Notice {
                                 if let Some(popover) =
                                     popover.borrow().as_ref().and_then(|weak| weak.upgrade())
                                 {
+                                    // The toast sits outside the popover's focus tree; hand focus
+                                    // back so dismissing restores the trigger.
+                                    let inside = popover.read(cx).focus_handle(cx);
+                                    inside.focus(window, cx);
                                     popover.update(cx, |state, cx| state.dismiss(window, cx));
                                 }
                             })

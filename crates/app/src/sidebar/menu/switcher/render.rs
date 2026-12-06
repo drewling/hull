@@ -2,9 +2,7 @@ use gpui::{
     Context, DismissEvent, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
     div, prelude::*, px,
 };
-use gpui_component::{
-    ElementExt as _, Icon, IconName, Sizable, tooltip::Tooltip,
-};
+use gpui_component::{ElementExt as _, Icon, IconName, Sizable, tooltip::Tooltip};
 
 use gpui_kit::TestSupportExt;
 
@@ -292,8 +290,8 @@ impl SwitcherMenu {
             .into_any_element()
     }
 
-    fn menu_header(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
-        crate::components::composer_menu_shell("project-switcher-menu", cx)
+    fn menu_header(&self, window: &Window, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        crate::components::composer_menu_shell("project-switcher-menu", window, cx)
             .debug_selector(|| "project-switcher-menu".into())
             .role(gpui::Role::Menu)
             .aria_label("Switch project")
@@ -302,18 +300,16 @@ impl SwitcherMenu {
             .max_w_full()
             .map(|panel| crate::components::popup_fallback_scroll(panel, &self.fallback_scroll))
             .map(|panel| navigation(panel, cx.entity()))
-            .on_scroll(
-                cx.listener(|this, event: &gpui::ScrollEvent, window, _| {
-                    if crate::components::wheel_moved_scroll(
-                        &this.scroll,
-                        &this.fallback_scroll,
-                        event,
-                        window,
-                    ) {
-                        this.pending_page = None;
-                    }
-                }),
-            )
+            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, window, _| {
+                if crate::components::wheel_moved_scroll(
+                    &this.scroll,
+                    &this.fallback_scroll,
+                    event,
+                    window,
+                ) {
+                    this.pending_page = None;
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
                     this.return_focus.focus(window, cx);
@@ -361,7 +357,7 @@ impl Render for SwitcherMenu {
         for (id, name) in &self.data.projects {
             list = list.child(self.row(Choice::Project(*id), name.clone(), cx));
         }
-        self.menu_header(cx)
+        self.menu_header(window, cx)
             .child(list.child(self.project_status(cx)))
             .child(
                 div()
