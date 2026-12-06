@@ -594,7 +594,9 @@ impl SeatView {
                 .items_center()
                 .min_h_0()
                 .px(px(spacing::LG))
-                .py(px(spacing::SM))
+                .pt(px(spacing::SM))
+                // FigCraft leaves 26 px under the composer's bottom edge.
+                .pb(px(spacing::LG + spacing::XXXS))
                 .gap(px(spacing::XS))
                 .when_some(compact_menu, |area, menu| {
                     let menu_id = menu.entity_id();
