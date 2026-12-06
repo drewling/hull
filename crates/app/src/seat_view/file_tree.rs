@@ -441,14 +441,16 @@ impl SeatView {
                             .gap(px(spacing::XXS))
                             .min_w_0()
                             .child(if is_directory {
-                                Icon::new(if expanded {
-                                    gpui_component::IconName::ChevronDown
-                                } else {
-                                    gpui_component::IconName::ChevronRight
-                                })
-                                .size(px(ICON_SIZE_SM))
-                                .flex_shrink_0()
-                                .into_any_element()
+                                div()
+                                    .flex_shrink_0()
+                                    .child(crate::components::DisclosureChevron::new(
+                                        gpui::ElementId::Name(
+                                            format!("file-chevron-{}", path.display()).into(),
+                                        ),
+                                        expanded,
+                                        ICON_SIZE_SM,
+                                    ))
+                                    .into_any_element()
                             } else {
                                 div().w(px(ICON_SIZE_SM)).flex_shrink_0().into_any_element()
                             })

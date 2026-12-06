@@ -253,8 +253,10 @@ fn reveal_bounds(
 }
 
 mod copy_button;
+mod disclosure;
 mod list_state;
 mod toggle;
+pub(crate) use disclosure::DisclosureChevron;
 pub(crate) use toggle::{checkbox, toggle};
 
 pub(crate) use copy_button::copy_button;
