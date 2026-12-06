@@ -10,9 +10,7 @@ use super::{
     CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, Composer, ComposerEvent,
     ModelChipState, model_menu,
 };
-use crate::theme::{
-    CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing,
-};
+use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing};
 
 const CHIP_STABLE_WIDTH: f32 = CHIP_LABEL_MAX_WIDTH + ICON_SIZE_SM + spacing::ICON_GAP * 2.0;
 

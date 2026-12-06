@@ -489,44 +489,37 @@ fn render_destination_picker(
         .w_full()
         .disabled(disabled)
         .dropdown_menu(move |menu, _, _| {
-            sources
-                .iter()
-                .cloned()
-                .fold(
-                    menu.check_side(gpui_component::Side::Right)
-                        .scrollable(true),
-                    |menu, source| {
-                        let candidate = candidate.clone();
-                        let weak = weak.clone();
-                        let host = host.clone();
-                        let context = context.clone();
-                        let checked = selected_id.as_ref() == Some(&source.id);
-                        menu.item(
-                            PopupMenuItem::new(destination_label(&source))
-                                .checked(checked)
-                                .disabled(busy)
-                                .on_click(move |_, _, app| {
-                                    weak.update(app, |view, cx| {
-                                        if !context.is_cancelled()
-                                            && view.project == project
-                                            && host.as_ref().is_some_and(|host| {
-                                                view.data
-                                                    .as_ref()
-                                                    .is_some_and(|data| data.same_host(host))
-                                            })
-                                        {
-                                            view.preview_install(
-                                                candidate.clone(),
-                                                source.clone(),
-                                                cx,
-                                            );
-                                        }
-                                    })
-                                    .ok();
-                                }),
-                        )
-                    },
-                )
+            sources.iter().cloned().fold(
+                menu.check_side(gpui_component::Side::Right)
+                    .scrollable(true),
+                |menu, source| {
+                    let candidate = candidate.clone();
+                    let weak = weak.clone();
+                    let host = host.clone();
+                    let context = context.clone();
+                    let checked = selected_id.as_ref() == Some(&source.id);
+                    menu.item(
+                        PopupMenuItem::new(destination_label(&source))
+                            .checked(checked)
+                            .disabled(busy)
+                            .on_click(move |_, _, app| {
+                                weak.update(app, |view, cx| {
+                                    if !context.is_cancelled()
+                                        && view.project == project
+                                        && host.as_ref().is_some_and(|host| {
+                                            view.data
+                                                .as_ref()
+                                                .is_some_and(|data| data.same_host(host))
+                                        })
+                                    {
+                                        view.preview_install(candidate.clone(), source.clone(), cx);
+                                    }
+                                })
+                                .ok();
+                            }),
+                    )
+                },
+            )
         })
         .into_any_element()
 }
