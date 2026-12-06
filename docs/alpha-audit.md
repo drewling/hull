@@ -48,10 +48,11 @@ Why: the layout lint reports zero problems but the structure lint, which nobody 
 
 ## E. Match the app to FigCraft
 
-Do this once, after B and C, on the signed Dev build with scratch data.
+Done on 2026-12-06 on the signed Dev build with scratch data, light and dark.
 
-- **E1. Sweep (done for the screens reachable on scratch data).** Fixed: Settings sidebar, select triggers, model menu empty state and popover gap, effort pill, Markdown link colour, Inbox detail spacing, fixed-height composer, welcome composer no longer moves while typing. Seen in a real window in dark and, for the welcome screen, slash menu, project home, Inbox, Settings / Providers, Away briefing, About and the rename dialog, in light: they match FigCraft apart from native sidebar blur. The Project home title matches the dominant frames (see C4b). The Routines form was also seen in light and matches FigCraft (520 wide, centred, top within 3 pt). The skill token in the composer matched FigCraft apart from 1 pt of side padding, now 6.
-- **E2. Surfaces missing from FigCraft (decided).** The About window stays: it is the standard macOS "About Hull" panel, a platform convention, not a product surface. The quit confirmation is a native alert. FigCraft now has About frames (420 light and dark, shell page); the app matches them. No other app surface without a frame is known; recheck when the E1 sweep finishes.
+- **E1. Sweep.** Every screen page compared. Fixed through shared components: one soft keyboard-only focus ring, toasts at the top, full-width Skill folders dialog, clipped skill token, Add provider rows, model chip default, rename Enter. FigCraft provider forms rebuilt (faked scroll states replaced by one light and dark pair; ChatGPT and Claude sign-in rows added to Add provider). Not checked: light-mode focus rings.
+- **E2. Surfaces missing from FigCraft.** Project home completed-state frames, Routines in light, MCP servers (with OAuth sign-in for Streamable HTTP) and the subscription sign-in choices in Add provider are in FigCraft or match the app.
+- **E3. Release smoke test.** Real-model chat and seat runs with the owner's provider on scratch data, including MCP tools over stdio and Granola OAuth.
 
 ## Open PRs carried into this list
 
