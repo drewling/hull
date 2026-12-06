@@ -7,7 +7,6 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
     let marker = root.path().join("child-started");
     let grandchild_pid_path = root.path().join("cancel-grandchild.pid");
     fs::create_dir_all(root.path().join("project")).unwrap();
-    let executable = std::env::current_exe().unwrap();
     let readiness = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let child_args = child_checkpoint_args(
         &marker,
@@ -18,7 +17,7 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         project,
         &root.path().join("project"),
         "qa.process",
-        executable,
+        "/bin/bash",
         child_args,
         ProcessLimits {
             timeout: Duration::from_secs(10),

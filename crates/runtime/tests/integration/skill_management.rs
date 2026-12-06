@@ -644,86 +644,12 @@ async fn install_rejects_a_replaced_preview_root_before_fetching_or_writing() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "one explicitly authorized unauthenticated public GitHub fixture run; destination is scratch-only"]
-async fn selected_public_fixture_scans_and_installs_one_pinned_skill() {
-    let scratch = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
-    let repository = GitHubSkillRepositoryId {
-        owner: "anthropics".into(),
-        repo: "skills".into(),
-    };
-    assert!(matches!(
-        runtime
-            .add_github_skill_repository("anthropics/skills".into())
-            .await
-            .unwrap(),
-        GitHubSkillRepositoryAddOutcome::Added(_)
-    ));
-    let source_root = scratch.path().join("selected-user-skills");
-    let destination = register_github_install_source(&runtime, &source_root).await;
-    let expected_source_id = destination.source_id.clone();
-    let source_root = fs::canonicalize(source_root).unwrap();
-    let scan = runtime
-        .scan_github_skill_repository(repository)
-        .await
-        .unwrap();
-    let candidate = scan
-        .candidates
-        .into_iter()
-        .find(|candidate| candidate.skill_path == "skills/frontend-design")
-        .expect("selected public fixture candidate absent");
-    println!(
-        "public fixture commit={} skill_path={}",
-        candidate.commit_sha, candidate.skill_path
-    );
-    let GitHubSkillInstallPreviewOutcome::Ready(preview) = runtime
-        .preview_discovered_github_skill_install(candidate.clone(), destination)
-        .await
-        .unwrap()
-    else {
-        panic!("unexpected fixture preview result");
-    };
-    let expected_target = source_root.join("frontend-design");
-    assert_eq!(preview.target_path(), expected_target.as_path());
-    let GitHubSkillInstallOutcome::Installed {
-        source_id,
-        path: installed_path,
-        commit_sha,
-        skill_path,
-    } = runtime
-        .install_discovered_github_skill(preview)
-        .await
-        .unwrap()
-    else {
-        panic!("unexpected fixture install result");
-    };
-    assert_eq!(source_id, expected_source_id);
-    assert_eq!(commit_sha, candidate.commit_sha);
-    assert_eq!(skill_path, candidate.skill_path);
-    assert_eq!(installed_path, expected_target);
-    assert!(installed_path.join("SKILL.md").is_file());
-    println!("public fixture installed at {}", installed_path.display());
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-async fn register_github_install_source(
-    runtime: &Runtime,
-    source: &Path,
-) -> GitHubSkillDestination {
+async fn github_install_destination(runtime: &Runtime, source: &Path) -> GitHubSkillDestination {
     fs::create_dir_all(source).unwrap();
     let registered = runtime
         .register_skill_source(SkillSourceScope::User, source)
         .await
         .unwrap();
-    GitHubSkillDestination {
-        scope: SkillSourceScope::User,
-        source_id: registered.id,
-    }
-}
-
-async fn github_install_destination(runtime: &Runtime, source: &Path) -> GitHubSkillDestination {
-    let destination = register_github_install_source(runtime, source).await;
     assert!(matches!(
         runtime
             .add_github_skill_repository("example/skills".into())
@@ -731,7 +657,10 @@ async fn github_install_destination(runtime: &Runtime, source: &Path) -> GitHubS
             .unwrap(),
         GitHubSkillRepositoryAddOutcome::Added(_)
     ));
-    destination
+    GitHubSkillDestination {
+        scope: SkillSourceScope::User,
+        source_id: registered.id,
+    }
 }
 
 fn github_candidate() -> GitHubSkillCandidate {
