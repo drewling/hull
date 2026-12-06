@@ -1,17 +1,13 @@
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Render, Styled, WeakEntity, Window, div,
     prelude::FluentBuilder, px,
 };
-use gpui_component::{
-    Disableable, WindowExt as _,
-    dialog::{DialogAction, DialogFooter},
-    h_flex,
-    input::Input,
-};
+use gpui_component::{Disableable, dialog::DialogAction, h_flex, input::Input};
 use hull_runtime::skills::discovery::{
     GitHubSkillCandidate, GitHubSkillRepository, GitHubSkillRepositoryId, GitHubSkillScan,
     GitHubSkillScanStatus,
@@ -376,7 +372,7 @@ impl DiscoverSkillsView {
         let host = self.data.clone();
         let project = self.project;
         let context = self.install_context.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        window.open_owned_dialog(cx, move |dialog, _, cx| {
             let host = host.clone();
             let context = context.clone();
             let current = move |view: &DiscoverSkillsView| {
@@ -429,7 +425,7 @@ impl DiscoverSkillsView {
                 .width(px(crate::components::DIALOG_WIDTH))
                 .child(content)
                 .footer(
-                    DialogFooter::new()
+                    crate::components::dialog_footer(cx)
                         .child(cancel)
                         .child(DialogAction::new().child(add)),
                 )
@@ -477,7 +473,7 @@ fn render_manage_button(
         }
         let weak = weak.clone();
         let context = context.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        window.open_owned_dialog(cx, move |dialog, _, cx| {
             let theme = cx.hull_theme();
             let current = !context.is_cancelled();
             let rows = weak
@@ -515,7 +511,7 @@ fn render_manage_button(
                         .child("Removing a repository stops future scans. Installed skills stay."),
                 )
                 .footer(
-                    DialogFooter::new()
+                    crate::components::dialog_footer(cx)
                         .child(crate::components::dialog_close_action("Done", false)),
                 )
         });

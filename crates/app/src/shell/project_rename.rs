@@ -115,11 +115,10 @@ pub(super) fn open_project_rename(
             (project, intent.clone()),
             shell.clone(),
             (saving || !current, empty),
+            app,
         );
         dialog
             .title("Rename project")
-            .px(px(24.0))
-            .pt(px(23.0))
             .gap(px(20.0))
             .width(px(crate::components::STANDARD_DIALOG_WIDTH))
             .keyboard(false)
@@ -173,10 +172,11 @@ fn rename_footer(
     (project, intent): (ProjectId, Rc<()>),
     shell: gpui::WeakEntity<AppShell>,
     (disabled, empty): (bool, bool),
+    cx: &gpui::App,
 ) -> DialogFooter {
     let cancel = shell.clone();
     let cancel_intent = intent.clone();
-    DialogFooter::new()
+    crate::components::dialog_footer(cx)
         .child(
             crate::components::action_button(
                 format!("cancel-project-rename-{project}"),

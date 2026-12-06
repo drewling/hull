@@ -191,7 +191,7 @@ impl RoutinesView {
                     )),
             )
             .footer(
-                gpui_component::dialog::DialogFooter::new()
+                crate::components::dialog_footer(cx)
                     .child(
                         action_button(
                             "routine-delete-cancel",
@@ -719,7 +719,7 @@ impl RoutinesView {
         let save_intent = intent.clone();
         let cancel_owner = owner.clone();
         let save_owner = owner.clone();
-        gpui_component::dialog::DialogFooter::new()
+        crate::components::dialog_footer(cx)
             .child(
                 action_button(
                     "routine-editor-cancel",

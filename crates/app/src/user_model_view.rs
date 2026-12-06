@@ -1,9 +1,8 @@
-//! The global profile, its evidence and learning controls.
-
 mod render;
 #[cfg(test)]
 mod tests;
 
+use crate::dialogs::WindowDialogExt as _;
 use gpui::{AppContext as _, Context, FocusHandle, Task, Window};
 use hull_core::{EventId, UserProfileSnapshot};
 use std::{collections::HashMap, rc::Rc};
@@ -396,9 +395,8 @@ impl UserModelView {
         let view = cx.weak_entity();
         let cancel_focus = self.cancel_focus.clone();
         let confirm_focus = self.confirm_focus.clone();
-        window.open_dialog(cx, move |dialog, window, app| {
+        window.open_owned_dialog(cx, move |dialog, window, app| {
             use gpui::ParentElement as _;
-            use gpui_component::dialog::DialogFooter;
 
             let cancel_view = view.clone();
             let escape_view = view.clone();
@@ -459,7 +457,7 @@ impl UserModelView {
                         .ok();
                 })
                 .footer(
-                    DialogFooter::new()
+                    crate::components::dialog_footer(app)
                         .child(crate::theme::focus_ring(
                             crate::components::action_button(
                                 "profile-cancel",
