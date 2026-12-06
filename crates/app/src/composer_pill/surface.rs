@@ -21,7 +21,7 @@ const COMPOSER_ATTACHMENT_NAME_WIDTH: f32 = 116.0;
 const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;
 const SKILL_TOKEN_HEIGHT: f32 = 18.0;
 const SKILL_TOKEN_RADIUS: f32 = 4.0;
-const SKILL_TOKEN_HORIZONTAL_PADDING: f32 = 7.0;
+const SKILL_TOKEN_HORIZONTAL_PADDING: f32 = 6.0;
 
 impl Composer {
     pub(super) fn open_folder_element(
