@@ -29,11 +29,14 @@ impl AppShell {
                 expected,
                 context_focus,
             } => {
-                let focus = context_focus
-                    .as_ref()
-                    .filter(|owner| owner.contains_focused(window, cx))
-                    .and_then(|_| window.focused(cx));
-                self.submit_archive_project(*id, *archived, *expected, focus, window, cx);
+                self.submit_archive_project(
+                    *id,
+                    *archived,
+                    *expected,
+                    context_focus.clone(),
+                    window,
+                    cx,
+                );
             }
             SidebarEvent::OpenRoutines(id) => {
                 let current = self.runtime_data.as_ref().map(|data| data.project());
@@ -119,7 +122,9 @@ impl AppShell {
                 && let Some(focus) = focus
             {
                 cx.update_window(window_handle, |_, window, app| {
-                    if focus.is_focused(window) {
+                    // The menu has handed focus back to the row by now; the row is about to
+                    // reorder or disappear, so keyboard users continue from the navigation.
+                    if focus.contains_focused(window, app) {
                         this.update(app, |shell, cx| {
                             shell.sidebar_toggle_focus.focus(window, cx)
                         })
