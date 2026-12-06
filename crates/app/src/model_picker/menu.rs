@@ -1,5 +1,5 @@
 use gpui::Context;
-use hull_runtime::SeatModelRouteStatus;
+use hull_runtime::{SeatModelRouteStatus, SeatModelUnavailableReason};
 
 use super::{ModelPicker, choices, has_no_configured_model};
 use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelPickerChoice};
@@ -67,7 +67,13 @@ impl ModelPicker {
             }
             .to_owned();
         };
-        if selection.selection.current.is_none() {
+        // A seat with no saved route runs on the host default, so show that model.
+        if matches!(
+            selection.current_route,
+            SeatModelRouteStatus::Unavailable {
+                reason: SeatModelUnavailableReason::NoHostDefault
+            }
+        ) {
             return super::NO_MODEL_SELECTED.to_owned();
         }
         route_label(&selection.current_route)

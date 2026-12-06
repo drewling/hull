@@ -129,11 +129,8 @@ impl ToastLayer {
             .max(px(TOAST_MAX_HEIGHT))
             .min(content.size.height);
         let (height, minimum) = layer.shelf_metrics(content.size.height, cx);
-        let obstructions = window
-            .popup_obstructions()
-            .chain(root.actionable_bounds().iter().copied());
         let (width, shelf_top, available) =
-            shelf_placement(content, obstructions, minimum, height, true)?;
+            shelf_placement(content, window.popup_obstructions(), minimum, height, true)?;
         let top = shelf_top - content.top();
         cap = cap.min(available);
         let max_height = cap.min((content.size.height - top).max(px(0.)));

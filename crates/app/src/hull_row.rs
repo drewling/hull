@@ -3,9 +3,9 @@ use gpui::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, MouseMoveEvent, ParentElement, RenderOnce,
     SharedString, StyleRefinement, Styled, Window, div, prelude::*, px,
 };
+use gpui_component::StyledExt;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{ElementExt as _, StyledExt};
 use gpui_kit::TestSupportExt;
 use std::rc::Rc;
 
@@ -144,14 +144,7 @@ impl RenderOnce for HullRow {
         let button = self.on_click.is_some() && self.radio_checked.is_none();
         let keyboard_activatable = button && (self.focusable || self.focus_handle.is_some());
         let theme = cx.hull_theme();
-        let base = div()
-            .id(self.id)
-            .flex()
-            .items_start()
-            .when(self.on_click.is_some(), |row| {
-                row.on_prepaint(gpui_kit::base::Root::observe_actionable_bounds)
-            })
-            .test_support();
+        let base = div().id(self.id).flex().items_start().test_support();
         let mut row = if !self.interaction_feedback {
             base.w_full().rounded_none()
         } else if let Some(color) = self.hover_background {

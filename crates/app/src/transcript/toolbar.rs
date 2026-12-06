@@ -187,7 +187,7 @@ impl TranscriptView {
         )
         .label("Follow latest");
         let mut focus_shadows = vec![crate::theme::follow_latest_shadow()];
-        focus_shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.raised));
+        focus_shadows.push(crate::theme::outer_focus_shadow(theme.focus));
         let button = div()
             .track_focus(&self.follow_latest_focus)
             .rounded_full()

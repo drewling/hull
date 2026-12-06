@@ -298,30 +298,13 @@ impl Composer {
             send_button
         } else {
             let focus = &self.focus.send;
-            let ring = if status.stop_active || status.sending {
-                crate::theme::round_focus_ring(
-                    send_button,
-                    focus,
-                    window,
-                    cx,
-                    (CONTROL_HEIGHT, CONTROL_HEIGHT),
-                )
-            } else {
-                crate::theme::focus_ring(send_button, focus, window, cx)
-                    .size(px(CONTROL_HEIGHT))
-                    .rounded_full()
-                    .border_0()
-                    .relative()
-                    .when(
-                        focus.is_focused(window) && window.last_input_was_keyboard(),
-                        |ring| {
-                            ring.children(gpui_component::primary_focus_outlines(
-                                px(CONTROL_HEIGHT / 2.),
-                                cx,
-                            ))
-                        },
-                    )
-            };
+            let ring = crate::theme::round_focus_ring(
+                send_button,
+                focus,
+                window,
+                cx,
+                (CONTROL_HEIGHT, CONTROL_HEIGHT),
+            );
             Self::focusable_control(ring, &handler).into_any_element()
         };
         let selector = format!("{}.send", config.id_prefix);
