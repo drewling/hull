@@ -8,12 +8,12 @@ license.workspace = true
 [dependencies]
 libc.workspace = true
 percent-encoding = "2"
-gpui = { package = "gpui-pre", version = "=0.3.9" }
+gpui = { package = "gpui-pre", version = "=0.3.15" }
 futures-util.workspace = true
 # Only for the shared offscreen UI-capture build, which needs the platform's renderer readback.
-gpui-platform = { package = "gpui-pre-platform", version = "=0.3.9", optional = true }
-gpui-component = { version = "=0.8.0", default-features = false }
-gpui-kit = { version = "=0.8.0", default-features = false, features = ["component", "assets", "tree-sitter-languages"] }
+gpui-platform = { package = "gpui-pre-platform", version = "=0.3.15", optional = true }
+gpui-component = { version = "=0.12.0", default-features = false, features = ["gpui-pre"] }
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "tree-sitter"] }
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -31,8 +31,8 @@ uuid.workspace = true
 [dev-dependencies]
 rusqlite.workspace = true
 hull-runtime = { path = "../runtime", features = ["test-support"] }
-gpui = { package = "gpui-pre", version = "=0.3.9", features = ["test-support"] }
-gpui-component = { version = "=0.8.0", default-features = false, features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }
+gpui-component = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "test-support"] }
 tokio-util.workspace = true
 
 [features]

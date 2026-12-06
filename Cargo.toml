@@ -9,7 +9,7 @@ members = [
     "crates/app",
     "crates/voice",
 ]
-exclude = ["vendor/gpui-base", "vendor/gpui-component", "vendor/gpui-pre", "vendor/gpui-pre-apple", "vendor/sherpa-onnx-sys"]
+exclude = ["vendor/sherpa-onnx-sys"]
 resolver = "3"
 
 [workspace.package]
@@ -71,12 +71,6 @@ url = "=2.5.8"
 uuid = { version = "=1.29.0", features = ["serde", "v5", "v7"] }
 
 [patch.crates-io]
-# gpui-pre 0.3.9 crates.io SHA-256: 34f61c1cfd36fc9c436af09308c963822ae27a45a84feb21a77ba5c9e051f1c0
-gpui-pre = { path = "vendor/gpui-pre" }
-# gpui-pre-apple 0.3.9 crates.io SHA-256: b52f58893fe1a0836464428dfad2b5eaf42c9c303a9638f4c2aced5a69072a15
-gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
-gpui-base = { path = "vendor/gpui-base" }
-gpui-component = { path = "vendor/gpui-component" }
 sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }
 
 [workspace.lints.rust]
