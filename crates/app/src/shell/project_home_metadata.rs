@@ -5,7 +5,6 @@ use super::project_home_rendering::{
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::tooltip::ManagedTooltipExt as _;
 
 pub(super) fn project_home_metadata(
     model: Option<&ProjectHomeModel>,
@@ -30,7 +29,7 @@ pub(super) fn project_home_metadata(
                         h_flex()
                             .id("project-home-path")
                             .gap(px(spacing::XXS))
-                            .managed_tooltip(move |window, cx| {
+                            .tooltip(move |window, cx| {
                                 Tooltip::new(tooltip_path.clone()).build(window, cx)
                             })
                             .child(Icon::new(IconName::Folder).size(px(ICON_SIZE)))

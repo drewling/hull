@@ -66,15 +66,7 @@ impl Composer {
                         Icon::new(gpui_kit::assets::IconName::CalendarClock)
                     })
                     .when(available && selected, |button| {
-                        button
-                            .border_color(theme.accent)
-                            .bg(theme.selected)
-                            .pointer_border(
-                                theme.accent,
-                                theme.accent,
-                                (theme.hover, theme.pressed),
-                                gpui_component::button::PointerBorderPlacement::Inside,
-                            )
+                        button.border_color(theme.accent).bg(theme.selected)
                     })
                     .tooltip(if available {
                         "Schedule this message"

@@ -51,7 +51,7 @@ fn assert_narrow_scroll(window: &mut gpui::VisualTestContext) {
             .bounds()
     });
     let warning_before = window.debug_bounds("ask-hull-again-warning").unwrap();
-    window.simulate_event(gpui::ScrollWheelEvent {
+    window.simulate_event(gpui::ScrollEvent {
         position: gpui::point(gpui::px(400.), gpui::px(300.)),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-700.))),
         ..Default::default()

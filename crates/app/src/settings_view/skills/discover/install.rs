@@ -13,15 +13,15 @@ use gpui_component::{
     button::Button,
     dialog::{DialogAction, DialogContent, DialogFooter},
     menu::{DropdownMenu, PopupMenuItem},
-    scroll::ScrollableElement as _,
-    tooltip::{ManagedTooltipExt as _, Tooltip},
+    tooltip::Tooltip,
 };
 use gpui_kit::TestSupportExt as _;
 use hull_runtime::skills::discovery::{GitHubSkillCandidate, GitHubSkillInstallIssue};
 use hull_runtime::{SkillSourceScope, SkillSourceView};
 use std::{cell::Cell, rc::Rc};
 
-const READY_INSTALL_ACTION_WIDTH: f32 = 114.0;
+/// DialogAction fills its footer slot, so the button needs an explicit width for both labels.
+const INSTALL_ACTION_WIDTH: f32 = 144.0;
 type PreviewFocusRegions = [(gpui::FocusHandle, Rc<Cell<bool>>); 2];
 
 #[derive(Clone)]
@@ -79,20 +79,17 @@ pub(super) fn render_candidate_install_dialog(
             }
         });
     let candidate = candidate.clone();
-    gpui_kit::base::DialogTrigger::new(
-        gpui::ElementId::from(format!("skill-install-{candidate_key}")),
-        trigger,
-    )
-    .on_open(move |window, app| {
-        open_install_dialog(
-            window,
-            app,
-            weak.clone(),
-            candidate.clone(),
-            candidate_key.clone(),
-        );
-    })
-    .into_any_element()
+    gpui_kit::base::DialogTrigger::new(trigger)
+        .on_open(move |window, app| {
+            open_install_dialog(
+                window,
+                app,
+                weak.clone(),
+                candidate.clone(),
+                candidate_key.clone(),
+            );
+        })
+        .into_any_element()
 }
 
 fn open_install_dialog(
@@ -342,7 +339,7 @@ fn render_install_content(
                                 .flex_col()
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.text)
-                                .managed_tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
                                 .whitespace_normal()
                                 .child(path)
                                 .test_support(),
@@ -357,15 +354,14 @@ fn render_install_content(
                 )
             })
             .child(div().text_color(theme.text_muted).child(display.message.clone()));
-    content.min_h_0().overflow_hidden().child(
-        div()
-            .id("skill-install-preview-scroll")
-            .w_full()
-            .flex_1()
-            .overflow_y_scrollbar()
-            .scroll_handle(scroll)
-            .child(body),
-    )
+    content
+        .min_h_0()
+        .overflow_hidden()
+        .child(crate::components::scroll_region_y(
+            "skill-install-preview-scroll",
+            scroll,
+            div().w_full().flex_1().child(body),
+        ))
 }
 
 pub(super) fn render_candidate_metadata(
@@ -464,10 +460,7 @@ fn render_install_footer(
                 crate::components::ActionSize::Default,
             )
             .label(action_label)
-            .when(
-                matches!(display.status, InstallDialogStatus::Ready),
-                |button| button.w(px(READY_INSTALL_ACTION_WIDTH)),
-            )
+            .w(px(INSTALL_ACTION_WIDTH))
             .disabled(!action_enabled),
         ),
     )
@@ -496,47 +489,38 @@ fn render_destination_picker(
         .w_full()
         .disabled(disabled)
         .dropdown_menu(move |menu, _, _| {
-            sources
-                .iter()
-                .cloned()
-                .fold(
-                    menu.check_side(gpui_component::Side::Right)
-                        .scrollable(true),
-                    |menu, source| {
-                        let candidate = candidate.clone();
-                        let weak = weak.clone();
-                        let host = host.clone();
-                        let context = context.clone();
-                        let checked = selected_id.as_ref() == Some(&source.id);
-                        menu.item(
-                            PopupMenuItem::new(destination_label(&source))
-                                .checked(checked)
-                                .disabled(busy)
-                                .on_click(move |_, _, app| {
-                                    weak.update(app, |view, cx| {
-                                        if !context.is_cancelled()
-                                            && view.project == project
-                                            && host.as_ref().is_some_and(|host| {
-                                                view.data
-                                                    .as_ref()
-                                                    .is_some_and(|data| data.same_host(host))
-                                            })
-                                        {
-                                            view.preview_install(
-                                                candidate.clone(),
-                                                source.clone(),
-                                                cx,
-                                            );
-                                        }
-                                    })
-                                    .ok();
-                                }),
-                        )
-                    },
-                )
-                .scroll_to_checked()
+            sources.iter().cloned().fold(
+                menu.check_side(gpui_component::Side::Right)
+                    .scrollable(true),
+                |menu, source| {
+                    let candidate = candidate.clone();
+                    let weak = weak.clone();
+                    let host = host.clone();
+                    let context = context.clone();
+                    let checked = selected_id.as_ref() == Some(&source.id);
+                    menu.item(
+                        PopupMenuItem::new(destination_label(&source))
+                            .checked(checked)
+                            .disabled(busy)
+                            .on_click(move |_, _, app| {
+                                weak.update(app, |view, cx| {
+                                    if !context.is_cancelled()
+                                        && view.project == project
+                                        && host.as_ref().is_some_and(|host| {
+                                            view.data
+                                                .as_ref()
+                                                .is_some_and(|data| data.same_host(host))
+                                        })
+                                    {
+                                        view.preview_install(candidate.clone(), source.clone(), cx);
+                                    }
+                                })
+                                .ok();
+                            }),
+                    )
+                },
+            )
         })
-        .match_trigger_width(true)
         .into_any_element()
 }
 

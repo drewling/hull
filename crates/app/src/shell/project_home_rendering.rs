@@ -6,7 +6,6 @@ use crate::components::{
 use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::ElementExt as _;
-use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_kit::TestSupportExt as _;
 
 pub(super) struct ProjectHomeViewInput<'a> {
@@ -369,7 +368,7 @@ fn mission_usage_header(
         .min_h(px(CONTROL_HEIGHT_SM))
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .managed_tooltip(|window, cx| {
+        .tooltip(|window, cx| {
             Tooltip::new("Includes this mission and its slices.").build(window, cx)
         })
         .child(usage_content);
@@ -489,7 +488,7 @@ fn project_home_header(
                                 .is_none()
                                 .then_some(new_work_shortcut)
                                 .flatten()
-                                .and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
+                                .and_then(|shortcut| crate::keymap::parse_chord(&shortcut).ok()),
                             |button, shortcut| button.child(Kbd::new(shortcut)),
                         )
                         .on_click(move |_, window, cx| {

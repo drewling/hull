@@ -324,7 +324,7 @@ fn focus_and_activate_add_provider(window: &mut VisualTestContext, key: &str) {
         }
     }
     assert!(focused, "Add provider is keyboard focusable");
-    let keystroke = Keystroke::parse(key).expect("valid button activation key");
+    let keystroke = crate::keymap::parse_chord(key).expect("valid button activation key");
     window.simulate_event(KeyDownEvent {
         keystroke: keystroke.clone(),
         is_held: false,
@@ -442,7 +442,7 @@ fn focus_and_activate_control(window: &mut VisualTestContext, label: &str) {
                 .any(|snapshot| snapshot.label() == Some(label) && snapshot.focused() == Some(true))
         });
         if focused {
-            let keystroke = Keystroke::parse("enter").unwrap();
+            let keystroke = crate::keymap::parse_chord("enter").unwrap();
             window.simulate_event(KeyDownEvent {
                 keystroke: keystroke.clone(),
                 is_held: false,
@@ -653,10 +653,11 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         );
     });
     let clock = test_cx.executor();
-    clock.advance_clock(std::time::Duration::from_secs(8));
-    window.run_until_parked();
-    clock.advance_clock(std::time::Duration::from_millis(300));
-    window.run_until_parked();
+    // The toast layer re-arms a 50ms timer after each tick, so step the clock past expiry.
+    for _ in 0..200 {
+        clock.advance_clock(std::time::Duration::from_millis(50));
+        window.run_until_parked();
+    }
     window.update(|window, cx| {
         assert!(
             settings

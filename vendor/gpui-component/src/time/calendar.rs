@@ -1,14 +1,13 @@
-use chrono::Weekday;
 use gpui::{
     App, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window,
-    prelude::FluentBuilder as _, px,
+    SharedString, StyleRefinement, Styled, Window, prelude::FluentBuilder as _, px,
 };
+use jiff::civil::Weekday;
 use rust_i18n::t;
 
 use crate::{ActiveTheme, Icon, IconName, Sizable, Size, StyledExt as _};
 
-use gpui_base::{Calendar as BaseCalendar, CalendarItemKind};
+use gpui_base::{Calendar as BaseCalendar, CalendarItemKind, LayoutDirection};
 pub use gpui_base::{CalendarEvent, CalendarState, Date, Matcher};
 
 fn month_name(month: i32) -> SharedString {
@@ -53,7 +52,7 @@ impl Calendar {
             state: state.clone(),
             style: StyleRefinement::default(),
             number_of_months: 1,
-            first_day_of_week: Weekday::Sun,
+            first_day_of_week: Weekday::Sunday,
         }
     }
     pub fn number_of_months(mut self, count: usize) -> Self {
@@ -81,7 +80,6 @@ impl Styled for Calendar {
 impl RenderOnce for Calendar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let size = self.size;
-        let single_date = self.state.read(cx).date().is_single();
         let month_count = self.number_of_months.max(1) as f32;
         BaseCalendar::new(self.id, &self.state)
             .number_of_months(self.number_of_months)
@@ -104,21 +102,19 @@ impl RenderOnce for Calendar {
             })
             .item(move |item, state, _, cx| {
                 let item = match state.kind() {
+                    // Previous points toward the start edge: the right in RTL.
                     CalendarItemKind::Previous => item
                         .clear_children()
-                        .child(Icon::new(IconName::ChevronLeft).size_4()),
+                        .child(Icon::new(start_chevron(cx)).size_4()),
                     CalendarItemKind::Next => item
                         .clear_children()
-                        .child(Icon::new(IconName::ChevronRight).size_4()),
+                        .child(Icon::new(end_chevron(cx)).size_4()),
                     _ => item,
                 };
                 item.map(|this| match size {
                     Size::Small => this.size_7().rounded(cx.theme().radius / 2.),
                     Size::Large => this.size_10().rounded(cx.theme().radius * 2.),
                     _ => this.size_8().rounded(cx.theme().radius),
-                })
-                .when(single_date && state.kind() == CalendarItemKind::Day, |this| {
-                    this.rounded_full()
                 })
                 .flex()
                 .items_center()
@@ -172,10 +168,8 @@ impl RenderOnce for Calendar {
                     },
                 )
                 .when(state.is_muted(), |this| {
-                    this.text_color(cx.theme().muted_foreground).when(
-                        state.is_disabled() && state.kind() != CalendarItemKind::Weekday,
-                        |this| this.opacity(0.5),
-                    )
+                    this.text_color(cx.theme().muted_foreground)
+                        .when(state.is_disabled(), |this| this.opacity(0.5))
                 })
                 .when(state.is_in_range(), |this| {
                     this.bg(cx.theme().accent)
@@ -187,20 +181,9 @@ impl RenderOnce for Calendar {
                         && state.kind() != CalendarItemKind::Weekday,
                     |this| {
                         this.hover(|this| {
-                            this.bg(if single_date && state.kind() == CalendarItemKind::Day {
-                                cx.theme().list_hover.into()
-                            } else {
-                                cx.theme().tokens.secondary_hover
-                            })
-                            .text_color(cx.theme().foreground)
+                            this.bg(cx.theme().tokens.secondary_hover)
+                                .text_color(cx.theme().foreground)
                         })
-                        .when(
-                            single_date
-                                && state.kind() == CalendarItemKind::Day
-                                && !state.is_today()
-                                && !state.is_keyboard_highlighted(),
-                            |this| this.active(|this| this.bg(cx.theme().list_active)),
-                        )
                     },
                 )
                 .when(state.is_active(), |this| {
@@ -210,13 +193,6 @@ impl RenderOnce for Calendar {
                 .when(state.is_today() && !state.is_active(), |this| {
                     this.bg(cx.theme().accent)
                         .text_color(cx.theme().accent_foreground)
-                })
-                .when(state.is_keyboard_highlighted(), |this| {
-                    this.border_color(cx.theme().ring).when_else(
-                        single_date && state.kind() == CalendarItemKind::Day,
-                        |this| this.border_2(),
-                        |this| this.border_1(),
-                    )
                 })
                 .into_any_element()
             })
@@ -234,15 +210,30 @@ impl RenderOnce for Calendar {
     }
 }
 
+fn start_chevron(cx: &App) -> IconName {
+    if LayoutDirection::global(cx).is_rtl() {
+        IconName::ChevronRight
+    } else {
+        IconName::ChevronLeft
+    }
+}
+
+fn end_chevron(cx: &App) -> IconName {
+    if LayoutDirection::global(cx).is_rtl() {
+        IconName::ChevronLeft
+    } else {
+        IconName::ChevronRight
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CalendarItemKind, Date, uses_compact_text};
-    use chrono::NaiveDate;
 
     #[test]
     fn date_display_is_stable() {
         assert_eq!(
-            Date::Single(Some(NaiveDate::from_ymd_opt(2024, 8, 3).unwrap())).to_string(),
+            Date::Single(Some(jiff::civil::date(2024, 8, 3))).to_string(),
             "2024-08-03"
         );
         assert_eq!(Date::Single(None).to_string(), "nil");

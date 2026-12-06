@@ -6,7 +6,7 @@ use crate::{
     notification::Notification,
     sheet::Sheet,
 };
-use gpui::{App, ElementId, Entity, FocusHandle, Window};
+use gpui::{App, ElementId, Entity, Window};
 use std::rc::Rc;
 
 /// Extension trait for [`Window`] to add dialog, sheet .. functionality.
@@ -76,14 +76,6 @@ pub trait WindowExt: Sized {
     where
         F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static;
 
-    /// Opens a dialog and returns its identity for owner-specific retirement.
-    fn open_owned_dialog<F>(&mut self, cx: &mut App, build: F) -> FocusHandle
-    where
-        F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static;
-
-    /// Retires only the dialog with this identity, preserving any dialog above it.
-    fn close_owned_dialog(&mut self, owner: &FocusHandle, cx: &mut App);
-
     /// Opens an AlertDialog.
     ///
     /// This is a convenience method for opening an alert dialog with opinionated defaults.
@@ -111,6 +103,9 @@ pub trait WindowExt: Sized {
         F: Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static;
 
     /// Return true, if there is an active Dialog.
+    ///
+    /// A dialog that is playing its exit transition is no longer active: it
+    /// accepts no input and will unmount when the transition finishes.
     fn has_active_dialog(&mut self, cx: &mut App) -> bool;
 
     /// Closes the last active Dialog.
@@ -188,23 +183,6 @@ impl WindowExt for Window {
     }
 
     #[inline]
-    fn open_owned_dialog<F>(&mut self, cx: &mut App, build: F) -> FocusHandle
-    where
-        F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
-    {
-        WindowState::update(self, cx, move |root, window, cx| {
-            root.open_dialog(build, window, cx)
-        })
-    }
-
-    #[inline]
-    fn close_owned_dialog(&mut self, owner: &FocusHandle, cx: &mut App) {
-        WindowState::update(self, cx, |root, window, cx| {
-            root.close_owned_dialog(owner, window, cx);
-        });
-    }
-
-    #[inline]
     fn open_alert_dialog<F>(&mut self, cx: &mut App, build: F)
     where
         F: Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static,
@@ -216,7 +194,10 @@ impl WindowExt for Window {
 
     #[inline]
     fn has_active_dialog(&mut self, cx: &mut App) -> bool {
-        !WindowState::read(self, cx).active_dialogs.is_empty()
+        WindowState::read(self, cx)
+            .active_dialogs
+            .iter()
+            .any(|dialog| !dialog.closing)
     }
 
     #[inline]

@@ -78,7 +78,7 @@ fn seed_seat_plan(root: &std::path::Path, steps: &[TodoItemId]) -> (ProjectId, S
 }
 
 fn dispatch_matched_platform_key(window: &mut gpui::VisualTestContext, name: &str) {
-    let keystroke = gpui::Keystroke::parse(name).unwrap();
+    let keystroke = crate::keymap::parse_chord(name).unwrap();
     window.update(|window, cx| {
         window.dispatch_event(
             gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
@@ -140,7 +140,7 @@ async fn check_pagination(
             "seat-plan-item-title-{}",
             steps[index]
         )));
-        window.simulate_event(gpui::ScrollWheelEvent {
+        window.simulate_event(gpui::ScrollEvent {
             position: scroll_position,
             delta: gpui::ScrollDelta::Lines(gpui::point(0., -60.)),
             ..Default::default()
@@ -220,7 +220,7 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
         .await;
     window.simulate_keystrokes("cmd-k");
     window.simulate_input("Builder");
-    let palette_enter = gpui::Keystroke::parse("enter").unwrap();
+    let palette_enter = crate::keymap::parse_chord("enter").unwrap();
     window.simulate_event(gpui::KeyDownEvent {
         keystroke: palette_enter.clone(),
         is_held: false,

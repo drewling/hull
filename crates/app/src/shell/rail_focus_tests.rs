@@ -325,7 +325,7 @@ fn seat_visible(window: &mut gpui::VisualTestContext, seat: usize) -> bool {
 
 fn wheel_to_top(window: &mut gpui::VisualTestContext) {
     window.update(|window, cx| {
-        let wheel = gpui::ScrollWheelEvent {
+        let wheel = gpui::ScrollEvent {
             position: gpui::point(px(100.), px(300.)),
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(5000.))),
             ..Default::default()

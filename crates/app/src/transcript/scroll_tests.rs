@@ -307,7 +307,7 @@ async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
         "following hides the only control"
     );
     let position = window.update(|window, _| window.bounds().center());
-    window.simulate_event(gpui::ScrollWheelEvent {
+    window.simulate_event(gpui::ScrollEvent {
         position,
         delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 8.0)),
         ..Default::default()
@@ -343,7 +343,7 @@ async fn wheel_cancels_follow_latest_in_flight(test_cx: &mut gpui::TestAppContex
         window.draw(cx).clear(cx);
     });
     let position = window.update(|_, cx| view.read(cx).list.viewport_bounds().center());
-    window.simulate_event(gpui::ScrollWheelEvent {
+    window.simulate_event(gpui::ScrollEvent {
         position,
         delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 3.0)),
         ..Default::default()
@@ -369,7 +369,7 @@ fn assert_wheel_over_follow_latest_scrolls(
     position: gpui::Point<gpui::Pixels>,
 ) {
     let before = window.update(|_, cx| view.read(cx).list.logical_scroll_top());
-    window.simulate_event(gpui::ScrollWheelEvent {
+    window.simulate_event(gpui::ScrollEvent {
         position,
         delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -2.0)),
         ..Default::default()

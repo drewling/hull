@@ -5,10 +5,7 @@ mod editor_render;
 mod tests;
 
 use gpui::{Context, Render, Task, Window, div, prelude::*, px};
-use gpui_component::{
-    Disableable as _,
-    tooltip::{ManagedTooltipExt as _, Tooltip},
-};
+use gpui_component::{Disableable as _, tooltip::Tooltip};
 use hull_runtime::{HostMcpRecordedStatus, HostMcpSummary, HostMcpTransport};
 use std::rc::Rc;
 use tokio_util::sync::CancellationToken;
@@ -308,7 +305,7 @@ impl McpSettingsView {
                             .truncate()
                             .role(gpui::Role::Label)
                             .aria_label(name.clone())
-                            .managed_tooltip(move |window, cx| {
+                            .tooltip(move |window, cx| {
                                 Tooltip::new(name_tooltip.clone()).build(window, cx)
                             })
                             .text_size(px(BODY_SIZE))
@@ -324,7 +321,7 @@ impl McpSettingsView {
                             .truncate()
                             .role(gpui::Role::Label)
                             .aria_label(status_label.clone())
-                            .managed_tooltip(move |window, cx| {
+                            .tooltip(move |window, cx| {
                                 Tooltip::new(status_tooltip.clone()).build(window, cx)
                             })
                             .text_size(px(META_SIZE))

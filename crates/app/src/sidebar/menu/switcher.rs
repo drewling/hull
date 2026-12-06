@@ -542,7 +542,7 @@ mod tests {
 
     #[gpui::test]
     async fn scrolling_to_end_appends_real_project_continuation(cx: &mut TestAppContext) {
-        use gpui::{ScrollDelta, ScrollWheelEvent, point, px, size};
+        use gpui::{ScrollDelta, ScrollEvent, point, px, size};
 
         cx.executor().allow_parking();
         cx.update(crate::theme::init_test_app);
@@ -601,7 +601,7 @@ mod tests {
             assert_eq!(sidebar.read(cx).projects.len(), 12);
             menu.read(cx).scroll.bounds()
         });
-        window.simulate_event(ScrollWheelEvent {
+        window.simulate_event(ScrollEvent {
             position: viewport.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(-10000.))),
             ..Default::default()
@@ -677,7 +677,7 @@ mod tests {
                     let before = scroll.offset();
                     let position = scroll.bounds().center();
                     window.dispatch_event(
-                        gpui::ScrollWheelEvent {
+                        gpui::ScrollEvent {
                             position,
                             delta: gpui::ScrollDelta::Lines(gpui::point(0., 1.)),
                             ..Default::default()

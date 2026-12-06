@@ -2,14 +2,12 @@ use gpui::{
     Context, DismissEvent, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
     div, prelude::*, px,
 };
-use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::{
-    ElementExt as _, Icon, IconName, Sizable, ThemeStyled as _, tooltip::Tooltip,
-};
+use gpui_component::{ElementExt as _, Icon, IconName, Sizable, tooltip::Tooltip};
 
 use gpui_kit::TestSupportExt;
 
 use super::{Activate, AddState, Choice, Next, Previous, ProjectStatus, ROW_HEIGHT, SwitcherMenu};
+use crate::components::MenuStyle as _;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
 const CHECK_WIDTH: f32 = 22.0;
@@ -59,7 +57,7 @@ impl SwitcherMenu {
         .when(!matches!(choice, Choice::Retry(_)), |row| {
             row.h(px(ROW_HEIGHT))
         })
-        .menu_row_style(cx)
+        .menu_row_style()
         .items_center()
         .text_size(px(BODY_SIZE))
         .text_color(if enabled {
@@ -149,7 +147,7 @@ impl SwitcherMenu {
                 .flex_1()
                 .truncate()
                 .child(label)
-                .managed_tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
         )
         .when(
             choice == Choice::Add && self.data.add == AddState::Busy,
@@ -302,18 +300,16 @@ impl SwitcherMenu {
             .max_w_full()
             .map(|panel| crate::components::popup_fallback_scroll(panel, &self.fallback_scroll))
             .map(|panel| navigation(panel, cx.entity()))
-            .on_scroll_wheel(
-                cx.listener(|this, event: &gpui::ScrollWheelEvent, window, _| {
-                    if crate::components::wheel_moved_scroll(
-                        &this.scroll,
-                        &this.fallback_scroll,
-                        event,
-                        window,
-                    ) {
-                        this.pending_page = None;
-                    }
-                }),
-            )
+            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, window, _| {
+                if crate::components::wheel_moved_scroll(
+                    &this.scroll,
+                    &this.fallback_scroll,
+                    event,
+                    window,
+                ) {
+                    this.pending_page = None;
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
                     this.return_focus.focus(window, cx);

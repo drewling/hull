@@ -4,7 +4,6 @@ use gpui::{
     SharedString, StyleRefinement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::StyledExt;
-use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::Tooltip;
 use gpui_kit::TestSupportExt;
 use std::rc::Rc;
@@ -190,8 +189,7 @@ impl RenderOnce for HullRow {
             row = row.aria_label(label);
         }
         if let Some(label) = self.tooltip {
-            row = row
-                .managed_tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
+            row = row.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
         }
         if let Some(on_click) = self.on_click {
             if keyboard_activatable {

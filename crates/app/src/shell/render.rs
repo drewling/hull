@@ -416,14 +416,7 @@ impl AppShell {
         let mut main_panel = div()
             .debug_selector(|| "shell-main-content".to_owned())
             .relative()
-            .on_prepaint(|bounds, window, cx| {
-                if let Some(root) = window.root::<gpui_kit::base::Root>().flatten() {
-                    root.update(cx, |root, cx| {
-                        root.set_content_bounds(bounds, cx);
-                        root.begin_content_obstruction();
-                    });
-                }
-            })
+            .on_prepaint(crate::content_region::ContentRegion::set)
             .flex_1()
             .min_h_0()
             .min_w_0()
@@ -636,11 +629,6 @@ impl AppShell {
         content_panel = content_panel.child(content);
         main_panel = main_panel
             .child(content_panel)
-            .on_prepaint(|_, window, cx| {
-                if let Some(root) = window.root::<gpui_kit::base::Root>().flatten() {
-                    root.update(cx, |root, cx| root.finish_content_obstruction(cx));
-                }
-            })
             .children(crate::toast_stack::ToastLayer::overlay(window, cx));
         body = body.child(main_panel);
         if layout.narrow && self.ui.roster.sidebar_overlay {

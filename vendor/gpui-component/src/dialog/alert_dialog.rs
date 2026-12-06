@@ -2,6 +2,7 @@ use gpui::{
     AnyElement, App, ClickEvent, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
     StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
 };
+use gpui_base::LogicalStyledExt as _;
 
 use crate::{
     StyledExt as _, WindowExt as _,
@@ -45,7 +46,7 @@ use crate::{
 /// use gpui_kit::component::{AlertDialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter};
 ///
 /// AlertDialog::new(cx)
-///     .trigger("delete-confirmation", Button::new("delete").label("Delete"))
+///     .trigger(Button::new("delete").label("Delete"))
 ///     .content(|content, _, cx| {
 ///         content
 ///             .child(
@@ -65,7 +66,7 @@ use crate::{
 #[derive(IntoElement)]
 pub struct AlertDialog {
     base: Dialog,
-    trigger: Option<(gpui::ElementId, AnyElement)>,
+    trigger: Option<AnyElement>,
     icon: Option<AnyElement>,
     title: Option<AnyElement>,
     description: Option<AnyElement>,
@@ -98,16 +99,16 @@ impl AlertDialog {
         self
     }
 
-    /// Sets a stable ID and trigger element for the alert dialog.
+    /// Sets the trigger element for the alert dialog.
     ///
-    /// The ID must be unique among simultaneously rendered dialog triggers. The trigger opens the dialog when clicked.
+    /// When a trigger is set, the dialog will render as a trigger element that opens the dialog when clicked.
     ///
     /// **Note**: When using `.trigger()`, you should also use `.content()` to define the dialog content
     /// declaratively instead of using `.title()`, `.description()`, etc.
     ///
     /// The `title`, `description`, `icon`, and `button_props` will be ignored when used together with `.trigger()`.
-    pub fn trigger(mut self, id: impl Into<gpui::ElementId>, trigger: impl IntoElement) -> Self {
-        self.trigger = Some((id.into(), trigger.into_any_element()));
+    pub fn trigger(mut self, trigger: impl IntoElement) -> Self {
+        self.trigger = Some(trigger.into_any_element());
         self
     }
 
@@ -122,7 +123,7 @@ impl AlertDialog {
     ///
     /// ```ignore
     /// AlertDialog::new(cx)
-    ///     .trigger("delete-confirmation", Button::new("delete").label("Delete"))
+    ///     .trigger(Button::new("delete").label("Delete"))
     ///     .content(|content, _, cx| {
     ///         content
     ///             .child(DialogHeader::new().child(DialogTitle::new().child("Confirm")))
@@ -166,16 +167,24 @@ impl AlertDialog {
 
     /// Sets the title of the alert dialog.
     #[track_caller]
-    pub fn title(mut self, title: impl IntoElement) -> Self {
+    ///
+    /// A plain-text title (`&str`, `String` or `SharedString`) also names the
+    /// alert dialog for assistive technology.
+    pub fn title(mut self, title: impl IntoElement + 'static) -> Self {
         self.debug_assert_no_trigger();
+        self.base.accessible_title = super::dialog::plain_text(&title);
         self.title = Some(title.into_any_element());
         self
     }
 
     /// Sets the description of the alert dialog.
     #[track_caller]
-    pub fn description(mut self, description: impl IntoElement) -> Self {
+    ///
+    /// A plain-text description also describes the alert dialog for assistive
+    /// technology.
+    pub fn description(mut self, description: impl IntoElement + 'static) -> Self {
         self.debug_assert_no_trigger();
+        self.base.accessible_description = super::dialog::plain_text(&description);
         self.description = Some(description.into_any_element());
         self
     }
@@ -271,7 +280,14 @@ impl AlertDialog {
         self
     }
 
-    /// Sets how the alert dialog enters, defaulting to [`DialogEntrance::FadeSlide`].
+    /// Centers the alert dialog vertically in the window, whatever its
+    /// height, in place of the [`Self::margin_top`] offset.
+    pub fn centered(mut self) -> Self {
+        self.base = self.base.centered();
+        self
+    }
+
+    /// Sets how the alert dialog enters, defaulting to [`DialogEntrance::SlideDown`].
     ///
     /// Shares the surface, backdrop, and reduced-motion policy of [`Dialog::entrance`].
     pub fn entrance(mut self, entrance: DialogEntrance) -> Self {
@@ -324,6 +340,7 @@ impl AlertDialog {
                 this.header(
                     DialogHeader::new().child(
                         h_flex()
+                            .flex_row_dir(cx)
                             .gap_2()
                             .items_start()
                             .when_some(self.icon, |row, icon| row.child(icon))
@@ -369,19 +386,13 @@ impl ParentElement for AlertDialog {
 }
 
 impl AlertDialog {
-    fn render_trigger(
-        self,
-        trigger_id: gpui::ElementId,
-        trigger: AnyElement,
-        _: &mut Window,
-        _: &mut App,
-    ) -> AnyElement {
+    fn render_trigger(self, trigger: AnyElement, _: &mut Window, _: &mut App) -> AnyElement {
         let content_builder = self.base.content_builder.clone();
         let style = self.base.style.clone();
         let props = self.base.props.clone();
         let button_props = self.base.button_props.clone();
 
-        gpui_base::AlertDialogTrigger::new(trigger_id, trigger)
+        gpui_base::AlertDialogTrigger::new(trigger)
             .on_open(move |window, cx| {
                 let content_builder = content_builder.clone();
                 let style = style.clone();
@@ -406,9 +417,9 @@ impl AlertDialog {
 
 impl RenderOnce for AlertDialog {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if let Some((trigger_id, trigger)) = self.trigger.take() {
+        if let Some(trigger) = self.trigger.take() {
             // If a trigger is provided, render the trigger element that opens the dialog
-            self.render_trigger(trigger_id, trigger, window, cx)
+            self.render_trigger(trigger, window, cx)
         } else {
             // Otherwise, render the dialog content directly
             self.build_surface(window, cx).into_any_element()
@@ -538,6 +549,33 @@ mod tests {
         assert!(
             (bounds.origin.y - px(100.)).abs() <= px(0.5),
             "expected the surface within 0.5px of y=100, got {bounds:?}"
+        );
+    }
+
+    /// `centered` seats the surface in the vertical middle of the window,
+    /// whatever its height.
+    #[gpui::test]
+    fn centered_seats_the_alert_surface_in_the_middle(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(800.), px(600.)));
+        cx.update(|window, cx| {
+            window.open_alert_dialog(cx, |alert, _, _| {
+                alert
+                    .title("Unsaved changes")
+                    .description("Discard the draft?")
+                    .confirm()
+                    .centered()
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let bounds = cx
+            .debug_bounds("dialog-0")
+            .expect("the alert dialog surface was not painted");
+        assert!(
+            (bounds.center().y - px(300.)).abs() <= px(0.5),
+            "expected the surface centered on y=300, got {bounds:?}"
         );
     }
 }

@@ -11,10 +11,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::{
-    ElementExt as _, Icon, IconName, h_flex,
-    tooltip::{ManagedTooltipExt as _, Tooltip},
-};
+use gpui_component::{ElementExt as _, Icon, IconName, h_flex, tooltip::Tooltip};
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
@@ -321,7 +318,7 @@ pub(super) fn project_home_active_work_row(
                             .min_w_0()
                             .truncate()
                             .text_size(px(BODY_SIZE))
-                            .managed_tooltip(move |window, cx| {
+                            .tooltip(move |window, cx| {
                                 Tooltip::new(title_tooltip.clone()).build(window, cx)
                             })
                             .child(title),

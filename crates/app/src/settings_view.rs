@@ -449,10 +449,6 @@ impl Render for SettingsView {
             .h_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .when(
-                self.page == SettingsPage::Providers && window.last_input_was_keyboard(),
-                |page| page.reveal_focused_descendant_vertically(),
-            )
             .bg(theme.bg)
             .text_color(theme.text)
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {

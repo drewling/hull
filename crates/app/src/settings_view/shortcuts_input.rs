@@ -1,4 +1,4 @@
-use gpui::{AppContext as _, Context, Focusable, Keystroke, Window};
+use gpui::{AppContext as _, Context, Focusable, Window};
 use std::{cell::Cell, rc::Rc};
 
 use crate::keymap::{self, ActionId, KeymapState};
@@ -243,7 +243,7 @@ impl SettingsView {
         self.clear_shortcut_save_failure(window, cx);
         let taken = chord
             .as_deref()
-            .and_then(|chord| Keystroke::parse(chord).ok())
+            .and_then(|chord| crate::keymap::parse_chord(chord).ok())
             .and_then(|parsed| cx.global::<KeymapState>().conflicting_action(id, &parsed));
         let validation = match taken {
             Some(other) => Err(format!(

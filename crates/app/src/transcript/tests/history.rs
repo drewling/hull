@@ -1465,7 +1465,7 @@ async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestA
     });
     for expected in [2, 3] {
         let position = window.update(|window, _| window.bounds().center());
-        let event = gpui::ScrollWheelEvent {
+        let event = gpui::ScrollEvent {
             position,
             delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 10_000.0)),
             ..Default::default()

@@ -2,13 +2,12 @@ use gpui::{
     Anchor, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, IntoElement, WeakEntity,
     Window, prelude::*, px,
 };
-use gpui_component::{
-    Disableable as _, Icon, IconName, Selectable as _, Sizable as _, ThemeStyled as _,
-};
+use gpui_component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _};
 use gpui_kit::TestSupportExt as _;
 use hull_runtime::{ProviderEffort, RouteId};
 
 use super::{Composer, ComposerEvent};
+use crate::components::MenuStyle as _;
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE, spacing};
 
 const EFFORT_MENU_WIDTH: f32 = 160.0;
@@ -118,7 +117,7 @@ impl Render for EffortMenu {
                             Some(checked),
                             label,
                         )
-                        .menu_row_style(cx)
+                        .menu_row_style()
                         .px_0()
                         .hover(|row| row.bg(theme.hover))
                         .active(|row| row.bg(theme.selected))
@@ -182,7 +181,6 @@ impl Composer {
         let return_focus = trigger_focus.clone();
         gpui_kit::base::Popover::new(format!("{id}.popover"))
             .offset(px(spacing::XXS))
-            .constrain_height(true)
             .anchor(Anchor::BottomLeft)
             .trigger_with(move |open, window, cx| {
                 crate::components::inset_focus_control(
