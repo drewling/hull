@@ -9,7 +9,6 @@ use results::{
 pub use results::{PaletteCommandId, PaletteResult, PaletteResultId, app_palette_results};
 use rows::PaletteResults;
 
-use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, Focusable, InteractiveElement, IntoElement,
     ParentElement, Render, ScrollStrategy, StatefulInteractiveElement, Styled, Subscription, Task,
@@ -17,7 +16,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::list::{List, ListEvent, ListState};
-use gpui_component::{Disableable as _, IndexPath, Sizable};
+use gpui_component::{Disableable as _, IndexPath};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectUp};
 use std::rc::Rc;
@@ -27,6 +26,8 @@ use crate::theme::ActiveHullTheme as _;
 
 /// Room for the wrapped incomplete-discovery notice above the palette legend.
 const PALETTE_NOTICE_RESERVE_HEIGHT: f32 = 64.0;
+const PALETTE_SEARCH_HEIGHT: f32 = 52.0;
+const PALETTE_RADIUS: f32 = 14.0;
 
 pub(crate) enum PaletteEvent {
     /// Escape, or a click outside the panel.
@@ -351,7 +352,7 @@ impl Render for CommandPalette {
             window.bounds().size.width / px(1.0),
             window.bounds().size.height / px(1.0),
         );
-        let width = 560.0_f32.min((window_width - 32.0).max(0.0));
+        let width = 640.0_f32.min((window_width - 32.0).max(0.0));
         let top = window_height * 0.18;
         let max_height = 420.0_f32.min((window_height - top - 16.0).max(0.0));
         // The diagnostic gets its own wrapping row, so reserve enough of the palette's height for
@@ -373,13 +374,10 @@ impl Render for CommandPalette {
         let list = self.list.read(cx);
         let delegate = list.delegate();
         let has_results = delegate.result_at(IndexPath::new(0)).is_some();
-        let compact = delegate.query.trim().is_empty() && has_results;
         let no_results = !delegate.query.trim().is_empty() && !has_results;
         let selected = list
             .selected_index()
             .and_then(|path| delegate.result_at(path));
-        let search_focused =
-            self.search.focus_handle(cx).is_focused(window) && window.last_input_was_keyboard();
         let recovery_row = recovery.map(|draft| {
             let search_empty = self.search.read(cx).value().is_empty();
             let ready = self.can_return_command_draft(&draft, cx);
@@ -419,6 +417,8 @@ impl Render for CommandPalette {
             .max_h(px(max_height))
             .flex()
             .flex_col()
+            .rounded(px(PALETTE_RADIUS))
+            .overflow_hidden()
             .shadow(vec![crate::theme::menu_shadow()])
             .key_context("List")
             .on_action(cx.listener(|palette, action: &SelectUp, window, cx| {
@@ -436,48 +436,35 @@ impl Render for CommandPalette {
             }))
             .child(
                 div()
-                    .h(px(crate::theme::spacing::XL + crate::theme::spacing::XS))
+                    .h(px(PALETTE_SEARCH_HEIGHT))
                     .flex_shrink_0()
-                    .pt(px(crate::theme::spacing::XS - crate::theme::spacing::XXXS))
+                    .flex()
+                    .items_center()
+                    .px(px(crate::theme::spacing::SM))
+                    .border_b_1()
+                    .border_color(theme.border)
                     .child(
-                        crate::components::outlined_surface(div(), theme)
-                            .relative()
-                            .h(px(crate::theme::CONTROL_HEIGHT))
-                            .rounded(px(crate::theme::CONTROL_RADIUS))
-                            .child(
-                                crate::components::search_input(Input::new(&self.search), cx)
-                                    .aria_label("Search seats and actions")
-                                    .small()
-                                    .h_full()
-                                    .px(px(crate::theme::spacing::XS + crate::theme::spacing::XXXS))
-                                    .gap(
-                                        px(crate::theme::spacing::XS + crate::theme::spacing::XXXS),
-                                    )
-                                    .text_size(px(crate::theme::BODY_SIZE))
-                                    .appearance(false)
-                                    .cleanable(false),
-                            )
-                            .when(search_focused, |row| {
-                                row.child(crate::theme::focus_outline(
-                                    crate::theme::SURFACE_RADIUS,
-                                    -crate::theme::spacing::XXS,
-                                    theme.focus,
-                                ))
-                            }),
+                        crate::components::search_input(Input::new(&self.search), cx)
+                            .aria_label("Search seats and actions")
+                            .w_full()
+                            .h(px(crate::theme::CONTROL_HEIGHT + 8.0))
+                            .gap(px(crate::theme::spacing::SM))
+                            .text_size(px(crate::theme::BODY_SIZE + 2.0))
+                            .appearance(false)
+                            .cleanable(false),
                     ),
             )
             .child(
                 List::new(&self.list)
                     .scrollbar_visible(false)
-                    .when(compact, |list| {
-                        list.pt(px(crate::theme::spacing::XS - crate::theme::spacing::XXXS))
-                            .pb(px(crate::theme::spacing::SM))
-                    })
-                    .when(!compact && !no_results, |list| {
-                        list.pt(px(crate::theme::spacing::XXS))
-                    })
+                    .py(px(crate::theme::spacing::XS))
                     .text_color(theme.text)
-                    .max_h(px((max_height - notice_height - 112.0).max(0.0))),
+                    .max_h(px((max_height
+                        - notice_height
+                        - PALETTE_SEARCH_HEIGHT
+                        - rows::FOOTER_HEIGHT
+                        - 16.0)
+                        .max(0.0))),
             )
             .children(rows::diagnostic_details(
                 selected,
@@ -495,13 +482,14 @@ impl Render for CommandPalette {
                     .map(|notice| rows::notice(notice, cx)),
             )
             .children(recovery_row)
-            .child(rows::footer(compact, no_results, cx));
+            .child(rows::footer(no_results, cx));
         div()
             .absolute()
             .top(px(0.0))
             .left(px(0.0))
             .size_full()
             .occlude()
+            .bg(gpui::hsla(0., 0., 0., if theme.dark { 0.4 } else { 0.12 }))
             .on_any_mouse_down(cx.listener(|_, _, _, cx| {
                 cx.emit(PaletteEvent::Dismissed);
                 cx.stop_propagation();

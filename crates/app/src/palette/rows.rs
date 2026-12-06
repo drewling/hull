@@ -279,7 +279,7 @@ impl RenderOnce for PaletteRow {
             .child(
                 self.row
                     .selected(self.selected)
-                    .rounded(px(crate::theme::CONTROL_RADIUS)),
+                    .rounded(px(crate::theme::SURFACE_RADIUS)),
             )
     }
 }
@@ -352,7 +352,7 @@ fn result_row(
     let theme = cx.hull_theme();
     let hover_palette = palette.clone();
     let mut row = HullRow::new(("palette-row", path.section * 1000 + path.row))
-        .h(px(LIST_ROW_HEIGHT))
+        .h(px(ROW_HEIGHT))
         .w_full()
         .flex_shrink_0()
         .px(px(spacing::SM))
@@ -361,7 +361,7 @@ fn result_row(
         .flex_row()
         .items_center()
         .gap(px(spacing::XS))
-        .text_size(px(BODY_SIZE))
+        .text_size(px(BODY_SIZE + 1.0))
         .on_mouse_move(move |_, window, cx| {
             // The view or window may already be closed.
             hover_palette
@@ -410,10 +410,11 @@ fn result_row(
         && let Ok(stroke) = Keystroke::parse(shortcut)
     {
         row.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(Kbd::format(&stroke)),
+            div().flex().gap(px(spacing::XXXS)).children(
+                Kbd::format(&stroke)
+                    .chars()
+                    .map(|key| keycap(key.to_string(), theme)),
+            ),
         )
     } else {
         row
@@ -438,33 +439,58 @@ fn result_label(result: &PaletteResult, cx: &App) -> impl IntoElement + use<> {
         .child(visible_label)
 }
 
-pub(super) fn footer(compact: bool, no_results: bool, cx: &App) -> impl IntoElement + use<> {
+pub(super) const FOOTER_HEIGHT: f32 = 40.0;
+const ROW_HEIGHT: f32 = 40.0;
+
+fn keycap(key: impl Into<gpui::SharedString>, theme: crate::theme::Theme) -> impl IntoElement {
     div()
-        .h(px(if compact {
-            LIST_ROW_HEIGHT + spacing::SM
-        } else if no_results {
-            LIST_ROW_HEIGHT + spacing::XS
-        } else {
-            LIST_ROW_HEIGHT
-        }))
-        .flex_shrink_0()
-        .w_full()
-        .px(px(spacing::MD + spacing::XXS))
+        .h(px(20.0))
+        .min_w(px(20.0))
+        .px(px(spacing::XS))
         .flex()
         .items_center()
+        .justify_center()
+        .rounded(px(5.0))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.hover)
+        .text_size(px(LABEL_SIZE))
+        .text_color(theme.text_muted)
+        .child(key.into())
+}
+
+fn hint(
+    keys: &[&'static str],
+    label: &'static str,
+    theme: crate::theme::Theme,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(spacing::XXS))
+        .children(keys.iter().map(|key| keycap(*key, theme)))
+        .child(div().ml(px(spacing::XXS)).child(label))
+}
+
+pub(super) fn footer(no_results: bool, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
+    div()
+        .h(px(FOOTER_HEIGHT))
+        .flex_shrink_0()
+        .w_full()
+        .px(px(spacing::MD))
+        .flex()
+        .items_center()
+        .gap(px(spacing::MD))
         .border_t_1()
-        .border_color(cx.hull_theme().border)
-        .when(compact, |row| row.items_start().pt(px(spacing::SM)))
-        .when(no_results, |row| {
-            row.items_start().pt(px(spacing::XS + spacing::XXXS))
-        })
+        .border_color(theme.border)
         .text_size(px(META_SIZE))
-        .text_color(cx.hull_theme().text_faint)
-        .child(if no_results {
-            "Esc Close"
-        } else {
-            "↑ ↓ Navigate    ↵ Open    Esc Close"
+        .text_color(theme.text_faint)
+        .when(!no_results, |row| {
+            row.child(hint(&["↑", "↓"], "Navigate", theme))
+                .child(hint(&["↵"], "Open", theme))
         })
+        .child(hint(&["esc"], "Close", theme))
 }
 
 pub(super) fn notice(notice: &str, cx: &App) -> impl IntoElement + use<> {
