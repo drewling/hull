@@ -642,8 +642,8 @@ impl RenderOnce for Dialog {
         let motion = cx.theme().motion_tokens().clone();
         let animated = entrance != DialogEntrance::None
             && !cx.reduce_motion()
-            && !motion.duration_normal.is_zero();
-        let travel = motion.distance_short.to_pixels(window.rem_size());
+            && !motion.duration_slow.is_zero();
+        let travel = motion.distance_medium.to_pixels(window.rem_size()) * 2.;
         let content = window
             .root::<gpui_base::Root>()
             .flatten()
@@ -721,7 +721,7 @@ impl RenderOnce for Dialog {
 
         let easing = motion.easing_enter.clone();
         // The delta also drives opacity, so keep overshooting curves in range.
-        let animation = Animation::new(motion.duration_normal)
+        let animation = Animation::new(motion.duration_slow)
             .with_easing(move |delta| easing.sample(delta).clamp(0., 1.));
 
         anchored()
@@ -1180,7 +1180,7 @@ pub(crate) mod tests {
             cx.update(|_, cx| {
                 cx.set_reduce_motion(false);
                 crate::Theme::update(cx, |theme| {
-                    theme.motion.duration_normal = std::time::Duration::ZERO
+                    theme.motion.duration_slow = std::time::Duration::ZERO
                 });
             });
             open(cx, move |dialog, _, _| {
