@@ -211,7 +211,7 @@ pub(super) fn render_shortcut_groups(
                 .unwrap_or_else(|| "Add shortcut".to_owned());
             let keystroke = keymap
                 .chord(binding.id)
-                .and_then(|chord| Keystroke::parse(chord).ok());
+                .and_then(|chord| crate::keymap::parse_chord(chord).ok());
             let matching_conflict = conflicts
                 .iter()
                 .find(|(first, second)| *first == binding.id || *second == binding.id)

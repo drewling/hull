@@ -1,4 +1,4 @@
-use gpui::{KeyDownEvent, KeybindingKeystroke, Keystroke};
+use gpui::{KeyDownEvent, KeybindingKeystroke, Keystroke, OperatingSystem};
 use gpui_component::kbd::Kbd;
 use std::{
     collections::BTreeMap,
@@ -245,7 +245,7 @@ impl KeymapState {
                         !ACTION_BINDINGS.iter().any(|item| item.id.key() == key)
                             || chord.as_ref().is_none_or(|chord| {
                                 chord.chars().count() <= MAX_KEYMAP_CHORD_CHARS
-                                    && !Keystroke::parse(chord)
+                                    && !parse_chord(chord)
                                         .is_ok_and(|parsed| text_edit_chord(&parsed))
                             })
                     })
@@ -279,8 +279,8 @@ impl KeymapState {
 
     pub(crate) fn validate(&self, id: ActionId, chord: Option<&str>) -> Result<(), String> {
         if let Some(chord) = chord {
-            let parsed_chord = Keystroke::parse(chord)
-                .map_err(|_| "That key combination cannot be used".to_owned())?;
+            let parsed_chord =
+                parse_chord(chord).map_err(|_| "That key combination cannot be used".to_owned())?;
             if inbox_local_key_conflict(id, &parsed_chord) {
                 return Err("Inbox choice and navigation keys are reserved".to_owned());
             }
@@ -314,7 +314,7 @@ impl KeymapState {
                 && binding(id).is_some_and(|target| contexts_overlap(item.context, target.context))
                 && self
                     .chord(item.id)
-                    .and_then(|existing| Keystroke::parse(existing).ok())
+                    .and_then(|existing| parse_chord(existing).ok())
                     .as_ref()
                     == Some(chord))
             .then_some(item.id)
@@ -417,7 +417,7 @@ fn inbox_local_key_conflict(id: ActionId, chord: &Keystroke) -> bool {
     id == ActionId::RetryInbox
         && ["1", "2", "up", "down", "j", "k"]
             .iter()
-            .filter_map(|key| Keystroke::parse(key).ok())
+            .filter_map(|key| parse_chord(key).ok())
             .any(|local_key| &local_key == chord)
 }
 
@@ -456,9 +456,9 @@ fn context_contains(parent: &str, child: &str) -> bool {
 }
 
 fn chords_match(left: &str, right: &str) -> bool {
-    Keystroke::parse(left)
+    parse_chord(left)
         .ok()
-        .zip(Keystroke::parse(right).ok())
+        .zip(parse_chord(right).ok())
         .is_some_and(|(left, right)| left == right)
 }
 
@@ -515,7 +515,7 @@ pub(crate) fn matches_state(event: &KeyDownEvent, id: ActionId, state: &KeymapSt
 
 fn matches_chord(event: &KeyDownEvent, chord: Option<&str>) -> bool {
     chord
-        .and_then(|chord| Keystroke::parse(chord).ok())
+        .and_then(|chord| parse_chord(chord).ok())
         .map(KeybindingKeystroke::from_keystroke)
         .is_some_and(|target| event.keystroke.should_match(&target))
 }
@@ -524,10 +524,13 @@ pub(crate) fn display_state_chord(id: ActionId, state: &KeymapState) -> Option<S
     format_chord(state.chord(id)?)
 }
 
+/// Parses a stored chord such as `cmd-k`; GPUI's `Keystroke::parse` now only takes `'static` text.
+pub(crate) fn parse_chord(chord: &str) -> Result<Keystroke, gpui::InvalidKeystrokeError> {
+    Keystroke::parse_with_os(chord, OperatingSystem::Mac)
+}
+
 pub(crate) fn format_chord(chord: &str) -> Option<String> {
-    Keystroke::parse(chord)
-        .ok()
-        .map(|stroke| Kbd::format(&stroke))
+    parse_chord(chord).ok().map(|stroke| Kbd::format(&stroke))
 }
 
 #[cfg(test)]

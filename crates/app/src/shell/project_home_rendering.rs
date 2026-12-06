@@ -489,7 +489,7 @@ fn project_home_header(
                                 .is_none()
                                 .then_some(new_work_shortcut)
                                 .flatten()
-                                .and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
+                                .and_then(|shortcut| crate::keymap::parse_chord(&shortcut).ok()),
                             |button, shortcut| button.child(Kbd::new(shortcut)),
                         )
                         .on_click(move |_, window, cx| {
