@@ -36,6 +36,7 @@ pub(super) fn skill_call_title(
 }
 
 pub(super) fn render_collapsed_success_tool_row(
+    id: &str,
     name: &str,
     count: Option<&str>,
     expanded: bool,
@@ -69,13 +70,12 @@ pub(super) fn render_collapsed_success_tool_row(
         )
         .child(
             div().flex_none().child(
-                gpui_component::Icon::new(if expanded {
-                    gpui_component::IconName::ChevronDown
-                } else {
-                    gpui_component::IconName::ChevronRight
-                })
-                .size(px(crate::theme::ICON_SIZE))
-                .text_color(theme.text_muted),
+                crate::components::DisclosureChevron::new(
+                    gpui::ElementId::Name(format!("tool-chevron-{id}").into()),
+                    expanded,
+                    crate::theme::ICON_SIZE,
+                )
+                .color(theme.text_muted),
             ),
         )
 }
@@ -127,6 +127,7 @@ fn render_tool_card_title(
 }
 
 pub(super) fn render_tool_call_row(
+    id: &str,
     name: &str,
     file_details: Option<&ToolFileCardDetails>,
     result: Option<&ToolResult>,
@@ -157,13 +158,12 @@ pub(super) fn render_tool_call_row(
             .into_any_element(),
         None => crate::hull_spinner::hull_spinner(crate::theme::ICON_SIZE, true, cx),
     };
-    let disclosure_icon = gpui_component::Icon::new(if expanded {
-        gpui_component::IconName::ChevronDown
-    } else {
-        gpui_component::IconName::ChevronRight
-    })
-    .size(px(crate::theme::ICON_SIZE))
-    .text_color(cx.hull_theme().text_muted);
+    let disclosure_icon = crate::components::DisclosureChevron::new(
+        gpui::ElementId::Name(format!("tool-chevron-{id}").into()),
+        expanded,
+        crate::theme::ICON_SIZE,
+    )
+    .color(cx.hull_theme().text_muted);
     let title = visible_tool_call_title(name, result);
     div()
         .w_full()

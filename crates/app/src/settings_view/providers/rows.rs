@@ -157,11 +157,11 @@ pub(super) fn render_profile_row(
                     crate::components::ActionVariant::QuietIcon,
                     crate::components::ActionSize::Small,
                 )
-                .icon(if expanded {
-                    gpui_component::IconName::ChevronDown
-                } else {
-                    gpui_component::IconName::ChevronRight
-                })
+                .child(crate::components::DisclosureChevron::new(
+                    gpui::ElementId::Name(format!("{row_id}-chevron").into()),
+                    expanded,
+                    crate::theme::ICON_SIZE_SM,
+                ))
                 .accessibility_label(format!(
                     "Manage {} models",
                     provider_label(row.option.provider)
@@ -307,11 +307,11 @@ pub(super) fn render_saved_route_row(
                 crate::components::ActionVariant::QuietIcon,
                 crate::components::ActionSize::Small,
             )
-            .icon(if expanded {
-                gpui_component::IconName::ChevronDown
-            } else {
-                gpui_component::IconName::ChevronRight
-            })
+            .child(crate::components::DisclosureChevron::new(
+                gpui::ElementId::Name(format!("{row_id}-chevron").into()),
+                expanded,
+                crate::theme::ICON_SIZE_SM,
+            ))
             .accessibility_label(format!("Manage {} models", route.display_name))
             .tooltip("Manage models")
             .on_click(cx.listener(move |view, _, _, cx| {

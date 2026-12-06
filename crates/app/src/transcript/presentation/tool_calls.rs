@@ -104,9 +104,22 @@ fn render_tool_call_card(
             Some(hull_core::ToolOutcome::Success { .. })
         );
     let row = if collapsed_success || message_success || expanded_count {
-        row::render_collapsed_success_tool_row(&name, count, expanded, cx)
+        row::render_collapsed_success_tool_row(
+            &format!("{:?}", call_key),
+            &name,
+            count,
+            expanded,
+            cx,
+        )
     } else {
-        row::render_tool_call_row(&name, file_details.as_ref(), result, expanded, cx)
+        row::render_tool_call_row(
+            &format!("{:?}", call_key),
+            &name,
+            file_details.as_ref(),
+            result,
+            expanded,
+            cx,
+        )
     };
     let action = if expanded { "Hide" } else { "Show" };
     let accessible_title = visible_tool_call_title(&name, result);
