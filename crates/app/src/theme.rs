@@ -501,6 +501,7 @@ pub(crate) fn init_test_app(cx: &mut gpui::App) {
     cx.bind_keys(crate::seat_view::command_footer_bindings());
     cx.bind_keys(crate::seat_view::file_divider_bindings());
     cx.bind_keys(crate::seat_view::file_tree_bindings());
+    cx.bind_keys(crate::components::error_row_bindings());
     Theme::set_active(WindowAppearance::Light, false, cx);
 }
 

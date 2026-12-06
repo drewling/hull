@@ -20,7 +20,8 @@ use hull_runtime::skills::discovery::{GitHubSkillCandidate, GitHubSkillInstallIs
 use hull_runtime::{SkillSourceScope, SkillSourceView};
 use std::{cell::Cell, rc::Rc};
 
-const READY_INSTALL_ACTION_WIDTH: f32 = 114.0;
+/// DialogAction fills its footer slot, so the button needs an explicit width for both labels.
+const INSTALL_ACTION_WIDTH: f32 = 144.0;
 type PreviewFocusRegions = [(gpui::FocusHandle, Rc<Cell<bool>>); 2];
 
 #[derive(Clone)]
@@ -459,10 +460,7 @@ fn render_install_footer(
                 crate::components::ActionSize::Default,
             )
             .label(action_label)
-            .when(
-                matches!(display.status, InstallDialogStatus::Ready),
-                |button| button.w(px(READY_INSTALL_ACTION_WIDTH)),
-            )
+            .w(px(INSTALL_ACTION_WIDTH))
             .disabled(!action_enabled),
         ),
     )
