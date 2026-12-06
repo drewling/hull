@@ -337,10 +337,8 @@ impl SeatView {
         let tree_width = self.file_panel_width(super::file_resize::FileDivider::Tree, window);
         let mut body = div()
             .id("project-file-tree")
-            .bg(theme.surface)
-            .w(px(tree_width))
+            .w_full()
             .h_full()
-            .flex_shrink_0()
             .flex()
             .flex_col()
             .child(
@@ -570,7 +568,18 @@ impl SeatView {
             );
         }
         body = body.child(list);
-        body.into_any_element()
+        // The panel keeps its width and surface while the rows grow open from the top.
+        div()
+            .bg(theme.surface)
+            .w(px(tree_width))
+            .h_full()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .child(crate::components::DisclosureReveal::new(
+                "project-file-tree-reveal",
+                body,
+            ))
+            .into_any_element()
     }
 }
 
@@ -629,6 +638,9 @@ mod tests {
                 });
                 cx.notify();
             });
+            // The tree reveal mounts closed; with reduced motion the second frame is fully open.
+            cx.set_reduce_motion(true);
+            window.draw(cx).clear(cx);
             window.draw(cx).clear(cx);
             let position = gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
