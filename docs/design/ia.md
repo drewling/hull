@@ -2,7 +2,7 @@
 
 Live FigCraft is the visual specification. This file records the durable interaction
 constraints that are not obvious from a frame. `GOAL.md` defines product behavior and
-`theme.rs` owns visual tokens.
+`theme.rs` owns visual tokens. The [motion guide](motion.md) covers animation and Reduce Motion.
 
 ## Navigation
 
