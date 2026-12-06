@@ -142,7 +142,6 @@ impl SeatView {
         let target = self.target;
         let open_content = todo.clone();
         let scope = todo.read(cx).toast_scope.clone();
-        let hit_scope = scope.clone();
         let content_scope = scope.clone();
         let weak = cx.weak_entity();
         let trigger_owner = weak.clone();
@@ -178,16 +177,10 @@ impl SeatView {
                 .text_color(cx.hull_theme().text_muted),
         );
         let popover = Popover::new(("seat-work-plan-popover", todo_id))
-            .associated_focus(scope.focus())
-            .outside_interaction(move |event, window, _| hit_scope.contains(event, window))
-            .constrain_height(true)
-            .minimum_chrome_height(px(open_content.read(cx).minimum_chrome_height()))
-            .fallback_active(open_content.read(cx).fallback_scroll.1.clone())
             .appearance(false)
             .trigger(button)
             .anchor(Anchor::TopRight)
             .offset(px(WORK_PLAN_VERTICAL_GAP))
-            .horizontal_offset(px(WORK_PLAN_HORIZONTAL_OFFSET))
             .open(open)
             .content(move |_, window, cx| {
                 content_scope.attach(cx.entity().downgrade());

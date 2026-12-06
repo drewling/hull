@@ -734,8 +734,6 @@ fn file_content(
                 };
                 FileContent::Source(cx.new(|cx| {
                     let editor = EditorState::new(window, cx)
-                        .gutter_geometry(px(FILE_VIEWER_GUTTER_WIDTH), px(spacing::SM))
-                        .top_inset(px(spacing::MD))
                         .soft_wrap(false)
                         .folding(false)
                         .default_value(text);

@@ -65,7 +65,7 @@ fn mounted_composer<'a>(
 
 fn key_down(window: &mut gpui::VisualTestContext, chord: &str) {
     window.simulate_event(KeyDownEvent {
-        keystroke: Keystroke::parse(chord).unwrap(),
+        keystroke: crate::keymap::parse_chord(chord).unwrap(),
         is_held: false,
         prefer_character_input: false,
     });

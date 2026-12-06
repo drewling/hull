@@ -257,7 +257,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
     let position = window.update(|window, _| window.bounds().center());
     window.update(|window, cx| {
         window.dispatch_event(
-            gpui::InputEvent::to_platform_input(gpui::ScrollWheelEvent {
+            gpui::InputEvent::to_platform_input(gpui::ScrollEvent {
                 position,
                 delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 10_000.0)),
                 ..Default::default()

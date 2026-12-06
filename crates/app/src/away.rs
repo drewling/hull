@@ -243,7 +243,7 @@ mod tests {
     async fn scrolling_to_briefing_end_keeps_failed_page_retry_available(
         cx: &mut gpui::TestAppContext,
     ) {
-        use gpui::{AppContext as _, Modifiers, ScrollDelta, ScrollWheelEvent, point, px, size};
+        use gpui::{AppContext as _, Modifiers, ScrollDelta, ScrollEvent, point, px, size};
         use hull_core::{AwayPolicyRevision, BriefingKind, Timestamp};
 
         cx.executor().allow_parking();
@@ -301,7 +301,7 @@ mod tests {
             assert!(view.read(cx).page_failure.is_none());
             assert!(!view.read(cx).page_loading);
         });
-        window.simulate_event(ScrollWheelEvent {
+        window.simulate_event(ScrollEvent {
             position: point(px(400.), px(300.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(-10000.))),
             modifiers: Modifiers::default(),

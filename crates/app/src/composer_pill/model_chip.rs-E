@@ -1,0 +1,529 @@
+//! Anchored model picker using the same cached-menu lifecycle as the workspace switcher.
+use crate::components::ActionVariant;
+use crate::theme::ActiveHullTheme as _;
+use gpui::{Anchor, AnyElement, Context, Focusable, Window, div, prelude::*, px};
+use gpui_component::{FocusableExt as _, Icon, IconName, button::Button, popover::Popover};
+use std::rc::Rc;
+
+use super::focus::{ModelFocusTarget, UnavailablePickerPolicy, model_focus_target};
+use super::{
+    CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, Composer, ComposerEvent,
+    ModelChipState, model_menu,
+};
+use crate::theme::{
+    CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing,
+};
+
+const CHIP_STABLE_WIDTH: f32 = CHIP_LABEL_MAX_WIDTH + ICON_SIZE_SM + spacing::ICON_GAP * 2.0;
+
+pub(super) fn picker_trigger(id: String, variant: ActionVariant) -> Button {
+    use crate::components::{ActionSize, action_button};
+    action_button(id, variant, ActionSize::Small)
+        .px(px(spacing::XS))
+        .gap(px(spacing::ICON_GAP))
+        .text_size(px(META_SIZE))
+        .dropdown_caret(true)
+        .focus_ring(false)
+        .tab_stop(false)
+}
+
+fn is_model_status_trigger(state: ModelChipState, label: &str) -> bool {
+    label != crate::model_picker::NO_MODEL_SELECTED
+        && matches!(state, ModelChipState::Loading | ModelChipState::Unavailable)
+}
+
+fn model_trigger_radius(state: ModelChipState, label: &str) -> f32 {
+    if is_model_status_trigger(state, label) && label != "Model unavailable" {
+        CONTROL_RADIUS
+    } else {
+        CONTROL_HEIGHT_SM / 2.
+    }
+}
+
+fn model_trigger(
+    composer: &Composer,
+    id: String,
+    label: &str,
+    (quiet, glass): (bool, bool),
+    cx: &gpui::App,
+) -> Button {
+    let theme = cx.hull_theme();
+    let no_model = label == crate::model_picker::NO_MODEL_SELECTED;
+    let provider = composer.status.model_provider.filter(|_| !no_model);
+    let configured = !no_model
+        && (composer.status.model_chip_state == ModelChipState::Ready || provider.is_some());
+    let state = composer.status.model_chip_state;
+    let unavailable = state == ModelChipState::Unavailable && label == "Model unavailable";
+    let radius = model_trigger_radius(state, label);
+    let transparent = quiet || glass || is_model_status_trigger(state, label);
+    let variant = if glass {
+        ActionVariant::Selector
+    } else if transparent {
+        ActionVariant::Quiet
+    } else {
+        ActionVariant::Default
+    };
+    picker_trigger(id.clone(), variant)
+        .rounded(px(radius))
+        .accessibility_id(id)
+        .debug_selector(|| "model-menu-trigger-button".to_owned())
+        .accessibility_label(format!("Model: {label}"))
+        .tooltip("Change model")
+        .when(!unavailable, |button| {
+            button.icon(if no_model {
+                Icon::new(gpui_kit::assets::IconName::Box)
+            } else if let Some((path, ink)) =
+                provider.and_then(|name| model_menu::provider_mark(name, theme))
+            {
+                Icon::empty().path(path).text_color(ink)
+            } else {
+                Icon::new(IconName::Cpu)
+            })
+        })
+        .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
+        .max_w(px(CHIP_MAX_WIDTH))
+        .when(composer.config.reserve_model_status_line, |this| {
+            this.w(px(CHIP_STABLE_WIDTH))
+        })
+        .min_w_0()
+        .flex_shrink_1()
+        .text_color(if no_model || configured || unavailable {
+            theme.text
+        } else {
+            theme.text_muted
+        })
+        .when(transparent, |button| {
+            button.border_1().border_color(if quiet {
+                theme.border.opacity(0.)
+            } else if !no_model && state == ModelChipState::Unavailable && !unavailable {
+                theme.status_waiting
+            } else {
+                theme.border
+            })
+        })
+}
+
+fn inactive_model_chip(
+    id: String,
+    label: &str,
+    state: ModelChipState,
+    stable_width: bool,
+    quiet: bool,
+    cx: &gpui::App,
+) -> AnyElement {
+    let theme = cx.hull_theme();
+    let unavailable = state == ModelChipState::Unavailable && !quiet;
+    let color = if unavailable {
+        theme.status_waiting
+    } else {
+        theme.text_muted
+    };
+    let icon = if state == ModelChipState::Loading {
+        crate::hull_spinner::hull_spinner(crate::hull_spinner::HULL_SPINNER_INLINE_SIZE, true, cx)
+    } else if unavailable {
+        Icon::new(IconName::TriangleAlert)
+            .size(px(ICON_SIZE_SM))
+            .text_color(theme.status_waiting)
+            .into_any_element()
+    } else {
+        Icon::new(IconName::Cpu)
+            .size(px(ICON_SIZE_SM))
+            .text_color(color)
+            .into_any_element()
+    };
+    div()
+        .id(id)
+        .debug_selector(|| "model-menu-trigger-button".to_owned())
+        .aria_label(label.to_owned())
+        .role(gpui::Role::Status)
+        .h(px(CONTROL_HEIGHT_SM))
+        .max_w(px(CHIP_MAX_WIDTH))
+        .when(stable_width, |this| this.w(px(CHIP_STABLE_WIDTH)))
+        .min_w_0()
+        .flex_shrink_1()
+        .flex()
+        .items_center()
+        .gap(px(spacing::ICON_GAP))
+        .px(px(spacing::ICON_GAP))
+        .rounded(px(CONTROL_RADIUS))
+        .border_1()
+        .border_color(if unavailable {
+            theme.status_waiting
+        } else {
+            theme.border
+        })
+        .text_size(px(META_SIZE))
+        .text_color(color)
+        .child(icon)
+        .child(
+            div()
+                .min_w_0()
+                .max_w(px(CHIP_LABEL_MAX_WIDTH))
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(label.to_owned()),
+        )
+        .into_any_element()
+}
+
+struct ModelChipPresentation {
+    label: String,
+    can_open: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ModelChipFocusActions {
+    has_model_menu: bool,
+    has_provider_settings: bool,
+    unavailable_picker_policy: UnavailablePickerPolicy,
+}
+
+/// Where focus goes when the model menu closes: the chip, Connect, or the editor.
+#[derive(Clone)]
+struct FocusRestore {
+    state: Rc<std::cell::Cell<ModelChipState>>,
+    actions: ModelChipFocusActions,
+    picker: gpui::FocusHandle,
+    provider: gpui::FocusHandle,
+    editor: gpui::Entity<gpui_component::input::TextareaState>,
+}
+
+impl FocusRestore {
+    fn run(&self, window: &mut Window, cx: &mut gpui::App) {
+        let target = model_focus_target(
+            self.state.get(),
+            self.actions.has_model_menu,
+            self.actions.has_provider_settings,
+            self.actions.unavailable_picker_policy,
+        );
+        match target {
+            Some(ModelFocusTarget::Picker) => self.picker.focus(window, cx),
+            Some(ModelFocusTarget::ProviderSettings) => self.provider.focus(window, cx),
+            None => self.editor.read(cx).focus_handle(cx).focus(window, cx),
+        }
+    }
+}
+
+impl Composer {
+    fn focus_restore(&self) -> FocusRestore {
+        FocusRestore {
+            state: self.focus.model_chip_state.clone(),
+            actions: self.model_chip_focus_actions(),
+            picker: self.focus.model.clone(),
+            provider: self.focus.provider_settings.clone(),
+            editor: self.editor.clone(),
+        }
+    }
+
+    pub(crate) fn restore_model_focus(&self, window: &mut Window, cx: &mut gpui::App) {
+        self.focus_restore().run(window, cx);
+    }
+
+    fn model_chip_presentation(&self) -> ModelChipPresentation {
+        let state = self.status.model_chip_state;
+        self.focus.model_chip_state.set(state);
+        let model = self.status.model.as_str();
+        let label = match state {
+            ModelChipState::Loading if model.trim().is_empty() => "Loading model…",
+            _ if model.trim().is_empty() || model == "Model unknown" => "No model",
+            _ => model,
+        }
+        .to_owned();
+        ModelChipPresentation {
+            label,
+            can_open: self.model_focus_target() == Some(ModelFocusTarget::Picker),
+        }
+    }
+
+    fn handle_model_menu_key(
+        event: &gpui::KeyDownEvent,
+        open: bool,
+        can_open: bool,
+        handler: &OpenListener,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        if !event.is_held
+            && !open
+            && can_open
+            && matches!(event.keystroke.key.as_str(), "enter" | "down" | "space")
+        {
+            handler(&true, window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
+    pub(super) fn model_chip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let id = format!("{}.model", self.config.id_prefix);
+        let presentation = self.model_chip_presentation();
+        let quiet = self.status.model_status_quiet
+            || self.unavailable_picker_policy() == UnavailablePickerPolicy::KeepPicker;
+        // Opening the picker starts a reload, but that must not replace the open popover.
+        let refreshing_open_menu =
+            self.status.model_menu_open && self.status.model_chip_state == ModelChipState::Loading;
+        let inactive = !presentation.can_open && !refreshing_open_menu;
+        let show_sign_in = self.status.model_chip_state == ModelChipState::Unavailable
+            && self.config.reserve_model_status_line
+            && !quiet;
+        let chip = if inactive {
+            let chip = inactive_model_chip(
+                id,
+                &presentation.label,
+                self.status.model_chip_state,
+                self.config.reserve_model_status_line,
+                quiet,
+                cx,
+            );
+            if show_sign_in {
+                div()
+                    .min_w_0()
+                    .flex_shrink_1()
+                    .child(crate::theme::focus_ring(
+                        chip,
+                        &self.focus.model,
+                        window,
+                        cx,
+                    ))
+                    .into_any_element()
+            } else {
+                chip
+            }
+        } else {
+            self.active_model_chip(
+                &id,
+                &presentation.label,
+                presentation.can_open,
+                quiet,
+                window,
+                cx,
+            )
+        };
+        let sign_in = show_sign_in
+            .then(|| self.provider_settings_control(window, cx))
+            .flatten();
+        if !inactive && sign_in.is_none() {
+            return chip;
+        }
+        div()
+            .flex()
+            .items_center()
+            .gap(px(spacing::XS))
+            .min_w_0()
+            .flex_shrink_0()
+            .child(chip)
+            .children(sign_in)
+            .into_any_element()
+    }
+
+    pub(crate) fn ensure_model_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.status.model_menu.borrow().is_some() {
+            return;
+        }
+        let handler: super::ModelChoiceListener =
+            Rc::new(cx.listener(|_, target: &super::ModelChoiceTarget, _, cx| {
+                cx.emit(ComposerEvent::ModelChanged(target.clone()));
+            }));
+        let return_focus = self.focus.model.clone();
+        let menu = cx.new(|cx| {
+            model_menu::ModelMenu::new(
+                self.status.model_choices.clone(),
+                Some(handler),
+                Some(return_focus.clone()),
+                window,
+                cx,
+            )
+        });
+        let cache = std::rc::Rc::downgrade(&self.status.model_menu);
+        let open_handler = Self::open_listener(cx);
+        let restore_focus = self.focus_restore();
+        window
+            .subscribe(
+                &menu,
+                cx,
+                move |menu, _: &gpui::DismissEvent, window, cx| {
+                    let current = cache.upgrade().is_some_and(|cache| {
+                        cache
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|current| current.entity_id() == menu.entity_id())
+                    });
+                    if !current {
+                        return;
+                    }
+                    let restore = menu.focus_handle(cx).contains_focused(window, cx);
+                    open_handler(&false, window, cx);
+                    if restore {
+                        restore_focus.run(window, cx);
+                    }
+                },
+            )
+            .detach();
+        *self.status.model_menu.borrow_mut() = Some(menu);
+    }
+
+    fn active_model_chip(
+        &self,
+        id: &str,
+        label: &str,
+        can_open: bool,
+        quiet: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = self.status.model_menu_open;
+        if open {
+            self.ensure_model_menu(window, cx);
+        }
+        let open_handler = Self::open_listener(cx);
+        let focus = self.focus.model.clone();
+        let glass = (self.status.model_chip_state == ModelChipState::Ready
+            || label == crate::model_picker::NO_MODEL_SELECTED)
+            && can_open;
+        let mut trigger = model_trigger(self, id.to_owned(), label, (quiet, glass), cx);
+        if self.status.compact_model_menu {
+            let toggle = open_handler.clone();
+            trigger = trigger.on_click(move |_, window, cx| toggle(&!open, window, cx));
+            return self.model_menu_keyboard_wrapper(
+                id,
+                can_open,
+                trigger.into_any_element(),
+                &focus,
+                window,
+                cx,
+            );
+        }
+        let restore_focus = self.focus_restore();
+        let content_menu = self.status.model_menu.clone();
+        let open_menu = content_menu.clone();
+        let menu_focus = content_menu
+            .borrow()
+            .as_ref()
+            .map(|menu| menu.focus_handle(cx));
+        let popover = Popover::new(format!("{id}.popover"))
+            .offset(px(spacing::XXS))
+            .constrain_height(true)
+            .minimum_chrome_height(px(CONTROL_HEIGHT * 2. + spacing::SM * 2.))
+            .appearance(false)
+            .trigger(trigger)
+            .trigger_style(gpui::StyleRefinement::default().min_w_0().flex_shrink_1())
+            .anchor(Anchor::BottomLeft)
+            .open(open)
+            .when_some(menu_focus, |popover, focus| popover.track_focus(&focus))
+            .on_open_change(move |open, window, cx| {
+                if !open {
+                    let restore = open_menu
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|menu| menu.focus_handle(cx).contains_focused(window, cx));
+                    *open_menu.borrow_mut() = None;
+                    if restore {
+                        restore_focus.run(window, cx);
+                    }
+                }
+                open_handler(open, window, cx);
+            })
+            .content(move |_, _, _| {
+                content_menu.borrow().as_ref().map_or_else(
+                    || div().into_any_element(),
+                    |menu| menu.clone().into_any_element(),
+                )
+            });
+        let trigger = popover.into_any_element();
+        self.model_menu_keyboard_wrapper(id, can_open, trigger, &focus, window, cx)
+    }
+
+    fn model_menu_keyboard_wrapper(
+        &self,
+        id: &str,
+        can_open: bool,
+        trigger: AnyElement,
+        focus: &gpui::FocusHandle,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = self.status.model_menu_open;
+        let keyboard_open = Self::open_listener(cx);
+        div()
+            .id(format!("{id}.keyboard"))
+            .min_w_0()
+            .flex_shrink_1()
+            .flex()
+            .flex_col()
+            .items_start()
+            .on_key_down(move |event, window, cx| {
+                Self::handle_model_menu_key(event, open, can_open, &keyboard_open, window, cx);
+            })
+            .child(crate::components::inset_focus_control(
+                trigger,
+                focus,
+                window,
+                cx,
+                (
+                    model_trigger_radius(
+                        self.status.model_chip_state,
+                        &self.model_chip_presentation().label,
+                    ),
+                    !open,
+                ),
+            ))
+            .into_any_element()
+    }
+
+    pub(super) fn provider_settings_control(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<AnyElement> {
+        if !self.config.provider_sign_in {
+            return None;
+        }
+        let handler: super::Listener = Rc::new(|_, window, cx| {
+            window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
+        });
+        let key_handler = handler.clone();
+        let focus = &self.focus.provider_settings;
+        let button_id = format!("{}.provider-sign-in", self.config.id_prefix);
+        use crate::components::{ActionSize, ActionVariant, action_button};
+        let button = action_button(
+            button_id.clone(),
+            ActionVariant::Primary,
+            ActionSize::Default,
+        )
+        .accessibility_id(button_id)
+        .debug_selector(|| "model-sign-in-button".to_owned())
+        .accessibility_label("Connect")
+        .label("Connect")
+        .text_size(px(crate::theme::BODY_SIZE))
+        .tab_stop(false)
+        .on_click(move |event, window, cx| handler(event, window, cx));
+        Some(
+            crate::theme::focus_ring(button, focus, window, cx)
+                .flex_shrink_0()
+                .on_key_down(move |event, window, cx| {
+                    if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        key_handler(&gpui::ClickEvent::default(), window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn model_chip_focus_actions(&self) -> ModelChipFocusActions {
+        ModelChipFocusActions {
+            has_model_menu: self.config.show_model_chip,
+            has_provider_settings: self.config.provider_sign_in,
+            unavailable_picker_policy: self.unavailable_picker_policy(),
+        }
+    }
+}
+
+type OpenListener = Rc<dyn Fn(&bool, &mut Window, &mut gpui::App)>;
+
+impl Composer {
+    fn open_listener(cx: &Context<Self>) -> OpenListener {
+        Rc::new(cx.listener(|_, open: &bool, _, cx| cx.emit(ComposerEvent::ModelMenuOpen(*open))))
+    }
+}

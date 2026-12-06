@@ -324,7 +324,7 @@ fn focus_and_activate_add_provider(window: &mut VisualTestContext, key: &str) {
         }
     }
     assert!(focused, "Add provider is keyboard focusable");
-    let keystroke = Keystroke::parse(key).expect("valid button activation key");
+    let keystroke = crate::keymap::parse_chord(key).expect("valid button activation key");
     window.simulate_event(KeyDownEvent {
         keystroke: keystroke.clone(),
         is_held: false,
@@ -442,7 +442,7 @@ fn focus_and_activate_control(window: &mut VisualTestContext, label: &str) {
                 .any(|snapshot| snapshot.label() == Some(label) && snapshot.focused() == Some(true))
         });
         if focused {
-            let keystroke = Keystroke::parse("enter").unwrap();
+            let keystroke = crate::keymap::parse_chord("enter").unwrap();
             window.simulate_event(KeyDownEvent {
                 keystroke: keystroke.clone(),
                 is_held: false,

@@ -109,7 +109,6 @@ impl RoutinesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use gpui_component::WindowExt as _;
         if visible {
             if let Some((None, intent)) = self.delete_dialog.as_ref() {
                 self.mount_delete_dialog(intent.clone(), window, cx);
@@ -127,7 +126,6 @@ impl RoutinesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use gpui_component::WindowExt as _;
         let mounted = Rc::new(std::cell::RefCell::new(None::<FocusHandle>));
         let slot = mounted.clone();
         let rendered_intent = intent.clone();
@@ -205,7 +203,6 @@ impl RoutinesView {
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 if cancel_current(this) {
-                                    use gpui_component::WindowExt as _;
                                     this.confirm_delete = None;
                                     this.delete_dialog = None;
                                     window.close_owned_dialog(&cancel_owner, cx);
@@ -225,7 +222,6 @@ impl RoutinesView {
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 if current(this) {
-                                    use gpui_component::WindowExt as _;
                                     this.delete_dialog = None;
                                     window.close_owned_dialog(&confirm_owner, cx);
                                     this.confirm_delete(cx);

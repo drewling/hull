@@ -599,7 +599,6 @@ impl RoutinesView {
             if let Some((retry, owner, failure)) = outcome {
                 cx.update_window(window_handle, |_, window, cx| {
                     if let Some(owner) = owner {
-                        use gpui_component::WindowExt as _;
                         window.close_owned_dialog(&owner, cx);
                     }
                     if let Some(retry) = retry {

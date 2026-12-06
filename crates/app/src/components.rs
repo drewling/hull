@@ -263,7 +263,7 @@ pub(crate) fn popup_fallback_scroll(
 pub(crate) fn wheel_moved_scroll(
     scroll: &gpui::ScrollHandle,
     fallback: &(gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
-    event: &gpui::ScrollWheelEvent,
+    event: &gpui::ScrollEvent,
     window: &gpui::Window,
 ) -> bool {
     let scroll = if fallback.1.get() {

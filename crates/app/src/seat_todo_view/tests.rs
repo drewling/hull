@@ -165,7 +165,7 @@ async fn scrolling_work_plan_loads_next_page_without_a_button(test_cx: &mut gpui
         );
         view.read(cx).plan_scroll.bounds().center()
     });
-    window.simulate_event(gpui::ScrollWheelEvent {
+    window.simulate_event(gpui::ScrollEvent {
         position,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1000.))),
         ..Default::default()

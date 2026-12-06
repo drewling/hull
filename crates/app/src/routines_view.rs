@@ -558,7 +558,6 @@ impl RoutinesView {
             window.remove_toast1::<Self>(paging::TOAST_ID, cx);
             self.editor_open = false;
             if let Some((Some(owner), _)) = self.editor_dialog.take() {
-                use gpui_component::WindowExt as _;
                 window.close_owned_dialog(&owner, cx);
             }
             self.editing = None;
@@ -572,7 +571,6 @@ impl RoutinesView {
             self.pending_author = None;
             self.confirm_delete = None;
             if let Some((Some(owner), _)) = self.delete_dialog.take() {
-                use gpui_component::WindowExt as _;
                 window.close_owned_dialog(&owner, cx);
             }
             self.mutation_busy = false;

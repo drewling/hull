@@ -60,7 +60,6 @@ impl SeatView {
                 &self.file_tree_resize_focus,
             ),
         };
-        let focused = focus.is_focused(window);
         let focus = focus.clone();
         let owner = match divider {
             FileDivider::Viewer => Some(self.file_viewer_resize_owner.clone()),
@@ -100,9 +99,7 @@ impl SeatView {
                             id,
                             gpui::Axis::Horizontal,
                         )
-                        .with_appearance(gpui_component::resizable::resize_handle_appearance(
-                            focused && window.last_input_was_keyboard(),
-                        ))
+                        .with_appearance(gpui_component::resizable::resize_handle_appearance())
                         .debug_selector(move || id.to_owned())
                         .on_mouse_down(
                             gpui::MouseButton::Left,

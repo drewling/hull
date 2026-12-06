@@ -2,7 +2,7 @@ use super::*;
 use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
 use gpui::{Focusable as _, px};
-use gpui_component::{WindowExt as _, dialog::DialogFooter};
+use gpui_component::dialog::DialogFooter;
 
 impl AppShell {
     pub(super) fn retry_project_rename(

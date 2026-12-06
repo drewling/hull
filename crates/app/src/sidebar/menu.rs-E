@@ -1,0 +1,410 @@
+use gpui::{
+    Anchor, AnyElement, Context, DismissEvent, Focusable as _, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Styled, WeakEntity, div, prelude::*, px, svg,
+};
+use gpui_component::button::Button;
+use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_component::{
+    Disableable, FocusableExt as _, Icon, IconName, Selectable, Sizable, h_flex, popover::Popover,
+};
+
+mod switcher;
+use hull_core::ProjectId;
+pub(super) use switcher::SwitcherMenu;
+use switcher::{AddState, ProjectStatus, SwitcherData};
+pub(crate) use switcher::{OpenSwitcher, bindings as switcher_bindings};
+
+use super::{Sidebar, SidebarEvent, SidebarProps};
+use crate::sidebar::SIDEBAR_RAIL_WIDTH;
+use crate::theme::{
+    ActiveHullTheme as _, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, spacing,
+};
+
+const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
+const SIDEBAR_HEADER_GAP: f32 = 8.0;
+const SIDEBAR_COMPACT_SWITCHER_WIDTH: f32 = 45.0;
+const SIDEBAR_MARK_BOX_SIZE: f32 = 20.0;
+const SIDEBAR_MARK_GLYPH_SIZE: f32 = 12.0;
+const SIDEBAR_WORDMARK_SIZE: f32 = 13.0;
+
+impl Sidebar {
+    pub(super) fn switcher(
+        &self,
+        props: &SidebarProps,
+        width: f32,
+        wrapper_focused: bool,
+        return_focus: &gpui::FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let menu_open = self.switcher_open;
+        let projects = self
+            .projects
+            .iter()
+            .filter(|project| project.archived_at.is_none())
+            .map(|project| (project.id, project.name.clone()))
+            .collect::<Vec<_>>();
+        let button = switcher_button(props, width, menu_open, wrapper_focused, cx);
+        let weak = cx.weak_entity();
+        let data = SwitcherData {
+            projects,
+            selected: props.selected_project,
+            status: if self.loading_offset.is_some_and(|offset| offset > 0) {
+                ProjectStatus::LoadingMore
+            } else if self.loading || self.refreshing || self.data.is_none() {
+                ProjectStatus::Loading
+            } else if self.error {
+                ProjectStatus::Failed(
+                    if self.failed_offset.is_some_and(|offset| offset > 0)
+                        || self.projects.is_empty()
+                    {
+                        "Couldn't load projects."
+                    } else {
+                        "Couldn't refresh projects"
+                    },
+                )
+            } else {
+                ProjectStatus::Ready
+            },
+            next_offset: self.next_offset,
+            failed_offset: self.failed_offset,
+            host: self.data.clone(),
+            add: if props.command_busy {
+                AddState::Busy
+            } else {
+                AddState::Ready
+            },
+        };
+        let menu_sidebar = weak.clone();
+        let return_focus = return_focus.clone();
+        let content_menu = self.switcher_menu.clone();
+        let open_menu = self.switcher_menu.clone();
+        let fallback_scroll = self
+            .switcher_menu
+            .borrow()
+            .as_ref()
+            .map(|menu| menu.read(cx).fallback_scroll.clone())
+            .unwrap_or_default();
+        let content_scroll = fallback_scroll.clone();
+        Popover::new("hull-project-switcher-popover")
+            .fallback_active(fallback_scroll.1)
+            .constrain_height(true)
+            .minimum_chrome_height(px(switcher::ROW_HEIGHT * 3. + spacing::XXS * 2. + 3.))
+            .appearance(false)
+            .trigger(button)
+            .anchor(Anchor::TopLeft)
+            .open(menu_open)
+            .content(move |_, window, cx| {
+                if let Some(menu) = content_menu.borrow().clone() {
+                    menu.update(cx, |menu, cx| menu.update_data(data.clone(), window, cx));
+                    return menu;
+                }
+                let menu = cx.new(|cx| {
+                    SwitcherMenu::new(
+                        data.clone(),
+                        menu_sidebar.clone(),
+                        return_focus.clone(),
+                        content_scroll.clone(),
+                        cx,
+                    )
+                });
+                let focus_menu = menu.downgrade();
+                let current_menu = std::rc::Rc::downgrade(&content_menu);
+                let focus_sidebar = menu_sidebar.clone();
+                let popover = cx.entity().downgrade();
+                let focus_popover = popover.clone();
+                let starting_focus = window.focused(cx);
+                let menu_id = menu.entity_id();
+                window.on_next_frame(move |window, cx| {
+                    let (Some(menu), Some(cache), Some(popover), Some(sidebar)) = (
+                        focus_menu.upgrade(),
+                        current_menu.upgrade(),
+                        focus_popover.upgrade(),
+                        focus_sidebar.upgrade(),
+                    ) else {
+                        return;
+                    };
+                    let current = cache
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|menu| menu.entity_id() == menu_id);
+                    let focus = menu.focus_handle(cx);
+                    if sidebar.read(cx).switcher_open
+                        && popover.read(cx).is_open()
+                        && current
+                        && popover.focus_handle(cx).contains(&focus, window)
+                        && window.focused(cx) == starting_focus
+                    {
+                        focus.focus(window, cx);
+                    }
+                });
+                let dismiss_menu = std::rc::Rc::downgrade(&content_menu);
+                window
+                    .subscribe(&menu, cx, move |menu, _: &DismissEvent, window, cx| {
+                        let current = dismiss_menu.upgrade().is_some_and(|cache| {
+                            cache
+                                .borrow()
+                                .as_ref()
+                                .is_some_and(|current| current.entity_id() == menu.entity_id())
+                        });
+                        if current
+                            && let Some(popover) = popover.upgrade()
+                            && popover.read(cx).is_open()
+                        {
+                            popover.update(cx, |state, cx| state.dismiss(window, cx));
+                        }
+                    })
+                    .detach();
+                *content_menu.borrow_mut() = Some(menu.clone());
+                menu
+            })
+            .on_open_change(move |open, _, cx| {
+                let open = *open;
+                if !open {
+                    *open_menu.borrow_mut() = None;
+                }
+                // The view or window may already be closed.
+                drop(weak.update(cx, |sidebar, cx| sidebar.set_switcher_open(open, cx)));
+            })
+            .into_any_element()
+    }
+}
+
+/// What one project row's actions menu needs to draw and to act.
+#[derive(Clone)]
+pub(super) struct ProjectMenu {
+    pub(super) id: ProjectId,
+    pub(super) expected: Option<hull_core::Timestamp>,
+    pub(super) busy: bool,
+    pub(super) open: bool,
+    pub(super) selected: bool,
+    pub(super) host: Option<crate::runtime_data::RuntimeHostData>,
+}
+
+pub(super) fn project_actions_button(
+    menu: ProjectMenu,
+    row_group: &str,
+    weak: &WeakEntity<Sidebar>,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let ProjectMenu {
+        id,
+        busy,
+        open,
+        selected,
+        ..
+    } = menu;
+    let (menu_weak, open_weak) = (weak.clone(), weak.clone());
+    crate::components::variant_button(
+        format!("project-menu-{id:?}"),
+        crate::components::ActionVariant::Quiet,
+    )
+    .flex_none()
+    .accessibility_label("Project actions")
+    .tooltip("Project actions")
+    .small()
+    .size(px(CONTROL_HEIGHT_SM))
+    .px_0()
+    .rounded(px(CONTROL_RADIUS))
+    .child(if busy {
+        crate::hull_spinner::hull_spinner(crate::hull_spinner::HULL_SPINNER_INLINE_SIZE, true, cx)
+            .into_any_element()
+    } else {
+        Icon::new(IconName::Ellipsis).into_any_element()
+    })
+    .disabled(busy)
+    .selected(open)
+    .group_hover(row_group.to_owned(), |style| style.opacity(1.))
+    .focus(|style| style.opacity(1.))
+    .opacity(if open || selected { 1. } else { 0. })
+    .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
+        project_actions_menu(popup, menu.clone(), &menu_weak, None)
+    })
+    .on_open_change(move |open, _, cx| {
+        let open = *open;
+        // The view or window may already be closed.
+        open_weak
+            .update(cx, |sidebar, cx| {
+                if open {
+                    sidebar.menu_project = Some(id);
+                } else if sidebar.menu_project == Some(id) {
+                    sidebar.menu_project = None;
+                }
+                cx.notify();
+            })
+            .ok();
+    })
+}
+
+pub(super) fn project_actions_menu(
+    popup: PopupMenu,
+    menu: ProjectMenu,
+    weak: &WeakEntity<Sidebar>,
+    context_focus: Option<&gpui::FocusHandle>,
+) -> PopupMenu {
+    let ProjectMenu {
+        id,
+        expected,
+        busy,
+        host,
+        ..
+    } = menu;
+    let active = expected.is_none();
+    let item = |label: &'static str,
+                event: fn(
+        ProjectId,
+        bool,
+        Option<gpui::FocusHandle>,
+        Option<hull_core::Timestamp>,
+    ) -> SidebarEvent| {
+        let weak = weak.clone();
+        let context_focus = context_focus.cloned();
+        let host = host.clone();
+        PopupMenuItem::new(label)
+            .disabled(busy)
+            .on_click(move |click, _, cx| {
+                let keyboard = matches!(click, gpui::ClickEvent::Keyboard(_));
+                // The view or window may already be closed.
+                weak.update(cx, |sidebar, cx| {
+                    let current_host = sidebar.matches_rendered_host(host.as_ref());
+                    let current_project = sidebar
+                        .projects
+                        .iter()
+                        .any(|project| project.id == id && project.archived_at == expected);
+                    let ready = sidebar
+                        .props
+                        .as_ref()
+                        .is_some_and(|props| !props.command_busy);
+                    if !current_host || !current_project || !ready {
+                        return;
+                    }
+                    let focus = if keyboard {
+                        context_focus.clone()
+                    } else {
+                        None
+                    };
+                    cx.emit(event(id, active, focus, expected));
+                })
+                .ok();
+            })
+    };
+    popup
+        .item(
+            item("Routines", |id, _, _, _| SidebarEvent::OpenRoutines(id))
+                .disabled(busy || !active),
+        )
+        .item(item("Rename", |id, _, _, _| {
+            SidebarEvent::RenameProject(id)
+        }))
+        .item(PopupMenuItem::separator())
+        .item(item(
+            if active { "Archive" } else { "Restore" },
+            |id, active, context_focus, expected| SidebarEvent::ArchiveProject {
+                id,
+                archived: active,
+                expected,
+                context_focus,
+            },
+        ))
+}
+
+fn switcher_button(
+    props: &SidebarProps,
+    width: f32,
+    menu_open: bool,
+    wrapper_focused: bool,
+    cx: &gpui::App,
+) -> Button {
+    let theme = cx.hull_theme();
+    let compact = width <= SIDEBAR_RAIL_WIDTH;
+    let trigger_width = if compact {
+        SIDEBAR_COMPACT_SWITCHER_WIDTH
+    } else {
+        width
+    };
+    let project_name = props.project_name.clone();
+    let selected = menu_open || (compact && props.switcher_active);
+    crate::components::variant_button(
+        "hull-project-switcher",
+        crate::components::ActionVariant::Quiet,
+    )
+    .w(px(trigger_width))
+    .h(px(SIDEBAR_HEADER_HEIGHT))
+    .pl(px(spacing::XXS))
+    .pr(px(spacing::XS))
+    .when(compact, |this| this.justify_center())
+    .rounded(px(CONTROL_RADIUS))
+    .justify_start()
+    .focus_ring(false)
+    .when(selected, |this| this.bg(theme.selected))
+    .when(compact, |this| this.tooltip("Project switcher"))
+    .when(!menu_open, |this| {
+        let focus_ring = crate::theme::inset_focus_ring(cx);
+        let paint = move |style: gpui::StyleRefinement| {
+            focus_ring(style.bg(if selected {
+                theme.selected
+            } else {
+                theme.hover
+            }))
+        };
+        if wrapper_focused {
+            gpui_component::StyledExt::refine_style(this, &paint(Default::default()))
+        } else {
+            this.focus_visible(paint)
+        }
+    })
+    .accessibility_label(format!(
+        "Project switcher, {project_name}. Press Command-Shift-O to open."
+    ))
+    .child(switcher_contents(props, compact, cx))
+}
+
+fn switcher_contents(props: &SidebarProps, compact: bool, cx: &gpui::App) -> impl IntoElement {
+    let theme = cx.hull_theme();
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .when(compact, gpui::Styled::justify_center)
+        .gap(px(SIDEBAR_HEADER_GAP))
+        .child(
+            div()
+                .size(px(SIDEBAR_MARK_BOX_SIZE))
+                .rounded(px(CONTROL_RADIUS))
+                .when(!compact, |tile| tile.bg(theme.raised))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    svg()
+                        .data(include_bytes!(
+                            "../../../../assets/icon/Hull.icon/Assets/icon.svg"
+                        ))
+                        .size(px(SIDEBAR_MARK_GLYPH_SIZE))
+                        .text_color(theme.text_muted),
+                ),
+        )
+        .when(compact, |this| {
+            this.child(
+                Icon::new(IconName::ChevronsUpDown)
+                    .size(px(ICON_SIZE_SM))
+                    .text_color(theme.text_faint),
+            )
+        })
+        .when(!compact, |this| {
+            this.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(SIDEBAR_WORDMARK_SIZE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(props.project_name.clone()),
+            )
+            .child(
+                Icon::new(IconName::ChevronsUpDown)
+                    .size(px(ICON_SIZE_SM))
+                    .text_color(theme.text_faint),
+            )
+        })
+}

@@ -547,9 +547,6 @@ impl SeatView {
         gpui_kit::base::Popup::new("seat-command-popup", self.composer.clone())
             .anchor(gpui::Anchor::BottomLeft)
             .offset(px(spacing::XS))
-            .constrain_height(true)
-            .minimum_chrome_height(px(crate::theme::CONTROL_HEIGHT + spacing::XS))
-            .fallback_active(self.command_fallback.1.clone())
             .on_position(move |position, _| positioned_bounds.set(Some(position.bounds)))
             .w_full()
             .when(showing, |popup| {

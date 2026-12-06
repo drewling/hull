@@ -183,7 +183,6 @@ impl Composer {
         let return_focus = trigger_focus.clone();
         gpui_kit::base::Popover::new(format!("{id}.popover"))
             .offset(px(spacing::XXS))
-            .constrain_height(true)
             .anchor(Anchor::BottomLeft)
             .trigger_with(move |open, window, cx| {
                 crate::components::inset_focus_control(

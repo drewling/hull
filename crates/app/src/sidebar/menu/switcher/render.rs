@@ -302,8 +302,8 @@ impl SwitcherMenu {
             .max_w_full()
             .map(|panel| crate::components::popup_fallback_scroll(panel, &self.fallback_scroll))
             .map(|panel| navigation(panel, cx.entity()))
-            .on_scroll_wheel(
-                cx.listener(|this, event: &gpui::ScrollWheelEvent, window, _| {
+            .on_scroll(
+                cx.listener(|this, event: &gpui::ScrollEvent, window, _| {
                     if crate::components::wheel_moved_scroll(
                         &this.scroll,
                         &this.fallback_scroll,

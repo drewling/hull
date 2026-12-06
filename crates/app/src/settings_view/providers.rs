@@ -350,8 +350,6 @@ impl ProviderProfiles {
                     }
                 });
             Popover::new("settings-default-model-popover")
-                .constrain_height(true)
-                .minimum_chrome_height(px(crate::theme::CONTROL_HEIGHT + spacing::SM * 2.))
                 .appearance(false)
                 .trigger(select)
                 .on_open_change(move |open, _, _| {

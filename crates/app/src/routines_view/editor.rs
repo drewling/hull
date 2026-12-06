@@ -217,7 +217,6 @@ impl RoutinesView {
     }
 
     pub(super) fn open_editor_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use gpui_component::WindowExt as _;
         if let Some((Some(owner), _)) = self.editor_dialog.take() {
             window.close_owned_dialog(&owner, cx);
         }
@@ -230,7 +229,6 @@ impl RoutinesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use gpui_component::WindowExt as _;
         if visible {
             if let Some((None, intent)) = self.editor_dialog.as_ref() {
                 self.mount_editor_dialog(intent.clone(), window, cx);
@@ -245,7 +243,6 @@ impl RoutinesView {
     }
 
     fn mount_editor_dialog(&mut self, intent: Rc<()>, window: &mut Window, cx: &mut Context<Self>) {
-        use gpui_component::WindowExt as _;
         let rendered_intent = intent.clone();
         let mounted_owner = Rc::new(std::cell::RefCell::new(None::<FocusHandle>));
         let owner_slot = mounted_owner.clone();
@@ -447,7 +444,6 @@ impl RoutinesView {
         }
         self.editor_open = false;
         if let Some((Some(owner), _)) = self.editor_dialog.take() {
-            use gpui_component::WindowExt as _;
             window.close_owned_dialog(&owner, cx);
         }
         self.editing = None;

@@ -10,7 +10,6 @@ struct ScopedPopoverHarness {
 
 impl Render for ScopedPopoverHarness {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
-        let hit_scope = self.scope.clone();
         let content_scope = self.scope.clone();
         div()
             .size_full()
@@ -25,8 +24,6 @@ impl Render for ScopedPopoverHarness {
                         .label("Open")
                         .track_focus(&self.trigger),
                     )
-                    .associated_focus(self.scope.focus())
-                    .outside_interaction(move |event, window, _| hit_scope.contains(event, window))
                     .content(move |_, _, cx| {
                         content_scope.attach(cx.weak_entity());
                         div()
