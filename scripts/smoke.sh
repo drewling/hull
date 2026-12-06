@@ -69,12 +69,13 @@ if [ "$mode" = "--real-model" ]; then
   if ! jq --arg route "$route" '
     (.routes[] | select(.id == $route)) as $selected
     | .default_route = $route
-    | .routes = [.routes[] | select(.id == $route or .id == ($selected.credential_route // "")) | if .id == $route then .effort = "low" | .max_output_tokens = 64 else . end]
+    | .routes = [.routes[] | select(.id == $route or .id == ($selected.credential_route // "")) | if .id == $route then .effort = "low" | .max_output_tokens = 2048 else . end]
   ' "$route_file" > "$D/data/provider-routes.json" 2>/dev/null; then
     echo "real-model smoke could not prepare its scratch route" >&2
     exit 2
   fi
   cp "$auth_file" "$D/data/provider-auth.json"
+  cp "$HOME_DATA/credentials.json" "$D/data/credentials.json"
   # OAuth sessions live in credentials.json beside the profile metadata; without it the run fails sign-in.
   [ ! -f "$HOME_DATA/credentials.json" ] || install -m 600 "$HOME_DATA/credentials.json" "$D/data/credentials.json"
   commit=$(git -C "$REPO" rev-parse HEAD)
@@ -83,7 +84,7 @@ if [ "$mode" = "--real-model" ]; then
   rm -f "$D/data/credentials.json"
   if [ "$ran" -eq 0 ]; then
     if grep -Fq 'HULL-P4-03-SMOKE-OK' "$D/model.out"; then
-      echo "PASS real-model smoke commit=$commit model=$model host=$host effort=low max_output_tokens=64"
+      echo "PASS real-model smoke commit=$commit model=$model host=$host effort=low max_output_tokens=2048"
     else
       echo "FAIL real-model smoke: marker_missing; provider receipt unknown; not retried" >&2
       exit 1
