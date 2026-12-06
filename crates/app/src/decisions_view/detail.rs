@@ -276,6 +276,7 @@ impl DecisionsView {
         if !self.inline {
             let source = div()
                 .flex()
+                .min_w_0()
                 .items_center()
                 .gap(px(spacing::XS))
                 .text_size(px(META_SIZE))
@@ -287,7 +288,12 @@ impl DecisionsView {
                     &self.state.seat_names,
                     cx,
                 ))
-                .child(format!("{requester} · {project}"));
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(format!("{requester} · {project}")),
+                );
             content = if requester_available && !answered {
                 content.child(
                     crate::components::focus_reveal_region(
@@ -306,6 +312,7 @@ impl DecisionsView {
                         .tooltip(format!("Open {requester}"))
                         .h(px(ICON_SIZE))
                         .px_0()
+                        .min_w_0()
                         .child(source)
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(OpenRequestingSeat {
