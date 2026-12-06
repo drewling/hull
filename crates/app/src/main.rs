@@ -192,6 +192,13 @@ fn main() {
         .run(move |cx: &mut App| {
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
+            cx.set_global(gpui_component::dialog::DialogSurfaceOverlay(
+                |id, amount| {
+                    gpui::IntoElement::into_any_element(
+                        composer_pill::control_glass::entrance_blur(id, amount),
+                    )
+                },
+            ));
             content_region::ContentRegion::register(cx);
             toast_stack::ToastLayer::register(cx);
             #[cfg(target_os = "macos")]
