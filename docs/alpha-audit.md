@@ -50,7 +50,6 @@ Why: the layout lint reports zero problems but the structure lint, which nobody 
 
 Why: production Rust is about 165,000 lines, with another 150,000 of tests. The reference agent's loop passes through about 5 hops from prompt to provider; Hull's passes through about 11, across an app-side data adapter, three wrapper chains and several admission layers. `docs/RUST.md` already says this machinery is off by default. Each task below deletes one piece of it. Read `references/pi-rust/crates/pi-agent/src/agent_loop.rs` first for the target shape. Tasks are ordered safest first.
 
-- **D8. Inbox data (remainder).** Decisions are always user-held, so the route, hop and holder columns, the `InProgressElsewhere` filter and the "Hull is handling" inbox group are gone. Still to do: drop the `decisions` columns nothing reads (`ambiguous_triage_json`, `review_links_json`, `blocked_json`, `proposal_json` and others), keeping what the inbox shows and Away triage needs. Keep the Away rules in `AGENTS.md`.
 - **D12. Tests.** After each task above, delete tests that only pinned the removed machinery. Then review the largest app test files (`shell/chrome_tests.rs`, `startup_tests`, `seat_view/tests/send.rs`, `transcript/tests/history.rs`) and keep only tests of user behaviour.
 
 ## E. Match the app to FigCraft
