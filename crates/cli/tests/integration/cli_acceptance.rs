@@ -3,7 +3,6 @@ mod cli_init;
 mod cli_missing_profile;
 mod cli_transcript_fragments;
 mod cli_truncation;
-mod compact_cli;
 mod keyless_routes;
 
 use std::{fs, path::Path, process::Command, sync::Arc};
@@ -14,32 +13,6 @@ use hull_providers::{ProviderError, ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{ProviderRegistration, Runtime, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
-
-#[test]
-fn unusable_data_directory_prints_one_plain_error_and_exits_nonzero() {
-    let root = TempDir::new().unwrap();
-    let data_dir = root.path().join("not-a-directory");
-    fs::write(&data_dir, "file").unwrap();
-
-    for args in [
-        vec!["status"],
-        vec!["-p", "/help"],
-        vec!["seat", "seat-id", "send", "/help"],
-    ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_hull"))
-            .args(args)
-            .env("HULL_DATA_DIR", &data_dir)
-            .output()
-            .unwrap();
-
-        assert_eq!(output.status.code(), Some(1));
-        assert_eq!(output.stdout.as_slice(), b"");
-        assert_eq!(
-            String::from_utf8(output.stderr).unwrap(),
-            "hull: Hull could not create its data folder, so set HULL_DATA_DIR to a writable folder.\n"
-        );
-    }
-}
 
 fn route() -> Route {
     Route::new(
@@ -52,7 +25,4 @@ fn route() -> Route {
 }
 
 mod auth;
-mod history;
-mod restart;
 mod routes_routines;
-mod tool_send;

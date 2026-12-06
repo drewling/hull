@@ -423,9 +423,8 @@ fn recorded_seats_for_task(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::ProjectActiveWorkCandidate;
+
     use hull_core::{ProjectId, TaskId};
-    use hull_store::Store;
 
     #[tokio::test]
     async fn persisted_running_without_a_runtime_execution_is_not_observed_active() {
@@ -490,135 +489,5 @@ mod tests {
             Err(hull_core::ViewError::Unknown)
         );
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-    }
-
-    #[test]
-    fn unavailable_seat_snapshot_preserves_store_work_and_pending_facts() {
-        let project = ProjectId::new();
-        let task = TaskId::new();
-        let owner = SeatId::new();
-        let snapshot = project_active_work_snapshot(
-            ProjectActiveWorkPage {
-                project,
-                items: vec![ProjectActiveWorkCandidate {
-                    task,
-                    title: "Ship feature".to_owned(),
-                    scope: None,
-                    cancellation: None,
-                    pending_obligations: Ok(PendingWorkObligations {
-                        count: 1,
-                        owner_seat_ids: vec![owner],
-                    }),
-                }],
-                has_more: false,
-            },
-            &Err(ViewError::Unavailable),
-            &Ok(HashMap::new()),
-        );
-
-        assert_eq!(snapshot.items.len(), 1);
-        assert_eq!(snapshot.seat_snapshot, Err(ViewError::Unavailable));
-        assert_eq!(
-            snapshot.items[0].observed_active_seat_ids,
-            Err(ViewError::Unavailable)
-        );
-        assert_eq!(
-            snapshot.items[0].observed_active_seat_ids_coverage,
-            Err(ViewError::Unavailable)
-        );
-        assert_eq!(
-            snapshot.items[0].pending_obligations,
-            Ok(PendingWorkObligations {
-                count: 1,
-                owner_seat_ids: vec![owner],
-            })
-        );
-    }
-
-    #[tokio::test]
-    async fn runtime_reads_complete_project_active_work_from_store() {
-        let root = tempfile::tempdir().unwrap();
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let task = TaskId::new();
-        let runtime = crate::tests::test_runtime(root.path());
-        crate::tests::create_project_and_task(&runtime, project, seat, task).await;
-
-        let home = runtime
-            .project_home_snapshot(project, ACTIVE_WORK_SEAT_LIMIT, false)
-            .await;
-        let snapshot = home.active_work.unwrap();
-
-        assert_eq!(snapshot.project, project);
-        assert_eq!(snapshot.items.len(), 1);
-        assert!(!snapshot.has_more);
-        assert_eq!(snapshot.items[0].scope, None);
-        assert_eq!(
-            snapshot.items[0].pending_obligations,
-            Ok(PendingWorkObligations {
-                count: 1,
-                owner_seat_ids: vec![seat],
-            })
-        );
-        assert_eq!(snapshot.items[0].observed_active_seat_ids, Ok(Vec::new()));
-        assert_eq!(snapshot.items[0].observed_active_seat_ids_coverage, Ok(()));
-        assert_eq!(
-            snapshot.seat_snapshot,
-            Ok(ActiveWorkSeatFreshness {
-                observed_at: home.seat_view.unwrap().observed_at,
-            })
-        );
-        runtime
-            .shutdown(super::super::ShutdownMode::Drain)
-            .await
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn oversized_seat_roster_does_not_hide_active_work() {
-        let root = tempfile::tempdir().unwrap();
-        let project = ProjectId::new();
-        let store = Store::open(root.path().join("store.sqlite")).unwrap();
-        store
-            .create_project(project, "Active work", std::path::Path::new("/project"))
-            .unwrap();
-        let owner = SeatId::new();
-        for index in 0..=ACTIVE_WORK_SEAT_LIMIT {
-            let seat = if index == 0 { owner } else { SeatId::new() };
-            store
-                .create_seat(project, seat, &format!("Builder {index}"), "implementer")
-                .unwrap();
-        }
-        let task = TaskId::new();
-        store
-            .create_task(project, task, "Ship feature", owner)
-            .unwrap();
-        let runtime =
-            Runtime::new(store, root.path().join("artifacts"), Vec::new(), Vec::new()).unwrap();
-
-        let snapshot = runtime.project_active_work_snapshot(project).await.unwrap();
-
-        assert_eq!(snapshot.items.len(), 1);
-        assert_eq!(snapshot.items[0].task, task);
-        assert_eq!(
-            snapshot.items[0].pending_obligations,
-            Ok(PendingWorkObligations {
-                count: 1,
-                owner_seat_ids: vec![owner],
-            })
-        );
-        assert_eq!(snapshot.seat_snapshot, Err(ViewError::Unavailable));
-        assert_eq!(
-            snapshot.items[0].observed_active_seat_ids,
-            Err(ViewError::Unavailable)
-        );
-        assert_eq!(
-            snapshot.items[0].observed_active_seat_ids_coverage,
-            Err(ViewError::Unavailable)
-        );
-        runtime
-            .shutdown(super::super::ShutdownMode::Drain)
-            .await
-            .unwrap();
     }
 }

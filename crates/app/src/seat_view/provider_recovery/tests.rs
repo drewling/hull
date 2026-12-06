@@ -254,7 +254,7 @@ fn option(route: &str, provider_name: &'static str) -> ProviderConnectionOption 
 }
 
 #[test]
-fn no_route_with_profiles_offers_one_connect_action_to_settings() {
+fn provider_recovery_feedback_offers_the_matching_action_and_blocks_send() {
     let options = vec![
         option("openai_siwc", "OpenAI"),
         option("anthropic_subscription_oauth", "Anthropic"),
@@ -266,24 +266,7 @@ fn no_route_with_profiles_offers_one_connect_action_to_settings() {
     assert_eq!(feedback.action_label, "Connect");
     assert_eq!(feedback.actions, vec![Action::ConnectNoRoute]);
     assert!(feedback.blocks_send);
-}
 
-#[test]
-fn no_route_without_profiles_still_offers_connect_to_settings() {
-    let feedback = from_status(&ProviderRecoveryStatus::NoRoute, &[], false)
-        .expect("missing route has recovery guidance");
-
-    assert_eq!(feedback.action_label, "Connect");
-    assert_eq!(feedback.actions, vec![Action::ConnectNoRoute]);
-    assert!(feedback.blocks_send);
-}
-
-#[test]
-fn missing_credentials_with_profile_offers_connect_to_settings() {
-    let options = vec![
-        option("openai_siwc", "OpenAI"),
-        option("anthropic_subscription_oauth", "Anthropic"),
-    ];
     let feedback = from_status(
         &ProviderRecoveryStatus::CredentialsMissing {
             route_id: RouteId::from("anthropic_subscription_oauth"),
@@ -294,117 +277,11 @@ fn missing_credentials_with_profile_offers_connect_to_settings() {
         false,
     )
     .expect("missing credentials have recovery guidance");
-
     assert_eq!(feedback.message, "Connect Anthropic to start work.");
     assert_eq!(feedback.action_label, "Connect");
     assert_eq!(feedback.actions, vec![Action::OpenProviders]);
     assert!(feedback.blocks_send);
-}
 
-#[test]
-fn missing_credentials_for_removed_profile_offers_settings_refresh() {
-    let feedback = from_status(
-        &ProviderRecoveryStatus::CredentialsMissing {
-            route_id: RouteId::from("anthropic_subscription_oauth"),
-            provider: AuthProvider::Anthropic,
-            provider_name: "Anthropic",
-        },
-        &[],
-        false,
-    )
-    .expect("stale route needs a refresh path");
-
-    assert_eq!(feedback.message, "Anthropic profile is unavailable.");
-    assert_eq!(feedback.action_label, "Refresh settings");
-    assert_eq!(feedback.actions, vec![Action::Refresh]);
-    assert!(feedback.blocks_send);
-}
-
-#[test]
-fn configured_credentials_do_not_claim_live_provider_availability() {
-    assert!(
-        from_status(
-            &ProviderRecoveryStatus::Configured {
-                route_id: RouteId::from("openai_siwc"),
-                provider_name: "OpenAI",
-                has_credential_metadata: true,
-            },
-            &[],
-            false,
-        )
-        .is_none()
-    );
-}
-
-#[test]
-fn configured_route_without_hull_credential_metadata_is_not_assumed_blocked() {
-    assert!(
-        from_status(
-            &ProviderRecoveryStatus::Configured {
-                route_id: RouteId::from("custom_api_key_route"),
-                provider_name: "Custom provider",
-                has_credential_metadata: false,
-            },
-            &[],
-            false,
-        )
-        .is_none()
-    );
-}
-
-#[test]
-fn unavailable_route_with_profiles_offers_connect_to_settings() {
-    let options = vec![option("anthropic_subscription_oauth", "Anthropic")];
-    let feedback = from_status(
-        &ProviderRecoveryStatus::Unavailable {
-            reason: "The selected model is unavailable. Refresh provider settings and try again.",
-        },
-        &options,
-        false,
-    )
-    .expect("unavailable route has recovery guidance");
-
-    assert_eq!(feedback.message, "Selected model unavailable.");
-    assert_eq!(feedback.action_label, "Connect");
-    assert_eq!(feedback.actions, vec![Action::OpenProviders]);
-    assert!(feedback.blocks_send);
-}
-
-#[test]
-fn unavailable_model_without_profiles_keeps_refresh_action() {
-    let feedback = from_status(
-        &ProviderRecoveryStatus::Unavailable {
-            reason: "The selected model is unavailable. Refresh provider settings and try again.",
-        },
-        &[],
-        false,
-    )
-    .expect("unavailable model needs recovery");
-    assert_eq!(feedback.message, "Selected model unavailable.");
-    assert_eq!(feedback.action_label, "Refresh settings");
-    assert_eq!(feedback.actions, vec![Action::Refresh]);
-    assert!(feedback.blocks_send);
-}
-
-#[test]
-fn unavailable_route_with_options_error_offers_refresh() {
-    let feedback = from_status(
-        &ProviderRecoveryStatus::Unavailable {
-            reason: "The selected model is unavailable.",
-        },
-        &[],
-        true,
-    )
-    .expect("unavailable route has recovery guidance");
-
-    assert_eq!(feedback.message, "Couldn’t read provider settings.");
-    assert_eq!(feedback.action_label, "Refresh settings");
-    assert_eq!(feedback.actions, vec![Action::Refresh]);
-    assert!(feedback.blocks_send);
-}
-
-#[test]
-fn failed_provider_check_offers_recheck_and_blocks_send() {
     for status in [
         ProviderRecoveryStatus::NoRoute,
         ProviderRecoveryStatus::Unavailable {

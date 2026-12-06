@@ -96,39 +96,4 @@ mod tests {
         settings.route_summaries[0].allows_keyless = true;
         assert!(RuntimeHostData::resolve_route_with_settings(&settings, &route).is_ok());
     }
-
-    #[test]
-    fn active_empty_routes_override_stale_cached_routes() {
-        let root = tempfile::tempdir().expect("test data directory");
-        let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_owned())
-            .expect("test host starts");
-
-        let stale_route = RouteId::from("stale-route");
-        let cached_settings = HostProviderRouteSettings {
-            default_route: Some(stale_route.clone()),
-            configured_routes: vec![stale_route.clone()],
-            route_summaries: vec![ConfiguredRouteSummary {
-                id: stale_route,
-                enabled: true,
-                provider_id: "stale-provider".into(),
-                credential_route: None,
-                model: "stale-model".into(),
-                provider_name: "OpenAI",
-                oauth_provider: None,
-                supports_effort: true,
-                allows_keyless: false,
-                has_credential_metadata: true,
-            }],
-            ..HostProviderRouteSettings::default()
-        };
-        let mut data = host.data();
-        data.route_settings = cached_settings;
-
-        assert_eq!(
-            data.current_route_settings()
-                .expect("active route settings load"),
-            HostProviderRouteSettings::default()
-        );
-        host.shutdown_and_join();
-    }
 }

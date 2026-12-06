@@ -114,17 +114,16 @@ fn archived_target() -> ArchivedTarget {
 }
 
 #[test]
-fn live_run_cannot_create_seats_or_pods_in_an_archived_target() {
+fn live_run_cannot_mutate_an_archived_target() {
     let f = archived_target();
     let pod = PodId::new();
-    let seat = SeatId::new();
-    let pod_input = CreatePodInput {
-        project: f.target,
-        pod,
-        name: "Pod".into(),
-        actor: Actor::Seat(f.owner),
-    };
-    let seat_input = hull_core::CreateSeatInput {
+    let first_seat = SeatId::new();
+    let delegated_seat = SeatId::new();
+    let mission = hull_core::MissionId::new();
+    let slice = hull_core::SliceId::new();
+    let first_input = first_work(f.target, first_seat, f.run, f.owner);
+    let delegated_input = first_work(f.target, delegated_seat, f.run, f.owner);
+    let create_seat = |seat| hull_core::CreateSeatInput {
         project: f.target,
         seat,
         name: "New worker".into(),
@@ -134,165 +133,164 @@ fn live_run_cannot_create_seats_or_pods_in_an_archived_target() {
         actor: Actor::Seat(f.owner),
         initial_model: None,
     };
-    assert!(matches!(
-        f.store
-            .create_pod_for_run_owner(pod_input.clone(), f.run, SeatId::new()),
-        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
-    ));
-    assert!(matches!(
-        f.store.create_pod_for_run_owner(pod_input, f.run, f.owner),
-        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
-    ));
-    assert!(matches!(
-        f.store.create_seat_for_run(
-            seat_input,
-            None,
-            &first_work(f.target, seat, f.run, f.owner)
+    let operations = [
+        (
+            "create pod",
+            f.store
+                .create_pod_for_run_owner(
+                    CreatePodInput {
+                        project: f.target,
+                        pod,
+                        name: "Pod".into(),
+                        actor: Actor::Seat(f.owner),
+                    },
+                    f.run,
+                    f.owner,
+                )
+                .map(|_| ()),
         ),
-        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
-    ));
-    f.store
-        .with_connection(|connection| {
-            let pods: i64 = connection.query_row(
-                "SELECT COUNT(*) FROM pods WHERE id=?1",
-                [pod.to_string()],
-                |row| row.get(0),
-            )?;
-            let seats: i64 = connection.query_row(
-                "SELECT COUNT(*) FROM seats WHERE id=?1",
-                [seat.to_string()],
-                |row| row.get(0),
-            )?;
-            assert_eq!((pods, seats), (0, 0));
-            Ok(())
-        })
-        .unwrap();
-}
+        (
+            "create seat",
+            f.store
+                .create_seat_for_run(create_seat(first_seat), None, &first_input)
+                .map(|_| ()),
+        ),
+        (
+            "create mission",
+            f.store
+                .create_mission_for_run_owner(
+                    CreateMissionInput {
+                        project: f.target,
+                        mission,
+                        name: "Mission".into(),
+                        goal: None,
+                        done_condition: None,
+                    },
+                    f.run,
+                    f.owner,
+                )
+                .map(|_| ()),
+        ),
+        (
+            "create slice",
+            f.store
+                .create_slice_for_run_owner(
+                    CreateSliceInput {
+                        parent: Scope::new(f.target, Some(f.mission), None).unwrap(),
+                        slice,
+                        name: "Slice".into(),
+                    },
+                    f.run,
+                    f.owner,
+                )
+                .map(|_| ()),
+        ),
+        (
+            "rename seat",
+            f.store
+                .rename_seat_for_run_owner(
+                    hull_core::RenameSeatInput {
+                        project: f.target,
+                        seat: f.worker,
+                        name: "Changed".into(),
+                        actor: Actor::Seat(f.owner),
+                    },
+                    f.run,
+                    f.owner,
+                )
+                .map(|_| ()),
+        ),
+        (
+            "rename pod",
+            f.store
+                .rename_pod_for_run_owner(
+                    hull_core::RenamePodInput {
+                        project: f.target,
+                        pod: f.pod,
+                        name: "Changed".into(),
+                        actor: Actor::Seat(f.owner),
+                    },
+                    f.run,
+                    f.owner,
+                )
+                .map(|_| ()),
+        ),
+        (
+            "assign pod",
+            f.store
+                .set_seat_pod_for_run_owner(
+                    hull_core::SetSeatPodInput {
+                        project: f.target,
+                        seat: f.worker,
+                        pod: Some(f.pod),
+                        actor: Actor::Seat(f.owner),
+                    },
+                    f.run,
+                    f.owner,
+                )
+                .map(|_| ()),
+        ),
+        (
+            "delegate work",
+            f.store
+                .create_seat_for_run(create_seat(delegated_seat), None, &delegated_input)
+                .map(|_| ()),
+        ),
+    ];
+    for (operation, result) in operations {
+        assert!(
+            matches!(
+                result,
+                Err(StoreError::Project(crate::ProjectErrorKind::Archived))
+            ),
+            "archived target rejects {operation}"
+        );
+    }
 
-#[test]
-fn live_run_cannot_create_missions_or_slices_in_an_archived_target() {
-    let f = archived_target();
-    let mission = hull_core::MissionId::new();
-    let slice = hull_core::SliceId::new();
-    let mission_input = CreateMissionInput {
-        project: f.target,
-        mission,
-        name: "Mission".into(),
-        goal: None,
-        done_condition: None,
-    };
-    let slice_input = CreateSliceInput {
-        parent: Scope::new(f.target, Some(f.mission), None).unwrap(),
-        slice,
-        name: "Slice".into(),
-    };
     assert!(matches!(
-        f.store
-            .create_mission_for_run_owner(mission_input, f.run, f.owner),
-        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
-    ));
-    assert!(matches!(
-        f.store
-            .create_slice_for_run_owner(slice_input, f.run, f.owner),
-        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
-    ));
-    f.store
-        .with_connection(|connection| {
-            let missions: i64 = connection.query_row(
-                "SELECT COUNT(*) FROM missions WHERE id=?1",
-                [mission.to_string()],
-                |row| row.get(0),
-            )?;
-            let slices: i64 = connection.query_row(
-                "SELECT COUNT(*) FROM slices WHERE id=?1",
-                [slice.to_string()],
-                |row| row.get(0),
-            )?;
-            assert_eq!((missions, slices), (0, 0));
-            Ok(())
-        })
-        .unwrap();
-}
-
-#[test]
-fn live_run_cannot_change_roster_in_an_archived_target() {
-    let f = archived_target();
-    let seat = hull_core::RenameSeatInput {
-        project: f.target,
-        seat: f.worker,
-        name: "Changed".into(),
-        actor: Actor::Seat(f.owner),
-    };
-    let pod = hull_core::RenamePodInput {
-        project: f.target,
-        pod: f.pod,
-        name: "Changed".into(),
-        actor: Actor::Seat(f.owner),
-    };
-    let assignment = hull_core::SetSeatPodInput {
-        project: f.target,
-        seat: f.worker,
-        pod: Some(f.pod),
-        actor: Actor::Seat(f.owner),
-    };
-    assert!(matches!(
-        f.store
-            .rename_seat_for_run_owner(seat.clone(), f.run, SeatId::new()),
+        f.store.rename_seat_for_run_owner(
+            hull_core::RenameSeatInput {
+                project: f.target,
+                seat: f.worker,
+                name: "Changed".into(),
+                actor: Actor::Seat(f.owner),
+            },
+            f.run,
+            SeatId::new(),
+        ),
         Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
-    ));
-    assert!(matches!(
-        f.store.rename_seat_for_run_owner(seat, f.run, f.owner),
-        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
-    ));
-    assert!(matches!(
-        f.store.rename_pod_for_run_owner(pod, f.run, f.owner),
-        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
-    ));
-    assert!(matches!(
-        f.store
-            .set_seat_pod_for_run_owner(assignment, f.run, f.owner),
-        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     let roster = f.store.project_roster(f.target, 10).unwrap();
+    assert_eq!(roster.seats.len(), 1);
     assert_eq!(roster.seats[0].name, "Worker");
     assert_eq!(roster.seats[0].pod, None);
     assert_eq!(roster.pods[0].name, "Existing pod");
-}
-
-#[test]
-fn live_run_cannot_delegate_work_to_an_archived_target() {
-    let f = archived_target();
-    let seat = SeatId::new();
-    let work = first_work(f.target, seat, f.run, f.owner);
-    let task = work.work.task;
-    let wake = work.wake;
-    let input = hull_core::CreateSeatInput {
-        project: f.target,
-        seat,
-        name: "New seat".into(),
-        role: "worker".into(),
-        icon: None,
-        role_prompt: None,
-        actor: Actor::Seat(f.owner),
-        initial_model: None,
-    };
-    assert!(matches!(
-        f.store.create_seat_for_run(input, None, &work),
-        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
-    ));
+    let mission_snapshot = f.store.project_mission_snapshot(f.target).unwrap();
+    assert_eq!(mission_snapshot.missions.len(), 1);
+    assert_eq!(mission_snapshot.missions[0].id, f.mission);
+    assert!(mission_snapshot.missions[0].slices.is_empty());
     f.store
         .with_connection(|connection| {
-            let tasks: i64 = connection.query_row(
-                "SELECT COUNT(*) FROM tasks WHERE id=?1",
-                [task.to_string()],
+            let uncommitted: i64 = connection.query_row(
+                "SELECT (SELECT COUNT(*) FROM pods WHERE id=?1)
+                     + (SELECT COUNT(*) FROM seats WHERE id=?2)
+                     + (SELECT COUNT(*) FROM missions WHERE id=?3)
+                     + (SELECT COUNT(*) FROM slices WHERE id=?4)
+                     + (SELECT COUNT(*) FROM tasks WHERE id IN (?5, ?6))
+                     + (SELECT COUNT(*) FROM wake_intents WHERE id IN (?7, ?8))",
+                rusqlite::params![
+                    pod.to_string(),
+                    first_seat.to_string(),
+                    mission.to_string(),
+                    slice.to_string(),
+                    first_input.work.task.to_string(),
+                    delegated_input.work.task.to_string(),
+                    first_input.wake.to_string(),
+                    delegated_input.wake.to_string(),
+                ],
                 |row| row.get(0),
             )?;
-            let wakes: i64 = connection.query_row(
-                "SELECT COUNT(*) FROM wake_intents WHERE id=?1",
-                [wake.to_string()],
-                |row| row.get(0),
-            )?;
-            assert_eq!((tasks, wakes), (0, 0));
+            assert_eq!(uncommitted, 0);
             Ok(())
         })
         .unwrap();

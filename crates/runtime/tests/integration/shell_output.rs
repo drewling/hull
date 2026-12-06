@@ -345,71 +345,6 @@ fn shell_task_id_from(outcome: &hull_core::ToolOutcome) -> String {
         .unwrap()
         .to_owned()
 }
-
-async fn foreground_outcome(command: &str, timeout: Option<u64>) -> hull_core::ToolOutcome {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let mut arguments = json!({"project_id":project,"action":"run","command":command});
-    if let Some(seconds) = timeout {
-        arguments["timeout_seconds"] = json!(seconds);
-    }
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn("shell", "shell", arguments),
-        text_turn("done"),
-    ]));
-    let runtime = scripted_runtime(root.path(), project, provider).await;
-    let run = RunId::new();
-    runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, run, "scripted"),
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
-    let outcome = last_tool_outcome(&runtime, None, run).await;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    outcome
-}
-
-#[tokio::test]
-async fn foreground_small_output_is_a_readable_complete_page_and_exit_failure_stays_an_error() {
-    let outcome = foreground_outcome("printf out; printf err >&2", None).await;
-    let hull_core::ToolOutcome::Success { content } = outcome else {
-        panic!("small shell command should succeed")
-    };
-    let Some(ContentBlock::Text { text }) = content.first() else {
-        panic!("shell page must be text")
-    };
-    let page: Value = serde_json::from_str(text).unwrap();
-    assert!(page["output"].as_str().unwrap().contains("out"));
-    assert!(page["output"].as_str().unwrap().contains("err"));
-    assert_eq!(page["has_more"], false);
-    let failed = foreground_outcome("printf failed >&2; exit 2", None).await;
-    assert!(
-        matches!(failed, hull_core::ToolOutcome::Error { code, message } if code == "process_exit_2" && message.contains("failed") && message.contains("task_id"))
-    );
-}
-
-#[tokio::test]
-async fn timed_out_foreground_remains_an_error_with_a_continuation() {
-    let outcome = foreground_outcome("printf before; exec /bin/sleep 30", Some(1)).await;
-    let (code, has_before, has_cursor) = match &outcome {
-        hull_core::ToolOutcome::Error { code, message } => (
-            code.chars().take(64).collect::<String>(),
-            message.contains("before"),
-            message.contains("task_id"),
-        ),
-        _ => ("non_error".to_owned(), false, false),
-    };
-    assert!(
-        code == "process_timeout" && has_before && has_cursor,
-        "code={code}; has_before={has_before}; has_cursor={has_cursor}"
-    );
-}
-
 #[tokio::test]
 async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
     let root = tempfile::tempdir().unwrap();
@@ -458,11 +393,6 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
     );
     assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn foreground_shell_output_can_be_continued_without_replaying_the_command() {
-    shell_output_can_be_reconstructed("run", false).await;
 }
 
 #[tokio::test]

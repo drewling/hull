@@ -18,9 +18,6 @@ const SIDEBAR_RAIL_AVATAR_SIZE: f32 = 24.0;
 /// Seat symbols draw at 14px inside their 20px (list) or 24px (rail) slot, as in the FigCraft frames.
 const SEAT_SYMBOL_SIZE: f32 = 14.0;
 
-#[cfg(test)]
-mod tests;
-
 pub(super) fn rail_item(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

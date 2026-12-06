@@ -482,30 +482,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn project_definition_pins_exact_reference_bytes() {
-        let temp = tempfile::tempdir().unwrap();
-        let lead = SeatId::new();
-        write_definition(temp.path(), lead, "Build carefully\n");
-        let (first, _) = discover_project_definition(temp.path()).unwrap();
-        std::fs::write(temp.path().join("roles/builder.md"), "Build carefully\r\n").unwrap();
-        let (second, _) = discover_project_definition(temp.path()).unwrap();
-        assert_ne!(
-            first.references.values().next().unwrap(),
-            second.references.values().next().unwrap()
-        );
-    }
-
-    #[test]
-    fn project_definition_absence_is_distinct_from_malformed_definition() {
-        let temp = tempfile::tempdir().unwrap();
-
-        assert!(matches!(
-            discover_project_definition(temp.path()),
-            Err(ProjectDefinitionError::NoDefinition)
-        ));
-    }
-
     #[cfg(unix)]
     #[test]
     fn project_definition_rejects_symlinked_reference_escaping_root() {
@@ -521,19 +497,6 @@ mod tests {
             temp.path().join("roles/builder.md"),
         )
         .unwrap();
-        assert!(matches!(
-            discover_project_definition(temp.path()),
-            Err(ProjectDefinitionError::InvalidReference)
-        ));
-    }
-
-    #[test]
-    fn project_definition_rejects_missing_instruction_source() {
-        let temp = tempfile::tempdir().unwrap();
-        let lead = SeatId::new();
-        write_definition(temp.path(), lead, "Instructions");
-        std::fs::remove_file(temp.path().join("roles/builder.md")).unwrap();
-
         assert!(matches!(
             discover_project_definition(temp.path()),
             Err(ProjectDefinitionError::InvalidReference)

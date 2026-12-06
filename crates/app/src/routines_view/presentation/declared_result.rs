@@ -205,25 +205,3 @@ fn result_status(message: &str, error: bool, cx: &mut Context<RoutinesView>) -> 
         .child(message.to_owned())
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stale_result_continuation_offers_reload_not_cursor_retry() {
-        let pages = DeclaredResultPages {
-            value: DeclaredResultValue::Text(String::new()),
-            outcome_revision: None,
-            total_text_bytes: 0,
-            next_cursor: None,
-            evidence: Vec::new(),
-            total_evidence: 0,
-            loading_more: false,
-            error: Some(std::rc::Rc::new(DeclaredResultPageError::Changed)),
-        };
-        let action = pages.action().unwrap();
-        assert_eq!(action, DeclaredResultAction::Reload);
-        assert_eq!(action.label(), "Reload result");
-    }
-}

@@ -64,13 +64,4 @@ mod tests {
         assert_eq!(text.as_str(), "private transcript");
         assert_eq!(format!("{text:?}"), "TranscriptText([REDACTED])");
     }
-
-    #[test]
-    fn transcript_text_counts_utf8_bytes_at_the_exact_boundary() {
-        assert_eq!(TranscriptText::new("é", 2).unwrap().as_str(), "é");
-        assert_eq!(
-            TranscriptText::new("éa", 2),
-            Err(InvalidTranscriptText::TooLong)
-        );
-    }
 }

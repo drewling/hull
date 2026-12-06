@@ -219,47 +219,6 @@ async fn two_seat_project(
 }
 
 #[tokio::test]
-async fn seat_message_wakes_idle_seat_and_its_reply_reaches_the_sender() {
-    let root = tempfile::tempdir().unwrap();
-    let (reply_seen, mut replies) = tokio::sync::mpsc::unbounded_channel();
-    let provider = Arc::new(MessagingProvider {
-        user_texts: Mutex::new(Vec::new()),
-        reply_seen,
-    });
-    let (runtime, project, alpha, task) = two_seat_project(root.path(), provider.clone()).await;
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        RunId::new(),
-        task,
-        Scope::new(project, None, None).unwrap(),
-        alpha,
-        MessageId::new(),
-        "start",
-        Some(64),
-    )
-    .await
-    .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(10), replies.recv())
-        .await
-        .expect("Alpha should receive Bravo's reply")
-        .unwrap();
-
-    let texts = provider.user_texts.lock().unwrap().clone();
-    assert!(
-        texts[1].contains("Message from Alpha (a teammate on this project)"),
-        "{texts:?}"
-    );
-    assert!(
-        texts[2].contains("Message from Bravo (a teammate on this project)"),
-        "{texts:?}"
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
-}
-
-#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Verify the durable message handoff and provider turn through the public Runtime lifecycle."

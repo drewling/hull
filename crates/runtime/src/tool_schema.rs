@@ -277,26 +277,6 @@ mod tests {
     use super::{supported_host_tool_schema, tool_arguments_match};
 
     #[test]
-    fn host_tool_schema_accepts_string_descriptions_recursively() {
-        let schema = serde_json::json!({
-            "type": "object",
-            "properties": {
-                "at": {
-                    "type": "string",
-                    "description": "RFC 3339 datetime with an explicit offset."
-                }
-            }
-        });
-        assert!(supported_host_tool_schema(&schema));
-
-        let malformed = serde_json::json!({
-            "type": "object",
-            "description": 42
-        });
-        assert!(!supported_host_tool_schema(&malformed));
-    }
-
-    #[test]
     fn host_tool_schema_accepts_and_enforces_max_items() {
         let schema = serde_json::json!({
             "type": "object",

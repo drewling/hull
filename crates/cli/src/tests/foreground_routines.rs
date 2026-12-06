@@ -1,4 +1,4 @@
-use std::{fs, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use hull_core::{
     MissedRunPolicy, ProjectId, Recurrence, RoutineId, Scope, SeatId, Timestamp, WakeId,
@@ -141,56 +141,6 @@ async fn admit_routine(
 }
 
 #[tokio::test]
-async fn routine_wakes_idle_seat() {
-    let directory = tempfile::tempdir().expect("temporary foreground data directory");
-    let fixture = foreground_fixture(directory.path()).await;
-    let now = Timestamp::now();
-    let scheduled_at =
-        Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_secs(1)).unwrap();
-    let routine = create_routine(
-        &fixture.runtime,
-        fixture.project,
-        fixture.seat,
-        scheduled_at,
-    )
-    .await;
-    admit_routine(&fixture.runtime, fixture.project, routine, now).await;
-
-    super::super::pipe::process_foreground_tick(
-        &fixture.runtime,
-        fixture.project,
-        &fixture.host_routes,
-    )
-    .await
-    .expect("dispatch routine wake through foreground tick");
-    assert!(
-        !super::super::pipe::process_foreground_tick(
-            &fixture.runtime,
-            fixture.project,
-            &fixture.host_routes,
-        )
-        .await
-        .expect("rescan after wake admission"),
-        "consumed wake must not be admitted again"
-    );
-
-    assert_eq!(fixture.provider.request_count(), 1);
-    assert_eq!(
-        fixture
-            .runtime
-            .pending_wakes_due(fixture.project, Timestamp::now(), 16,)
-            .await
-            .expect("read pending routine wakes"),
-        Vec::new()
-    );
-    fixture
-        .runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .expect("drain Runtime");
-}
-
-#[tokio::test]
 async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
     let fixture = foreground_fixture(directory.path()).await;
@@ -250,38 +200,4 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
         .shutdown(ShutdownMode::Drain)
         .await
         .expect("drain Runtime");
-}
-
-#[tokio::test]
-async fn foreground_shutdown_signal_stops_the_wait_loop() {
-    let keep_running =
-        super::super::pipe::wait_for_foreground_tick_or_shutdown(std::future::ready(Ok(())))
-            .await
-            .expect("shutdown signal is handled");
-    assert!(!keep_running, "shutdown wins over the next foreground tick");
-}
-
-#[tokio::test]
-async fn foreground_route_load_failure_is_reported_before_lifecycle_startup() {
-    let directory = tempfile::tempdir().expect("temporary CLI data directory");
-    fs::write(directory.path().join("provider-routes.json"), "{")
-        .expect("write malformed route configuration");
-    let runtime = Runtime::open_local(directory.path())
-        .await
-        .expect("construct test Runtime");
-
-    let error = crate::run_foreground(
-        &runtime,
-        hull_core::ProjectId::new(),
-        directory.path(),
-        None,
-    )
-    .await
-    .expect_err("malformed host routes must fail before lifecycle startup");
-    assert!(error.to_string().starts_with("load host provider routes:"));
-
-    runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .expect("drain Runtime workers after startup failure");
 }

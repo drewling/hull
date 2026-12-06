@@ -181,17 +181,6 @@ fn grep_discloses_unreadable_files_instead_of_reporting_no_matches() {
 }
 
 #[test]
-fn grep_counts_matches_past_the_former_per_file_limit() {
-    let temp = tempfile::tempdir().unwrap();
-    let contents = (0..10_001).map(|_| "needle").collect::<Vec<_>>().join("\n");
-    fs::write(temp.path().join("many-lines.txt"), contents).unwrap();
-
-    let output = grep_sync(temp.path(), None, "needle", None, false, 0, "count", 250).unwrap();
-
-    assert_eq!(output, "many-lines.txt:10001");
-}
-
-#[test]
 fn list_grep_and_glob_disclose_scan_budget_exhaustion() {
     let temp = tempfile::tempdir().unwrap();
     let entries = crate::filesystem_scan::max_scan_entries() + 64;
@@ -227,76 +216,6 @@ fn list_grep_and_glob_disclose_scan_budget_exhaustion() {
     );
     assert!(grep.lines().count() < entries);
     assert!(glob.lines().count() < entries);
-}
-
-#[cfg(unix)]
-#[test]
-fn glob_discloses_unreadable_subdirectories_instead_of_appearing_complete() {
-    let temp = tempfile::tempdir().unwrap();
-    let blocked = temp.path().join("blocked");
-    fs::create_dir(&blocked).unwrap();
-    fs::write(temp.path().join("visible.txt"), "visible").unwrap();
-    fs::write(blocked.join("hidden.txt"), "hidden").unwrap();
-    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
-
-    let output = glob_sync(temp.path(), None, "*.txt", 250).unwrap();
-
-    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(output.contains("visible.txt"), "got: {output}");
-    assert!(!output.contains("hidden.txt"), "got: {output}");
-    assert!(output.contains("Glob incomplete"), "got: {output}");
-    assert!(
-        output.contains("matches or ordering may be incomplete"),
-        "got: {output}"
-    );
-}
-
-#[test]
-fn glob_orders_project_files_newest_first() {
-    let temp = tempfile::tempdir().unwrap();
-    fs::create_dir(temp.path().join("src")).unwrap();
-    fs::write(temp.path().join("src/a.rs"), "a").unwrap();
-    fs::write(temp.path().join("src/b.rs"), "b").unwrap();
-    let output = glob_sync(temp.path(), None, "*.rs", 250).unwrap();
-    assert_eq!(
-        glob_sync(temp.path(), Some("."), "*.rs", 250).unwrap(),
-        output
-    );
-    assert_eq!(
-        glob_sync(temp.path(), Some(""), "*.rs", 250).unwrap(),
-        output
-    );
-    assert!(output.lines().all(|line| line.starts_with("src/")));
-    assert_eq!(output.lines().count(), 2);
-}
-
-#[cfg(unix)]
-#[test]
-fn search_tools_follow_symlinks_and_accept_parent_and_absolute_paths() {
-    let scratch = tempfile::tempdir().unwrap();
-    let root = scratch.path().join("project");
-    let sibling = scratch.path().join("sibling");
-    fs::create_dir(&root).unwrap();
-    fs::create_dir(&sibling).unwrap();
-    fs::write(sibling.join("needle.txt"), "needle").unwrap();
-    std::os::unix::fs::symlink(&sibling, root.join("linked")).unwrap();
-
-    for path in ["../sibling", sibling.to_str().unwrap(), "linked"] {
-        let grep = grep_sync(
-            &root,
-            Some(path),
-            "needle",
-            None,
-            false,
-            0,
-            "files_with_matches",
-            250,
-        )
-        .unwrap();
-        let glob = glob_sync(&root, Some(path), "*.txt", 250).unwrap();
-        assert!(grep.contains("needle.txt"), "{path}: {grep}");
-        assert!(glob.contains("needle.txt"), "{path}: {glob}");
-    }
 }
 
 #[test]

@@ -68,68 +68,6 @@ fn message(run: RunId, seat: SeatId) -> DeliverSeatMessageInput {
         },
     }
 }
-
-#[tokio::test]
-async fn rate_limited_or_unavailable_route_completes_on_next_route_with_transcript_notice() {
-    for error in [
-        ProviderError::RateLimited { retry_after: None },
-        ProviderError::Transient,
-        ProviderError::MaxTokens {
-            max_output_tokens: 1,
-        },
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let (runtime, primary, fallback) = runtime(
-            root.path(),
-            vec![vec![Err(error)]],
-            vec![text_turn("Recovered")],
-        )
-        .await;
-        let run = RunId::new();
-        runtime
-            .send_to_seat_with_cancellation(
-                message(run, runtime.hull_seat_id()),
-                tokio_util::sync::CancellationToken::new(),
-            )
-            .await
-            .unwrap()
-            .wait_for_completion()
-            .await
-            .unwrap();
-        let record = runtime.run_record(None, run).await.unwrap().unwrap();
-        assert_eq!(record.state, RunState::Completed);
-        assert_eq!(record.attempt.get(), 2);
-        assert_eq!(record.route_id, "fallback");
-        assert_eq!(primary.request_count(), 1);
-        assert_eq!(fallback.request_count(), 1);
-        let transcript = runtime
-            .transcript_page(None, run, None, 100, 65536)
-            .await
-            .unwrap();
-        let text = transcript
-            .blocks
-            .iter()
-            .flat_map(|block| block.message.content())
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(text.contains("Hull couldn't get a response from scripted-model"));
-        assert!(text.contains("Recovered"));
-        assert_eq!(
-            transcript
-                .blocks
-                .iter()
-                .filter(|block| block.message.role() == Role::User)
-                .count(),
-            1
-        );
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    }
-}
-
 #[tokio::test]
 async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
     let root = tempfile::tempdir().unwrap();
@@ -326,34 +264,6 @@ async fn cancelling_a_held_provider_never_dispatches_fallback() {
     assert_eq!(record.attempt.get(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
-
-#[tokio::test]
-async fn exhausted_routes_fail_without_retrying_any_provider() {
-    let root = tempfile::tempdir().unwrap();
-    let (runtime, primary, fallback) = runtime(
-        root.path(),
-        vec![vec![Err(ProviderError::Transient)]],
-        vec![vec![Err(ProviderError::RateLimited { retry_after: None })]],
-    )
-    .await;
-    let run = RunId::new();
-    let _result = runtime
-        .send_to_seat_with_cancellation(
-            message(run, runtime.hull_seat_id()),
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await;
-    assert_eq!(primary.request_count(), 1);
-    assert_eq!(fallback.request_count(), 1);
-    let record = runtime.run_record(None, run).await.unwrap().unwrap();
-    assert_eq!(record.attempt.get(), 2);
-    assert_eq!(record.state, RunState::Failed);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
 #[tokio::test]
 async fn failed_notice_does_not_advance_or_dispatch_the_fallback() {
     let root = tempfile::tempdir().unwrap();

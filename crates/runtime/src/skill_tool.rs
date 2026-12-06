@@ -63,16 +63,6 @@ pub(super) fn load(
     load_from_registry(&registry, user_root.is_none(), name)
 }
 
-#[cfg(test)]
-pub(super) fn invoke(
-    project_root: Option<&std::path::Path>,
-    user_root: Option<&std::path::Path>,
-    name: Option<&str>,
-) -> ToolOutcome {
-    let registry = SkillRegistry::discover(project_root, user_root);
-    invoke_registry(&registry, user_root.is_none(), name)
-}
-
 fn load_from_registry(
     registry: &SkillRegistry,
     user_root_missing: bool,

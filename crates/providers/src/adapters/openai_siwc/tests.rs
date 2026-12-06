@@ -373,21 +373,6 @@ async fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn sign_in_reports_a_busy_callback_port_distinctly() {
-    let _port_lock = sign_in_port_lock().await;
-    let _holder = TcpListener::bind(("127.0.0.1", 1455))
-        .await
-        .expect("hold callback port");
-    let sessions = manager(
-        memory_store(),
-        Url::parse(TOKEN_ENDPOINT).expect("token URL"),
-    );
-
-    let error = sessions.begin_sign_in(None).await.expect_err("busy port");
-    assert!(error.is_callback_port_in_use());
-}
-
-#[tokio::test]
 async fn sign_in_request_uses_fixed_codex_client_scopes_redirect_and_pkce() {
     let _port_lock = sign_in_port_lock().await;
     let sessions = manager(

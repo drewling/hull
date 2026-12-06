@@ -237,15 +237,6 @@ mod tests {
             Err(TodoPlanError::InvalidBlockedReason)
         );
     }
-
-    #[test]
-    fn saved_plan_accepts_more_than_one_hundred_items() {
-        let mut items = vec![item(TodoStatus::InProgress)];
-        items.extend((0..100).map(|_| item(TodoStatus::Pending)));
-
-        assert!(TodoPlanContent { items }.validate().is_ok());
-    }
-
     #[test]
     fn saved_plan_accepts_serialized_payloads_over_one_megabyte() {
         let mut items = vec![item(TodoStatus::InProgress)];

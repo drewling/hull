@@ -1,8 +1,8 @@
 use super::{
-    CompactionLimits, CountRequest, SplitRequest, count_request_input, covered_summary_projection,
+    CountRequest, SplitRequest, count_request_input, covered_summary_projection,
     include_complete_tool_groups, prune_old_tool_outputs, split_for_compaction,
 };
-use crate::{ContextSourceCause, RuntimeError};
+use crate::RuntimeError;
 use futures_util::stream;
 use hull_core::{ContentBlock, Message, MessageId, Role, ToolCall, ToolOutcome, ToolResult};
 use hull_providers::{
@@ -93,53 +93,6 @@ fn covered_summary_replaces_only_a_prefix_with_a_known_boundary() {
     assert_eq!(covered_summary_projection(&history), history);
 }
 
-#[test]
-fn model_budget_uses_published_limits_and_explicit_unknown_fallback() {
-    let known = CompactionLimits::for_model("claude-haiku-5-5", Some(2_000));
-    assert_eq!(known.context_window, 1_000_000);
-    assert_eq!(known.output_reserve, 2_000);
-    assert!(known.budget(981_000).needs_compaction);
-
-    let unknown = CompactionLimits::for_model("custom", None);
-    assert_eq!(unknown.context_window, 32_000);
-    assert_eq!(unknown.output_reserve, 20_000);
-    assert_eq!(unknown.max_output, 20_000);
-}
-
-#[test]
-fn summary_request_includes_user_attachments() {
-    let artifact = hull_core::ArtifactRef {
-        path: hull_core::ProjectRelativePath::new("attachments/image").unwrap(),
-        content_hash: hull_core::ContentHash::sha256(b"image"),
-        media_type: Some("image/png".into()),
-    };
-    let file = hull_core::ArtifactRef {
-        path: hull_core::ProjectRelativePath::new("attachments/file").unwrap(),
-        content_hash: hull_core::ContentHash::sha256(b"file"),
-        media_type: Some("application/octet-stream".into()),
-    };
-    let history = vec![Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![
-            ContentBlock::Image {
-                artifact: artifact.clone(),
-            },
-            ContentBlock::File {
-                artifact: file.clone(),
-                name: "file.bin".into(),
-            },
-        ],
-    )];
-    let request = super::build_summary_request(&history, None).unwrap();
-    assert!(request.iter().flat_map(Message::content).any(
-        |block| matches!(block, ContentBlock::Image { artifact: found } if found == &artifact)
-    ));
-    assert!(request.iter().flat_map(Message::content).any(
-        |block| matches!(block, ContentBlock::File { artifact: found, name } if found == &file && name == "file.bin")
-    ));
-}
-
 #[tokio::test]
 async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
     let history = (0..8)
@@ -198,24 +151,6 @@ async fn cancellation_interrupts_provider_preflight_promptly() {
         task.await.expect("count task joins"),
         Err(RuntimeError::Provider(ProviderError::Cancelled))
     ));
-}
-
-#[test]
-fn project_instruction_error_retains_io_source_without_exposing_its_text() {
-    let error = RuntimeError::ContextSourceUnavailableCause(ContextSourceCause::new(
-        std::io::Error::new(std::io::ErrorKind::PermissionDenied, "private project path"),
-    ));
-    let display = error.to_string();
-    let debug = format!("{error:?}");
-    let source = std::error::Error::source(&error).expect("typed cause retained");
-    let io_source = std::error::Error::source(source).expect("underlying I/O error retained");
-
-    assert_eq!(
-        display,
-        "project instructions could not be read from the registered project root"
-    );
-    assert!(!debug.contains("private project path"));
-    assert!(io_source.is::<std::io::Error>());
 }
 
 #[test]

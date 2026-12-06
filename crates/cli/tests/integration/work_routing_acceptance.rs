@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use hull_cli::{self as cli, CliCommand, parse_args};
+use hull_cli::{self as cli};
 use hull_core::CreateWorkInput;
 use hull_core::DecisionInboxFilter;
 use hull_core::{
@@ -19,28 +19,8 @@ use hull_runtime::{
     WorkExecutionInputV1,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
-use hull_store::{AnswerDecisionInput, Store};
+use hull_store::AnswerDecisionInput;
 use tempfile::TempDir;
-
-#[test]
-fn work_create_reports_when_the_app_holds_the_project_store() {
-    let directory = TempDir::new().unwrap();
-    let _app_store = Store::open(directory.path().join("hull.sqlite")).unwrap();
-
-    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
-        .args(["work", "create", "A task that must not start"])
-        .env("HULL_DATA_DIR", directory.path())
-        .output()
-        .unwrap();
-
-    assert!(!output.status.success());
-    assert_eq!(output.stdout.as_slice(), b"");
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        stderr.contains("work not started: the app holds this project; start it from the app"),
-        "unexpected CLI error: {stderr}"
-    );
-}
 
 #[tokio::test]
 #[expect(

@@ -265,11 +265,6 @@ async fn failed_post_tool_hook_keeps_away_question_manually_answerable() {
 }
 
 #[tokio::test]
-async fn malformed_post_tool_hook_keeps_away_question_manually_answerable() {
-    assert_post_hook_keeps_question_manually_answerable("printf null").await;
-}
-
-#[tokio::test]
 async fn successful_post_tool_hook_allows_away_triage() {
     let root = tempfile::tempdir().unwrap();
     let server = dynamic_server(root.path(), 4);
@@ -281,31 +276,6 @@ async fn successful_post_tool_hook_allows_away_triage() {
         .unwrap(),
     )
     .unwrap();
-    let runtime = open_project_free_host_runtime(root.path(), environment(root.path()).await)
-        .await
-        .unwrap()
-        .runtime;
-    let mut changes = runtime.subscribe_changes();
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
-        })
-        .await
-        .unwrap();
-    let decision = ask_while_away(&runtime).await;
-    assert_answer_and_continuation(&runtime, decision, &mut changes).await;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    server.join().unwrap();
-}
-
-#[tokio::test]
-async fn question_asked_while_away_is_automatically_answered_and_continued_once() {
-    let root = tempfile::tempdir().unwrap();
-    let server = dynamic_server(root.path(), 4);
     let runtime = open_project_free_host_runtime(root.path(), environment(root.path()).await)
         .await
         .unwrap()

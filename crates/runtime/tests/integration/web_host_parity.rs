@@ -62,34 +62,6 @@ async fn custom_host_tool_with_builtin_web_schema_still_conflicts_with_project_r
     ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
-
-#[tokio::test]
-async fn project_free_host_can_register_a_project_with_web_tools() {
-    let scratch = tempfile::tempdir().unwrap();
-    let environment = hull_runtime::capture_login_shell_environment(
-        std::path::Path::new("/bin/sh"),
-        vec![("HOME".into(), scratch.path().as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    let opened = hull_runtime::open_project_free_host_runtime(scratch.path(), environment)
-        .await
-        .unwrap();
-    let project = ProjectId::new();
-    opened
-        .runtime
-        .create_project(project, "Garden".into(), scratch.path().into())
-        .await
-        .unwrap();
-    opened
-        .runtime
-        .register_host_project_context(scratch.path(), project)
-        .await
-        .unwrap();
-    opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,

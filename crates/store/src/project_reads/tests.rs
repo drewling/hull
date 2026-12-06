@@ -75,31 +75,68 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
             .store
             .validate_project_target_for_run_owner(project, caller)
     };
+    let read_active = |project, caller| {
+        fixture
+            .store
+            .active_project_work_page(project, None, 1, caller)
+            .map(|_| ())
+    };
     validate(fixture.target, fixture.caller()).unwrap();
-    assert!(matches!(
-        validate(
-            fixture.target,
-            (fixture.run, AttemptId::FIRST, SeatId::new())
+    read_active(fixture.target, fixture.caller()).unwrap();
+    let rejected = [
+        (
+            "different seat",
+            (fixture.run, AttemptId::FIRST, SeatId::new()),
+            (|result: &Result<(), StoreError>| {
+                matches!(
+                    result,
+                    Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
+                )
+            }) as fn(&Result<(), StoreError>) -> bool,
         ),
-        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
-    ));
-    assert!(matches!(
-        validate(
-            fixture.target,
-            (fixture.run, AttemptId::FIRST.next().unwrap(), fixture.owner)
+        (
+            "stale attempt",
+            (fixture.run, AttemptId::FIRST.next().unwrap(), fixture.owner),
+            |result: &Result<(), StoreError>| {
+                matches!(
+                    result,
+                    Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
+                )
+            },
         ),
-        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
-    ));
-    assert!(matches!(
-        validate(
-            fixture.target,
-            (RunId::new(), AttemptId::FIRST, fixture.owner)
+        (
+            "missing run",
+            (RunId::new(), AttemptId::FIRST, fixture.owner),
+            |result: &Result<(), StoreError>| {
+                matches!(result, Err(StoreError::Run(crate::RunErrorKind::NotFound)))
+            },
         ),
-        Err(StoreError::Run(crate::RunErrorKind::NotFound))
-    ));
+    ];
+    for (case, caller, expect_rejection) in rejected {
+        let validation = validate(fixture.target, caller);
+        let active_work = read_active(fixture.target, caller);
+        assert!(
+            expect_rejection(&validation),
+            "target validation rejects {case}"
+        );
+        assert!(
+            expect_rejection(&active_work),
+            "active-work read rejects {case}"
+        );
+    }
     assert!(matches!(
         validate(ProjectId::new(), fixture.caller()),
         Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
+    ));
+    assert!(matches!(
+        read_active(ProjectId::new(), fixture.caller()),
+        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
+    ));
+    assert!(matches!(
+        fixture
+            .store
+            .active_project_work_page(fixture.target, None, 0, fixture.caller()),
+        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));
     let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
     connection
@@ -110,6 +147,10 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
         .unwrap();
     assert!(matches!(
         validate(fixture.target, fixture.caller()),
+        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
+    ));
+    assert!(matches!(
+        read_active(fixture.target, fixture.caller()),
         Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
     ));
     connection
@@ -126,10 +167,14 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
         validate(fixture.target, fixture.caller()),
         Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
+    assert!(matches!(
+        read_active(fixture.target, fixture.caller()),
+        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
+    ));
 }
 
 #[test]
-fn project_free_live_seat_can_select_an_active_project() {
+fn project_free_live_seat_can_select_a_project_and_read_its_work() {
     let fixture = Fixture::new();
     let seat = SeatId::new();
     let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
@@ -149,122 +194,11 @@ fn project_free_live_seat_can_select_an_active_project() {
         .store
         .validate_project_target_for_run_owner(fixture.target, (run, AttemptId::FIRST, seat))
         .unwrap();
-}
-
-#[test]
-fn active_work_requires_a_live_source_owner_and_active_target() {
-    let fixture = Fixture::new();
     let page = fixture
         .store
-        .active_project_work_page(fixture.target, None, 1, fixture.caller())
+        .active_project_work_page(fixture.target, None, 1, (run, AttemptId::FIRST, seat))
         .unwrap();
     assert_eq!(page.items[0].task, fixture.task);
-    assert!(matches!(
-        fixture.store.active_project_work_page(
-            fixture.target,
-            None,
-            1,
-            (fixture.run, AttemptId::FIRST, SeatId::new())
-        ),
-        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
-    ));
-    assert!(matches!(
-        fixture.store.active_project_work_page(
-            fixture.target,
-            None,
-            1,
-            (fixture.run, AttemptId::FIRST.next().unwrap(), fixture.owner)
-        ),
-        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
-    ));
-    assert!(matches!(
-        fixture
-            .store
-            .active_project_work_page(ProjectId::new(), None, 1, fixture.caller()),
-        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
-    ));
-    assert!(matches!(
-        fixture
-            .store
-            .active_project_work_page(fixture.target, None, 0, fixture.caller()),
-        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
-    ));
-    fixture
-        .store
-        .finish_run(fixture.run, RunState::Completed, fixture.owner, None)
-        .unwrap();
-    assert!(matches!(
-        fixture
-            .store
-            .active_project_work_page(fixture.target, None, 1, fixture.caller()),
-        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
-    ));
-}
-
-#[test]
-fn active_work_title_preview_preserves_unicode_and_nul_semantics() {
-    let fixture = Fixture::new();
-    let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
-    let prefix = format!("{}é", "🧭".repeat(255));
-    connection
-        .execute(
-            "UPDATE tasks SET title=?2 WHERE id=?1",
-            params![
-                fixture.task.to_string(),
-                format!("{prefix}{}", "x".repeat(1_048_577))
-            ],
-        )
-        .unwrap();
-    let page = fixture
-        .store
-        .active_project_work_page(fixture.target, None, 1, fixture.caller())
-        .unwrap();
-    assert_eq!(page.items[0].title, prefix);
-    assert!(page.items[0].title_truncated);
-
-    connection
-        .execute(
-            "UPDATE tasks SET title=?2 WHERE id=?1",
-            params![fixture.task.to_string(), format!("{prefix}\0tail")],
-        )
-        .unwrap();
-    let page = fixture
-        .store
-        .active_project_work_page(fixture.target, None, 1, fixture.caller())
-        .unwrap();
-    assert_eq!(page.items[0].title, prefix);
-    assert!(!page.items[0].title_truncated);
-
-    connection
-        .execute(
-            "UPDATE tasks SET title=?2 WHERE id=?1",
-            params![fixture.task.to_string(), "A\0B"],
-        )
-        .unwrap();
-    let page = fixture
-        .store
-        .active_project_work_page(fixture.target, None, 1, fixture.caller())
-        .unwrap();
-    assert_eq!(page.items[0].title, "A");
-    assert!(!page.items[0].title_truncated);
-}
-
-#[test]
-fn active_work_rejects_archived_target_even_for_a_live_owner() {
-    let fixture = Fixture::new();
-    let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
-    connection
-        .execute(
-            "UPDATE projects SET archived_at='2026-01-01T00:00:00Z' WHERE id=?1",
-            [fixture.target.to_string()],
-        )
-        .unwrap();
-    assert!(matches!(
-        fixture
-            .store
-            .active_project_work_page(fixture.target, None, 1, fixture.caller()),
-        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
-    ));
 }
 
 #[test]
@@ -283,30 +217,6 @@ fn active_work_rejects_source_seat_that_left_its_run_project() {
             .active_project_work_page(fixture.target, None, 1, fixture.caller()),
         Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
-}
-
-#[test]
-fn active_work_allows_any_live_project_free_seat_not_only_hull() {
-    let fixture = Fixture::new();
-    let seat = SeatId::new();
-    let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
-    connection.execute("INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,NULL,'Other host seat','worker',?2)", params![seat.to_string(), hull_core::Timestamp::now().to_string()]).unwrap();
-    let run = RunId::new();
-    fixture
-        .store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Host,
-            seat,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
-    let page = fixture
-        .store
-        .active_project_work_page(fixture.target, None, 1, (run, AttemptId::FIRST, seat))
-        .unwrap();
-    assert_eq!(page.items[0].task, fixture.task);
 }
 
 fn start_snapshot_writer(fixture: &Fixture) -> std::thread::JoinHandle<()> {

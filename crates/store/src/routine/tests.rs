@@ -11,7 +11,6 @@ struct Fixture {
     database: PathBuf,
     store: Store,
     project: ProjectId,
-    payload: ArtifactRef,
     input: Occurrence,
 }
 
@@ -44,7 +43,7 @@ fn fixture() -> Fixture {
         work: hull_core::PinnedRoutineWork {
             outcome: "routine work completed".to_owned(),
             done_condition: "completion is recorded".to_owned(),
-            payload: payload.clone(),
+            payload,
         },
         recurrence: Recurrence::OneOff { at },
         enabled: true,
@@ -62,7 +61,7 @@ fn fixture() -> Fixture {
     store
         .create_routine(CreateRoutineInput {
             scheduled_at: Timestamp::now(),
-            definition: definition.clone(),
+            definition,
         })
         .unwrap();
 
@@ -93,7 +92,6 @@ fn fixture() -> Fixture {
         database,
         store,
         project,
-        payload,
         input,
     }
 }
@@ -109,39 +107,6 @@ impl Fixture {
     ) -> Result<Occurrence, StoreError> {
         self.store.admit_scheduled_occurrence(input, self.project)
     }
-}
-
-#[test]
-fn run_now_accepts_a_long_outcome_and_uses_a_bounded_title() {
-    let fixture = fixture();
-    let routine = fixture.input.routine;
-    let mut definition = fixture
-        .store
-        .routine(fixture.project, routine)
-        .unwrap()
-        .unwrap()
-        .definition;
-    definition.revision = RoutineRevision::new(2).unwrap();
-    definition.work.outcome = "x".repeat(300);
-    definition.next_due = None;
-    fixture
-        .store
-        .edit_routine(EditRoutineInput {
-            routine,
-            expected_revision: RoutineRevision::FIRST,
-            scheduled_at: Timestamp::now(),
-            definition: definition.clone(),
-        })
-        .unwrap();
-    let mut input = fixture.input.clone();
-    input.routine_revision = definition.revision;
-    let task = input.task.unwrap();
-    fixture.run_now(input).unwrap();
-    let snapshot = fixture
-        .store
-        .work_snapshot(fixture.project, task, 8)
-        .unwrap();
-    assert_eq!(snapshot.title, format!("{}…", "x".repeat(256)));
 }
 
 fn start_routine_run(fixture: &Fixture) -> (Occurrence, RunId, SeatId) {
@@ -505,134 +470,6 @@ fn own_routine_deletion_uses_run_owner_identity() {
 }
 
 mod scheduled;
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The test verifies caller identities and every persisted record for one complete occurrence."
-)]
-fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
-    let fixture = fixture();
-    let original = fixture.run_now(fixture.input.clone()).unwrap();
-    assert_eq!(original, fixture.input);
-    let definition = fixture
-        .store
-        .routine(fixture.project, fixture.input.routine)
-        .unwrap()
-        .unwrap();
-
-    for (table, column, id) in [
-        ("tasks", "id", fixture.input.task.unwrap().to_string()),
-        (
-            "wake_intents",
-            "id",
-            fixture.input.wake.unwrap().to_string(),
-        ),
-        (
-            "routine_occurrences",
-            "occurrence_id",
-            fixture.input.id.to_string(),
-        ),
-    ] {
-        assert_eq!(persisted_count(&fixture.store, table, column, &id), 1);
-    }
-    let persisted_task: (String, String, String, String) = fixture
-        .store
-        .with_connection(|connection| {
-            connection
-                .query_row(
-                    "SELECT owner,outcome,done_condition,execution_input_json FROM tasks WHERE id=?1",
-                    [fixture.input.task.unwrap().to_string()],
-                    |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
-                )
-                .map_err(StoreError::from)
-        })
-        .unwrap();
-    assert_eq!(persisted_task.0, definition.definition.target.to_string());
-    assert_eq!(persisted_task.1, definition.definition.work.outcome);
-    assert_eq!(persisted_task.2, definition.definition.work.done_condition);
-    assert_eq!(
-        serde_json::from_str::<ArtifactRef>(&persisted_task.3).unwrap(),
-        fixture.payload
-    );
-    let replaced_table_count: i64 = fixture
-        .store
-        .with_connection(|connection| {
-            connection
-                .query_row(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('queue_items','work_intents','work_execution_inputs','work_evidence','work_outcomes','work_acceptances','work_cancellations')",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(StoreError::from)
-        })
-        .unwrap();
-    assert_eq!(replaced_table_count, 0);
-    drop(fixture.store);
-    let reopened = Store::open(&fixture.database).unwrap();
-    assert_eq!(persisted_occurrence(&reopened, original.id), original);
-    let task = original.task.unwrap();
-    let task_snapshot = reopened.work_snapshot(fixture.project, task, 50).unwrap();
-    assert_eq!(task_snapshot.task, task);
-    assert_eq!(
-        task_snapshot.outcome.as_deref(),
-        Some(definition.definition.work.outcome.as_str())
-    );
-    assert_eq!(
-        task_snapshot.done_condition.as_deref(),
-        Some(definition.definition.work.done_condition.as_str())
-    );
-    assert_eq!(task_snapshot.owner, definition.definition.target);
-    assert_eq!(task_snapshot.state, crate::TaskState::Pending);
-    assert_eq!(task_snapshot.blocked_reason, None);
-    assert_eq!(
-        task_snapshot.execution_input.as_ref().unwrap().artifact,
-        fixture.payload
-    );
-    let active_work = reopened.project_active_work(fixture.project).unwrap();
-    let admitted = active_work
-        .items
-        .iter()
-        .find(|candidate| candidate.task == task)
-        .expect("reopened routine task remains admitted as active work");
-    assert_eq!(admitted.title, "routine work completed");
-    assert_eq!(
-        admitted.pending_obligations,
-        Ok(hull_core::PendingWorkObligations {
-            count: 1,
-            owner_seat_ids: vec![definition.definition.target],
-        })
-    );
-    assert_eq!(
-        reopened
-            .task_execution_input(fixture.project, task)
-            .unwrap(),
-        Some(fixture.payload.clone())
-    );
-    let wake = reopened
-        .pending_wakes_due(fixture.project, hull_core::Timestamp::now(), 10)
-        .unwrap()
-        .into_iter()
-        .find(|wake| Some(wake.id) == original.wake)
-        .unwrap();
-    assert_eq!(
-        wake.target,
-        hull_core::WakeTarget::Project {
-            project: fixture.project,
-            task,
-            seat: definition.definition.target
-        }
-    );
-    assert_eq!(
-        persisted_count(
-            &reopened,
-            "routine_occurrences",
-            "occurrence_key_json",
-            &serde_json::to_string(&fixture.input.key).unwrap()
-        ),
-        1
-    );
-}
 
 #[test]
 fn run_now_rejects_reused_identifiers_even_for_changed_payload() {

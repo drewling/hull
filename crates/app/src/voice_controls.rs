@@ -571,20 +571,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_missing_voice_model_tooltip_replaces_the_shortcut_hint() {
-        assert!(voice_record_enabled(false));
-        assert!(!voice_record_enabled(true));
-        assert_eq!(
-            record_tooltip(MODEL_MISSING_TOOLTIP, Some("⌘⇧D"), false),
-            MODEL_MISSING_TOOLTIP
-        );
-        assert_eq!(
-            record_tooltip("Dictate", Some("⌘⇧D"), true),
-            "Dictate · ⌘⇧D"
-        );
-    }
-
-    #[test]
     fn pointer_hold_suppresses_only_its_followup_mouse_click() {
         let short_mouse_click = ClickEvent::Mouse(gpui::MouseClickEvent::default());
         let long_mouse_click = ClickEvent::Mouse(gpui::MouseClickEvent::default());

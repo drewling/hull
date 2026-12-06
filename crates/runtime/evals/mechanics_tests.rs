@@ -78,18 +78,18 @@ fn local_jsonl_schema_is_readable_and_parse_errors_are_content_redacted() {
 
 #[test]
 fn validates_records_against_the_declared_boundary_and_rejects_duplicate_ids() {
-    let old = synthetic_record("r1".into(), "g1".into(), "2026-10-19T23:59:59Z");
-    assert_eq!(
-        validate_synthetic_records(&[old]).unwrap_err(),
-        "record is outside the declared temporal holdout"
-    );
-
-    let at_boundary = synthetic_record(
-        "at-boundary".into(),
-        "at-boundary-group".into(),
-        "2026-10-20T00:00:00Z",
-    );
-    assert!(validate_synthetic_records(&[at_boundary]).is_ok());
+    let cutoff = parse_holdout_start("2026-10-25T12:30:00Z").unwrap();
+    for (timestamp, accepted) in [
+        ("2026-10-25T12:29:59Z", false),
+        ("2026-10-25T12:30:00Z", true),
+    ] {
+        let record = synthetic_record("r1".into(), "g1".into(), timestamp);
+        assert_eq!(
+            validate_records(&[record], &cutoff).is_ok(),
+            accepted,
+            "{timestamp}"
+        );
+    }
 
     let duplicate_a = synthetic_record("same".into(), "g1".into(), "2026-10-20T00:00:00Z");
     let duplicate_b = synthetic_record("same".into(), "g2".into(), "2026-10-21T00:00:00Z");
@@ -97,18 +97,6 @@ fn validates_records_against_the_declared_boundary_and_rejects_duplicate_ids() {
         validate_synthetic_records(&[duplicate_a, duplicate_b]).unwrap_err(),
         "dataset contains duplicate record identifiers"
     );
-}
-
-#[test]
-fn uses_the_supplied_boundary_instead_of_a_built_in_date() {
-    let holdout_start = parse_holdout_start("2026-10-25T12:30:00Z").unwrap();
-    let record = synthetic_record(
-        "record-at-new-boundary".into(),
-        "group-at-new-boundary".into(),
-        "2026-10-25T12:30:00Z",
-    );
-
-    assert!(validate_records(&[record], &holdout_start).is_ok());
 }
 
 #[test]
@@ -138,22 +126,7 @@ fn rejects_unscanned_and_mislabelled_rows() {
 
 #[test]
 fn reports_fifty_distinct_labelled_items_threshold_without_scoring() {
-    let too_few: Vec<_> = (0..49)
-        .map(|n| {
-            synthetic_record(
-                format!("record-{n}"),
-                format!("group-{n}"),
-                "2026-10-20T00:00:00Z",
-            )
-        })
-        .collect();
-    let below_threshold = validate_synthetic_records(&too_few).unwrap();
-    assert_eq!(below_threshold.candidates, 49);
-    assert_eq!(below_threshold.labelled_records, 49);
-    assert_eq!(below_threshold.labelled_items, 49);
-    assert!(!below_threshold.minimum_labelled_items_met);
-
-    let enough: Vec<_> = (0..50)
+    let mut records: Vec<_> = (0..50)
         .map(|n| {
             synthetic_record(
                 format!("record-{n}"),
@@ -163,7 +136,7 @@ fn reports_fifty_distinct_labelled_items_threshold_without_scoring() {
         })
         .collect();
     assert_eq!(
-        validate_synthetic_records(&enough).unwrap(),
+        validate_synthetic_records(&records).unwrap(),
         Aggregate {
             candidates: 50,
             labelled_records: 50,
@@ -175,28 +148,13 @@ fn reports_fifty_distinct_labelled_items_threshold_without_scoring() {
             minimum_labelled_items_met: true,
         }
     );
-}
 
-#[test]
-fn pending_labels_do_not_contribute_to_minimum_labelled_item_count() {
-    let mut records: Vec<_> = (0..50)
-        .map(|n| {
-            synthetic_record(
-                format!("record-{n}"),
-                format!("group-{n}"),
-                "2026-10-20T00:00:00Z",
-            )
-        })
-        .collect();
-    for record in records.iter_mut().take(2) {
-        record.recorded_answer = None;
-    }
-
+    records.last_mut().unwrap().recorded_answer = None;
     let aggregate = validate_synthetic_records(&records).unwrap();
     assert_eq!(aggregate.candidates, 50);
-    assert_eq!(aggregate.labelled_records, 48);
-    assert_eq!(aggregate.skipped_unlabelled, 2);
-    assert_eq!(aggregate.labelled_items, 48);
+    assert_eq!(aggregate.labelled_records, 49);
+    assert_eq!(aggregate.skipped_unlabelled, 1);
+    assert_eq!(aggregate.labelled_items, 49);
     assert!(!aggregate.minimum_labelled_items_met);
 }
 

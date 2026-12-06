@@ -378,8 +378,6 @@ impl AppShell {
             }
             let mut changes = data.subscribe_changes();
             let outcome = data.load_project_home(selection).await;
-            #[cfg(test)]
-            tests::wait_for_request(selection.project(), tests::RequestKind::Home).await;
             // A dropped task or released window no longer owns this projection.
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |shell, cx| {

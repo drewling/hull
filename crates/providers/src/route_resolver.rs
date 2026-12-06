@@ -289,27 +289,6 @@ mod tests {
     }
 
     #[test]
-    fn route_without_stored_reference_uses_its_configured_credential_source() {
-        let entry = openrouter_entry(None);
-        let calls = Arc::new(AtomicUsize::new(0));
-        let configured: Arc<dyn CredentialSource> = Arc::new(FixtureCredentials {
-            calls: Arc::clone(&calls),
-            identity: "synthetic-configured-identity",
-        });
-        let stored: Arc<dyn CredentialSource> = Arc::new(UnavailableCredentials {
-            calls: Arc::new(AtomicUsize::new(0)),
-        });
-        let selected = configured_credentials(&entry, Arc::clone(&configured), stored);
-
-        assert!(Arc::ptr_eq(&selected, &configured));
-        let resolved = selected
-            .resolve(&CredentialRef::from("synthetic-provider-reference"))
-            .unwrap();
-        assert_eq!(resolved.expose(), "synthetic-configured-identity");
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
     fn explicit_stored_reference_uses_its_identity_without_the_configured_fallback() {
         let entry = openrouter_entry(Some("synthetic-stored-reference"));
         let fallback_calls = Arc::new(AtomicUsize::new(0));

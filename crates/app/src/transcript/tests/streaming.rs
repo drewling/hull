@@ -462,24 +462,18 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
         },
     ));
     assert_eq!(text, "new attempt");
-}
 
-#[test]
-fn activity_attempt_change_keeps_sequence_before_new_stream_output() {
-    let earlier = AttemptId::FIRST;
-    let current = earlier.next().unwrap();
-    let mut text = "superseded output".to_owned();
-    let mut displayed_attempt = Some(earlier);
-    let mut last_sequence = 4;
-
-    apply_activity_attempt_change(&mut text, &mut displayed_attempt, current);
-    assert_eq!(text, "");
-    assert_eq!(displayed_attempt, Some(current));
-    assert_eq!(last_sequence, 4);
+    let mut activity_text = "superseded output".to_owned();
+    let mut activity_attempt = Some(earlier);
+    let mut activity_sequence = 4;
+    apply_activity_attempt_change(&mut activity_text, &mut activity_attempt, current);
+    assert_eq!(activity_text, "");
+    assert_eq!(activity_attempt, Some(current));
+    assert_eq!(activity_sequence, 4);
     assert!(append_provisional_output(
-        &mut text,
-        &mut displayed_attempt,
-        &mut last_sequence,
+        &mut activity_text,
+        &mut activity_attempt,
+        &mut activity_sequence,
         ProvisionalOutputEvent {
             run_matches: true,
             active_attempt: Some(current),
@@ -488,8 +482,8 @@ fn activity_attempt_change_keeps_sequence_before_new_stream_output() {
             delta: "current output",
         },
     ));
-    assert_eq!(text, "current output");
-    assert_eq!(last_sequence, 5);
+    assert_eq!(activity_text, "current output");
+    assert_eq!(activity_sequence, 5);
 }
 
 #[test]

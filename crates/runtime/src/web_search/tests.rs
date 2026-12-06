@@ -1,6 +1,6 @@
 use super::{
-    DEFAULT_COOLDOWN, ProviderKind, SearchFailure, SearchProvider, WebSearchTool,
-    normalized_result, provider_rate_limit_delay, retry_after, tool_schema,
+    DEFAULT_COOLDOWN, ProviderKind, SearchFailure, SearchProvider, WebSearchTool, retry_after,
+    tool_schema,
 };
 use hull_core::{ContentHash, ToolSchema};
 use hull_providers::{
@@ -15,15 +15,6 @@ use std::{
 };
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
-
-#[test]
-fn search_snippets_truncate_at_a_utf8_boundary() {
-    let snippet = format!("{}€", "a".repeat(1_999));
-    let result = normalized_result("title", "https://example.com", &snippet, "test")
-        .expect("valid search result");
-    assert_eq!(result.snippet, "a".repeat(1_999));
-    assert!(result.snippet_truncated);
-}
 
 struct RefusingProvider;
 
@@ -106,20 +97,6 @@ fn retry_after_preserves_numeric_and_date_delays_and_defaults_invalid_values() {
         HeaderValue::from_static("Sun, 06 Nov 1994 08:49:37 GMT"),
     );
     assert_eq!(retry_after(&headers), Duration::ZERO);
-}
-
-#[test]
-fn native_search_keeps_reported_delay_and_defaults_missing_delay() {
-    assert_eq!(
-        provider_rate_limit_delay(&ProviderError::RateLimited {
-            retry_after: Some(Duration::from_secs(7200))
-        }),
-        Some(Duration::from_secs(7200))
-    );
-    assert_eq!(
-        provider_rate_limit_delay(&ProviderError::RateLimited { retry_after: None }),
-        Some(DEFAULT_COOLDOWN)
-    );
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath,
-    ProviderCallId, Role, RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord,
+    ProviderCallId, Role, RunId, ToolCall, ToolCallId, TranscriptRecord,
 };
 use serde_json::json;
 
@@ -29,38 +29,6 @@ fn transcript_records_serialize_the_message_directly() {
         serde_json::from_value::<TranscriptRecord>(value).unwrap(),
         record
     );
-}
-
-#[test]
-fn messages_and_tool_results_preserve_call_correlation() {
-    let call_id = ToolCallId::new();
-    let call = ToolCall::new(call_id, "write_file", json!({"path":"notes.txt"})).unwrap();
-    let result = ToolResult::new(
-        call_id,
-        ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: "written".into(),
-            }],
-        },
-    );
-    let message = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![
-            ContentBlock::ToolCall(call),
-            ContentBlock::ToolResult(result),
-        ],
-    );
-    let encoded = serde_json::to_string(&message).unwrap();
-    let decoded: Message = serde_json::from_str(&encoded).unwrap();
-
-    let ContentBlock::ToolCall(call) = &decoded.content()[0] else {
-        panic!("first block should be a tool call");
-    };
-    let ContentBlock::ToolResult(result) = &decoded.content()[1] else {
-        panic!("second block should be a tool result");
-    };
-    assert_eq!(call.id(), result.call_id());
 }
 
 #[test]

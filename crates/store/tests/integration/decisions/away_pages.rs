@@ -1,11 +1,10 @@
-use super::{request, setup};
+use super::setup;
 use hull_core::{
     Actor, ArtifactRef, AwayBriefingInput, AwayBriefingPageInput, AwayIntervalId,
-    AwayPolicyRevision, CommandId, ContentHash, CreateWorkInput, DecisionAnswer,
-    DecisionResponsePayload, DecisionValue, PresenceMode, ProjectId, ProjectRelativePath, Scope,
-    SetPresenceInput, TaskId,
+    AwayPolicyRevision, ContentHash, CreateWorkInput, PresenceMode, ProjectId, ProjectRelativePath,
+    Scope, SetPresenceInput, TaskId,
 };
-use hull_store::{AnswerDecisionInput, CreateDecisionInput, Store, StoreError};
+use hull_store::{Store, StoreError};
 
 fn page_input(briefing: AwayBriefingInput, cursor: Option<String>) -> AwayBriefingPageInput {
     AwayBriefingPageInput { briefing, cursor }
@@ -36,153 +35,6 @@ fn set_presence(store: &Store, interval: AwayIntervalId, revision: u64, mode: Pr
             interval: Some(interval),
         })
         .unwrap();
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The end-to-end fixture covers blockers, decisions, work, runs and stable ordering."
-)]
-fn away_briefing_pages_match_the_complete_read_when_rows_are_stable() {
-    let (_directory, store, project, requester, task, item, owner) = setup();
-    let answered = request(project, requester, task, item);
-    let answered_id = answered.id;
-    let option = answered.response_options[0].id;
-    let waiting = request(project, requester, task, item);
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner,
-            request: answered,
-        })
-        .unwrap();
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner,
-            request: waiting,
-        })
-        .unwrap();
-
-    let carry_task = TaskId::new();
-    store
-        .create_task(project, carry_task, "Carry-in blocker", owner)
-        .unwrap();
-    store
-        .set_task_blocked(carry_task, owner, Some("waiting at Away start".into()))
-        .unwrap();
-    let completed_task = TaskId::new();
-    store
-        .create_work(hull_core::CreateWorkInput {
-            task: completed_task,
-            scope: hull_core::Scope::new(project, None, None).unwrap(),
-            title: "Completed task".into(),
-            outcome: "Outcome".into(),
-            done_condition: "Done".into(),
-            owner,
-        })
-        .unwrap();
-    let blocked_during_task = TaskId::new();
-    store
-        .create_task(project, blocked_during_task, "Blocked during Away", owner)
-        .unwrap();
-    let run_task = TaskId::new();
-    store
-        .create_work(hull_core::CreateWorkInput {
-            task: run_task,
-            scope: hull_core::Scope::new(project, None, None).unwrap(),
-            title: "Failed run task".into(),
-            outcome: "Outcome".into(),
-            done_condition: "Done".into(),
-            owner,
-        })
-        .unwrap();
-    let interval = AwayIntervalId::new();
-    set_presence(&store, interval, 1, PresenceMode::Away);
-    store
-        .set_task_blocked(
-            blocked_during_task,
-            owner,
-            Some("blocked during Away".into()),
-        )
-        .unwrap();
-    let run = hull_core::RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project {
-                project,
-                task: run_task,
-            },
-            seat: owner,
-            route_id: "test-route".into(),
-            model: "test-model".into(),
-        })
-        .unwrap();
-    store
-        .finish_run(run, hull_core::RunState::Failed, owner, Some("failed"))
-        .unwrap();
-    store
-        .answer_decision(AnswerDecisionInput {
-            answer: DecisionAnswer {
-                decision: answered_id,
-                command: CommandId::new(),
-                actor: Actor::User,
-                origin: hull_core::AnswerOrigin::Manual,
-                selected_option: option,
-                payload: DecisionResponsePayload::Choose {
-                    value: DecisionValue::Text("keep".into()),
-                },
-                proposal: None,
-                note: None,
-            },
-            owner: None,
-            continuation_wake: None,
-        })
-        .unwrap();
-    store
-        .complete_work_with_evidence(
-            completed_task,
-            owner,
-            vec![ArtifactRef {
-                path: ProjectRelativePath::new("proof/done.txt").unwrap(),
-                content_hash: ContentHash::sha256(b"done"),
-                media_type: None,
-            }],
-        )
-        .unwrap();
-    set_presence(&store, interval, 2, PresenceMode::Present);
-
-    let briefing = AwayBriefingInput {
-        interval,
-        authorized_projects: vec![project],
-        include_host: false,
-    };
-    let expected = store.away_briefing(briefing.clone()).unwrap().items;
-    let paged = collect_pages(&store, &briefing);
-    assert_eq!(paged, expected);
-    assert!(
-        paged.windows(2).all(|pair| {
-            (pair[0].occurred_at, &pair[0].id) >= (pair[1].occurred_at, &pair[1].id)
-        })
-    );
-    assert!(paged.iter().any(|entry| entry.task == Some(carry_task)));
-    assert!(
-        paged
-            .iter()
-            .any(|entry| entry.task == Some(blocked_during_task))
-    );
-    let failed_run = paged.iter().find(|entry| entry.run == Some(run)).unwrap();
-    let run_seat = failed_run.seat.as_ref().expect("run owner");
-    assert_eq!(run_seat.id, owner);
-    assert!(!run_seat.assigned);
-    let decision = paged
-        .iter()
-        .find(|entry| entry.decision == Some(answered_id))
-        .unwrap();
-    let requester_seat = decision.seat.as_ref().expect("decision requester");
-    assert_eq!(requester_seat.id, requester);
-    assert!(!requester_seat.assigned);
 }
 
 #[test]

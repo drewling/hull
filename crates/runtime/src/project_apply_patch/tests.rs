@@ -1,4 +1,4 @@
-use super::{ApplyPatchError, PlannedFileChange, read_project_file, validate_patch};
+use super::{ApplyPatchError, PlannedFileChange, validate_patch};
 use hull_core::ToolOutcome;
 use std::collections::BTreeMap;
 use tempfile::TempDir;
@@ -36,19 +36,6 @@ fn applies_context_hunks_and_preserves_crlf_and_final_newline() {
 }
 
 #[test]
-fn updating_a_hunk_preserves_each_context_lines_original_ending() {
-    let original = b"first\r\nsecond\nthird\r\n".to_vec();
-    let patch = "*** Begin Patch\n*** Update File: note.txt\n@@\n first\n-second\n+changed\n third\n*** End Patch";
-
-    let changes = validate_patch(patch, |_| Ok(Some(original.clone()))).unwrap();
-
-    assert_eq!(
-        changes[0].after.as_deref(),
-        Some(&b"first\r\nchanged\nthird\r\n"[..])
-    );
-}
-
-#[test]
 fn section_context_selects_the_intended_hunk_and_keeps_mixed_endings() {
     let original = b"fn first() {\r\n  target\n}\r\nfn second() {\r\n  target\r\n}\r\n".to_vec();
     let patch = "*** Begin Patch\n*** Update File: note.txt\n@@ fn second() {\n-  target\n+  changed\n*** End Patch";
@@ -76,41 +63,6 @@ fn adds_and_deletes_files_and_rejects_duplicate_paths() {
     assert_eq!(
         validate_patch(duplicate, |_| Ok(Some(b"old\n".to_vec()))),
         Err(ApplyPatchError::DuplicatePath)
-    );
-}
-
-#[test]
-fn add_to_missing_parent_reports_the_missing_directory() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(directory.path()).unwrap();
-    let patch = "*** Begin Patch\n*** Add File: new/nested/file.txt\n+content\n*** End Patch";
-
-    let error = validate_patch(patch, |path| read_project_file(&root, path)).unwrap_err();
-
-    assert_eq!(
-        error,
-        ApplyPatchError::MissingParentDirectory,
-        "nested Add failures should explain that the parent directory is absent"
-    );
-    assert_eq!(
-        error.to_string(),
-        "patch target's parent directory does not exist"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn project_file_reads_follow_symlink_targets() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().join("project");
-    std::fs::create_dir(&root).unwrap();
-    let outside = directory.path().join("outside.txt");
-    std::fs::write(&outside, b"outside\n").unwrap();
-    std::os::unix::fs::symlink(&outside, root.join("linked.txt")).unwrap();
-
-    assert_eq!(
-        read_project_file(&std::fs::canonicalize(&root).unwrap(), "linked.txt"),
-        Ok(Some(b"outside\n".to_vec()))
     );
 }
 

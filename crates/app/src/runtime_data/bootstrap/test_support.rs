@@ -83,10 +83,6 @@ pub(crate) fn start_wake_consumer(
     (stop, task)
 }
 
-pub(crate) fn foreground_read_count(data: &RuntimeProjectData) -> usize {
-    hull_runtime::testing::foreground_read_count(&data.tracker)
-}
-
 pub(crate) async fn occupy_read_slots(
     data: &RuntimeProjectData,
     window: &gpui::VisualTestContext,

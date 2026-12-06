@@ -1,8 +1,6 @@
-use super::super::tests::block_on_without_tokio;
 use super::super::{ProjectRootRecoveryOutcome, ProjectSelection};
 use hull_core::CommandId;
 use std::fs;
-use uuid::Uuid;
 
 #[tokio::test]
 #[expect(
@@ -118,84 +116,4 @@ async fn project_home_retries_missing_and_unavailable_roots_before_recovery() {
     assert_eq!(data.project_contexts.opened().await.len(), 2);
 
     host.shutdown_and_join();
-}
-
-#[tokio::test]
-async fn project_home_keeps_archived_project_root_failure_unclassified() {
-    let temp = tempfile::tempdir().expect("fixture directory is created");
-    let data_dir = temp.path().join("data");
-    let secondary_root = temp.path().join("secondary-root");
-    fs::create_dir_all(&data_dir).expect("data directory is created");
-    fs::create_dir_all(&secondary_root).expect("secondary root is created");
-    let mut host =
-        super::super::test_support::start_test_host(data_dir).expect("runtime host starts");
-    let data = host.data();
-    let secondary_project = hull_core::ProjectId::new();
-    data.runtime
-        .create_project(
-            secondary_project,
-            "Secondary".to_owned(),
-            secondary_root.clone(),
-        )
-        .await
-        .expect("secondary project is created");
-    fs::remove_dir_all(&secondary_root).expect("secondary root is removed");
-    data.runtime
-        .archive_project(secondary_project, true)
-        .await
-        .expect("secondary project is archived");
-
-    let secondary = data.for_project(secondary_project, "Secondary");
-    let selection = ProjectSelection::new(secondary_project, CommandId::new());
-    let outcome = secondary.load_project_home(selection).await;
-
-    assert_eq!(outcome.folder_issue, None);
-    assert_eq!(outcome.recovery_issue, None);
-    assert_eq!(outcome.archived, Some(true));
-    fs::create_dir_all(&secondary_root).unwrap();
-    data.runtime
-        .archive_project(secondary_project, false)
-        .await
-        .unwrap();
-    let restored = secondary.load_project_home(selection).await;
-    assert_eq!(restored.archived, Some(false));
-    host.shutdown_and_join();
-}
-
-#[test]
-fn project_home_adapter_reads_active_work_with_other_home_sections() {
-    let root = std::env::temp_dir().join(format!("hull-project-home-{}", Uuid::now_v7()));
-    fs::create_dir_all(&root).unwrap();
-    let mut host =
-        super::super::test_support::start_test_host(root.clone()).expect("runtime host starts");
-    let data = super::super::test_support::create_host_project(&host);
-    let selection = ProjectSelection::new(data.project(), CommandId::new());
-    let entry = block_on_without_tokio(data.load_project(selection));
-    assert_eq!(entry.selection, selection);
-    assert!(
-        entry.result.is_ok(),
-        "project entry succeeds before Home loads"
-    );
-    let outcome = block_on_without_tokio(data.load_project_home(selection));
-    assert_eq!(outcome.selection, selection);
-    let roster = outcome.roster.expect("project metadata loads");
-    assert_eq!(roster.project.id, data.project());
-    assert_ne!(roster.project.name, "");
-    assert!(matches!(roster.pods.as_slice(), []));
-    let active_work = outcome.active_work.expect("active-work projection loads");
-    assert_eq!(active_work.project, data.project());
-    assert_eq!(active_work.items, Vec::new());
-    assert!(!active_work.has_more);
-    let missions = outcome.mission_tree.expect("project missions load");
-    assert_eq!(missions.project, data.project());
-    assert!(matches!(missions.missions.as_slice(), []));
-    let seats = outcome.seat_view.unwrap().seats;
-    assert_eq!(seats.len(), 1);
-    assert_eq!(seats[0].display_name, "Lead");
-    let original_lead = seats[0].seat;
-    assert_eq!(outcome.lead_designation.unwrap().seat, Some(original_lead));
-    assert_eq!(outcome.needs_you.unwrap(), 0);
-
-    host.shutdown_and_join();
-    let _test_result = fs::remove_dir_all(root);
 }

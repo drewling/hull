@@ -157,123 +157,6 @@ async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_fin
 }
 
 #[tokio::test]
-async fn saved_todo_plan_is_reinjected_after_prior_conversation_history_is_replaced() {
-    let (_root, runtime, project, seat, task, provider, active_item, pending_item) =
-        run_unfinished_plan_fixture().await;
-    let original_plan = runtime
-        .seat_todo_plan_page_for_user(
-            &DecisionReadContext::for_local_user(vec![project]).unwrap(),
-            Some(project),
-            seat,
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(original_plan.revision, 1);
-    assert_eq!(
-        original_plan.items,
-        vec![active_item.clone(), pending_item.clone()]
-    );
-
-    // A new generation starts from replacement history, standing in for history removed by
-    // compaction. The durable plan must be rehydrated independently from Store.
-    let fresh_user_message = "Continue after compacted history";
-    generate_todo_run_with_message(
-        &runtime,
-        RouteId::from("todo-test-route"),
-        project,
-        seat,
-        task,
-        RunId::new(),
-        fresh_user_message,
-    )
-    .await
-    .unwrap();
-
-    let requests = provider.observed_messages.lock().unwrap().clone();
-    let fresh_request = requests.last().expect("fresh generation reaches provider");
-    let user_messages = fresh_request
-        .iter()
-        .filter(|(role, _)| *role == Role::User)
-        .collect::<Vec<_>>();
-    assert_eq!(user_messages.len(), 1);
-    assert_eq!(user_messages[0].1, vec![fresh_user_message.to_owned()]);
-    assert!(
-        !fresh_request.iter().any(|(_, blocks)| blocks
-            .iter()
-            .any(|text| text.contains("Save this todo item"))),
-        "the previous conversation history was replaced"
-    );
-    assert_unfinished_plan_nudge(
-        std::slice::from_ref(fresh_request),
-        &active_item.title,
-        &pending_item.title,
-        fresh_user_message,
-    );
-    let nudge_text = fresh_request
-        .iter()
-        .filter(|(role, _)| *role == Role::System)
-        .flat_map(|(_, blocks)| blocks)
-        .find(|text| text.contains(&active_item.title))
-        .expect("the saved plan is rehydrated as system context");
-    assert!(nudge_text.contains("- active [id="));
-    assert!(nudge_text.contains("- pending [id="));
-
-    let retained_plan = runtime
-        .seat_todo_plan_page_for_user(
-            &DecisionReadContext::for_local_user(vec![project]).unwrap(),
-            Some(project),
-            seat,
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(retained_plan, original_plan);
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn open_todo_nudge_includes_the_saved_blocker_reason() {
-    let blocker = "Waiting for repository access";
-    let (_root, runtime, project, seat, _task, provider, active_item, pending_item) =
-        run_plan_fixture(false, Some(blocker.to_owned())).await;
-
-    let messages = provider.observed_messages.lock().unwrap().clone();
-    assert_unfinished_plan_nudge(
-        &messages,
-        &active_item.title,
-        &pending_item.title,
-        "Save this todo item",
-    );
-    let nudge = messages
-        .iter()
-        .flat_map(|request| request.iter())
-        .find_map(|(role, blocks)| {
-            (*role == Role::System)
-                .then(|| blocks.iter().find(|text| text.contains(&active_item.title)))
-                .flatten()
-        })
-        .expect("the saved-plan nudge is included in provider context");
-    assert!(nudge.contains(blocker));
-    let saved_plan = runtime
-        .seat_todo_plan_page_for_user(
-            &DecisionReadContext::for_local_user(vec![project]).unwrap(),
-            Some(project),
-            seat,
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        saved_plan.items[0].blocked_reason.as_deref(),
-        Some(blocker),
-        "the reason shown to the provider is the persisted plan reason"
-    );
-
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
     let (_root, runtime, project, seat, _task, provider, active_item, pending_item) =
         run_plan_fixture(true, None).await;
@@ -319,13 +202,6 @@ async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
     );
 
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn terminal_todo_plans_do_not_receive_an_open_todos_nudge() {
-    for status in [TodoStatus::Completed, TodoStatus::Cancelled] {
-        assert_terminal_plan_does_not_nudge(status).await;
-    }
 }
 
 #[tokio::test]

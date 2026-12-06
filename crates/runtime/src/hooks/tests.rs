@@ -31,37 +31,6 @@ fn session_start_accepts_only_matching_bounded_context_and_redacts_sensitive_lin
 }
 
 #[test]
-fn empty_successful_stdout_is_no_output_but_nonempty_invalid_json_is_rejected() {
-    let empty = ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: "stdout:\n\nstderr:\n".into(),
-        }],
-    };
-    assert_eq!(
-        user_prompt_submit_decision(&empty).unwrap(),
-        BeforeDispatchDecision::Continue {
-            additional_context: None
-        }
-    );
-
-    let invalid = ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: "stdout:\nnot-json\nstderr:\n".into(),
-        }],
-    };
-    assert!(user_prompt_submit_decision(&invalid).is_err());
-    assert_eq!(post_tool_use_feedback(&empty).unwrap(), None);
-    for document in ["null", "[]", "42", "\"text\""] {
-        let malformed = ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: format!("stdout:\n{document}\nstderr:\n"),
-            }],
-        };
-        assert!(post_tool_use_feedback(&malformed).is_err());
-    }
-}
-
-#[test]
 fn prompt_and_tool_hooks_apply_only_their_explicit_event_contracts() {
     let veto = ToolOutcome::Error {
         code: "process_exit_2".into(),

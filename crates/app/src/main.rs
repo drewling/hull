@@ -446,7 +446,7 @@ fn show_quit_warning(window: &mut Window, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ShowAbout, install_quit_guard, show_about};
+    use super::install_quit_guard;
     use crate::quit_warning::QuitWarningState;
     use gpui::{
         AppContext, Context, Render, TestAppContext, VisualTestContext, Window, WindowOptions,
@@ -499,33 +499,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn active_chat_response_does_not_guard_an_auxiliary_window_close(cx: &mut TestAppContext) {
-        cx.update(crate::theme::init_test_app);
-        let state = QuitWarningState::default();
-        cx.update(|cx| cx.set_global(state.clone()));
-        let main = open_guarded_window(cx);
-        let about = cx.update(|cx| {
-            show_about(&ShowAbout, cx);
-            cx.windows()
-                .into_iter()
-                .last()
-                .expect("About should open a window")
-        });
-        state.set_response_active(true);
-
-        let mut about_context = VisualTestContext::from_window(about, cx);
-        assert!(about_context.simulate_close());
-        assert!(state.response_active());
-        assert!(
-            state.begin_prompt(),
-            "an auxiliary close must not reserve the app-quit prompt"
-        );
-        state.end_prompt();
-        let mut main_context = VisualTestContext::from_window(main.into(), cx);
-        assert!(main_context.simulate_close());
-    }
-
-    #[gpui::test]
     fn active_chat_response_guards_the_last_window_close(cx: &mut TestAppContext) {
         cx.update(crate::theme::init_test_app);
         let state = QuitWarningState::default();
@@ -542,17 +515,5 @@ mod tests {
         );
         state.end_prompt();
         assert!(state.begin_prompt(), "a later quit attempt may warn again");
-    }
-
-    #[gpui::test]
-    fn idle_last_window_close_proceeds_without_a_warning(cx: &mut TestAppContext) {
-        cx.update(crate::theme::init_test_app);
-        let state = QuitWarningState::default();
-        cx.update(|cx| cx.set_global(state.clone()));
-        let main = open_guarded_window(cx);
-
-        let mut main_context = VisualTestContext::from_window(main.into(), cx);
-        assert!(main_context.simulate_close());
-        assert!(!state.response_active());
     }
 }

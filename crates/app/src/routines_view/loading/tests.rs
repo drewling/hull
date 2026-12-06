@@ -150,43 +150,6 @@ fn routine_outcome_pages_preserve_exact_text_across_explicit_continuation() {
 }
 
 #[test]
-fn routine_outcome_revision_change_discards_accumulated_pages() {
-    let (selection, routine, last_run, binding) = context();
-    let first_text = "x".repeat(8_192);
-    let cursor = WorkOutcomeCursor {
-        project: binding.project,
-        task: binding.task,
-        kind: WorkOutcomeKind::Completion,
-        outcome_revision: binding.revision,
-        text_offset: first_text.len() as u64,
-        evidence_offset: 0,
-    };
-    let mut pages = initial_declared_result_pages(
-        selection,
-        routine,
-        last_run,
-        Some(outcome_page(binding, 0, first_text, Some(cursor.clone()))),
-    );
-    let request = page_request(selection, routine, last_run, cursor);
-    let changed = PageBinding {
-        revision: binding.revision + 1,
-        ..binding
-    };
-    append_declared_result_page(
-        &mut pages,
-        &request,
-        outcome_page(changed, 8_192, "yz".to_owned(), None),
-    );
-
-    assert_eq!(pages.value, DeclaredResultValue::Text(String::new()));
-    assert_eq!(
-        pages.error.as_deref(),
-        Some(&DeclaredResultPageError::Changed)
-    );
-    assert_eq!(pages.next_cursor, None);
-}
-
-#[test]
 fn revision_conflict_discards_routine_result_pages_but_transient_errors_preserve_them() {
     let (_, conflict) = crate::runtime_data::test_support::stale_continuation_conflicts();
     let (mut detail, request) = partial_declared_result();

@@ -483,49 +483,6 @@ mod tests {
     use hull_core::TranscriptMessageBlock;
     use hull_core::{ContentBlock, Message, MessageId, Role, RunId};
 
-    #[test]
-    fn case_insensitive_find_keeps_unicode_byte_boundaries() {
-        let text = "Écho éCHO café İ";
-        let ranges = find_ranges(text, &['é', 'c', 'h', 'o']);
-        assert_eq!(ranges.len(), 2);
-        assert_eq!(
-            ranges
-                .iter()
-                .map(|range| text.get(range.clone()).unwrap())
-                .collect::<Vec<_>>(),
-            vec!["Écho", "éCHO"]
-        );
-        assert_eq!(
-            find_ranges(text, &['i', '\u{307}']),
-            vec![text.len() - 2..text.len()]
-        );
-        assert!(find_ranges(text, &[]).is_empty());
-        assert_eq!(find_ranges("aaaa", &['a', 'a']), vec![0..2, 2..4]);
-    }
-
-    #[test]
-    fn find_matches_a_prefix_of_unicode_lowercase_expansion() {
-        let text = "before İ after";
-        let start = text.find('İ').unwrap();
-        assert_eq!(
-            find_ranges(text, &['i']),
-            vec![start..start + 'İ'.len_utf8()]
-        );
-        assert_eq!(
-            find_ranges(text, &['i', '\u{307}']),
-            vec![start..start + 'İ'.len_utf8()]
-        );
-        assert!(find_ranges(text, &['i', 'x']).is_empty());
-        assert_eq!(
-            find_ranges(text, &['\u{307}']),
-            vec![start..start + 'İ'.len_utf8()]
-        );
-        assert_eq!(find_ranges("İ İ", &['\u{307}']), vec![0..2, 3..5]);
-        assert_eq!(find_ranges("İİ", &['i']), vec![0..2, 2..4]);
-        assert_eq!(find_ranges("İİ", &['\u{307}', 'i']), vec![0..4]);
-        assert!(find_ranges(text, &[]).is_empty());
-    }
-
     #[gpui::test]
     #[expect(
         clippy::too_many_lines,

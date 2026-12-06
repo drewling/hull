@@ -14,13 +14,13 @@ pub(crate) use workspace_count::WorkspaceInboxCount;
 pub(crate) mod presentation;
 mod triage;
 use crate::dictation::Dictation;
+#[cfg(test)]
+use keyboard::voice_capture_blocks_key;
 use keyboard::{
     InboxActionAvailability, InboxChoiceKey, InboxFocusStop, InboxKeyAction, InboxKeyInputState,
     InboxKeyRoute, InboxKeyRoutingContext, inbox_choice_key, inbox_key_route,
     named_inbox_key_action,
 };
-#[cfg(test)]
-use keyboard::{inbox_key_action, voice_capture_blocks_key};
 
 #[cfg(test)]
 pub(crate) mod tests;

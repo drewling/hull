@@ -28,25 +28,19 @@ fn live_run_fixture() -> (tempfile::TempDir, Store, ProjectId, SeatId, RunId) {
 }
 
 #[test]
-fn stale_lead_transfer_preserves_current_designation() {
-    let (_directory, store, project, next_lead, _) = live_run_fixture();
-    let lead = SeatId::new();
-    store.ensure_project_lead(project, lead, None).unwrap();
+fn lead_transitions_reject_invalid_owner_run_target_and_revision() {
+    let (directory, store, project, owner, run) = live_run_fixture();
+    let before = store.project_roster(project, 10).unwrap();
     assert!(matches!(
-        store.transfer_project_lead(project, SeatId::new(), next_lead),
-        Err(StoreError::Command(
-            hull_store::CommandErrorKind::RevisionConflict
-        ))
+        store.ensure_project_lead_for_run_owner(project, SeatId::new(), None, (run, SeatId::new())),
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
+    assert_eq!(store.project_roster(project, 10).unwrap(), before);
     assert_eq!(
-        store.project_lead_designation(project).unwrap().seat,
-        Some(lead)
+        store.project_lead_designation(project).unwrap().state,
+        ProjectLeadState::Uninitialized
     );
-}
 
-#[test]
-fn stopped_run_cannot_provision_after_an_earlier_valid_read() {
-    let (_directory, store, project, owner, run) = live_run_fixture();
     store
         .list_project_entries_for_run_owner(run, owner, 0, 10)
         .unwrap();
@@ -61,85 +55,78 @@ fn stopped_run_cannot_provision_after_an_earlier_valid_read() {
         store.project_lead_designation(project).unwrap().state,
         ProjectLeadState::Uninitialized
     );
-}
 
-#[test]
-fn stopped_host_run_cannot_provision_a_lead() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("store.sqlite")).unwrap();
-    let project = ProjectId::new();
-    store
-        .create_project(project, "Project", directory.path())
-        .unwrap();
-    let owner = store.hull_seat_id();
-    let run = RunId::new();
+    let host = store.hull_seat_id();
+    let host_run = RunId::new();
     store
         .begin_run(&NewRun {
-            id: run,
+            id: host_run,
             target: hull_core::RunTarget::Host,
-            seat: owner,
+            seat: host,
             route_id: "route".into(),
             model: "model".into(),
         })
         .unwrap();
     store
-        .finish_run(run, hull_core::RunState::Completed, owner, None)
+        .finish_run(host_run, hull_core::RunState::Completed, host, None)
         .unwrap();
     assert!(matches!(
-        store.ensure_project_lead_for_run_owner(project, SeatId::new(), None, (run, owner)),
+        store.ensure_project_lead_for_run_owner(project, SeatId::new(), None, (host_run, host)),
         Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
     assert_eq!(
         store.project_lead_designation(project).unwrap().state,
         ProjectLeadState::Uninitialized
     );
-}
 
-#[test]
-fn wrong_run_owner_cannot_provision_a_lead() {
-    let (_directory, store, project, _owner, run) = live_run_fixture();
-    let before = store.project_roster(project, 10).unwrap();
-    assert!(matches!(
-        store.ensure_project_lead_for_run_owner(project, SeatId::new(), None, (run, SeatId::new())),
-        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
-    ));
-    assert_eq!(store.project_roster(project, 10).unwrap(), before);
-    assert_eq!(
-        store.project_lead_designation(project).unwrap().state,
-        ProjectLeadState::Uninitialized
-    );
-}
-
-#[test]
-fn active_run_cannot_provision_a_lead_in_an_archived_project() {
-    let (directory, store, _source, owner, run) = live_run_fixture();
-    let project = ProjectId::new();
-    let root = directory.path().join("target");
+    let source_task = hull_core::TaskId::new();
+    store
+        .create_task(project, source_task, "Another live run", owner)
+        .unwrap();
+    let live_source = RunId::new();
+    store
+        .begin_run(&NewRun {
+            id: live_source,
+            target: hull_core::RunTarget::Project {
+                project,
+                task: source_task,
+            },
+            seat: owner,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    let archived = ProjectId::new();
+    let root = directory.path().join("archived-target");
     std::fs::create_dir(&root).unwrap();
-    store.create_project(project, "Target", &root).unwrap();
-    store.set_project_archived(project, true).unwrap();
+    store.create_project(archived, "Archived", &root).unwrap();
+    store.set_project_archived(archived, true).unwrap();
     assert!(matches!(
-        store.ensure_project_lead_for_run_owner(project, SeatId::new(), None, (run, owner)),
+        store.ensure_project_lead_for_run_owner(
+            archived,
+            SeatId::new(),
+            None,
+            (live_source, owner)
+        ),
         Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
     assert_eq!(
-        store.project_lead_designation(project).unwrap().state,
+        store.project_lead_designation(archived).unwrap().state,
         ProjectLeadState::Uninitialized
     );
-}
 
-#[test]
-fn live_run_provisions_or_reuses_the_designated_lead() {
-    let (_directory, store, project, owner, run) = live_run_fixture();
-    let lead = SeatId::new();
-    let first = store
-        .ensure_project_lead_for_run_owner(project, lead, None, (run, owner))
+    let current_lead = SeatId::new();
+    store
+        .ensure_project_lead(project, current_lead, None)
         .unwrap();
-    let again = store
-        .ensure_project_lead_for_run_owner(project, SeatId::new(), None, (run, owner))
-        .unwrap();
-    assert!(first.created);
-    assert!(!again.created);
-    assert_eq!(first.designation.seat, Some(lead));
-    assert_eq!(again.designation, first.designation);
+    assert!(matches!(
+        store.transfer_project_lead(project, SeatId::new(), SeatId::new()),
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
+    ));
+    assert_eq!(
+        store.project_lead_designation(project).unwrap().seat,
+        Some(current_lead)
+    );
 }

@@ -294,21 +294,6 @@ mod tests {
     }
 
     #[test]
-    fn generic_provider_authentication_failure_does_not_offer_a_retry() {
-        let error = ProviderConnectionError::Authentication(AuthError::Provider);
-        let feedback = sign_in_error_completion(&error).feedback.unwrap();
-        assert!(!feedback.retry_sign_in);
-    }
-
-    #[test]
-    fn busy_callback_port_has_its_own_message_and_offers_a_retry() {
-        let error = ProviderConnectionError::Authentication(AuthError::CallbackPortInUse);
-        let feedback = sign_in_error_completion(&error).feedback.unwrap();
-        assert_eq!(feedback.message, CALLBACK_PORT_IN_USE);
-        assert!(feedback.is_error && feedback.retry_sign_in);
-    }
-
-    #[test]
     fn denied_mismatched_invalid_and_refused_sign_ins_each_have_their_own_message() {
         let cases = [
             (AuthError::SignInDenied, SIGN_IN_DENIED),
@@ -326,5 +311,12 @@ mod tests {
             assert!(feedback.is_error && feedback.retry_sign_in);
             assert!(seen.insert(feedback.message));
         }
+    }
+    #[test]
+    fn busy_callback_port_has_its_own_message_and_offers_a_retry() {
+        let error = ProviderConnectionError::Authentication(AuthError::CallbackPortInUse);
+        let feedback = sign_in_error_completion(&error).feedback.unwrap();
+        assert_eq!(feedback.message, CALLBACK_PORT_IN_USE);
+        assert!(feedback.is_error && feedback.retry_sign_in);
     }
 }

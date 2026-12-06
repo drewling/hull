@@ -87,16 +87,10 @@ mod tests {
     use super::{MAX_PIPE_STDIN_BYTES, read_pipe_stdin};
 
     #[test]
-    fn pipe_stdin_accepts_exactly_one_mebibyte() {
-        let input = "x".repeat(MAX_PIPE_STDIN_BYTES);
-
+    fn pipe_stdin_accepts_inputs_up_to_one_mebibyte() {
+        let mut input = "x".repeat(MAX_PIPE_STDIN_BYTES);
         assert_eq!(read_pipe_stdin(input.as_bytes()).unwrap(), input);
-    }
-
-    #[test]
-    fn pipe_stdin_rejects_generated_two_mebibytes() {
-        let input = "x".repeat(2 * MAX_PIPE_STDIN_BYTES);
-
+        input.push('x');
         let error = read_pipe_stdin(input.as_bytes()).expect_err("oversized stdin is rejected");
         assert_eq!(error.to_string(), "stdin exceeds the 1 MiB limit");
     }

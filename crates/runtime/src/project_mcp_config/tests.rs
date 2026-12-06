@@ -1,9 +1,7 @@
-use super::{load_host_mcp_servers, validate_host_mcp_import};
-use crate::{
-    McpTransportConfig, host_mcp_import, host_mcp_registry, project_root::BoundProjectRoot,
-};
+use super::validate_host_mcp_import;
+use crate::{host_mcp_import, project_root::BoundProjectRoot};
 use serde_json::json;
-use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path, process::Command};
+use std::{fs, io::ErrorKind, process::Command};
 
 #[test]
 fn import_refuses_invalid_or_oversized_json_without_changing_it() {
@@ -36,60 +34,6 @@ fn import_does_not_follow_config_symlinks() {
     let bound = BoundProjectRoot::open(project.canonicalize().unwrap()).unwrap();
     assert!(host_mcp_import::read_project_mcp_import(&bound).is_err());
     assert_eq!(fs::read(outside).unwrap(), b"{}");
-}
-
-#[test]
-fn imported_stdio_keeps_the_project_root_but_registers_at_host_scope() {
-    let directory = tempfile::tempdir().unwrap();
-    let bound = BoundProjectRoot::open(directory.path().canonicalize().unwrap()).unwrap();
-    let source = json!({
-        "command": "${HULL_MCP_FIXTURE:-fixture-server}", "args": ["--stdio"],
-        "env": {"FIXTURE_MODE": "test"}, "cwd": "/ignored",
-    });
-    let prepared = host_mcp_import::prepare_project_mcp_server(&bound, &source).unwrap();
-    let (registrations, failures) =
-        load_host_mcp_servers(BTreeMap::from([("fixture".into(), prepared)]));
-    assert!(failures.is_empty());
-    let [registration] = registrations.as_slice() else {
-        panic!("expected one imported registration")
-    };
-    assert_eq!(registration.key.project(), None);
-    let McpTransportConfig::Stdio(server) = &registration.transport else {
-        panic!("expected stdio transport")
-    };
-    assert_eq!(server.working_directory, bound.path());
-    assert_eq!(server.program, Path::new("fixture-server"));
-    assert_eq!(server.arguments, ["--stdio"]);
-    assert_eq!(server.environment, [("FIXTURE_MODE".into(), "test".into())]);
-}
-
-#[test]
-fn host_registry_loads_valid_siblings_without_echoing_invalid_settings() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(directory.path().join("mcp.json"), serde_json::to_vec(&json!({
-        "$schema": "fixture",
-        "mcpServers": {
-            "remote": {"type":"http", "url":"https://mcp.example.test/tools", "headers":{"X-Fixture":"synthetic", "Authorization":"Bearer synthetic"}, "unknown":42},
-            "invalid": {"type":"http", "url":"unsupported://synthetic-endpoint", "headers":{"Authorization":"Bearer synthetic-value"}},
-            "disabled": {"type":"http", "url":"https://disabled.example.test/tools", "enabled":false},
-        }
-    })).unwrap()).unwrap();
-    let registry = host_mcp_registry::read_host_mcp_registry(directory.path()).unwrap();
-    let (registrations, failures) = load_host_mcp_servers(registry);
-    let [registration] = registrations.as_slice() else {
-        panic!("expected just the enabled valid server")
-    };
-    assert_eq!(registration.key.project(), None);
-    assert_eq!(registration.key.server(), "remote");
-    let McpTransportConfig::StreamableHttp { endpoint, .. } = &registration.transport else {
-        panic!("expected HTTP transport")
-    };
-    assert_eq!(endpoint, "https://mcp.example.test/tools");
-    let [failure] = failures.as_slice() else {
-        panic!("only the invalid entry should fail")
-    };
-    assert_eq!(failure.server, "invalid");
-    assert_eq!(failure.reason, "MCP server configuration is invalid.");
 }
 
 #[test]

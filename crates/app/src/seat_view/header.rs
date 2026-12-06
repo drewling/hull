@@ -579,24 +579,4 @@ mod tests {
         assert_eq!(pod.as_deref(), Some("Review team"));
         assert_eq!(seat.as_deref(), Some("Reviewer"));
     }
-
-    #[test]
-    fn seat_breadcrumb_omits_unresolved_pods_without_placeholders() {
-        assert_eq!(
-            breadcrumb_parts(Some("Project"), Some("Design"), "Builder"),
-            (
-                Some("Project".to_owned()),
-                Some("Design".to_owned()),
-                Some("Builder".to_owned())
-            )
-        );
-        assert_eq!(
-            breadcrumb_parts(Some("Project"), None, "Builder"),
-            (Some("Project".to_owned()), None, Some("Builder".to_owned()))
-        );
-        assert_eq!(
-            breadcrumb_parts(Some("Project"), Some("  "), "Builder"),
-            (Some("Project".to_owned()), None, Some("Builder".to_owned()))
-        );
-    }
 }

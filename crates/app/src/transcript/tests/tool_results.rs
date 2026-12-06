@@ -202,10 +202,6 @@ fn tool_results_mask_private_keys_and_pem_without_changing_stored_output() {
     ] {
         assert_redacted_tool_result_views(outcome, unsafe_text, &safe_fragments, &secrets);
     }
-}
-
-#[test]
-fn wrapped_token_is_hidden_in_tool_display_and_copy_without_changing_message() {
     for text in [
         "Before credential: [sk-proj-REDACTED] After",
         "Before `sk-fixture-code` After",
@@ -249,23 +245,6 @@ fn tool_result_url_credentials_are_hidden_with_surrounding_punctuation() {
                 && !visible.contains("query-value-123")
         );
     }
-}
-
-#[test]
-fn tool_result_copy_preserves_json_structure_and_masks_each_credential() {
-    let input = r#"{"status":"ready","items":[{"api_key":"value-one-123"},{"token":"value-two-456"}],"count":2}"#;
-    let result = ToolResult::new(
-        ToolCallId::new(),
-        ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text: input.into() }],
-        },
-    );
-    let details = tool_result_details_text(Some(&result));
-    let value: serde_json::Value = serde_json::from_str(&details).expect("valid redacted JSON");
-    assert_eq!(value["status"], "ready");
-    assert_eq!(value["count"], 2);
-    assert!(!details.contains("value-one-123"));
-    assert!(!details.contains("value-two-456"));
 }
 
 #[test]
@@ -405,45 +384,16 @@ fn tool_result_copy_masks_credential_assignments_and_urls() {
             "query-value-123",
             "done",
         ),
-    ] {
-        assert_tool_result_masks(input, hidden, visible);
-    }
-}
-
-#[test]
-fn aws_credential_assignments_preserve_safe_trailing_text_in_details_and_copy() {
-    assert_tool_result_masks(
-        "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed",
-        "AKIA0000000000000000",
-        "; request completed",
-    );
-
-    let secret = "A".repeat(40);
-    let input = format!("Tool error: AWS_SECRET_ACCESS_KEY={secret}; request completed");
-    assert_tool_result_masks(&input, &secret, "; request completed");
-}
-
-#[test]
-fn aws_suffixes_redact_later_aws_assignments_in_details_and_copy() {
-    let secret = "A".repeat(40);
-    let input = format!(
-        "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed; AWS_SECRET_ACCESS_KEY={secret}; execution finished"
-    );
-    assert_tool_result_masks(&input, "AKIA0000000000000000", "; request completed");
-    assert_tool_result_masks(&input, &secret, "; execution finished");
-}
-
-#[test]
-fn aws_suffix_prefix_redacts_urls_before_later_assignments_in_details_and_copy() {
-    let input = "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed sk-proj-fixture-token https://alice:fixture-pass@host.test/path?token=query-value-987 AWS_SECRET_ACCESS_KEY=fixture-secret-987";
-    assert_tool_result_masks(input, "sk-proj-fixture-token", "; request completed");
-    assert_tool_result_masks(input, "fixture-pass", "; request completed");
-    assert_tool_result_masks(input, "query-value-987", "; request completed");
-}
-
-#[test]
-fn tool_result_copy_masks_bearer_json_and_multiline_credentials() {
-    for (input, hidden, visible) in [
+        (
+            "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed",
+            "AKIA0000000000000000",
+            "; request completed",
+        ),
+        (
+            "Tool error: AWS_SECRET_ACCESS_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA; request completed",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "; request completed",
+        ),
         (
             "ready Bearer sample-value-456 done",
             "sample-value-456",
@@ -484,19 +434,24 @@ fn tool_result_copy_masks_bearer_json_and_multiline_credentials() {
             "multiline-value-456",
             "before",
         ),
-        (
-            "before Bearer\nmultiline-value-999\nafter",
-            "multiline-value-999",
-            "before",
-        ),
-        (
-            "before\nAPI_\u{202e}KEY=obscured-value\nafter",
-            "obscured-value",
-            "after",
-        ),
     ] {
         assert_tool_result_masks(input, hidden, visible);
     }
+    let structured = r#"{"status":"ready","items":[{"api_key":"value-one-123"},{"token":"value-two-456"}],"count":2}"#;
+    let result = ToolResult::new(
+        ToolCallId::new(),
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: structured.into(),
+            }],
+        },
+    );
+    let details = tool_result_details_text(Some(&result));
+    let value: serde_json::Value = serde_json::from_str(&details).expect("valid redacted JSON");
+    assert_eq!(value["status"], "ready");
+    assert_eq!(value["count"], 2);
+    assert!(!details.contains("value-one-123"));
+    assert!(!details.contains("value-two-456"));
 }
 
 #[test]

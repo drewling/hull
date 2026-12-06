@@ -1,8 +1,6 @@
 use super::*;
 use futures_util::stream;
-use hull_core::{
-    ContentBlock, Message, Role, TodoItem, TodoItemId, TodoStatus, TokenUsage, ToolCall,
-};
+use hull_core::{ContentBlock, Message, Role, TodoItem, TokenUsage, ToolCall};
 use hull_providers::{ProviderError, ProviderFuture, ProviderRequest, ProviderStream};
 use std::{
     path::Path,
