@@ -799,6 +799,21 @@ async fn cancelling_reauthentication_preserves_the_existing_session() {
 }
 
 #[tokio::test]
+async fn begin_sign_in_starts_fresh_when_the_saved_profile_is_gone() {
+    let sessions = manager(
+        memory_store(),
+        Url::parse(TOKEN_ENDPOINT).expect("token endpoint"),
+    );
+
+    let attempt = sessions
+        .begin_sign_in(Some(CredentialRef::from(CLIENT_ID)))
+        .await
+        .expect("metadata without a credential must not block sign-in");
+
+    assert!(attempt.saved.is_none());
+}
+
+#[tokio::test]
 async fn begin_sign_in_logs_an_unreadable_profile_without_its_details() {
     let store = memory_store();
     let reference = CredentialRef::from(CLIENT_ID);

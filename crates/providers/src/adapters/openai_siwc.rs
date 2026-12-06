@@ -144,14 +144,12 @@ impl OpenAiSiwcSessionManager {
         let existing = existing.filter(|reference| reference.as_str() == CLIENT_ID);
         let (saved, epoch) = if let Some(reference) = existing.as_ref() {
             let guard = profile_lock(reference).lock_owned().await;
+            // Account metadata can outlive its credential; sign in fresh when the profile is gone.
             let saved = self
                 .load_profile(reference)
                 .await
-                .map_err(|error| record_begin_failure(BeginFailureStep::ProfileRead, error))?
-                .ok_or_else(|| {
-                    record_begin_failure(BeginFailureStep::ProfileMissing, OAuthError::Other)
-                })?;
-            (Some(saved), *guard)
+                .map_err(|error| record_begin_failure(BeginFailureStep::ProfileRead, error))?;
+            (saved, *guard)
         } else {
             (None, 0)
         };
