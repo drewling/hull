@@ -82,42 +82,30 @@ fn extracts_only_complete_allowlisted_model_files() {
 }
 
 #[tokio::test]
-async fn download_progress_is_cumulative_across_chunks() {
-    let (progress, mut seen) = watch::channel(InstallPhase::Downloading { bytes: 0 });
-    let chunks =
-        futures_util::stream::iter([Ok::<_, VoiceError>(vec![0_u8; 3]), Ok(vec![0_u8; 4])]);
-    let mut stream = std::pin::pin!(with_progress(chunks, Some(&progress), 10));
+async fn download_progress_is_cumulative_and_bounded_by_the_pinned_total() {
+    for (total, chunk_sizes, expected) in [(10, [3, 4], [3, 7]), (5, [4, 4], [4, 5])] {
+        let (progress, mut seen) = watch::channel(InstallPhase::Downloading { bytes: 0 });
+        let chunks = futures_util::stream::iter(
+            chunk_sizes
+                .into_iter()
+                .map(|size| Ok::<_, VoiceError>(vec![0_u8; size])),
+        );
+        let mut stream = std::pin::pin!(with_progress(chunks, Some(&progress), total));
 
-    stream.next().await.expect("first chunk").expect("ok");
-    assert_eq!(
-        *seen.borrow_and_update(),
-        InstallPhase::Downloading { bytes: 3 }
-    );
-    stream.next().await.expect("second chunk").expect("ok");
-    assert_eq!(
-        *seen.borrow_and_update(),
-        InstallPhase::Downloading { bytes: 7 }
-    );
-}
-
-#[tokio::test]
-async fn download_progress_never_passes_the_pinned_total() {
-    let (progress, mut seen) = watch::channel(InstallPhase::Downloading { bytes: 0 });
-    let chunks =
-        futures_util::stream::iter([Ok::<_, VoiceError>(vec![0_u8; 4]), Ok(vec![0_u8; 4])]);
-    let mut stream = std::pin::pin!(with_progress(chunks, Some(&progress), 5));
-
-    stream.next().await.expect("first chunk").expect("ok");
-    assert_eq!(
-        *seen.borrow_and_update(),
-        InstallPhase::Downloading { bytes: 4 }
-    );
-    stream.next().await.expect("oversized chunk").expect("ok");
-    assert_eq!(
-        *seen.borrow_and_update(),
-        InstallPhase::Downloading { bytes: 5 },
-        "an oversized chunk is rejected later, so progress stops at the total"
-    );
+        for (index, expected_bytes) in expected.into_iter().enumerate() {
+            stream
+                .next()
+                .await
+                .unwrap_or_else(|| panic!("chunk {} is present", index + 1))
+                .expect("chunk is accepted");
+            assert_eq!(
+                *seen.borrow_and_update(),
+                InstallPhase::Downloading {
+                    bytes: expected_bytes
+                }
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -423,51 +411,46 @@ fn a_failed_promotion_puts_the_old_directory_back_or_says_where_it_is() {
 }
 
 #[test]
-fn model_named_files_without_hulls_notice_are_never_replaced() {
-    let root = tempfile::tempdir().expect("temporary directory");
-    let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
-    write_model(&staging, &MODEL_FILES, b"new");
-    // Same names as Hull's files, but nothing shows Hull wrote them: the person's own.
-    write_model(&destination, &MODEL_FILES[..1], b"mine");
-    assert_eq!(
-        inspect_model(&destination).expect("inspect"),
-        ModelState::Foreign
-    );
-    fs::write(destination.join("NOTICE.txt"), b"someone else's notice").expect("write notice");
-    assert_eq!(
-        inspect_model(&destination).expect("inspect"),
-        ModelState::Foreign
-    );
-    assert!(matches!(
-        promote_verified_model(&staging, &destination, root.path()),
-        Err(VoiceError::IncompleteInstallation)
-    ));
-    assert_eq!(
-        fs::read(destination.join(MODEL_FILES[0])).expect("kept"),
-        b"mine"
-    );
-}
+fn foreign_model_directories_are_never_replaced_based_on_filenames_alone() {
+    for (missing, corrupt_first, notice, expected_file) in [
+        (false, false, true, b"mine".as_slice()),
+        (true, true, false, b"old".as_slice()),
+    ] {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
+        write_model(&staging, &MODEL_FILES, b"new");
+        let present = if missing {
+            &MODEL_FILES[1..]
+        } else {
+            &MODEL_FILES[..1]
+        };
+        write_model(&destination, present, expected_file);
+        if corrupt_first {
+            if !missing {
+                fs::remove_file(destination.join(MODEL_FILES[0])).expect("remove model file");
+            }
+            fs::create_dir(destination.join(MODEL_FILES[0])).expect("directory with a model name");
+        }
+        if notice {
+            fs::write(destination.join("NOTICE.txt"), b"someone else's notice")
+                .expect("write foreign notice");
+        }
 
-#[test]
-fn a_directory_that_looks_incomplete_only_by_name_is_not_replaced() {
-    let root = tempfile::tempdir().expect("temporary directory");
-    let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
-    write_model(&staging, &MODEL_FILES, b"new");
-    write_model(&destination, &MODEL_FILES[1..], b"old");
-    fs::create_dir(destination.join(MODEL_FILES[0])).expect("directory with a model name");
-    assert_eq!(
-        inspect_model(&destination).expect("inspect"),
-        ModelState::Foreign
-    );
-    assert!(matches!(
-        promote_verified_model(&staging, &destination, root.path()),
-        Err(VoiceError::IncompleteInstallation)
-    ));
-    assert!(destination.join(MODEL_FILES[0]).is_dir());
-    assert_eq!(
-        fs::read(destination.join(MODEL_FILES[1])).expect("old file"),
-        b"old"
-    );
+        assert_eq!(
+            inspect_model(&destination).expect("inspect"),
+            ModelState::Foreign
+        );
+        assert!(matches!(
+            promote_verified_model(&staging, &destination, root.path()),
+            Err(VoiceError::IncompleteInstallation)
+        ));
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[usize::from(missing)]))
+                .expect("preserved model file"),
+            expected_file
+        );
+        assert!(destination.join(MODEL_FILES[0]).is_dir() == corrupt_first);
+    }
 }
 
 #[tokio::test]

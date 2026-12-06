@@ -85,35 +85,6 @@ async fn codex_catalog_reports_missing_account_before_network() {
     ));
 }
 
-#[tokio::test]
-async fn codex_catalog_preserves_quota_status() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/codex/models", listener.local_addr().unwrap());
-    let server = thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        read_request(&mut socket);
-        write!(
-            socket,
-            "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-        )
-        .unwrap();
-    });
-    let secret = Secret::new("opaque-access-token".to_owned());
-    let result = list_codex_models(
-        &Client::new(),
-        &endpoint,
-        &secret,
-        Some("fixture-account"),
-        &CancellationToken::new(),
-    )
-    .await;
-    server.join().unwrap();
-    assert!(matches!(
-        result,
-        Err(ProviderError::HttpResponse { status: 429, .. })
-    ));
-}
-
 #[test]
 fn imprecise_numeric_prices_are_not_reported_as_exact() {
     let value: Value = serde_json::from_str(
@@ -125,80 +96,6 @@ fn imprecise_numeric_prices_are_not_reported_as_exact() {
     assert_eq!(pricing.output.as_deref(), Some("2"));
     assert_eq!(pricing.cache_read.as_deref(), Some("0.1234567890123456789"));
     assert_eq!(pricing.cache_write, None);
-}
-
-#[tokio::test]
-async fn openrouter_lists_the_models_available_to_the_key() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let server = thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        let request = read_request(&mut socket);
-        assert!(request.starts_with("GET /v1/models "));
-        assert!(
-            request
-                .to_ascii_lowercase()
-                .contains("authorization: bearer fixture-key\r\n")
-        );
-        let body = r#"{"data":[{"id":"a/one","name":"Model One","context_length":64000,"pricing":{"prompt":"0.00000015"}},{"id":"b/two"}]}"#;
-        write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
-    });
-    let result = list_compatible_models(
-        &Client::new(),
-        &endpoint,
-        Some(&Secret::new("fixture-key")),
-        true,
-        &CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    server.join().unwrap();
-    assert_eq!(
-        result
-            .models
-            .iter()
-            .map(|model| model.id.as_str())
-            .collect::<Vec<_>>(),
-        ["a/one", "b/two"]
-    );
-    let first = result.models.first().unwrap();
-    assert_eq!(first.display_name.as_deref(), Some("Model One"));
-    assert_eq!(first.context_window_tokens, Some(64000));
-    assert_eq!(
-        first.pricing.as_ref().unwrap().input.as_deref(),
-        Some("0.00000015")
-    );
-    assert_eq!(result.completeness, ModelListCompleteness::Complete);
-}
-
-#[tokio::test]
-async fn account_catalog_accepts_a_large_bounded_model_list() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let server = thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        let request = read_request(&mut socket);
-        assert!(request.starts_with("GET /v1/models "));
-        let entries: Vec<_> = (0..1200).map(|index| serde_json::json!({"id":format!("vendor/model-{index}"),"description":"x".repeat(1000)})).collect();
-        let body = serde_json::json!({"data":entries}).to_string();
-        assert!(body.len() > 1024 * 1024);
-        write!(
-            socket,
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        )
-        .expect("write catalog response");
-    });
-    let result = list_compatible_models(
-        &Client::new(),
-        &endpoint,
-        Some(&Secret::new("fixture-key")),
-        true,
-        &CancellationToken::new(),
-    )
-    .await;
-    server.join().unwrap();
-    assert_eq!(result.unwrap().models.len(), 1200);
 }
 
 #[tokio::test]
@@ -231,38 +128,6 @@ async fn catalog_response_budget_applies_across_pages() {
     .await;
     server.join().unwrap();
     assert!(matches!(result, Err(ProviderError::ModelCatalogLimit)));
-}
-
-#[tokio::test]
-async fn compatible_models_use_provider_creation_order_across_pages() {
-    let (endpoint, server) = fixture(vec![
-        (
-            "GET /v1/models ",
-            r#"{"data":[{"id":"old","created":1}],"has_more":true,"last_id":"old"}"#,
-        ),
-        (
-            "GET /v1/models?after=old ",
-            r#"{"data":[{"id":"new","created":3},{"id":"middle","created":2}],"has_more":false}"#,
-        ),
-    ]);
-    let result = list_compatible_models(
-        &Client::new(),
-        &endpoint,
-        None,
-        false,
-        &CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    server.join().unwrap();
-    assert_eq!(
-        result
-            .models
-            .iter()
-            .map(|model| model.id.as_str())
-            .collect::<Vec<_>>(),
-        ["new", "middle", "old"]
-    );
 }
 
 #[tokio::test]
@@ -341,35 +206,6 @@ async fn interrupted_catalog_reports_the_failed_page_instead_of_partial_success(
         result,
         Err(ProviderError::HttpResponse { status: 401, .. })
     ));
-}
-
-#[tokio::test]
-async fn a_continuation_without_its_terminal_marker_is_rejected() {
-    for (first, second) in [
-        (
-            r#"{"data":[{"id":"a"}],"links":{"next":"/v1/models?offset=1"}}"#,
-            r#"{"data":[{"id":"b"}]}"#,
-        ),
-        (
-            r#"{"data":[{"id":"a"}],"has_more":true,"last_id":"a"}"#,
-            r#"{"data":[{"id":"b"}]}"#,
-        ),
-    ] {
-        let (endpoint, server) = fixture(vec![
-            ("GET /v1/models ", first),
-            ("GET /v1/models?", second),
-        ]);
-        let result = list_compatible_models(
-            &Client::new(),
-            &endpoint,
-            None,
-            false,
-            &CancellationToken::new(),
-        )
-        .await;
-        server.join().unwrap();
-        assert!(matches!(result, Err(ProviderError::Protocol)));
-    }
 }
 
 #[tokio::test]

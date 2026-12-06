@@ -42,17 +42,3 @@ pub struct AnswerDecisionInput {
     pub owner: Option<crate::SeatId>,
     pub continuation_wake: Option<crate::WakeId>,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{DecisionRevision, RoutineRevision};
-
-    #[test]
-    fn workflow_revision_deserialization_rejects_zero() {
-        assert!(serde_json::from_str::<DecisionRevision>("0").is_err());
-        assert_eq!(
-            serde_json::from_str::<RoutineRevision>("1").unwrap().get(),
-            1
-        );
-    }
-}

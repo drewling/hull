@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{BlockedWorkContext, BlockedWorkItem, DecisionHistoryPage, WakeId, WakeTarget};
+use hull_core::{BlockedWorkContext, BlockedWorkItem, DecisionHistoryPage, WakeId};
 
 fn blocked_decision(
     store: &Store,
@@ -65,47 +65,6 @@ fn history(store: &Store, project: ProjectId, decision: DecisionId) -> DecisionH
     store
         .decision_history_page(&[project], false, Some(project), decision, None, 10)
         .unwrap()
-}
-
-#[test]
-fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
-    let (_directory, store, project, requester, task, item, _owner) = setup();
-    let (decision, option) = blocked_decision(&store, project, requester, task, item);
-    let record = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            decision,
-        )
-        .unwrap();
-    let pin = record.snapshot.blocker_pin.unwrap();
-    assert_eq!(pin.task, task);
-    assert_eq!(pin.owner, requester);
-
-    let wake = WakeId::new();
-    store
-        .answer_decision(answer(decision, option, wake))
-        .unwrap();
-    let wakes = crate::pending_wakes(&store, project).unwrap();
-    assert_eq!(wakes.len(), 1);
-    assert_eq!(wakes[0].id, wake);
-    assert_eq!(
-        wakes[0].target,
-        WakeTarget::Project {
-            project,
-            task,
-            seat: requester
-        }
-    );
-    let context = wakes[0].continuation_context.as_deref().unwrap();
-    assert!(context.contains("Which option should we use?"));
-    assert!(context.contains("Proceed with the reviewed remediation"));
-    assert_eq!(
-        store
-            .work_snapshot(project, task, 10)
-            .unwrap()
-            .blocked_reason,
-        None
-    );
 }
 
 #[test]

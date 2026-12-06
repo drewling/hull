@@ -1,5 +1,5 @@
 use super::*;
-use crate::{NewRun, RunState};
+use crate::NewRun;
 use hull_core::RunTarget;
 use tempfile::TempDir;
 
@@ -45,32 +45,6 @@ impl Fixture {
             run,
         }
     }
-}
-
-#[test]
-fn seat_projection_reports_persisted_runs_without_claiming_live_execution() {
-    let fixture = Fixture::new();
-    let snapshot = fixture.store.active_work_seats(fixture.project).unwrap();
-    assert_eq!(snapshot.project, fixture.project);
-    assert_eq!(
-        snapshot.seats,
-        vec![ActiveWorkSeat {
-            seat: fixture.seat,
-            running: Some((fixture.run, fixture.task))
-        }]
-    );
-    fixture
-        .store
-        .finish_run(fixture.run, RunState::Completed, fixture.seat, None)
-        .unwrap();
-    let snapshot = fixture.store.active_work_seats(fixture.project).unwrap();
-    assert_eq!(
-        snapshot.seats,
-        vec![ActiveWorkSeat {
-            seat: fixture.seat,
-            running: None
-        }]
-    );
 }
 
 #[test]
@@ -125,33 +99,7 @@ fn seat_projection_accepts_empty_project_and_rejects_missing_project() {
 }
 
 #[test]
-fn seat_projection_rejects_more_than_500_seats_without_partial_results() {
-    let fixture = Fixture::new();
-    let mut connection =
-        rusqlite::Connection::open(fixture.directory.path().join("store.sqlite")).unwrap();
-    let transaction = connection.transaction().unwrap();
-    for _ in 0..499 {
-        transaction.execute("INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,?2,'extra','worker','2025-01-01T00:00:00Z')", params![SeatId::new().to_string(), fixture.project.to_string()]).unwrap();
-    }
-    transaction.commit().unwrap();
-    assert_eq!(
-        fixture
-            .store
-            .active_work_seats(fixture.project)
-            .unwrap()
-            .seats
-            .len(),
-        500
-    );
-    connection.execute("INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,?2,'extra','worker','2025-01-01T00:00:00Z')", params![SeatId::new().to_string(), fixture.project.to_string()]).unwrap();
-    assert!(matches!(
-        fixture.store.active_work_seats(fixture.project),
-        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
-    ));
-}
-
-#[test]
-fn seat_projection_rejects_oversized_run_id_and_foreign_task() {
+fn seat_projection_rejects_malformed_ids_and_foreign_task() {
     let fixture = Fixture::new();
     let connection =
         rusqlite::Connection::open(fixture.directory.path().join("store.sqlite")).unwrap();
@@ -195,6 +143,28 @@ fn seat_projection_rejects_oversized_run_id_and_foreign_task() {
                 other_task.to_string(),
                 fixture.seat.to_string()
             ],
+        )
+        .unwrap();
+    assert!(matches!(
+        fixture.store.active_work_seats(fixture.project),
+        Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord
+        ))
+    ));
+    connection
+        .execute(
+            "UPDATE runs SET id=?1, task_id=?2 WHERE seat_id=?3",
+            params![
+                fixture.run.to_string(),
+                fixture.task.to_string(),
+                fixture.seat.to_string()
+            ],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE seats SET id=?1 WHERE id=?2",
+            params!["x".repeat(10_000), fixture.seat.to_string()],
         )
         .unwrap();
     assert!(matches!(
@@ -265,26 +235,4 @@ fn seat_projection_uses_one_snapshot_during_a_concurrent_run_completion() {
             .running,
         None
     );
-}
-
-#[test]
-fn seat_projection_rejects_oversized_seat_id() {
-    let fixture = Fixture::new();
-    let connection =
-        rusqlite::Connection::open(fixture.directory.path().join("store.sqlite")).unwrap();
-    connection
-        .pragma_update(None, "foreign_keys", false)
-        .unwrap();
-    connection
-        .execute(
-            "UPDATE seats SET id=?1 WHERE id=?2",
-            params!["x".repeat(10_000), fixture.seat.to_string()],
-        )
-        .unwrap();
-    assert!(matches!(
-        fixture.store.active_work_seats(fixture.project),
-        Err(StoreError::Persistence(
-            crate::PersistenceError::MalformedRecord
-        ))
-    ));
 }

@@ -325,15 +325,7 @@ impl CompletedResults {
         self.sync_load_toast(cx);
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
-            #[cfg(test)]
-            super::project_events::tests::observe_page_request(selection.project());
             let result = data.completed_work_page(offset).await;
-            #[cfg(test)]
-            super::project_events::tests::wait_for_request(
-                selection.project(),
-                super::project_events::tests::RequestKind::Page,
-            )
-            .await;
             this.update(cx, |view, cx| {
                 if view.selection != selection || view.loading_offset != Some(offset) {
                     return;

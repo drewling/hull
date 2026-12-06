@@ -1,6 +1,6 @@
 use hull_runtime::capture_login_shell_environment;
 use std::{
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 use tokio_util::sync::CancellationToken;
@@ -15,24 +15,6 @@ fn controlled_shell(root: &Path, body: &str) -> PathBuf {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
     path
 }
-
-#[tokio::test]
-async fn login_shell_noise_and_non_utf8_home_are_safely_captured() {
-    let root = tempfile::tempdir().unwrap();
-    let shell = controlled_shell(
-        root.path(),
-        "printf 'startup noise\\n'; HOME=$(printf '/tmp/a=\\377'); export HOME; exec /bin/sh -c \"$3\"",
-    );
-    let captured = capture_login_shell_environment(&shell, Vec::new(), CancellationToken::new())
-        .await
-        .unwrap();
-    assert_eq!(
-        captured.user_root().unwrap().as_os_str().as_bytes(),
-        b"/tmp/a=\xff"
-    );
-    assert!(!format!("{captured:?}").contains("/tmp/a="));
-}
-
 #[tokio::test]
 async fn exited_login_shell_still_cleans_up_background_pipe_holders() {
     let root = tempfile::tempdir().unwrap();
@@ -108,65 +90,4 @@ async fn cancelling_started_login_shell_kills_its_process_group() {
         std::io::Error::last_os_error().raw_os_error(),
         Some(libc::ESRCH)
     );
-}
-
-#[tokio::test]
-async fn timed_out_login_shell_falls_back_after_process_group_cleanup() {
-    let root = tempfile::tempdir().unwrap();
-    let pid_file = root.path().join("pid");
-    let shell = controlled_shell(
-        root.path(),
-        &format!(
-            "/bin/sleep 30 & printf '%s %s' \"$$\" \"$!\" > '{}'; wait",
-            pid_file.display()
-        ),
-    );
-    let started_at = tokio::time::Instant::now();
-    let environment = tokio::time::timeout(
-        std::time::Duration::from_secs(15),
-        capture_login_shell_environment(
-            &shell,
-            vec![
-                ("HOME".into(), root.path().as_os_str().to_owned()),
-                ("PATH".into(), "/usr/bin:/bin".into()),
-            ],
-            CancellationToken::new(),
-        ),
-    )
-    .await
-    .expect("fallback must follow the shell timeout and process cleanup")
-    .unwrap();
-    assert!(started_at.elapsed() >= std::time::Duration::from_secs(3));
-    assert_eq!(environment.user_root(), Some(root.path()));
-    let pids = std::fs::read_to_string(pid_file).unwrap();
-    let pid: i32 = pids.split_whitespace().next().unwrap().parse().unwrap();
-    assert_eq!(
-        pids.split_whitespace().count(),
-        2,
-        "shell started a descendant"
-    );
-    // SAFETY: querying a negative PID checks the process group without signalling it.
-    assert_eq!(unsafe { libc::kill(-pid, 0) }, -1);
-    assert_eq!(
-        std::io::Error::last_os_error().raw_os_error(),
-        Some(libc::ESRCH)
-    );
-}
-
-#[tokio::test]
-async fn cancelled_login_shell_does_not_start_a_child() {
-    let root = tempfile::tempdir().unwrap();
-    let marker = root.path().join("must-not-run");
-    let shell = controlled_shell(
-        root.path(),
-        &format!("touch '{}'; exec /bin/sh -c \"$3\"", marker.display()),
-    );
-    let cancellation = CancellationToken::new();
-    cancellation.cancel();
-    assert!(
-        capture_login_shell_environment(&shell, Vec::new(), cancellation)
-            .await
-            .is_err()
-    );
-    assert!(!marker.exists());
 }

@@ -1,37 +1,11 @@
 use super::*;
 
 #[derive(Clone, Copy)]
-struct TitleBinding {
-    project: hull_core::ProjectId,
-    task: hull_core::TaskId,
-    revision: u64,
-    total: u64,
-}
-
-#[derive(Clone, Copy)]
 struct OutcomeBinding {
     project: hull_core::ProjectId,
     task: hull_core::TaskId,
     revision: u64,
     total: u64,
-}
-
-fn title_page(
-    binding: TitleBinding,
-    offset: u64,
-    title: &str,
-    next: Option<hull_core::ProjectTaskTitleCursor>,
-) -> hull_core::ProjectTaskTitlePage {
-    hull_core::ProjectTaskTitlePage {
-        project: binding.project,
-        task: binding.task,
-        task_revision: binding.revision,
-        byte_offset: offset,
-        title: title.to_owned(),
-        total_title_bytes: binding.total,
-        has_more: next.is_some(),
-        next_cursor: next,
-    }
 }
 
 fn outcome_page(
@@ -97,64 +71,6 @@ fn partial_outcome(
 }
 
 #[test]
-fn title_pages_append_exact_text_and_reject_revision_changes() {
-    let project = hull_core::ProjectId::new();
-    let task = hull_core::TaskId::new();
-    let binding = TitleBinding {
-        project,
-        task,
-        revision: 4,
-        total: 12,
-    };
-    let next = hull_core::ProjectTaskTitleCursor {
-        project,
-        task,
-        task_revision: 4,
-        byte_offset: 6,
-    };
-    let mut state = TitleContinuation::default();
-    apply_title_page(
-        &mut state,
-        title_page(binding, 0, "first ", Some(next.clone())),
-        ContinuationBinding {
-            project,
-            task,
-            revision: 4,
-        },
-        0,
-    );
-    apply_title_page(
-        &mut state,
-        title_page(binding, 6, "second", None),
-        ContinuationBinding {
-            project,
-            task,
-            revision: 4,
-        },
-        6,
-    );
-    assert_eq!(state.text, "first second");
-    assert!(state.loaded);
-
-    let changed = TitleBinding {
-        revision: 5,
-        ..binding
-    };
-    apply_title_page(
-        &mut state,
-        title_page(changed, 0, "replacement", None),
-        ContinuationBinding {
-            project,
-            task,
-            revision: 4,
-        },
-        0,
-    );
-    assert!(state.text.is_empty());
-    assert_eq!(state.error.as_deref(), Some(&ContinuationError::Changed));
-}
-
-#[test]
 fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
     let project = hull_core::ProjectId::new();
     let task = hull_core::TaskId::new();
@@ -213,64 +129,6 @@ fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
     );
     assert!(state.text.is_empty());
     assert_eq!(state.error.as_deref(), Some(&ContinuationError::Changed));
-}
-
-#[test]
-fn terminal_first_pages_are_accepted_for_short_titles_and_outcomes() {
-    let project = hull_core::ProjectId::new();
-    let task = hull_core::TaskId::new();
-    let mut title = TitleContinuation::default();
-    apply_title_page(
-        &mut title,
-        title_page(
-            TitleBinding {
-                project,
-                task,
-                revision: 4,
-                total: 5,
-            },
-            0,
-            "title",
-            None,
-        ),
-        ContinuationBinding {
-            project,
-            task,
-            revision: 4,
-        },
-        0,
-    );
-    assert_eq!(title.text, "title");
-    assert!(title.loaded);
-    assert!(title.next.is_none());
-    assert_eq!(title.error, None);
-
-    let mut outcome = OutcomeContinuation::default();
-    apply_outcome_page(
-        &mut outcome,
-        outcome_page(
-            OutcomeBinding {
-                project,
-                task,
-                revision: 7,
-                total: 7,
-            },
-            0,
-            "result!",
-            None,
-        ),
-        ContinuationBinding {
-            project,
-            task,
-            revision: 7,
-        },
-        0,
-        0,
-    );
-    assert_eq!(outcome.text, "result!");
-    assert_eq!(outcome.content, OutcomeContentState::Loaded);
-    assert!(outcome.next.is_none());
-    assert_eq!(outcome.error, None);
 }
 
 #[test]

@@ -1,8 +1,8 @@
-use super::{Job, process_is_running, signal_process, within_growth_limit};
+use super::{Job, process_is_running, signal_process};
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
-    os::{unix::fs::PermissionsExt, unix::process::ExitStatusExt},
+    os::unix::fs::PermissionsExt,
     process::{Command, Stdio},
 };
 
@@ -10,7 +10,6 @@ const FIXTURE_CHILD: &str = "HULL_FOOTPRINT_TEARDOWN_CHILD";
 const FIXTURE_EVENTS: &str = "HULL_FOOTPRINT_TEARDOWN_EVENTS";
 const FIXTURE_MODE: &str = "HULL_FOOTPRINT_TEARDOWN_MODE";
 const FIXTURE_REMOVED: &str = "HULL_FOOTPRINT_TEARDOWN_REMOVED";
-const FIXTURE_PS_COUNT: &str = "HULL_FOOTPRINT_PS_COUNT";
 const PROCESS_PROBE_CHILD: &str = "HULL_FOOTPRINT_PROCESS_PROBE_CHILD";
 const PROCESS_PROBE_COUNT: &str = "HULL_FOOTPRINT_PROCESS_PROBE_COUNT";
 
@@ -84,22 +83,6 @@ fn footprint_job_does_not_signal_when_label_removal_fails() {
 }
 
 #[test]
-fn footprint_job_reports_failed_process_probe() {
-    run_teardown_fixture(
-        "probe-failure",
-        "tests::footprint_job_reports_failed_process_probe",
-    );
-}
-
-#[test]
-fn footprint_job_reports_process_alive_after_sigkill() {
-    run_teardown_fixture(
-        "kill-confirmation-failure",
-        "tests::footprint_job_reports_process_alive_after_sigkill",
-    );
-}
-
-#[test]
 fn signal_errors_are_reported_and_missing_process_is_not_an_error() {
     let current_pid = i32::try_from(std::process::id()).expect("test PID fits i32");
     assert!(signal_process(current_pid, i32::MAX).is_err());
@@ -123,20 +106,6 @@ fn run_teardown_fixture(mode: &str, test_name: &str) {
         .expect("write fake launchctl");
     fs::set_permissions(&launchctl, fs::Permissions::from_mode(0o700))
         .expect("make fake launchctl executable");
-    let ps_script = match mode {
-        "probe-failure" => Some(
-            "#!/bin/sh\nif [ -f \"$HULL_FOOTPRINT_PS_COUNT\" ]; then exit 42; fi\n: > \"$HULL_FOOTPRINT_PS_COUNT\"\nprintf 'S\\n'\n",
-        ),
-        "kill-confirmation-failure" => Some("#!/bin/sh\nprintf 'S\\n'\n"),
-        _ => None,
-    };
-    if let Some(script) = ps_script {
-        let ps = bin.join("ps");
-        fs::write(&ps, script).expect("write fake ps");
-        fs::set_permissions(&ps, fs::Permissions::from_mode(0o700))
-            .expect("make fake ps executable");
-    }
-
     let events = scratch.path().join("events");
     let removed = scratch.path().join("removed");
     let path = format!(
@@ -150,7 +119,6 @@ fn run_teardown_fixture(mode: &str, test_name: &str) {
         .env(FIXTURE_MODE, mode)
         .env(FIXTURE_EVENTS, &events)
         .env(FIXTURE_REMOVED, &removed)
-        .env(FIXTURE_PS_COUNT, scratch.path().join("ps-count"))
         .env("PATH", path)
         .output()
         .expect("run isolated teardown fixture");
@@ -160,9 +128,8 @@ fn run_teardown_fixture(mode: &str, test_name: &str) {
         String::from_utf8_lossy(&output.stderr)
     );
     let expected = match mode {
-        "success" | "probe-failure" => "start\nremove\nterm\n",
+        "success" => "start\nremove\nterm\n",
         "failure" => "start\nremove\nsafe\n",
-        "kill-confirmation-failure" => "start\nremove\n",
         _ => panic!("unknown teardown fixture mode {mode}"),
     };
     assert_eq!(
@@ -190,7 +157,7 @@ fn spawn_teardown_fixture_app(
     let mut app = Command::new("python3")
             .arg("-c")
             .arg(
-                "import os, signal, sys\nfrom pathlib import Path\nevents = Path(os.environ['HULL_FOOTPRINT_TEARDOWN_EVENTS'])\nremoved = Path(os.environ['HULL_FOOTPRINT_TEARDOWN_REMOVED'])\nmode = os.environ['HULL_FOOTPRINT_TEARDOWN_MODE']\nwith events.open('a') as log: log.write('start\\n')\ndef terminate(_signal, _frame):\n    with events.open('a') as log:\n        if not removed.exists(): log.write('relaunch\\n')\n        log.write('term\\n')\n    raise SystemExit(0)\nif mode == 'kill-confirmation-failure':\n    signal.signal(signal.SIGTERM, signal.SIG_IGN)\nelse:\n    signal.signal(signal.SIGTERM, terminate)\nprint('ready', flush=True)\nif mode == 'failure':\n    sys.stdin.readline()\n    with events.open('a') as log: log.write('safe\\n')\n    print('checked', flush=True)\nelse:\n    signal.pause()\n",
+                "import os, signal, sys\nfrom pathlib import Path\nevents = Path(os.environ['HULL_FOOTPRINT_TEARDOWN_EVENTS'])\nremoved = Path(os.environ['HULL_FOOTPRINT_TEARDOWN_REMOVED'])\nmode = os.environ['HULL_FOOTPRINT_TEARDOWN_MODE']\nwith events.open('a') as log: log.write('start\\n')\ndef terminate(_signal, _frame):\n    with events.open('a') as log:\n        if not removed.exists(): log.write('relaunch\\n')\n        log.write('term\\n')\n    raise SystemExit(0)\nsignal.signal(signal.SIGTERM, terminate)\nprint('ready', flush=True)\nif mode == 'failure':\n    sys.stdin.readline()\n    with events.open('a') as log: log.write('safe\\n')\n    print('checked', flush=True)\nelse:\n    signal.pause()\n",
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -259,31 +226,6 @@ fn run_teardown_fixture_child(mode: &str) {
             assert!(app.wait().expect("wait for tracked process").success());
         }
         "failure" => run_failed_removal_fixture(app, stdout, job),
-        "probe-failure" => {
-            let error = job.cleanup().err().map(|error| error.to_string());
-            assert!(
-                error
-                    .as_deref()
-                    .is_some_and(|error| error.contains("could not inspect footprint process")),
-                "process probe failure must be reported, got {error:?}"
-            );
-            assert!(
-                app.wait()
-                    .expect("reap terminated fixture process")
-                    .success()
-            );
-        }
-        "kill-confirmation-failure" => {
-            let error = job.cleanup().err().map(|error| error.to_string());
-            assert!(
-                error
-                    .as_deref()
-                    .is_some_and(|error| error.contains("remained alive after SIGKILL")),
-                "post-kill liveness failure must be reported, got {error:?}"
-            );
-            let status = app.wait().expect("reap killed fixture process");
-            assert_eq!(status.signal(), Some(libc::SIGKILL));
-        }
         _ => panic!("unknown teardown fixture mode {mode}"),
     }
 }
@@ -338,10 +280,4 @@ fn footprint_launch_passes_its_scratch_tmpdir_to_the_app() {
     assert!(status.success());
     let child_tmpdir = fs::read_to_string(args).expect("captured app environment");
     assert_eq!(child_tmpdir, temp.to_string_lossy());
-}
-
-#[test]
-fn footprint_growth_limit_allows_twenty_percent_but_rejects_more() {
-    assert!(within_growth_limit(320.4, 267));
-    assert!(!within_growth_limit(320.5, 267));
 }

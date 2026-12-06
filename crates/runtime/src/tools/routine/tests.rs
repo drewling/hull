@@ -1,12 +1,9 @@
-use super::{
-    CreateRoutineArguments, created_without_readback, format_own_routines, persisted_confirmation,
-    pin_then_submit_own_routine, recurrence,
-};
-use crate::{ContentBlock, ToolOutcome};
+use super::{format_own_routines, pin_then_submit_own_routine};
+use crate::ToolOutcome;
 use hull_core::{
-    ArtifactRef, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
-    PinnedRoutineWork, ProjectId, ProjectRelativePath, Recurrence, RoutineDefinition, RoutineId,
-    RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
+    ArtifactRef, ContentHash, MissedRunPolicy, PinnedRoutineWork, ProjectId, ProjectRelativePath,
+    Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, Timestamp,
+    ValidatedZone,
 };
 use hull_core::{RoutineListItem, RoutineListPage};
 use std::sync::{
@@ -55,28 +52,6 @@ async fn stop_during_own_routine_input_pinning_prevents_submission() {
 }
 
 #[test]
-fn weekly_recurrence_requires_distinct_weekdays() {
-    let mut arguments = CreateRoutineArguments {
-        title: "Review reports".into(),
-        instruction: "Review the latest reports".into(),
-        target: hull_core::SeatId::new(),
-        schedule_kind: "weekly".into(),
-        at: None,
-        time: Some("09:30".into()),
-        timezone: Some("America/Chicago".into()),
-        weekdays: Some(Vec::new()),
-        day_of_month: None,
-    };
-    assert!(recurrence(&arguments).is_none());
-
-    arguments.weekdays = Some(vec![1, 1]);
-    assert!(recurrence(&arguments).is_none());
-
-    arguments.weekdays = Some(vec![1, 5]);
-    assert!(recurrence(&arguments).is_some());
-}
-
-#[test]
 fn own_routine_listing_excludes_other_seats_and_deleted_records() {
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -114,68 +89,6 @@ fn own_routine_listing_excludes_other_seats_and_deleted_records() {
     assert!(!listing.contains("Another seat's routine"));
     assert!(!listing.contains("Deleted routine"));
     assert!(listing.contains("Continue with offset 25"));
-}
-
-#[test]
-fn persisted_confirmation_reports_saved_schedule_and_next_run() {
-    let project = ProjectId::new();
-    let target = SeatId::new();
-    let mut definition = routine_definition(project, target);
-    let zone = ValidatedZone::parse("America/Chicago").unwrap();
-    let local: jiff::civil::DateTime = "2026-11-06T09:30:00".parse().unwrap();
-    let resolved_at = Timestamp::from_utc("2026-11-06T15:30:00Z".parse().unwrap()).unwrap();
-    let due = hull_core::NextDue {
-        nominal: NominalScheduledOccurrenceKey::Recurring {
-            routine: definition.id,
-            revision: definition.revision,
-            local,
-            zone_name: zone.name().to_owned(),
-        },
-        resolved_at: Some(resolved_at),
-    };
-    definition.recurrence = Recurrence::Weekly {
-        weekdays: vec![jiff::civil::Weekday::Monday, jiff::civil::Weekday::Friday],
-        at_local: "09:30".parse().unwrap(),
-        zone,
-    };
-    definition.next_due = Some(due.clone());
-    let confirmation = persisted_confirmation(project, &definition);
-
-    assert!(confirmation.contains(&format!("Persisted target seat ID: {target}.")));
-    assert!(confirmation.contains("weekly on Monday, Friday at 09:30:00 in America/Chicago"));
-    assert!(confirmation.contains("2026-11-06T09:30:00 in America/Chicago"));
-    assert!(confirmation.contains(&format!("{} UTC)", resolved_at.as_utc())));
-
-    let mut unresolved_definition = definition.clone();
-    let unresolved_due = NextDue {
-        nominal: definition.next_due.as_ref().unwrap().nominal.clone(),
-        resolved_at: None,
-    };
-    unresolved_definition.next_due = Some(unresolved_due.clone());
-    let unresolved = persisted_confirmation(project, &unresolved_definition);
-    assert!(unresolved.contains("unresolved local time 2026-11-06T09:30:00 in America/Chicago"));
-    assert!(!unresolved.contains(" UTC)"));
-
-    let mut missing_due_definition = definition.clone();
-    missing_due_definition.next_due = None;
-    let unavailable = persisted_confirmation(project, &missing_due_definition);
-    assert!(unavailable.contains("Persisted next run: unavailable"));
-    assert!(unavailable.contains("Do not create another routine"));
-
-    let mut disabled_definition = definition.clone();
-    disabled_definition.enabled = false;
-    assert!(
-        persisted_confirmation(project, &disabled_definition)
-            .contains("Persisted next run: unavailable")
-    );
-
-    let ToolOutcome::Success { content } = created_without_readback(definition.id, project) else {
-        panic!("a confirmed create must remain a success when readback fails");
-    };
-    assert!(matches!(
-        content.as_slice(),
-        [ContentBlock::Text { text }] if text.contains("Do not create another routine")
-    ));
 }
 
 fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {

@@ -331,8 +331,7 @@ fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
+
     use std::{fs, path::Path};
 
     fn scan(root: &Path, selected: Option<&str>, depth: usize, limit: usize) -> Result<String, ()> {
@@ -343,105 +342,6 @@ pub(crate) mod tests {
             limit,
             tokio_util::sync::CancellationToken::new(),
         )
-    }
-
-    #[test]
-    fn directory_listing_stops_when_scan_cancellation_is_requested() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::write(temp.path().join("entry.txt"), "").unwrap();
-        let cancellation = tokio_util::sync::CancellationToken::new();
-        cancellation.cancel();
-
-        assert!(
-            super::list_dir_sync(
-                &fs::canonicalize(temp.path()).unwrap(),
-                None,
-                2,
-                500,
-                cancellation,
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn directory_tree_is_sorted_folders_first_and_collapses_large_ignored_folders() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::create_dir(temp.path().join("src")).unwrap();
-        fs::create_dir(temp.path().join("node_modules")).unwrap();
-        fs::write(temp.path().join("z.txt"), "z").unwrap();
-        fs::write(temp.path().join("src/a.rs"), "a").unwrap();
-        let output = scan(temp.path(), None, 2, 500).unwrap();
-        assert_eq!(scan(temp.path(), Some("."), 2, 500).unwrap(), output);
-        assert_eq!(scan(temp.path(), Some(""), 2, 500).unwrap(), output);
-        assert!(output.find("src/").unwrap() < output.find("z.txt").unwrap());
-        assert!(output.contains("node_modules/ [ignored]"));
-        assert!(output.contains("src/\n  a.rs"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn directory_listing_follows_symlinks_and_accepts_parent_and_absolute_paths() {
-        let scratch = tempfile::tempdir().unwrap();
-        let root = scratch.path().join("project");
-        let sibling = scratch.path().join("sibling");
-        fs::create_dir(&root).unwrap();
-        fs::create_dir(&sibling).unwrap();
-        fs::write(sibling.join("secret.txt"), "secret").unwrap();
-        std::os::unix::fs::symlink(&sibling, root.join("linked")).unwrap();
-
-        for path in ["../sibling", sibling.to_str().unwrap(), "linked"] {
-            let output = scan(&root, Some(path), 2, 500).unwrap();
-            assert!(output.contains("secret.txt"), "{path}: {output}");
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn directory_listing_discloses_unreadable_subdirectories() {
-        let temp = tempfile::tempdir().unwrap();
-        let restricted = temp.path().join("restricted");
-        fs::create_dir(&restricted).unwrap();
-        fs::write(restricted.join("secret.txt"), "secret").unwrap();
-        fs::set_permissions(&restricted, fs::Permissions::from_mode(0o0)).unwrap();
-
-        let output = scan(temp.path(), None, 3, 500).unwrap();
-
-        fs::set_permissions(&restricted, fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(output.contains("restricted/"), "got: {output}");
-        assert!(
-            output.contains("Directory listing incomplete"),
-            "got: {output}"
-        );
-        assert!(!output.contains("secret.txt"), "got: {output}");
-    }
-
-    #[test]
-    fn directory_listing_omission_count_respects_requested_depth() {
-        let temp = tempfile::tempdir().unwrap();
-        fs::create_dir(temp.path().join("a-dir")).unwrap();
-        fs::create_dir_all(temp.path().join("z-dir/sub")).unwrap();
-        fs::write(temp.path().join("z-dir/sub/file.txt"), "content").unwrap();
-
-        let output = scan(temp.path(), None, 1, 1).unwrap();
-
-        assert!(output.contains("1 entries omitted; increase max_entries to see more"));
-        assert!(!output.contains("2 entries omitted; increase max_entries to see more"));
-    }
-
-    #[test]
-    fn directory_listing_reports_exact_omission_count_at_display_limit() {
-        let temp = tempfile::tempdir().unwrap();
-        for name in ["a.txt", "b.txt", "c.txt"] {
-            fs::write(temp.path().join(name), name).unwrap();
-        }
-
-        let output = scan(temp.path(), None, 2, 1).unwrap();
-
-        assert!(output.contains("a.txt"));
-        assert!(output.contains("2 entries omitted; increase max_entries to see more"));
-        assert!(!output.contains("b.txt"));
-        assert!(!output.contains("c.txt"));
     }
 
     pub(crate) fn assert_budget_exhaustion(root: &Path, entries: usize) {

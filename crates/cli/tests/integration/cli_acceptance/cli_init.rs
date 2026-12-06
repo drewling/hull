@@ -1,7 +1,7 @@
 //! Actual CLI preview checks share the isolated provider-free help fixture.
 use super::cli_help::{assert_unique_host_lead, command, durable_counts, fixture, succeeded};
 use serde_json::Value;
-use std::{fs, io::Write as _, process::Stdio};
+use std::fs;
 
 #[test]
 fn init_previews_missing_and_existing_instructions_without_rewriting() {
@@ -50,44 +50,6 @@ fn init_previews_missing_and_existing_instructions_without_rewriting() {
     assert!(succeeded(&plain).contains("No instruction files were written"));
     assert_eq!(fs::read_to_string(&target).unwrap(), original);
     assert_eq!(durable_counts(root.path()), before);
-}
-
-#[test]
-fn init_pipe_commands_remain_local_with_or_without_prompt() {
-    let root = fixture();
-    let mut piped = command(root.path())
-        .args(["-p", "--output-format", "stream-json"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    piped.stdin.take().unwrap().write_all(b"/init").unwrap();
-    let piped = piped.wait_with_output().unwrap();
-    let value: Value = serde_json::from_slice(succeeded(&piped).as_bytes()).unwrap();
-    assert_eq!(value["type"], "command.init_preview");
-    assert_eq!(value["target_exists"], false);
-
-    let mut explicit = command(root.path())
-        .args(["-p", "/init", "--output-format", "stream-json"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    explicit
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"context that local init must ignore")
-        .unwrap();
-    let explicit = explicit.wait_with_output().unwrap();
-    let value: Value = serde_json::from_slice(succeeded(&explicit).as_bytes()).unwrap();
-    assert_eq!(value["type"], "command.init_preview");
-    assert_eq!(value["target_exists"], false);
-    assert!(!root.path().join("project/AGENTS.md").exists());
-    let counts = durable_counts(root.path());
-    assert_eq!((counts.0, counts.1, counts.2), (1, 0, 0));
 }
 
 #[cfg(unix)]

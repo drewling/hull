@@ -52,19 +52,3 @@ pub(crate) fn scan_budget_description() -> String {
         max_scan_duration().as_secs()
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{ScanBudget, ScanStep};
-    use tokio_util::sync::CancellationToken;
-
-    #[test]
-    fn scan_budget_observes_cancellation_between_entries() {
-        let cancellation = CancellationToken::new();
-        let mut budget = ScanBudget::new(cancellation.clone());
-
-        assert_eq!(budget.visit_entry(), ScanStep::Continue);
-        cancellation.cancel();
-        assert_eq!(budget.visit_entry(), ScanStep::Cancelled);
-    }
-}

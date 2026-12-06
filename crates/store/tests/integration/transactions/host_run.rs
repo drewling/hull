@@ -149,42 +149,6 @@ fn project_free_run_requires_an_existing_project_free_owner() {
 }
 
 #[test]
-fn host_decisions_are_readable_with_no_project_authorization() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let decision = create_host_tool_decision(&store);
-    let inbox = store
-        .decision_inbox_page(
-            &[],
-            true,
-            hull_core::DecisionInboxFilter::WaitingOnYou,
-            None,
-            10,
-        )
-        .unwrap();
-    assert_eq!(inbox.decisions.len(), 1);
-    assert_eq!(inbox.decisions[0].request.id, decision.id);
-    let record = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[], true, None),
-            decision.id,
-        )
-        .unwrap();
-    assert_eq!(
-        record.snapshot.request.scope,
-        hull_core::DecisionScope::Host
-    );
-    let history = store
-        .decision_history_page(&[], true, None, decision.id, None, 10)
-        .unwrap();
-    assert_eq!(history.items.len(), 1);
-    assert_eq!(
-        history.items[0].kind,
-        hull_core::DecisionActivityKind::Opened
-    );
-}
-
-#[test]
 fn host_inbox_cursor_requires_host_authorization() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -192,6 +156,31 @@ fn host_inbox_cursor_requires_host_authorization() {
     store
         .finish_run(first.run, hull_core::RunState::Completed, first.owner, None)
         .unwrap();
+    assert!(matches!(
+        store.get_decision(
+            hull_store::DecisionReadScope::new(&[], false, None,),
+            first.id,
+        ),
+        Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
+    ));
+    let record = store
+        .get_decision(
+            hull_store::DecisionReadScope::new(&[], true, None),
+            first.id,
+        )
+        .unwrap();
+    assert_eq!(
+        record.snapshot.request.scope,
+        hull_core::DecisionScope::Host
+    );
+    let history = store
+        .decision_history_page(&[], true, None, first.id, None, 10)
+        .unwrap();
+    assert_eq!(history.items.len(), 1);
+    assert_eq!(
+        history.items[0].kind,
+        hull_core::DecisionActivityKind::Opened
+    );
     let second = create_host_tool_decision(&store);
     let page = store
         .decision_inbox_page(
@@ -230,20 +219,6 @@ fn host_inbox_cursor_requires_host_authorization() {
             1,
         ),
         Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
-    ));
-}
-
-#[test]
-fn host_decision_scope_rejects_implicit_authority() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let decision = create_host_tool_decision(&store);
-    assert!(matches!(
-        store.get_decision(
-            hull_store::DecisionReadScope::new(&[], false, None,),
-            decision.id,
-        ),
-        Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
     ));
 }
 

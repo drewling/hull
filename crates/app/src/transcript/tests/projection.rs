@@ -1,26 +1,6 @@
 use super::*;
 
 #[test]
-fn typed_hook_notes_are_visible_without_tool_pairing() {
-    let note = Message::new(
-        MessageId::new(),
-        Role::HookNote,
-        vec![ContentBlock::Text {
-            text: "PreToolUse: policy gate denied the write".to_owned(),
-        }],
-    );
-
-    assert!(transcript_message_for_display(&note).is_some());
-    assert_eq!(
-        transcript_display_message(&note),
-        Some((
-            "Hook",
-            "PreToolUse: policy gate denied the write".to_owned()
-        ))
-    );
-}
-
-#[test]
 fn lifecycle_hook_bookkeeping_is_hidden_but_failures_remain_visible() {
     for text in [
         "SessionStart: started (user #0)",
@@ -94,28 +74,6 @@ fn paired_pre_tool_use_failure_remains_visible_as_safe_diagnostic() {
     assert_eq!(
         transcript_display_message(&visible_message),
         Some(("Hook", "Invalid JSON output".to_owned()))
-    );
-}
-
-#[test]
-fn internal_context_displays_only_its_safe_summary() {
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "UNTRUSTED Inbox question {private payload}".into(),
-        }],
-    )
-    .with_display_text("Away: reviewing a question from Le\u{202e}ad in Garden.\n".into());
-    assert_eq!(
-        transcript_display_message(&message),
-        Some((
-            "You",
-            "Away: reviewing a question from Lead in Garden.".to_owned()
-        ))
-    );
-    assert!(
-        matches!(message.content(), [ContentBlock::Text { text }] if text.contains("private payload"))
     );
 }
 

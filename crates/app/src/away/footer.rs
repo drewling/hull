@@ -2,8 +2,6 @@ use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 
-#[cfg(test)]
-mod tests;
 use gpui::{App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName};

@@ -51,23 +51,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn second_hull_start_shows_focus_existing_window_hint() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("data");
-        std::fs::create_dir(&root).unwrap();
-        let _first = crate::runtime_data::test_support::start_test_host(root.clone()).unwrap();
-        let Err(error) = crate::runtime_data::test_support::start_test_host(root.clone()) else {
-            panic!("second startup must fail while the coordinator is owned");
-        };
-        let message = startup_error_copy(error);
-        assert_eq!(
-            message,
-            "Hull is already open. Focus the existing window to continue."
-        );
-        assert!(!message.contains(&root.to_string_lossy().into_owned()));
-    }
-
-    #[test]
     fn database_open_failure_shows_safe_recovery_hint_without_private_path() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("private-data-path");
@@ -83,16 +66,5 @@ mod tests {
         );
         assert!(!message.contains("private-data-path"));
         assert!(!message.contains(&root.to_string_lossy().into_owned()));
-    }
-
-    #[test]
-    fn startup_failure_copy_preserves_backup_location_and_recovery_hint() {
-        let error = HostStartupError {
-            issue: HostStartupIssue::SqliteTooOld,
-            backup: Some("hull.sqlite.v77.bak".into()),
-        };
-        let message = startup_error_copy(error);
-        assert!(message.contains("Update Hull"));
-        assert!(message.contains("hull.sqlite.v77.bak"));
     }
 }

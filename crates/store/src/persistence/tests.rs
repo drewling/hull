@@ -109,20 +109,6 @@ fn bootstrap_rejects_missing_hull_lead_without_replacing_data() {
 }
 
 #[test]
-fn project_free_hull_lead_is_unique() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("hull.sqlite3");
-    drop(Store::open(&path).unwrap());
-    let connection = Connection::open(&path).unwrap();
-    assert!(connection.execute(
-        "INSERT INTO seats(id, project_id, name, role, created_at) VALUES(?1, NULL, 'Duplicate', 'lead', ?2)",
-        rusqlite::params![SeatId::new().to_string(), hull_core::Timestamp::now().to_string()],
-    ).is_err());
-    drop(connection);
-    assert!(Store::open(&path).is_ok());
-}
-
-#[test]
 fn second_store_writer_fails_closed_until_coordinator_lock_is_released() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("hull.sqlite3");

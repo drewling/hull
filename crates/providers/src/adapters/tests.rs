@@ -1,7 +1,7 @@
 mod request_errors;
 mod streaming;
 
-use super::{AnthropicAdapter, AuthError, CredentialSource, OpenAiAdapter, Secret};
+use super::{AnthropicAdapter, AuthError, CredentialSource, Secret};
 use crate::{Provider, ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route, RouteId};
 use futures_util::StreamExt;
 use hull_core::{

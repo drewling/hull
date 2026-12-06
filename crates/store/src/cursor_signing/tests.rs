@@ -145,7 +145,7 @@ fn exclusive_install_does_not_replace_a_symlink_destination() {
 }
 
 #[test]
-fn read_only_directory_makes_exclusive_rename_fail_without_installing_a_key() {
+fn read_only_directories_cannot_install_or_publish_a_cursor_key() {
     if unsafe { libc::geteuid() } == 0 {
         return;
     }
@@ -159,16 +159,31 @@ fn read_only_directory_makes_exclusive_rename_fail_without_installing_a_key() {
         .set_permissions(fs::Permissions::from_mode(0o600))
         .unwrap();
     temporary.sync_all().unwrap();
+
     fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o500)).unwrap();
-    let result =
+    let rename_result =
         signer.install_temporary_key(&temporary_name, &temporary, &proposed_key, |parent| {
             parent.sync_all()
         });
     fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
-
-    assert!(result.is_err());
+    assert!(rename_result.is_err());
     assert!(!key_path(&database).exists());
+
+    let second = directory.path().join("second");
+    fs::create_dir(&second).unwrap();
+    let (second_database, second_signer) = database_and_signer(&second);
+    fs::set_permissions(&second, fs::Permissions::from_mode(0o500)).unwrap();
+    let sign_result = second_signer.sign(b"payload");
+    fs::set_permissions(&second, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(matches!(
+        sign_result,
+        Err(StoreError::Read(
+            crate::ReadErrorKind::CursorSigningUnavailable
+        ))
+    ));
+    assert!(!key_path(&second_database).exists());
     assert_eq!(fs::read(&database).unwrap(), b"database");
+    assert_eq!(fs::read(&second_database).unwrap(), b"database");
 }
 
 #[test]
@@ -197,58 +212,39 @@ fn directory_sync_failure_does_not_claim_a_new_key_was_installed_durably() {
 }
 
 #[test]
-fn malformed_key_fails_closed_without_replacing_existing_bytes() {
+fn invalid_cursor_key_file_properties_fail_closed_without_replacement() {
     let directory = tempdir().unwrap();
     let (database, signer) = database_and_signer(directory.path());
     let path = key_path(&database);
-    fs::write(&path, b"preserve this malformed file").unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let assert_rejected = || {
+        assert!(matches!(
+            signer.sign(b"payload"),
+            Err(StoreError::Read(
+                crate::ReadErrorKind::CursorSigningUnavailable
+            ))
+        ));
+    };
 
-    assert!(matches!(
-        signer.sign(b"payload"),
-        Err(StoreError::Read(
-            crate::ReadErrorKind::CursorSigningUnavailable
-        ))
-    ));
-    assert_eq!(fs::read(path).unwrap(), b"preserve this malformed file");
-}
+    for (bytes, mode) in [
+        (b"preserve this malformed file".as_slice(), 0o600),
+        ([0x6b; KEY_LENGTH].as_slice(), 0o644),
+    ] {
+        fs::write(&path, bytes).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        assert_rejected();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, mode);
+        fs::remove_file(&path).unwrap();
+    }
 
-#[test]
-fn symlink_key_fails_closed_without_reading_or_replacing_its_target() {
-    let directory = tempdir().unwrap();
-    let (database, signer) = database_and_signer(directory.path());
     let target = directory.path().join("private-target");
-    let original = [0x5a; KEY_LENGTH];
-    fs::write(&target, original).unwrap();
-    let path = key_path(&database);
+    let contents = [0x5a; KEY_LENGTH];
+    fs::write(&target, contents).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
     std::os::unix::fs::symlink(&target, &path).unwrap();
-
-    assert!(matches!(
-        signer.sign(b"payload"),
-        Err(StoreError::Read(
-            crate::ReadErrorKind::CursorSigningUnavailable
-        ))
-    ));
-    assert!(fs::symlink_metadata(path).unwrap().file_type().is_symlink());
-    assert_eq!(fs::read(target).unwrap(), original);
-}
-
-#[test]
-fn permissive_key_fails_closed_without_replacing_existing_bytes() {
-    let directory = tempdir().unwrap();
-    let (database, signer) = database_and_signer(directory.path());
-    let path = key_path(&database);
-    let original = [0x6b; KEY_LENGTH];
-    fs::write(&path, original).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-
-    assert!(matches!(
-        signer.sign(b"payload"),
-        Err(StoreError::Read(
-            crate::ReadErrorKind::CursorSigningUnavailable
-        ))
-    ));
-    assert_eq!(fs::read(path).unwrap(), original);
+    assert_rejected();
+    assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+    assert_eq!(fs::read(&target).unwrap(), contents);
 }
 
 #[test]
@@ -268,26 +264,6 @@ fn replacing_the_database_directory_does_not_redirect_key_operations() {
     signer.sign(b"payload").unwrap();
     assert_eq!(fs::read(decoy).unwrap(), b"leave this path alone");
     assert!(key_path(&moved.join("hull.sqlite")).exists());
-}
-
-#[test]
-fn read_only_directory_does_not_publish_a_partial_key_on_write_failure() {
-    if unsafe { libc::geteuid() } == 0 {
-        return;
-    }
-    let directory = tempdir().unwrap();
-    let (database, signer) = database_and_signer(directory.path());
-    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o500)).unwrap();
-    let result = signer.sign(b"payload");
-    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
-
-    assert!(matches!(
-        result,
-        Err(StoreError::Read(
-            crate::ReadErrorKind::CursorSigningUnavailable
-        ))
-    ));
-    assert!(!key_path(&database).exists());
 }
 
 #[test]

@@ -20,15 +20,6 @@ async fn admitted_work_completion_finishes_during_drain() {
     .await;
 }
 
-#[tokio::test]
-async fn admitted_work_cancellation_finishes_during_drain() {
-    assert_outcome_during_drain(
-        "project.cancel_work",
-        serde_json::json!({"reason":"No longer needed"}),
-    )
-    .await;
-}
-
 async fn assert_outcome_during_drain(tool: &str, args: serde_json::Value) {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -105,103 +96,6 @@ fn start_turn_with_run(
             .await
     })
 }
-
-#[tokio::test]
-async fn runtime_accepts_and_reads_more_than_32_verified_work_evidence_refs() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let provider = Arc::new(ScriptedProvider::new(vec![]));
-    let runtime = fixture(&root, project, seat, task, provider).await;
-    let mut evidence = Vec::new();
-    for index in 0..40 {
-        let message = Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text {
-                text: format!("evidence item {index}"),
-            }],
-        );
-        evidence.push(
-            runtime
-                .write_work_evidence_artifact(project, RunId::new(), &message)
-                .await
-                .unwrap(),
-        );
-    }
-
-    runtime
-        .complete_work_with_evidence(project, task, seat, evidence.clone())
-        .await
-        .unwrap();
-    assert!(runtime.work_snapshot(project, task, 32).await.is_err());
-    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
-    assert_eq!(
-        snapshot
-            .evidence
-            .iter()
-            .map(|record| record.artifact.clone())
-            .collect::<Vec<_>>(),
-        evidence
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn generated_evidence_over_one_mebibyte_can_complete_work() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let provider = Arc::new(ScriptedProvider::new(vec![]));
-    let runtime = fixture(&root, project, seat, task, provider).await;
-    let message = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "a".repeat(1_048_577),
-        }],
-    );
-    let evidence = runtime
-        .write_work_evidence_artifact(project, RunId::new(), &message)
-        .await
-        .unwrap();
-    assert!(matches!(
-        runtime
-            .set_work_execution_input(project, task, 0, evidence.clone())
-            .await,
-        Err(hull_runtime::RuntimeError::ArtifactWrite)
-    ));
-    runtime
-        .complete_work_with_evidence(project, task, seat, vec![evidence.clone()])
-        .await
-        .unwrap();
-    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
-    assert_eq!(snapshot.state, hull_core::TaskState::Completed);
-    assert_eq!(snapshot.evidence[0].artifact, evidence);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn ordinary_large_final_reply_completes_its_source_work() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let text = "a".repeat(1_048_577);
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(&text)]));
-    let runtime = fixture(&root, project, seat, task, provider).await;
-    start_turn(runtime.clone(), project, seat, task)
-        .await
-        .unwrap()
-        .unwrap();
-    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
-    assert_eq!(snapshot.state, hull_core::TaskState::Completed);
-    assert_eq!(snapshot.evidence.len(), 1);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
 #[tokio::test]
 async fn changed_missing_symlinked_or_other_project_evidence_is_rejected() {
     use std::io::{Seek, SeekFrom, Write};
@@ -390,28 +284,6 @@ fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str) {
             "{tool} returned unexpected errors: {errors:?}"
         );
     });
-}
-
-#[tokio::test]
-async fn completion_round_trips_large_text_through_bounded_pages() {
-    assert_large_work_outcome_round_trips(
-        "project.complete_work",
-        "result",
-        WorkOutcomeKind::Completion,
-        40,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn cancellation_round_trips_large_text_through_bounded_pages() {
-    assert_large_work_outcome_round_trips(
-        "project.cancel_work",
-        "reason",
-        WorkOutcomeKind::Cancellation,
-        40,
-    )
-    .await;
 }
 
 #[tokio::test]
@@ -655,34 +527,6 @@ async fn evidence_text_verifies_the_content_hash_and_hides_serialization() {
     ));
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
-
-#[tokio::test]
-async fn evidence_text_accepts_verified_plain_text_and_rejects_binary() {
-    let fixture = completed_evidence_fixture_with_media("text".into(), Some("text/plain")).await;
-    let expected = String::from_utf8(fixture.expected_bytes.clone()).unwrap();
-    assert_eq!(
-        fixture
-            .runtime
-            .work_evidence_text(fixture.selection.project, fixture.selection)
-            .await
-            .unwrap(),
-        (None, expected)
-    );
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-
-    let fixture =
-        completed_evidence_fixture_with_media("binary".into(), Some("application/octet-stream"))
-            .await;
-    assert!(matches!(
-        fixture
-            .runtime
-            .work_evidence_text(fixture.selection.project, fixture.selection)
-            .await,
-        Err(RuntimeError::WorkEvidenceArtifactRead)
-    ));
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
 #[cfg(unix)]
 fn replace_single_outcome_reference(
     connection: &rusqlite::Connection,

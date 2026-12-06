@@ -136,7 +136,7 @@ mod runtime_setup;
 use runtime_setup::load_or_create_project_id;
 pub use runtime_setup::{default_data_dir, open_runtime, open_runtime_for_work_create};
 #[cfg(test)]
-use std::{env, fs};
+use std::fs;
 mod pipe;
 mod seat_send;
 #[cfg(test)]

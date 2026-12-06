@@ -192,23 +192,6 @@ impl ComposerStartFixture {
             run: RunId::new(),
         }
     }
-
-    pub(super) fn requested_text(&self) -> Option<String> {
-        self.provider.requests(|requests| {
-            requests.last().map(|request| {
-                request
-                    .messages
-                    .iter()
-                    .flat_map(Message::content)
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-        })
-    }
 }
 
 struct ThreadWake(thread::Thread);

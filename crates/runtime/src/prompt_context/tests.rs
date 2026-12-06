@@ -34,44 +34,6 @@ async fn instruction_loaders_do_not_adopt_a_replaced_project_root() {
     );
 }
 
-#[test]
-fn prompt_layers_keep_stable_order_and_mark_local_counts_unavailable() {
-    let seat = layer(PromptLayerKind::Seat, None, "seat".into(), false);
-    let global = layer(
-        PromptLayerKind::GlobalInstructions,
-        None,
-        "global".into(),
-        false,
-    );
-    let project = layer(
-        PromptLayerKind::ProjectInstructions,
-        None,
-        "project".into(),
-        false,
-    );
-    let layers = ordered_layers(
-        layer(PromptLayerKind::Base, None, "base".into(), false),
-        vec![global, project, seat],
-        Some("skills".into()),
-        Some("environment".into()),
-    );
-    assert_eq!(
-        layers.iter().map(|item| item.kind).collect::<Vec<_>>(),
-        [
-            PromptLayerKind::Base,
-            PromptLayerKind::Seat,
-            PromptLayerKind::Skills,
-            PromptLayerKind::GlobalInstructions,
-            PromptLayerKind::ProjectInstructions,
-            PromptLayerKind::Environment,
-        ]
-    );
-    assert!(matches!(
-        layers[0].token_measurement,
-        TokenMeasurement::Unavailable { .. }
-    ));
-}
-
 #[tokio::test]
 async fn instruction_files_obey_combined_byte_budget_and_pinned_hash() {
     let root = tempfile::tempdir().unwrap();

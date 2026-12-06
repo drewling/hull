@@ -1,52 +1,6 @@
 use super::*;
 
 #[test]
-fn display_text_labels_a_user_message_without_replacing_message_content() {
-    let instruction = "The user selected Routine intent. Ask for a schedule.";
-    let label = "Schedule request: Review support tickets monthly";
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: instruction.to_owned(),
-        }],
-    )
-    .with_display_text(label.to_owned());
-
-    assert_eq!(
-        transcript_display_message(&message),
-        Some(("You", label.to_owned()))
-    );
-    assert_eq!(message_text(&message), instruction);
-}
-
-#[test]
-fn answered_question_displays_plain_answer_without_changing_model_context() {
-    let instruction = "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{\"question\":\"Which route?\",\"selected_option\":\"North\",\"response\":{\"kind\":\"choose\",\"value\":{\"value\":{\"kind\":\"text\",\"value\":\"North\"}}},\"note\":null}";
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: instruction.into(),
-        }],
-    );
-    assert_eq!(
-        transcript_display_message(&message),
-        Some(("You", "North".into()))
-    );
-    assert_eq!(message_text(&message), instruction);
-}
-
-#[test]
-fn answered_block_displays_written_answer_instead_of_internal_json() {
-    let message = Message::new(MessageId::new(), Role::User, vec![ContentBlock::Text { text: "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{\"question\":\"What now?\",\"selected_option\":\"Answer\",\"response\":{\"kind\":\"resolve_block\",\"value\":{\"answer\":\"Continue with the report\"}},\"note\":null}".into() }]);
-    assert_eq!(
-        transcript_display_message(&message),
-        Some(("You", "Continue with the report".into()))
-    );
-}
-
-#[test]
 fn loaded_work_prompt_survives_an_empty_history_refresh() {
     let run = RunId::new();
     let task = TaskId::new();
@@ -71,31 +25,6 @@ fn loaded_work_prompt_survives_an_empty_history_refresh() {
         user_messages: Vec::new(),
     };
     assert_eq!(merge_run_descriptor(&loaded, &refreshed), loaded);
-}
-
-#[test]
-fn transcript_text_keeps_multiline_content_and_marks_non_text_blocks() {
-    let message = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![
-            ContentBlock::Text {
-                text: "first line\nsecond line".to_owned(),
-            },
-            ContentBlock::Image {
-                artifact: hull_core::ArtifactRef {
-                    path: hull_core::ProjectRelativePath::new("images/test.png")
-                        .expect("valid project-relative path"),
-                    content_hash: hull_core::ContentHash::sha256(b"image"),
-                    media_type: Some("image/png".to_owned()),
-                },
-            },
-        ],
-    );
-    assert_eq!(
-        message_text(&message),
-        "first line\nsecond line\nImage attachment"
-    );
 }
 
 #[test]

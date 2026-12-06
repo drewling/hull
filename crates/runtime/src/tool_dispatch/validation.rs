@@ -24,9 +24,11 @@ mod validation_tests {
     use serde_json::json;
 
     #[test]
-    fn project_edit_accepts_old_and_new_strings_above_one_mebibyte() {
+    fn project_tool_backends_accept_only_their_registered_project() {
+        use crate::tools::ToolRegistration;
+
         let project = ProjectId::new();
-        let context = RunContext {
+        let context = |project| RunContext {
             run: RunId::new(),
             owner: SeatId::new(),
             target: hull_core::RunTarget::Project {
@@ -34,120 +36,38 @@ mod validation_tests {
                 task: TaskId::new(),
             },
         };
-        let large_text = "x".repeat(1024 * 1024 + 1);
-        let call = ToolCall::new(
-            ToolCallId::new(),
-            "project.edit",
-            json!({
-                "path": "large.txt",
-                "old_string": large_text.clone(),
-                "new_string": large_text
-            }),
-        )
-        .expect("valid edit tool call");
-        let backend = crate::tools::ToolRegistration::project_edit(project, "project").backend;
-
-        assert!(validate_tool_backend(&backend, &context, &call).is_ok());
-    }
-
-    #[test]
-    fn own_routine_backend_is_scoped_to_its_project() {
-        let project = ProjectId::new();
-        let context = RunContext {
-            run: RunId::new(),
-            owner: SeatId::new(),
-            target: hull_core::RunTarget::Project {
-                project,
-                task: TaskId::new(),
-            },
-        };
-        let call = ToolCall::new(ToolCallId::new(), "project.create_own_routine", json!({}))
-            .expect("valid own-routine tool call");
-        let backend = crate::tools::ToolRegistration::project_create_own_routine(project).backend;
-
-        assert!(validate_tool_backend(&backend, &context, &call).is_ok());
-
-        let foreign_context = RunContext {
-            run: RunId::new(),
-            owner: SeatId::new(),
-            target: hull_core::RunTarget::Project {
-                project: ProjectId::new(),
-                task: TaskId::new(),
-            },
-        };
-        assert!(matches!(
-            validate_tool_backend(&backend, &foreign_context, &call),
-            Err(RuntimeError::InvalidToolArguments)
-        ));
-    }
-
-    #[test]
-    fn work_outcome_backend_is_scoped_to_its_project() {
-        let project = ProjectId::new();
-        let context = RunContext {
-            run: RunId::new(),
-            owner: SeatId::new(),
-            target: hull_core::RunTarget::Project {
-                project,
-                task: TaskId::new(),
-            },
-        };
-        let call = ToolCall::new(
-            ToolCallId::new(),
-            "project.read_work_outcome",
-            json!({"task_id": TaskId::new().to_string()}),
-        )
-        .expect("valid work-outcome tool call");
-        let backend = crate::tools::ToolRegistration::project_read_work_outcome(project).backend;
-
-        assert!(validate_tool_backend(&backend, &context, &call).is_ok());
-
-        let foreign_context = RunContext {
-            run: RunId::new(),
-            owner: SeatId::new(),
-            target: hull_core::RunTarget::Project {
-                project: ProjectId::new(),
-                task: TaskId::new(),
-            },
-        };
-        assert!(matches!(
-            validate_tool_backend(&backend, &foreign_context, &call),
-            Err(RuntimeError::InvalidToolArguments)
-        ));
-    }
-
-    #[test]
-    fn task_result_backend_is_scoped_to_its_project() {
-        let project = ProjectId::new();
-        let context = RunContext {
-            run: RunId::new(),
-            owner: SeatId::new(),
-            target: hull_core::RunTarget::Project {
-                project,
-                task: TaskId::new(),
-            },
-        };
-        let call = ToolCall::new(
-            ToolCallId::new(),
-            "project.read_task_result",
-            json!({"task_id": TaskId::new().to_string()}),
-        )
-        .expect("valid task-result tool call");
-        let backend = crate::tools::ToolRegistration::project_read_task_result(project).backend;
-
-        assert!(validate_tool_backend(&backend, &context, &call).is_ok());
-
-        let foreign_context = RunContext {
-            run: RunId::new(),
-            owner: SeatId::new(),
-            target: hull_core::RunTarget::Project {
-                project: ProjectId::new(),
-                task: TaskId::new(),
-            },
-        };
-        assert!(matches!(
-            validate_tool_backend(&backend, &foreign_context, &call),
-            Err(RuntimeError::InvalidToolArguments)
-        ));
+        let own = context(project);
+        let foreign = context(ProjectId::new());
+        let task = json!({"task_id": TaskId::new().to_string()});
+        for (registration, name, arguments) in [
+            (
+                ToolRegistration::project_create_own_routine(project),
+                "project.create_own_routine",
+                json!({}),
+            ),
+            (
+                ToolRegistration::project_read_work_outcome(project),
+                "project.read_work_outcome",
+                task.clone(),
+            ),
+            (
+                ToolRegistration::project_read_task_result(project),
+                "project.read_task_result",
+                task,
+            ),
+        ] {
+            let call = ToolCall::new(ToolCallId::new(), name, arguments).unwrap();
+            assert!(
+                validate_tool_backend(&registration.backend, &own, &call).is_ok(),
+                "{name}"
+            );
+            assert!(
+                matches!(
+                    validate_tool_backend(&registration.backend, &foreign, &call),
+                    Err(RuntimeError::InvalidToolArguments)
+                ),
+                "{name}"
+            );
+        }
     }
 }

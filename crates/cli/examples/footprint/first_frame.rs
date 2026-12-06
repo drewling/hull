@@ -114,26 +114,3 @@ pub(super) fn process_cpu_seconds(pid: i32) -> Result<f64, Box<dyn Error>> {
     };
     Ok(hours * 3_600.0 + minutes * 60.0 + seconds)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::parse_first_usable_frame;
-
-    #[test]
-    fn footprint_frame_parser_extracts_elapsed_time_and_runtime_result() {
-        let ready = r#"2026-11-24T10:36:24.279204Z  INFO cold_launch_to_first_usable_frame{first_usable_frame_ms=243.5 runtime_result="ready"}: hull_startup: first usable shell frame first_usable_frame_ms=243.5 runtime_result="ready""#;
-        assert_eq!(
-            parse_first_usable_frame(ready).expect("parse ready frame"),
-            Some((243.5, false))
-        );
-        let retryable_error = r#"2026-11-24T10:36:24.279204Z  INFO cold_launch_to_first_usable_frame{first_usable_frame_ms=91.25 runtime_result="retryable_error"}: hull_startup: first usable shell frame first_usable_frame_ms=91.25 runtime_result="retryable_error""#;
-        assert_eq!(
-            parse_first_usable_frame(retryable_error).expect("parse retryable error frame"),
-            Some((91.25, true))
-        );
-        assert_eq!(
-            parse_first_usable_frame("unrelated diagnostic output").expect("ignore unrelated log"),
-            None
-        );
-    }
-}

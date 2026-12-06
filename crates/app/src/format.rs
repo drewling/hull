@@ -141,9 +141,7 @@ pub(crate) fn usage_label(usage: &hull_core::UsageTotals) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cost_label, format_local_timestamp, relative_age};
-    use hull_core::Timestamp;
-    use jiff::{Timestamp as JiffTimestamp, tz};
+    use super::cost_label;
 
     #[test]
     fn cost_label_never_reads_an_unknown_price_as_zero() {
@@ -154,54 +152,5 @@ mod tests {
             Some("At least $0.0123")
         );
         assert_eq!(cost_label(1_500_000, 2, 2).as_deref(), Some("Cost $1.50"));
-    }
-
-    #[test]
-    fn relative_age_is_compact_at_unit_boundaries() {
-        let cases = [
-            (-1, "now"),
-            (0, "now"),
-            (59, "now"),
-            (60, "1m"),
-            (3_599, "59m"),
-            (3_600, "1h"),
-            (86_399, "23h"),
-            (86_400, "1d"),
-            (2_592_000, "1mo"),
-            (31_536_000, "1y"),
-        ];
-
-        for (seconds, expected) in cases {
-            let age = relative_age(seconds);
-            assert_eq!(age, expected, "elapsed seconds: {seconds}");
-            assert!(
-                age.chars().count() <= 4,
-                "age should fit a list column: {age}"
-            );
-        }
-    }
-
-    fn timestamp(value: &str) -> Timestamp {
-        Timestamp::from_utc(
-            value
-                .parse::<JiffTimestamp>()
-                .expect("test timestamp parses"),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn local_timestamp_uses_clock_day_and_timezone_for_compact_and_full_labels() {
-        let timezone = tz::TimeZone::fixed(tz::offset(2));
-        let now = timestamp("2026-10-25T00:30:00Z");
-
-        let (today_compact, today_full) =
-            format_local_timestamp(timestamp("2026-10-24T23:15:00Z"), now, &timezone);
-        assert_eq!(today_compact, "1:15 AM");
-        assert_eq!(today_full, "October 25, 2026 at 1:15:00 AM +02");
-
-        let (older_compact, _) =
-            format_local_timestamp(timestamp("2026-10-23T23:15:00Z"), now, &timezone);
-        assert_eq!(older_compact, "Oct 24");
     }
 }

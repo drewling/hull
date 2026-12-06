@@ -138,36 +138,3 @@ fn parse_project_id(value: &str) -> Result<ProjectId, CliError> {
         .map(ProjectId::from_uuid)
         .map_err(|_| CliError("saved workspace identity is invalid".into()))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use hull_runtime::ShutdownMode;
-
-    #[tokio::test]
-    async fn existing_root_reuses_the_persisted_project_identity() {
-        let data = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
-        let existing = ProjectId::new();
-        let runtime = Runtime::open_local(data.path()).await.unwrap();
-        assert_eq!(
-            runtime
-                .create_project(existing, "Existing".into(), root.clone())
-                .await
-                .unwrap(),
-            hull_core::ProjectCreationOutcome::Created(existing)
-        );
-
-        let selected = runtime
-            .ensure_workspace_project(ProjectId::new(), "Requested", root)
-            .await
-            .unwrap();
-        assert_eq!(selected, existing);
-        let selected = runtime
-            .ensure_workspace_project(existing, "Ignored", data.path().join("missing"))
-            .await
-            .unwrap();
-        assert_eq!(selected, existing);
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    }
-}

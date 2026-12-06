@@ -71,18 +71,6 @@ fn host_decision_rejects_project_bound_work_and_file_references() {
 }
 
 #[test]
-fn answer_requires_a_payload_matching_the_selected_option() {
-    let request = request(Vec::new());
-    let mut answer = answer(&request, Actor::User, AnswerOrigin::Manual);
-    answer.payload = DecisionResponsePayload::Approve;
-
-    assert_eq!(
-        answer.validate_for(&request),
-        Err(DecisionError::ResponseKindMismatch)
-    );
-}
-
-#[test]
 fn answer_checks_typed_constraints_and_actor() {
     let request = request(vec![DecisionConstraint::AllowedValues(vec![
         DecisionValue::Text("stop".to_owned()),
@@ -91,6 +79,13 @@ fn answer_checks_typed_constraints_and_actor() {
     assert_eq!(
         user_answer.validate_for(&request),
         Err(DecisionError::ResponseConstraintViolation)
+    );
+
+    let mut wrong_payload = answer(&request, Actor::User, AnswerOrigin::Manual);
+    wrong_payload.payload = DecisionResponsePayload::Approve;
+    assert_eq!(
+        wrong_payload.validate_for(&request),
+        Err(DecisionError::ResponseKindMismatch)
     );
 
     let other = Actor::Seat(crate::SeatId::new());

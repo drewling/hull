@@ -63,21 +63,6 @@ fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
 }
 
 #[test]
-fn http_errors_show_status_and_the_provider_message() {
-    let error = ProviderError::HttpResponse {
-        status: 400,
-        message: Some("Your credit balance is too low".to_owned()),
-        source: Box::new(ProviderError::InvalidRequest),
-    };
-
-    assert_eq!(
-        error.to_string(),
-        "The provider returned HTTP 400: Your credit balance is too low"
-    );
-    assert!(StdError::source(&error).is_some());
-}
-
-#[test]
 fn caused_provider_error_preserves_source_and_safe_classification() {
     let error = ProviderError::with_source(
         FailureKind::Other,

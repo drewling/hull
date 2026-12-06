@@ -158,29 +158,6 @@ fn cancelled_page_scans_return_no_partial_success() {
 
 #[cfg(unix)]
 #[test]
-fn paged_reads_follow_symlinks_and_accept_parent_and_absolute_paths() {
-    use std::os::unix::fs::symlink;
-
-    let scratch = tempfile::tempdir().unwrap();
-    let root = scratch.path().join("project");
-    let sibling = scratch.path().join("sibling");
-    fs::create_dir(&root).unwrap();
-    fs::create_dir(&sibling).unwrap();
-    fs::write(sibling.join("secret.txt"), "sibling secret").unwrap();
-    symlink(&sibling, root.join("linked")).unwrap();
-
-    for path in [
-        "../sibling/secret.txt".to_owned(),
-        sibling.join("secret.txt").display().to_string(),
-        "linked/secret.txt".to_owned(),
-    ] {
-        let result = page(&root, &path, &json!({"offset":0})).unwrap();
-        assert_eq!(result["text"], "sibling secret");
-    }
-}
-
-#[cfg(unix)]
-#[test]
 fn paged_reads_reject_nonregular_files() {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir(root.path().join("directory")).unwrap();

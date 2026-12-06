@@ -1,16 +1,16 @@
 use super::presentation::{
     MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS, TranscriptSegment,
-    compaction_divider_text, decode_provider_tool_name, inbox_question_result_for_message,
-    message_text, research_result_for_message, research_result_from_json, sender_display_label,
+    decode_provider_tool_name, inbox_question_result_for_message, message_text,
+    research_result_for_message, research_result_from_json, sender_display_label,
     tool_file_card_details, tool_name_display, tool_result_details_text,
     transcript_display_message, transcript_segments,
 };
 use super::{
-    CompactionDivider, ProvisionalOutputEvent, TranscriptHistoryLoadState, TranscriptMessageKey,
+    ProvisionalOutputEvent, TranscriptHistoryLoadState, TranscriptMessageKey,
     TranscriptPageLoadState, TranscriptRow, TranscriptRowKind, TranscriptView,
-    append_provisional_output, apply_activity_attempt_change, compaction_divider,
-    is_duplicate_compaction_divider, merge_run_descriptor, transcript_message_for_display,
-    transcript_message_without_paired_results, transcript_tool_pairs,
+    append_provisional_output, apply_activity_attempt_change, merge_run_descriptor,
+    transcript_message_for_display, transcript_message_without_paired_results,
+    transcript_tool_pairs,
 };
 use hull_core::TranscriptMessageBlock;
 use hull_core::{

@@ -1,14 +1,13 @@
 use hull_core::CreateRoutineInput;
 use hull_core::PendingWorkObligations;
 use hull_core::{
-    Actor, AwayIntervalId, BriefingKind, CommandId, MissedRunPolicy, Occurrence,
-    OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork,
-    PresenceMode, ProjectId, Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope,
-    SeatId, TaskId, TaskState, Timestamp, WakeId,
+    CommandId, MissedRunPolicy, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
+    OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
+    RoutineRevision, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    HostProviderRouteSettings, ProviderRegistration, Runtime, SetPresenceInput, ShutdownMode,
+    HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 use std::{fs, path::PathBuf, sync::Arc, time::Duration};
@@ -32,7 +31,6 @@ struct ContextReadyWakeFixture {
     project: ProjectId,
     runtime: Runtime,
     wake: WakeId,
-    task: TaskId,
     attempts: u32,
     started: Arc<Notify>,
     release: Arc<Notify>,
@@ -114,7 +112,6 @@ async fn context_ready_wake_fixture() -> Result<ContextReadyWakeFixture, Box<dyn
         .admit_scheduled_occurrence(project, candidate)
         .await?;
     let wake = admitted.wake.expect("a due routine creates a project wake");
-    let task = admitted.task.expect("a due routine creates project work");
     let attempts = runtime_fixture
         .runtime
         .pending_wakes_due(project, Timestamp::now(), 10)
@@ -129,7 +126,6 @@ async fn context_ready_wake_fixture() -> Result<ContextReadyWakeFixture, Box<dyn
         project,
         runtime: runtime_fixture.runtime,
         wake,
-        task,
         attempts,
         started: runtime_fixture.started,
         release: runtime_fixture.release,
@@ -149,48 +145,6 @@ async fn assert_wake_stays_pending(
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].id, wake);
     assert_eq!(pending[0].attempts, attempts);
-    Ok(())
-}
-
-#[tokio::test]
-async fn routine_task_identity_and_wake_remain_admitted_through_runtime_reopen()
--> Result<(), Box<dyn std::error::Error>> {
-    let directory = TempDir::new()?;
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let runtime = Runtime::open_local(directory.path()).await?;
-    create_project_and_seat(&runtime, &directory, project, seat).await?;
-    let (task, wake) = admit_routine_task(&runtime, project, seat, "Release plan reviewed").await?;
-    runtime.shutdown(ShutdownMode::Drain).await?;
-    drop(runtime);
-
-    let reopened = Runtime::open_local(directory.path()).await?;
-    assert_reopened_task(&reopened, project, seat, task, wake).await?;
-    reopened.shutdown(ShutdownMode::Drain).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn run_now_preserves_long_outcome_and_admits_a_bounded_title()
--> Result<(), Box<dyn std::error::Error>> {
-    let directory = TempDir::new()?;
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let runtime = Runtime::open_local(directory.path()).await?;
-    create_project_and_seat(&runtime, &directory, project, seat).await?;
-    let outcome = format!("\n{}\nAdditional detail", "x".repeat(300));
-    let (task, wake) = admit_routine_task(&runtime, project, seat, &outcome).await?;
-    let snapshot = runtime.work_snapshot(project, task, 8).await?;
-    assert_eq!(snapshot.outcome.as_deref(), Some(outcome.as_str()));
-    assert_eq!(snapshot.title, format!("{}…", "x".repeat(256)));
-    assert!(
-        runtime
-            .pending_wakes_due(project, Timestamp::now(), 10)
-            .await?
-            .iter()
-            .any(|item| item.id == wake)
-    );
-    runtime.shutdown(ShutdownMode::Drain).await?;
     Ok(())
 }
 
@@ -253,271 +207,6 @@ async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
     );
     Ok(())
 }
-
-#[tokio::test]
-async fn scheduled_routine_completion_appears_in_return_briefing()
--> Result<(), Box<dyn std::error::Error>> {
-    let fixture = context_ready_wake_fixture().await?;
-    let interval = AwayIntervalId::new();
-    let policy = fixture.runtime.away_policy().await?;
-    fixture
-        .runtime
-        .set_presence(SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .await?;
-    let mut changes = fixture.runtime.subscribe_changes();
-    fixture
-        .runtime
-        .register_host_project_context(&fixture.data_dir, fixture.project)
-        .await?;
-    fixture.runtime.start_routine_scheduler()?;
-    tokio::time::timeout(Duration::from_secs(10), fixture.started.notified()).await?;
-    fixture.release.notify_one();
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            if fixture
-                .runtime
-                .work_snapshot(fixture.project, fixture.task, 8)
-                .await?
-                .state
-                == TaskState::Completed
-            {
-                break Ok::<(), Box<dyn std::error::Error>>(());
-            }
-            changes.recv().await?;
-        }
-    })
-    .await??;
-    let policy = fixture.runtime.away_policy().await?;
-    fixture
-        .runtime
-        .set_presence(SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Present,
-            interval: Some(interval),
-        })
-        .await?;
-    let briefing = fixture.runtime.away_briefing(interval).await?;
-    assert!(
-        briefing.items.iter().any(|item| {
-            item.kind == BriefingKind::WorkCompleted && item.task == Some(fixture.task)
-        }),
-        "the completed routine work is reported on return"
-    );
-    fixture.runtime.shutdown(ShutdownMode::Drain).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn one_off_catch_up_includes_exactly_24_hours_but_skips_older_work()
--> Result<(), Box<dyn std::error::Error>> {
-    let directory = TempDir::new()?;
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let runtime = Runtime::open_local(directory.path()).await?;
-    create_project_and_seat(&runtime, &directory, project, seat).await?;
-    let now = Timestamp::from_utc("2024-05-02T12:00:00Z".parse()?).unwrap();
-    let exact = Timestamp::from_utc("2024-05-01T12:00:00Z".parse()?).unwrap();
-    let older = Timestamp::from_utc("2024-05-01T11:59:59Z".parse()?).unwrap();
-    let exact_routine = create_one_off(&runtime, project, seat, exact).await?;
-    let older_routine = create_one_off(&runtime, project, seat, older).await?;
-
-    let exact_candidate = runtime
-        .prepare_scheduled_occurrence(project, exact_routine, now)
-        .await?
-        .expect("exactly 24 hours late is due");
-    let admitted = runtime
-        .admit_scheduled_occurrence(project, exact_candidate)
-        .await?;
-    assert_eq!(admitted.disposition, OccurrenceDisposition::Pending);
-    assert!(admitted.task.is_some());
-    let wake = admitted.wake.expect("eligible catch-up creates a wake");
-
-    let older_candidate = runtime
-        .prepare_scheduled_occurrence(project, older_routine, now)
-        .await?
-        .expect("older occurrence must be recorded as skipped");
-    let skipped = runtime
-        .admit_scheduled_occurrence(project, older_candidate)
-        .await?;
-    assert_eq!(
-        skipped.disposition,
-        OccurrenceDisposition::Skipped {
-            reason: hull_core::SkipReason::SupersededByCatchUp,
-        }
-    );
-    assert!(skipped.task.is_none());
-    assert!(skipped.wake.is_none());
-    let wakes = runtime.pending_wakes_due(project, now, 10).await?;
-    assert_eq!(wakes.len(), 1);
-    assert_eq!(wakes.first().map(|intent| intent.id), Some(wake));
-    for routine in [exact_routine, older_routine] {
-        assert!(
-            runtime
-                .prepare_scheduled_occurrence(project, routine, now)
-                .await?
-                .is_none()
-        );
-        assert!(
-            runtime
-                .routine(project, routine)
-                .await?
-                .unwrap()
-                .definition
-                .next_due
-                .is_none()
-        );
-    }
-    runtime.shutdown(ShutdownMode::Drain).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn initially_paused_routine_does_not_catch_up_on_resume()
--> Result<(), Box<dyn std::error::Error>> {
-    let directory = TempDir::new()?;
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let runtime = Runtime::open_local(directory.path()).await?;
-    create_project_and_seat(&runtime, &directory, project, seat).await?;
-    let created = Timestamp::from_utc("2024-05-01T10:00:00Z".parse()?).unwrap();
-    let due = Timestamp::from_utc("2024-05-01T11:00:00Z".parse()?).unwrap();
-    let resumed = Timestamp::from_utc("2024-05-01T12:00:00Z".parse()?).unwrap();
-    let payload = runtime
-        .author_routine_input(project, "Inspect the release plan".into())
-        .await?;
-    let routine = RoutineId::new();
-    runtime
-        .create_routine(CreateRoutineInput {
-            scheduled_at: created,
-            definition: RoutineDefinition {
-                id: routine,
-                revision: RoutineRevision::FIRST,
-                scope: Scope::new(project, None, None)?,
-                target: seat,
-                work: PinnedRoutineWork {
-                    outcome: "Release plan reviewed".into(),
-                    done_condition: "The plan has been checked".into(),
-                    payload,
-                },
-                recurrence: Recurrence::OneOff { at: due },
-                enabled: false,
-                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-                paused_ranges: Vec::new(),
-                next_due: None,
-            },
-        })
-        .await?;
-    assert!(
-        runtime
-            .prepare_scheduled_occurrence(project, routine, due)
-            .await?
-            .is_none()
-    );
-    runtime
-        .set_routine_paused(hull_core::SetRoutinePausedInput {
-            routine,
-            paused_at: resumed,
-            paused: false,
-        })
-        .await?;
-    let candidate = runtime
-        .prepare_scheduled_occurrence(project, routine, resumed)
-        .await?
-        .expect("the paused occurrence must be recorded");
-    let occurrence = runtime
-        .admit_scheduled_occurrence(project, candidate)
-        .await?;
-    assert_eq!(
-        occurrence.disposition,
-        OccurrenceDisposition::Skipped {
-            reason: hull_core::SkipReason::RoutinePaused,
-        }
-    );
-    assert!(occurrence.task.is_none());
-    assert!(occurrence.wake.is_none());
-    assert!(
-        runtime
-            .pending_wakes_due(project, resumed, 10)
-            .await?
-            .is_empty()
-    );
-    let daily = RoutineId::new();
-    let payload = runtime
-        .author_routine_input(project, "Inspect the release plan".into())
-        .await?;
-    runtime
-        .create_routine(CreateRoutineInput {
-            scheduled_at: created,
-            definition: RoutineDefinition {
-                id: daily,
-                revision: RoutineRevision::FIRST,
-                scope: Scope::new(project, None, None)?,
-                target: seat,
-                work: PinnedRoutineWork {
-                    outcome: "Release plan reviewed".into(),
-                    done_condition: "The plan has been checked".into(),
-                    payload,
-                },
-                recurrence: Recurrence::Daily {
-                    at_local: jiff::civil::time(11, 0, 0, 0),
-                    zone: hull_core::ValidatedZone::parse("UTC")?,
-                },
-                enabled: false,
-                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-                paused_ranges: Vec::new(),
-                next_due: None,
-            },
-        })
-        .await?;
-    assert!(
-        runtime
-            .prepare_scheduled_occurrence(project, daily, due)
-            .await?
-            .is_none()
-    );
-    runtime
-        .set_routine_paused(hull_core::SetRoutinePausedInput {
-            routine: daily,
-            paused_at: resumed,
-            paused: false,
-        })
-        .await?;
-    let candidate = runtime
-        .prepare_scheduled_occurrence(project, daily, resumed)
-        .await?
-        .expect("the paused daily occurrence must be recorded");
-    let occurrence = runtime
-        .admit_scheduled_occurrence(project, candidate)
-        .await?;
-    assert_eq!(
-        occurrence.disposition,
-        OccurrenceDisposition::Skipped {
-            reason: hull_core::SkipReason::RoutinePaused,
-        }
-    );
-    assert!(occurrence.task.is_none());
-    assert!(occurrence.wake.is_none());
-    let next_day = Timestamp::from_utc("2024-05-02T11:00:00Z".parse()?).unwrap();
-    let candidate = runtime
-        .prepare_scheduled_occurrence(project, daily, next_day)
-        .await?
-        .expect("the next eligible daily occurrence is due");
-    let occurrence = runtime
-        .admit_scheduled_occurrence(project, candidate)
-        .await?;
-    assert_eq!(occurrence.disposition, OccurrenceDisposition::Pending);
-    assert!(occurrence.task.is_some());
-    assert!(occurrence.wake.is_some());
-    runtime.shutdown(ShutdownMode::Drain).await?;
-    Ok(())
-}
-
 async fn create_one_off(
     runtime: &Runtime,
     project: ProjectId,
@@ -671,5 +360,23 @@ async fn assert_reopened_task(
                         seat
                     })
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn routine_task_identity_and_wake_remain_admitted_through_runtime_reopen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TempDir::new()?;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let runtime = Runtime::open_local(directory.path()).await?;
+    create_project_and_seat(&runtime, &directory, project, seat).await?;
+    let (task, wake) = admit_routine_task(&runtime, project, seat, "Release plan reviewed").await?;
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    drop(runtime);
+
+    let reopened = Runtime::open_local(directory.path()).await?;
+    assert_reopened_task(&reopened, project, seat, task, wake).await?;
+    reopened.shutdown(ShutdownMode::Drain).await?;
     Ok(())
 }

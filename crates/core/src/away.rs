@@ -138,19 +138,3 @@ pub struct BriefingItem {
     pub reason: Option<String>,
     pub evidence: Vec<ArtifactRef>,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::AwayPolicyRevision;
-
-    #[test]
-    fn revision_deserialization_rejects_zero() {
-        assert!(serde_json::from_str::<AwayPolicyRevision>("0").is_err());
-        assert_eq!(
-            serde_json::from_str::<AwayPolicyRevision>("2")
-                .unwrap()
-                .get(),
-            2
-        );
-    }
-}

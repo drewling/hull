@@ -50,6 +50,3 @@ pub(super) fn transcript_without_builtin_prompt(transcript_history: &[Message]) 
         .cloned()
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

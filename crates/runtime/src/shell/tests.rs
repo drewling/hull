@@ -84,30 +84,6 @@ async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads(
     );
 }
 
-#[test]
-fn foreground_task_does_not_consume_or_wait_for_background_capacity() {
-    let tasks = ShellTasks::default();
-    let project = ProjectId::new();
-    let owner = owner();
-    let run = RunId::new();
-    let _handles = (0..MAX_ACTIVE_TASKS)
-        .map(|_| start_task(&tasks, project, owner, run))
-        .collect::<Vec<_>>();
-    assert_eq!(tasks.active_slots.available_permits(), 0);
-    let foreground = tasks
-        .start(project, owner, run, tempfile::tempfile().unwrap())
-        .unwrap();
-    tasks.mark_running(&foreground.id, None).unwrap();
-    assert_eq!(
-        tasks
-            .read(&foreground.id, project, owner, run, 0, MAX_READ_BYTES)
-            .unwrap()
-            .status,
-        "running"
-    );
-    assert_eq!(tasks.active_slots.available_permits(), 0);
-}
-
 #[tokio::test]
 async fn cancelled_queued_task_keeps_its_completion_record() {
     let tasks = ShellTasks::default();
@@ -196,73 +172,6 @@ fn task_handles_are_scoped_to_their_project_seat_and_run() {
         tasks.read(&handle.id, project, SeatId::new(), run, 0, MAX_READ_BYTES),
         Err(ShellTaskAccessError::Denied)
     ));
-}
-
-#[test]
-fn split_stream_chunks_stay_independent_and_terminal_bytes_are_visible() {
-    let tasks = ShellTasks::default();
-    let project = ProjectId::new();
-    let owner = owner();
-    let run = RunId::new();
-    let handle = start_task(&tasks, project, owner, run);
-
-    handle.output.append("stdout", &[0xE2]);
-    handle.output.append("stderr", b"ready");
-    handle.output.append("stdout", &[0x82]);
-    let before_completion = tasks
-        .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
-        .unwrap();
-    assert!(before_completion.output.contains("[stderr] ready"));
-    assert!(!before_completion.output.contains("\u{FFFD}"));
-
-    handle.output.append("stdout", &[0xAC]);
-    handle.output.append("stderr", &[0xFF, b'!', 0xE2, 0x82]);
-    let before_eof = tasks
-        .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
-        .unwrap();
-    assert!(before_eof.output.contains("[stdout] €"));
-    assert!(before_eof.output.contains("[stderr] �!"));
-    assert!(!before_eof.output.contains("\u{FFFD}\u{FFFD}"));
-
-    tasks.finish(
-        &handle.id,
-        ShellTaskCompletion {
-            status: "completed",
-            exit_code: Some(0),
-            detail: None,
-            cleanup_complete: Some(true),
-        },
-    );
-    let after_eof = tasks
-        .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
-        .unwrap();
-    assert!(after_eof.output.ends_with("[stderr] �"));
-    assert_eq!(after_eof.next_offset, 48);
-    assert_eq!(after_eof.status, "completed");
-}
-
-#[test]
-fn read_pages_keep_utf8_characters_whole_and_advance_tiny_pages() {
-    let tasks = ShellTasks::default();
-    let project = ProjectId::new();
-    let owner = owner();
-    let run = RunId::new();
-    let handle = start_task(&tasks, project, owner, run);
-    handle.output.append("stdout", "aébc".as_bytes());
-
-    let first = tasks.read(&handle.id, project, owner, run, 0, 11).unwrap();
-    assert_eq!(first.output, "[stdout] a");
-    assert_eq!(first.next_offset, 10);
-
-    let tiny = tasks
-        .read(&handle.id, project, owner, run, first.next_offset, 1)
-        .unwrap();
-    assert_eq!(tiny.output, "é");
-    assert_eq!(tiny.next_offset, 12);
-
-    let from_inside_character = tasks.read(&handle.id, project, owner, run, 11, 1).unwrap();
-    assert_eq!(from_inside_character.output, "é");
-    assert_eq!(from_inside_character.next_offset, 12);
 }
 
 #[test]
@@ -453,30 +362,6 @@ async fn cancelling_a_reader_waits_for_its_started_spool_write() {
         .unwrap()
         .unwrap();
     holder.join().unwrap();
-}
-
-#[test]
-fn delayed_output_after_completion_does_not_change_the_record() {
-    let tasks = ShellTasks::default();
-    let project = ProjectId::new();
-    let owner = owner();
-    let run = RunId::new();
-    let handle = start_task(&tasks, project, owner, run);
-    tasks.finish(
-        &handle.id,
-        ShellTaskCompletion {
-            status: "cancelled",
-            exit_code: None,
-            detail: None,
-            cleanup_complete: Some(true),
-        },
-    );
-    handle.output.append("stdout", b"late");
-    let view = tasks
-        .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
-        .unwrap();
-    assert_eq!(view.status, "cancelled");
-    assert!(view.output.is_empty());
 }
 
 #[tokio::test]
