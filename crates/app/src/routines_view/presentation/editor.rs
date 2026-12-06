@@ -400,7 +400,6 @@ impl RoutinesView {
                             )
                         },
                     )
-                    .scroll_to_checked()
             }))
     }
 
@@ -715,7 +714,6 @@ impl RoutinesView {
                             )
                         },
                     )
-                    .scroll_to_checked()
             })
     }
 

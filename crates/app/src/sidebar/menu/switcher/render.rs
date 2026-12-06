@@ -4,12 +4,13 @@ use gpui::{
 };
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
-    ElementExt as _, Icon, IconName, Sizable, ThemeStyled as _, tooltip::Tooltip,
+    ElementExt as _, Icon, IconName, Sizable, tooltip::Tooltip,
 };
 
 use gpui_kit::TestSupportExt;
 
 use super::{Activate, AddState, Choice, Next, Previous, ProjectStatus, ROW_HEIGHT, SwitcherMenu};
+use crate::components::MenuStyle as _;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
 const CHECK_WIDTH: f32 = 22.0;
@@ -59,7 +60,7 @@ impl SwitcherMenu {
         .when(!matches!(choice, Choice::Retry(_)), |row| {
             row.h(px(ROW_HEIGHT))
         })
-        .menu_row_style(cx)
+        .menu_row_style()
         .items_center()
         .text_size(px(BODY_SIZE))
         .text_color(if enabled {
@@ -293,7 +294,7 @@ impl SwitcherMenu {
     }
 
     fn menu_header(&self, window: &Window, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
-        crate::components::composer_menu_shell("project-switcher-menu", window, cx)
+        crate::components::composer_menu_shell("project-switcher-menu", cx)
             .debug_selector(|| "project-switcher-menu".into())
             .role(gpui::Role::Menu)
             .aria_label("Switch project")

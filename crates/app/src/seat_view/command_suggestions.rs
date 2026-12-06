@@ -3,11 +3,11 @@ use gpui::{
     Context, Focusable, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
     Window, div, px, svg,
 };
-use gpui_component::{ElementExt as _, FocusableExt as _, Icon, ThemeStyled as _, button::Button};
+use gpui_component::{ElementExt as _, FocusableExt as _, Icon, button::Button};
 use gpui_kit::TestSupportExt;
 use hull_runtime::commands::{CommandEntry, CommandKind, CommandRegistry, CommandScope};
 
-use crate::components::{ActionVariant, variant_button};
+use crate::components::{ActionVariant, MenuStyle as _, variant_button};
 use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
@@ -348,7 +348,7 @@ impl SeatView {
         let target = self.target;
         let rendered_draft = text.to_string();
         Some(
-            crate::components::composer_menu_shell("seat-command-suggestions", window, cx)
+            crate::components::composer_menu_shell("seat-command-suggestions", cx)
                 .key_context("CommandSuggestions")
                 .on_action(
                     cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
@@ -390,7 +390,7 @@ impl SeatView {
                             manage_skills
                                 .key_context("CommandSuggestionFooter")
                                 .accessibility_label("Manage skills")
-                                .menu_row_style(cx)
+                                .menu_row_style()
                                 .focus_ring(false)
                                 .focus(|style| {
                                     crate::components::composer_menu_row_focus(style, cx)
@@ -465,7 +465,7 @@ impl SeatView {
         )
         .w_full()
         .h(px(crate::theme::CONTROL_HEIGHT))
-        .menu_row_style(cx)
+        .menu_row_style()
         .focus_ring(false)
         .focus(|style| crate::components::composer_menu_row_focus(style, cx))
         .px_0()

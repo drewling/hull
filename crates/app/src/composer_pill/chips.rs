@@ -1,5 +1,7 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button, inset_focus_control};
+use crate::components::{
+    ActionSize, ActionVariant, ButtonStyle as _, action_button, inset_focus_control,
+};
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner_inked;
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
@@ -69,12 +71,7 @@ impl Composer {
                         button
                             .border_color(theme.accent)
                             .bg(theme.selected)
-                            .pointer_border(
-                                theme.accent,
-                                theme.accent,
-                                (theme.hover, theme.pressed),
-                                gpui_component::button::PointerBorderPlacement::Inside,
-                            )
+                            .pointer_border(theme.accent, theme.accent)
                     })
                     .tooltip(if available {
                         "Schedule this message"

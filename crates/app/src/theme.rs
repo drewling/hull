@@ -20,12 +20,16 @@ use crate::view_model::AppSeatStatus;
 const FOCUS_RING_ALPHA: f32 = 0.6;
 
 pub(crate) fn focus_outline(radius: f32, inset: f32, color: Rgba) -> gpui::Div {
-    gpui_component::focus_ring_outline(
-        gpui::Edges::all(px(inset)),
-        gpui::Corners::all(px(radius)),
-        px(2.),
-        color.opacity(FOCUS_RING_ALPHA).into(),
-    )
+    div()
+        .flex_none()
+        .absolute()
+        .top(px(inset))
+        .left(px(inset))
+        .right(px(inset))
+        .bottom(px(inset))
+        .border(px(2.))
+        .border_color(color.opacity(FOCUS_RING_ALPHA))
+        .rounded(px(radius))
 }
 
 pub(crate) fn focus_ring(
@@ -349,9 +353,6 @@ impl Theme {
                 danger.mix_oklab(self.text.into(), BUTTON_HOVER_BASE_WEIGHT);
             colors.button_danger_active =
                 danger.mix_oklab(self.text.into(), BUTTON_ACTIVE_BASE_WEIGHT);
-            kit.strong_border = Some(self.border_strong.into());
-            kit.disabled_primary_surface = Some(self.disabled_surface.into());
-            kit.disabled_primary_foreground = Some(self.disabled_text.into());
             let gutter = Some(self.surface.into());
             if kit.highlight_theme.style.editor_gutter_background != gutter {
                 std::sync::Arc::make_mut(&mut kit.highlight_theme)
@@ -360,9 +361,7 @@ impl Theme {
             }
             kit.font_size = gpui::px(BODY_SIZE);
             kit.radius = gpui::px(CONTROL_RADIUS);
-            kit.input_radius = Some(gpui::px(INPUT_RADIUS));
             kit.radius_lg = gpui::px(SURFACE_RADIUS);
-            kit.popup_menu_radius = Some(gpui::px(MENU_RADIUS));
             kit.list.active_highlight = true;
         });
     }

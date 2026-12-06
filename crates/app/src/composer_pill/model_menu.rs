@@ -1,5 +1,6 @@
 //! The one model menu: provider-grouped rows, search and keyboard selection. Actions (refresh,
 //! manage providers) are ordinary rows; the picker decides what to offer.
+use crate::components::MenuStyle as _;
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, ICON_SIZE, LABEL_SIZE, spacing};
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
@@ -7,7 +8,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::{ManagedTooltipExt as _, Tooltip};
-use gpui_component::{Icon, IconName, Sizable, ThemeStyled as _};
+use gpui_component::{Icon, IconName, Sizable};
 use gpui_kit::TestSupportExt;
 
 use super::{ModelChoiceListener, ModelChoiceTarget, ModelPickerChoice};
@@ -420,7 +421,7 @@ impl Render for ModelMenu {
             .collect();
         let no_matches = self.shows_no_matches(&query);
         let theme = cx.hull_theme();
-        crate::components::composer_menu_shell("model-menu", window, cx)
+        crate::components::composer_menu_shell("model-menu", cx)
             .when(!searchable, |menu| {
                 menu.track_focus(&self.menu_focus).focusable()
             })
@@ -528,7 +529,7 @@ impl ModelMenu {
                 .accessibility_label("Clear search")
                 .w_full()
                 .h(px(CONTROL_HEIGHT))
-                .menu_row_style(cx)
+                .menu_row_style()
                 .child(div().w_full().child("Clear search"))
                 .text_color(cx.hull_theme().accent)
                 .on_click(cx.listener(|this, _, window, cx| {
