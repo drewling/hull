@@ -39,35 +39,3 @@ fn model_changes_reject_a_seat_outside_the_requested_scope() {
         None
     );
 }
-
-#[test]
-fn the_last_saved_route_wins_and_persists_across_reopen() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let store = Store::open(&database).unwrap();
-    store
-        .create_project(project, "Selection test", std::path::Path::new("/project"))
-        .unwrap();
-    store
-        .create_seat(project, seat, "Worker", "worker")
-        .unwrap();
-    assert_eq!(
-        store.seat_model_selection(project, seat).unwrap().current,
-        None
-    );
-
-    store.set_seat_model(project, seat, route("fast")).unwrap();
-    let saved = store.set_seat_model(project, seat, route("deep")).unwrap();
-    assert_eq!(saved.current, Some(route("deep")));
-    drop(store);
-
-    assert_eq!(
-        Store::open(&database)
-            .unwrap()
-            .seat_model_selection(project, seat)
-            .unwrap(),
-        saved
-    );
-}

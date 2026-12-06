@@ -1,7 +1,7 @@
 use super::{AttachmentContent, AttachmentError, read_attachment};
 
 #[test]
-fn text_attachments_accept_full_utf8_content_without_extension_restrictions() {
+fn file_attachments_preserve_bytes_and_accept_utf8_without_extension_restrictions() {
     let directory = tempfile::tempdir().unwrap();
     let markdown = directory.path().join("notes.MD");
     std::fs::write(&markdown, "# notes\nhello").unwrap();
@@ -17,11 +17,6 @@ fn text_attachments_accept_full_utf8_content_without_extension_restrictions() {
     assert!(
         matches!(read_attachment(&text).unwrap().contents, AttachmentContent::File(bytes) if bytes.len() == 1024 * 1024 + 1)
     );
-}
-
-#[test]
-fn attachments_keep_binary_bytes_and_reject_non_files() {
-    let directory = tempfile::tempdir().unwrap();
     let invalid = directory.path().join("invalid.md");
     std::fs::write(&invalid, [0xff, 0xfe]).unwrap();
     assert!(

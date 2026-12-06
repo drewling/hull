@@ -10,6 +10,14 @@ fn cancelling_a_running_run_ends_it_once() {
     let run = new_run.id;
     store.begin_run(&new_run).unwrap();
 
+    assert!(matches!(
+        store.finish_run(run, hull_core::RunState::Cancelled, SeatId::new(), None),
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
+    ));
+    assert!(matches!(
+        store.finish_run(RunId::new(), hull_core::RunState::Cancelled, owner, None),
+        Err(StoreError::Run(hull_store::RunErrorKind::NotFound))
+    ));
     store
         .finish_run(run, hull_core::RunState::Cancelled, owner, None)
         .unwrap();
@@ -91,25 +99,6 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
     drop(store);
     let reopened = Store::open(&path).unwrap();
     assert_eq!(reopened.away_briefing(input).unwrap(), first);
-}
-
-#[test]
-fn only_the_run_owner_can_finish_it() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store, directory.path());
-    let owner = SeatId::new();
-    let (_, _, new_run) = create_run(&store, project, owner);
-    let run = new_run.id;
-    store.begin_run(&new_run).unwrap();
-    assert!(matches!(
-        store.finish_run(run, hull_core::RunState::Cancelled, SeatId::new(), None),
-        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
-    ));
-    assert!(matches!(
-        store.finish_run(RunId::new(), hull_core::RunState::Cancelled, owner, None),
-        Err(StoreError::Run(hull_store::RunErrorKind::NotFound))
-    ));
 }
 
 #[test]

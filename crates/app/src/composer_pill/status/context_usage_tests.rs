@@ -29,23 +29,3 @@ fn incomplete_cache_breakdown_keeps_total_and_remaining_unknown() {
     assert!(presentation.tooltip.contains("remaining tokens unknown"));
     assert!(presentation.tooltip.contains("cache hit rate unknown"));
 }
-
-#[test]
-fn complete_cache_breakdown_shows_usage_remaining_and_hit_rate() {
-    let presentation = context_usage_presentation(hull_runtime::ContextUsageState::Reported(
-        hull_runtime::ContextUsageSnapshot {
-            tokens: hull_core::TokenUsage {
-                input: 80,
-                cache_read: Some(5),
-                cache_write: Some(15),
-                ..hull_core::TokenUsage::default()
-            },
-            context_window_tokens: Some(200),
-        },
-    ));
-
-    assert_eq!(presentation.percent, Some(50));
-    assert!(presentation.tooltip.contains("usage 100 tokens"));
-    assert!(presentation.tooltip.contains("remaining tokens 100 tokens"));
-    assert!(presentation.tooltip.contains("cache hit rate 5%"));
-}

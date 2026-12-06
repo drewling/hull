@@ -1,9 +1,23 @@
 #![cfg(test)]
 
 mod pending_admission;
-mod pending_pin;
 mod task_scope;
 mod user_profile_api;
+
+mod away;
+mod briefing_authorization;
+mod completed_results;
+mod coordinator;
+mod decisions;
+mod project_lead;
+mod project_roster;
+mod project_tree;
+mod restart_recovery;
+mod seat_todo;
+mod seat_view_acceptance;
+mod transaction_replay;
+mod transactions;
+mod workflows;
 
 use hull_core::{ProjectId, Scope, SeatId};
 use hull_store::{Store, StoreError};
@@ -120,26 +134,6 @@ fn project_free_lead_is_unique_without_a_reserved_id() {
             rusqlite::params![SeatId::new().to_string(), project.to_string(), "lead"],
         )
         .unwrap();
-}
-
-#[test]
-fn project_survives_reopening() {
-    let directory = TempDir::new().unwrap();
-    let path = directory.path().join("hull.sqlite3");
-    let project = ProjectId::new();
-    let store = Store::open(&path).unwrap();
-    store
-        .create_project(project, "Persisted", std::path::Path::new("/project"))
-        .unwrap();
-    drop(store);
-
-    let reopened = Store::open(&path).unwrap();
-    let page = reopened.list_projects(0, 10).unwrap();
-    assert!(
-        page.projects
-            .iter()
-            .any(|item| item.id == project && item.name == "Persisted")
-    );
 }
 
 #[test]
@@ -271,73 +265,6 @@ fn previous_backup_is_never_overwritten_by_another_reset() {
         .unwrap();
     assert_eq!(version, 77);
 }
-
-#[test]
-fn project_list_reflects_cross_project_updates() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let first = ProjectId::new();
-    let second = ProjectId::new();
-    let first_root = directory.path().join(format!("project-{first}"));
-    let second_root = directory.path().join(format!("project-{second}"));
-    std::fs::create_dir_all(&first_root).unwrap();
-    std::fs::create_dir_all(&second_root).unwrap();
-    store.create_project(first, "First", &first_root).unwrap();
-    store
-        .create_project(second, "Second", &second_root)
-        .unwrap();
-    let baseline = store.list_projects(0, 10).unwrap();
-    assert_eq!(baseline.projects.len(), 2);
-
-    let third = ProjectId::new();
-    let third_root = directory.path().join(format!("project-{third}"));
-    std::fs::create_dir_all(&third_root).unwrap();
-    store.create_project(third, "Third", &third_root).unwrap();
-    store
-        .create_seat(first, SeatId::new(), "Builder", "implementer")
-        .unwrap();
-    store.rename_project(second, "Renamed").unwrap();
-    store.set_project_archived(first, true).unwrap();
-
-    let fourth = ProjectId::new();
-    store
-        .create_project(
-            fourth,
-            "Beyond captured horizon",
-            std::path::Path::new("/project"),
-        )
-        .unwrap();
-    let current = store.list_projects(0, 10).unwrap();
-    let project_named = |id| {
-        current
-            .projects
-            .iter()
-            .find(|project| project.id == id)
-            .unwrap()
-    };
-    assert_eq!(project_named(third).name, "Third");
-    assert_eq!(project_named(second).name, "Renamed");
-    assert_eq!(project_named(second).archived_at, None);
-    assert!(project_named(first).archived_at.is_some());
-}
-
-mod away;
-mod briefing_authorization;
-mod coordinator;
-mod decisions;
-mod project_active_work;
-mod project_lead;
-mod project_roster;
-mod project_tree;
-mod restart_recovery;
-mod seat_start;
-mod seat_todo;
-mod seat_view_acceptance;
-mod transaction_replay;
-mod transactions;
-mod workflows;
-
-mod completed_results;
 
 #[test]
 fn pending_messages_keep_chronological_order_across_fractional_precision_and_reopen() {

@@ -37,13 +37,13 @@ A PR removing one says why. Tests below are under `crates/`.
 
 1. File edits/patches reject changes since authorized read; mutation serialization is synchronous inside blocking work, never across `.await`. `project_edit_rejects_a_file_changed_after_the_authorized_read`.
 2. Writes are atomic (temp file and rename). `failed_write_leaves_original_and_removes_temporary_file`.
-3. Never automatically re-dispatch an interrupted or already-dispatched tool; restart records an unmatched `tool_use` as interrupted/unknown. `restart_mid_tool_appends_interrupted_result_and_never_reruns_tool`.
+3. Restart marks the run Interrupted and preserves its transcript. Never replay a tool call automatically. `restart_mid_tool_marks_run_interrupted_without_changing_transcript` and `restart_does_not_replay_unconfirmed_rename_over_a_newer_edit`.
 4. Secrets never enter transcripts, logs, Debug or web-fetch headers. `route_debug_redacts_configured_secrets`; `fetch_returns_readable_content_without_exposing_query_secrets`.
 5. File tools default to OS-user access; any future optional project-folder limit rejects canonical-root and symlink escapes. `project_file_tools_accept_parent_absolute_and_symlink_paths` protects the current default.
 6. `web_fetch` pins DNS and blocks local redirects. `fetch_pins_connections_to_the_validated_dns_addresses`; `fetch_stops_a_public_to_loopback_redirect_before_the_second_request`.
 7. Open agent-supplied paths/URLs only on user action; reject control/bidi characters, allow HTTP(S) browser links and refuse executable files. `local_link_rejects_controls_and_decodes_relative_paths`; `system_open_refuses_executables_and_symlinks_to_them`.
 8. MCP never reinitializes and replays a call after session expiry. `expired_http_session_fails_the_call_without_reinitializing_or_replaying_it`.
-9. Store open never deletes an unrecognized file. `open_does_not_remove_an_unrecognized_database_with_hull_table_names`; `opening_unrecognized_v56_database_preserves_its_contents`.
+9. Store open never deletes an unrecognized file. `opening_an_unrecognized_database_keeps_its_contents`.
 
 ## GPUI
 

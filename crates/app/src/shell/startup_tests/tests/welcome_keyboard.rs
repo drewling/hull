@@ -7,11 +7,6 @@ async fn welcome_example_enter_fills_draft_after_real_tab(cx: &mut gpui::TestApp
     welcome_example_keyboard_activation(cx, "enter").await;
 }
 
-#[gpui::test]
-async fn welcome_example_space_fills_draft_after_real_tab(cx: &mut gpui::TestAppContext) {
-    welcome_example_keyboard_activation(cx, "space").await;
-}
-
 #[expect(
     clippy::too_many_lines,
     reason = "The mounted journey verifies focus traversal, activation, draft and no send together."

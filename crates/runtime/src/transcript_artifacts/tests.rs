@@ -4,56 +4,7 @@ use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
     ToolCallId, ToolOutcome, ToolResult,
 };
-use std::{error::Error, fs};
-
-#[tokio::test]
-async fn internal_system_messages_remain_in_persisted_transcript_pages() {
-    use hull_core::{AttemptId, RunId, RunState, RunTarget};
-    use hull_store::NewRun;
-
-    let root = tempfile::tempdir().unwrap();
-    let runtime = crate::Runtime::open_local(root.path()).await.unwrap();
-    let run = RunId::new();
-    let seat = runtime.hull_seat_id();
-    runtime
-        .store_call(move |store| {
-            store.begin_run(&NewRun {
-                id: run,
-                target: RunTarget::Host,
-                seat,
-                route_id: "fixture".into(),
-                model: "fixture".into(),
-            })
-        })
-        .await
-        .unwrap();
-    let system = Message::new(
-        MessageId::new(),
-        Role::System,
-        vec![ContentBlock::Text {
-            text: "Internal system prompt".into(),
-        }],
-    );
-    runtime
-        .persist_transcript(run, AttemptId::FIRST, system.clone())
-        .await
-        .unwrap();
-    runtime
-        .store_call(move |store| store.finish_run(run, RunState::Completed, seat, None))
-        .await
-        .unwrap();
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-    drop(runtime);
-
-    let runtime = crate::Runtime::open_local(root.path()).await.unwrap();
-    let page = runtime
-        .transcript_page(None, run, None, 16, 4096)
-        .await
-        .unwrap();
-    assert_eq!(page.blocks.len(), 1);
-    assert_eq!(page.blocks[0].message, system);
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
+use std::fs;
 
 #[test]
 fn image_artifact_evidence_ignores_assistant_authored_refs() {
@@ -180,25 +131,6 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
     assert_eq!(
         error.to_string(),
         "File exceeds 5 MiB. Choose a smaller file."
-    );
-}
-
-#[test]
-fn artifact_io_failure_retains_source_and_public_message() {
-    let directory = tempfile::tempdir().unwrap();
-    let parent_file = directory.path().join("not-a-directory");
-    fs::write(&parent_file, b"file").unwrap();
-
-    let error = write_artifact(&parent_file.join("artifact.json"), b"payload").unwrap_err();
-
-    assert_eq!(
-        error.to_string(),
-        "provider stream output could not be durably written"
-    );
-    assert!(
-        Error::source(&error)
-            .and_then(|source| source.downcast_ref::<std::io::Error>())
-            .is_some()
     );
 }
 

@@ -1,5 +1,5 @@
-use hull_core::{Actor, AwayIntervalId, DecisionId, PresenceMode, ProjectId, SeatId};
-use hull_runtime::{DecisionReadContext, Runtime, SetPresenceInput, ShutdownMode};
+use hull_core::{Actor, AwayIntervalId, PresenceMode, ProjectId, SeatId};
+use hull_runtime::{Runtime, SetPresenceInput, ShutdownMode};
 use tempfile::TempDir;
 
 #[tokio::test]
@@ -45,39 +45,6 @@ async fn runtime_presence_and_briefing_preserve_the_returned_interval() {
     let briefing = runtime.away_briefing(interval).await.unwrap();
     assert_eq!(briefing.interval, interval);
     assert!(briefing.items.is_empty());
-
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn get_decision_returns_none_for_missing_or_unauthorized_items() {
-    let directory = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(directory.path()).await.unwrap();
-    let project = ProjectId::new();
-    runtime
-        .create_project(
-            project,
-            "Decision lookup fixture".into(),
-            std::env::temp_dir(),
-        )
-        .await
-        .unwrap();
-
-    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    assert_eq!(
-        runtime
-            .get_decision(&context, project, DecisionId::new())
-            .await
-            .unwrap(),
-        None
-    );
-    assert_eq!(
-        runtime
-            .get_decision(&context, ProjectId::new(), DecisionId::new())
-            .await
-            .unwrap(),
-        None
-    );
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

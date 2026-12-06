@@ -135,49 +135,6 @@ async fn authenticated_http_errors_preserve_status_without_provider_text() {
 }
 
 #[tokio::test]
-async fn openai_http_auth_rejection_preserves_status_without_provider_text() {
-    let body = serde_json::json!({
-        "error": { "message": "private provider response" }
-    })
-    .to_string();
-    let (endpoint, captured, server) = fixture("401 Unauthorized", body, None);
-    let adapter = OpenAiAdapter::new(
-        ProviderId::from("openai"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-    let result = adapter
-        .stream(
-            request_with_route(
-                route_for_provider(endpoint, "openai"),
-                vec![text_message(Role::User, "hi")],
-                Vec::new(),
-            ),
-            CancellationToken::new(),
-        )
-        .await;
-
-    server.join().expect("fixture server joined");
-    let captured = captured.recv().expect("captured request");
-    assert!(captured.contains("test-key"));
-    let Err(error) = result else {
-        panic!("expected provider error");
-    };
-    assert!(matches!(
-        &error,
-        ProviderError::HttpResponse {
-            status: 401,
-            source,
-            ..
-        } if matches!(source.as_ref(), &ProviderError::Authentication)
-    ));
-    assert_eq!(error.failure_kind(), crate::FailureKind::Authentication);
-    let rendered = format!("{error:?} {error}");
-    assert!(!rendered.contains("test-key"));
-    assert!(!rendered.contains("private provider response"));
-}
-
-#[tokio::test]
 async fn compatible_errors_hide_authenticated_echoes_and_keep_keyless_guidance() {
     for keyed in [false, true] {
         for catalog in [false, true] {

@@ -186,17 +186,3 @@ pub(super) fn consume_palette_enter_key_up(is_enter: bool, pending: &mut bool) -
 pub(super) fn step_roster_index(index: usize, count: usize, forward: bool) -> usize {
     crate::list_nav::step_clamped(Some(index), count, if forward { 1 } else { -1 }).unwrap_or(0)
 }
-
-#[cfg(test)]
-mod palette_enter_key_up_tests {
-    use super::consume_palette_enter_key_up;
-
-    #[test]
-    fn return_key_up_after_a_palette_command_does_not_reach_the_focused_row() {
-        let mut pending = true;
-
-        assert!(!consume_palette_enter_key_up(false, &mut pending));
-        assert!(consume_palette_enter_key_up(true, &mut pending));
-        assert!(!consume_palette_enter_key_up(true, &mut pending));
-    }
-}

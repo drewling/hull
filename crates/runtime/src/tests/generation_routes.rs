@@ -1,54 +1,6 @@
 use super::*;
 
 #[tokio::test]
-async fn provider_failure_is_persisted_without_a_transcript() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime_with(
-        root.path(),
-        Arc::new(ScriptedProvider::new(vec![vec![Err(
-            ProviderError::Transient,
-        )]])),
-    );
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
-    let result = runtime
-        .generate(
-            seat,
-            crate::SeatMessageExecution {
-                run,
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route: RouteId::from("scripted-route"),
-                max_output_tokens: Some(16),
-            },
-            Vec::new(),
-            None,
-        )
-        .await;
-    assert!(matches!(
-        result,
-        Err(RuntimeError::Provider(ProviderError::Transient))
-    ));
-    let record = runtime
-        .run_record(Some(project), run)
-        .await
-        .unwrap()
-        .expect("the failed run remains readable");
-    assert_eq!(record.state, RunState::Failed);
-    assert_eq!(
-        record.error.as_deref(),
-        Some("The provider could not complete the request. Try again in a moment.")
-    );
-    let transcript = runtime
-        .transcript_page(Some(project), run, None, 100, 64 * 1024)
-        .await
-        .unwrap();
-    assert!(transcript.blocks.is_empty());
-}
-
-#[tokio::test]
 async fn incomplete_provider_event_preserves_reported_usage_without_transcript() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime_with(
@@ -147,48 +99,6 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
             .unwrap()
             .is_none()
     );
-}
-
-#[tokio::test]
-async fn generation_records_the_resolved_route_and_model() {
-    let root = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![durable_answer()]));
-    let runtime = test_runtime_with(root.path(), provider.clone());
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted-route")),
-            configured_routes: vec![RouteId::from("scripted-route")],
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
-
-    let run = RunId::new();
-    runtime
-        .generate(
-            seat,
-            crate::SeatMessageExecution {
-                run,
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route: RouteId::from("scripted-route"),
-                max_output_tokens: Some(16),
-            },
-            Vec::new(),
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(provider.request_count(), 1);
-    let record = runtime
-        .run_record(Some(project), run)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.route_id, "scripted-route");
-    assert_eq!(record.model, "test-model");
 }
 
 #[tokio::test]

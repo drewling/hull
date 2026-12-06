@@ -226,7 +226,7 @@ fn completion_rejects_oversized_evidence_before_mutating_task() {
 }
 
 #[test]
-fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
+fn oversized_persisted_evidence_is_rejected_before_read_or_completion() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("oversized-evidence.sqlite3");
     let store = Store::open(&path).unwrap();
@@ -271,6 +271,33 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
         }),
         Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));
+
+    let pending_task = create_work(&store, project, owner);
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET evidence_json=?1 WHERE id=?2",
+            params![oversized_evidence, pending_task.to_string()],
+        )
+        .unwrap();
+    let evidence = ArtifactRef {
+        path: ProjectRelativePath::new("proof/done.txt").unwrap(),
+        content_hash: ContentHash::sha256(b"done"),
+        media_type: None,
+    };
+    assert!(matches!(
+        store.complete_work_with_evidence(pending_task, owner, vec![evidence]),
+        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
+    ));
+    let state: String = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT state FROM tasks WHERE id=?1",
+            [pending_task.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "pending");
 }
 
 #[test]
@@ -482,45 +509,4 @@ fn set_interval_presence(
             interval: Some(interval),
         })
         .unwrap();
-}
-
-#[test]
-fn completion_rejects_oversized_persisted_evidence_before_decoding_it() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("completion-evidence-bounds.sqlite3");
-    let store = Store::open(&path).unwrap();
-    let project = ProjectId::new();
-    let owner = SeatId::new();
-    store
-        .create_project(project, "evidence bounds", "/project".as_ref())
-        .unwrap();
-    store
-        .create_seat(project, owner, "Owner", "Worker")
-        .unwrap();
-    let task = create_work(&store, project, owner);
-    let connection = rusqlite::Connection::open(&path).unwrap();
-    let evidence_json = format!("[\"{}\"]", "x".repeat(MAX_WORK_EVIDENCE_BYTES + 1));
-    connection
-        .execute(
-            "UPDATE tasks SET evidence_json=?1 WHERE id=?2",
-            params![evidence_json, task.to_string()],
-        )
-        .unwrap();
-    let evidence = ArtifactRef {
-        path: ProjectRelativePath::new("proof/done.txt").unwrap(),
-        content_hash: ContentHash::sha256(b"done"),
-        media_type: None,
-    };
-    assert!(matches!(
-        store.complete_work_with_evidence(task, owner, vec![evidence],),
-        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
-    ));
-    let state: String = connection
-        .query_row(
-            "SELECT state FROM tasks WHERE id=?1",
-            [task.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(state, "pending");
 }

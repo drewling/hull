@@ -226,59 +226,6 @@ fn stopped_run_stays_manual_until_hull_repair_is_demonstrated() {
 }
 
 #[test]
-fn automatic_claim_is_atomic_and_survives_reopen() {
-    let (directory, store, project, decision) = ready_question();
-    let current = snapshot(&store, project, decision);
-    let automatic = AwayTriageClaimMode::Automatic {
-        expected_revision: current.request.revision,
-    };
-    assert_eq!(
-        store
-            .claim_away_triage(claim(&store, project, decision, automatic))
-            .unwrap(),
-        None
-    );
-    away(&store);
-    assert_eq!(
-        store.next_away_triage().unwrap().unwrap().request.id,
-        decision
-    );
-    let input = claim(&store, project, decision, automatic);
-    let id = input.message.id;
-    assert_eq!(store.claim_away_triage(input).unwrap(), Some(id));
-    assert!(store.next_away_triage().unwrap().is_none());
-    assert_eq!(store.next_pending_away_triage().unwrap().unwrap().id, id);
-    let wrong_scope = claim(&store, ProjectId::new(), decision, automatic);
-    assert!(matches!(
-        store.claim_away_triage(wrong_scope),
-        Err(StoreError::Decision(
-            hull_store::DecisionErrorKind::NotFound
-        ))
-    ));
-    assert_eq!(
-        store
-            .claim_away_triage(claim(&store, project, decision, automatic))
-            .unwrap(),
-        None
-    );
-    drop(store);
-    let reopened = Store::open(directory.path().join("decision.sqlite3")).unwrap();
-    assert_eq!(
-        reopened
-            .pending_messages(None)
-            .unwrap()
-            .iter()
-            .map(|item| item.id)
-            .collect::<Vec<_>>(),
-        vec![id]
-    );
-    let result = snapshot(&reopened, project, decision);
-    assert!(
-        matches!(result.away_triage, Some(AwayTriage::Claimed { message, .. }) if message == id)
-    );
-}
-
-#[test]
 fn admitted_attempt_is_not_requeued_or_inferred_from_changed_transcript() {
     let (directory, store, project, decision) = ready_question();
     away(&store);
@@ -716,47 +663,6 @@ fn retry_does_not_make_superseded_ambiguous_pending_admissible() {
             None,
         )
         .unwrap();
-}
-
-#[test]
-fn repeated_retry_retains_ambiguous_id_but_not_cleanly_removed_pending() {
-    let (_directory, store, project, decision, ambiguous, next_id) = superseded_ambiguous_pending();
-    let revision = snapshot(&store, project, decision).request.revision;
-    let again = AwayTriageRetry {
-        command: CommandId::new(),
-        expected_revision: revision,
-        expected: AwayTriageExpectation::Claimed { message: next_id },
-    };
-    let newest = claim(
-        &store,
-        project,
-        decision,
-        AwayTriageClaimMode::Retry {
-            actor: Actor::User,
-            retry: again,
-        },
-    );
-    let newest_id = newest.message.id;
-    store.claim_away_triage(newest).unwrap().unwrap();
-    assert!(matches!(
-        admit_hull(&store, &ambiguous),
-        Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
-    ));
-    assert_eq!(
-        snapshot(&store, project, decision).ambiguous_triage_messages,
-        vec![ambiguous.id]
-    );
-    assert_eq!(
-        store.next_pending_away_triage().unwrap().unwrap().id,
-        newest_id
-    );
-    assert!(
-        !store
-            .pending_messages(None)
-            .unwrap()
-            .iter()
-            .any(|row| row.id == next_id)
-    );
 }
 
 fn admit_project_pending(

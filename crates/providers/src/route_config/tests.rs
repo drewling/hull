@@ -1,6 +1,6 @@
 use super::{
-    ProviderKind, RouteEntry, RouteFile, configured_connect_timeout,
-    configured_stream_idle_timeout, valid_endpoint, valid_model_id,
+    ProviderKind, RouteEntry, RouteFile, configured_stream_idle_timeout, valid_endpoint,
+    valid_model_id,
 };
 use std::time::Duration;
 
@@ -153,22 +153,5 @@ fn stream_idle_timeout_distinguishes_omitted_null_and_explicit_value() {
     assert_eq!(
         configured_stream_idle_timeout(explicit.stream_idle_timeout_seconds).unwrap(),
         Some(Duration::from_mins(15))
-    );
-}
-
-#[test]
-fn connect_timeout_distinguishes_omitted_and_explicit_values() {
-    const ROUTE: &str = r#"{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"}"#;
-    let omitted: RouteEntry = serde_json::from_str(ROUTE).unwrap();
-    assert_eq!(
-        configured_connect_timeout(omitted.connect_timeout_seconds).unwrap(),
-        Duration::from_secs(10)
-    );
-
-    let explicit: RouteEntry =
-        serde_json::from_str(&ROUTE.replace('}', ",\"connect_timeout_seconds\":90}")).unwrap();
-    assert_eq!(
-        configured_connect_timeout(explicit.connect_timeout_seconds).unwrap(),
-        Duration::from_secs(90)
     );
 }

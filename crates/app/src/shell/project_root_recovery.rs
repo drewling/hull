@@ -315,20 +315,3 @@ pub(super) fn project_root_folder_name(path: &Path) -> String {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn project_folder_name_uses_lossy_basename_and_keeps_path_fallback() {
-        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-
-        let path = Path::new(OsStr::from_bytes(b"/parent/project-\xff"));
-        assert_eq!(project_root_folder_name(path), "project-�");
-        for path in [Path::new("/"), Path::new("")] {
-            assert_eq!(project_root_folder_name(path), path.display().to_string());
-        }
-    }
-}

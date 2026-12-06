@@ -259,23 +259,6 @@ mod tests {
     }
 
     #[test]
-    fn preserves_one_off_absolute_deadline_without_timezone_conversion() {
-        let at = Timestamp::now();
-        let key = NominalScheduledOccurrenceKey::OneOff {
-            routine: RoutineId::new(),
-            revision: RoutineRevision::FIRST,
-            at,
-        };
-        assert_eq!(
-            resolve_nominal(&key),
-            OccurrenceResolution::Resolved {
-                scheduled_for: at,
-                offset_seconds: 0,
-            }
-        );
-    }
-
-    #[test]
     fn dst_gap_becomes_due_only_after_the_nominal_local_time() {
         let key = recurring_key(jiff::civil::date(2024, 3, 10).at(2, 30, 0, 0));
         let resolution = resolve_nominal(&key);
@@ -314,30 +297,6 @@ mod tests {
     }
 
     #[test]
-    fn weekly_projection_finds_the_next_selected_civil_day() {
-        let zone = ValidatedZone::parse("UTC").unwrap();
-        let scheduled_at = Timestamp::from_utc("2026-10-24T09:00:00Z".parse().unwrap()).unwrap();
-        let definition = routine_definition(Recurrence::Weekly {
-            weekdays: vec![jiff::civil::Weekday::Sunday],
-            at_local: jiff::civil::time(8, 0, 0, 0),
-            zone,
-        });
-        let due = next_due(&definition, scheduled_at).unwrap();
-        assert!(matches!(
-            due.nominal,
-            NominalScheduledOccurrenceKey::Recurring { local, .. }
-                if local.date() == jiff::civil::date(2026, 10, 25)
-        ));
-        let resolution = resolve_nominal(&due.nominal);
-        let following = following_due(&definition, &due.nominal, &resolution).unwrap();
-        assert!(matches!(
-            following.nominal,
-            NominalScheduledOccurrenceKey::Recurring { local, .. }
-                if local.date() == jiff::civil::date(2026, 11, 1)
-        ));
-    }
-
-    #[test]
     fn monthly_projection_skips_short_months_and_keeps_local_time() {
         let definition = routine_definition(Recurrence::Monthly {
             day_of_month: 31,
@@ -367,32 +326,5 @@ mod tests {
             ),
             Some(march)
         );
-    }
-
-    #[test]
-    fn daily_projection_after_dst_gap_uses_the_next_local_day() {
-        let gap_zone = ValidatedZone::parse("America/Los_Angeles").unwrap();
-        let zone_name = gap_zone.name().to_owned();
-        let definition = routine_definition(Recurrence::Daily {
-            at_local: jiff::civil::time(2, 30, 0, 0),
-            zone: gap_zone,
-        });
-        let gap_key = NominalScheduledOccurrenceKey::Recurring {
-            routine: definition.id,
-            revision: definition.revision,
-            local: jiff::civil::date(2024, 3, 10).at(2, 30, 0, 0),
-            zone_name,
-        };
-        let gap_resolution = resolve_nominal(&gap_key);
-        assert!(matches!(
-            gap_resolution,
-            OccurrenceResolution::SkippedGap { .. }
-        ));
-        let after_gap = following_due(&definition, &gap_key, &gap_resolution).unwrap();
-        assert!(matches!(
-            after_gap.nominal,
-            NominalScheduledOccurrenceKey::Recurring { local, .. }
-                if local.date() == jiff::civil::date(2024, 3, 11)
-        ));
     }
 }

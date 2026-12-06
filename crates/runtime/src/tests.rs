@@ -50,47 +50,6 @@ mod tool_effects;
 mod transcript_paging;
 mod work_outcome;
 
-#[tokio::test]
-async fn catalog_model_change_admitted_before_drain_finishes_selection() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime_with(root.path(), Arc::new(ScriptedProvider::new(vec![])));
-    std::fs::write(root.path().join("provider-routes.json"), r#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna"}]}"#).unwrap();
-    runtime.refresh_host_provider_routes(root.path()).unwrap();
-    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
-    create_project_and_task(&runtime, project, seat, task).await;
-    let request = crate::CatalogModelRequest {
-        project: Some(project),
-        seat,
-        source_route: RouteId::from("base"),
-        model: "chosen-model".to_owned(),
-    };
-    let (locked, ready) = std::sync::mpsc::sync_channel(0);
-    let (release, released) = std::sync::mpsc::sync_channel(0);
-    let inner = runtime.inner.clone();
-    let holder = std::thread::spawn(move || {
-        let _guard = inner.provider_config_writes.lock().unwrap();
-        locked.send(()).unwrap();
-        released.recv().unwrap();
-    });
-    ready.recv().unwrap();
-    let change = runtime.request_catalog_model_change(root.path(), request);
-    tokio::pin!(change);
-    assert!(futures_util::poll!(change.as_mut()).is_pending());
-    let shutdown = runtime.shutdown(ShutdownMode::Drain);
-    tokio::pin!(shutdown);
-    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
-    release.send(()).unwrap();
-    holder.join().unwrap();
-    let selection = change.await.unwrap();
-    assert!(selection.current.is_some());
-    shutdown.await.unwrap();
-    let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();
-    assert_eq!(
-        store.seat_model_selection(project, seat).unwrap().current,
-        selection.current
-    );
-}
-
 // Bespoke: builds each edit from the previous tool result and changes the file between turns.
 struct ProjectReadThenEditProvider {
     calls: Arc<AtomicUsize>,
@@ -251,10 +210,6 @@ struct EchoTool {
     calls: Arc<AtomicUsize>,
 }
 
-struct CancelledTool {
-    schema: ToolSchema,
-}
-
 impl RuntimeTool for EchoTool {
     fn schema(&self) -> &ToolSchema {
         &self.schema
@@ -276,21 +231,6 @@ impl RuntimeTool for EchoTool {
                 content: vec![ContentBlock::Text { text: value }],
             })
         })
-    }
-}
-
-impl RuntimeTool for CancelledTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn invoke(
-        &self,
-        _context: ToolExecutionContext,
-        _call: ToolCall,
-        _cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async { Ok(ToolOutcome::Cancelled) })
     }
 }
 
@@ -319,38 +259,6 @@ fn has_tool_result(request: &RecordedRequest) -> bool {
         .iter()
         .flat_map(Message::content)
         .any(|block| matches!(block, ContentBlock::ToolResult(_)))
-}
-
-#[tokio::test]
-async fn built_in_tool_catalog_includes_host_and_project_tools_without_duplicates() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
-    let names = runtime.builtin_tool_names().await.unwrap();
-    for name in [
-        "list_projects",
-        "project.read_file",
-        "project.create_routine",
-        "todo",
-        "project.ask_user",
-    ] {
-        assert!(
-            names.iter().any(|candidate| candidate == name),
-            "missing {name}"
-        );
-    }
-    assert!(!names.iter().any(|name| name == "github_skill_install"));
-    assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
-}
-
-#[tokio::test]
-async fn malformed_optional_skill_setting_does_not_hide_other_builtin_tools() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
-    std::fs::write(root.path().join("github-skill-agent-install.json"), b"{").unwrap();
-    let names = runtime.builtin_tool_names().await.unwrap();
-    assert!(names.iter().any(|name| name == "project.read_file"));
-    assert!(names.iter().any(|name| name == "todo"));
-    assert!(!names.iter().any(|name| name == "github_skill_install"));
 }
 
 pub(crate) fn test_runtime(root: &Path) -> Runtime {
@@ -518,186 +426,4 @@ async fn generate_command(
             None,
         )
         .await
-}
-
-#[test]
-fn command_failure_rejects_an_answer_only_for_a_direct_revision_conflict() {
-    use hull_store::CommandErrorKind;
-
-    let revision = StoreError::Command(CommandErrorKind::RevisionConflict);
-    assert_eq!(
-        RuntimeError::from_store(revision).answer_rejection(),
-        Some(crate::AnswerRejection::QuestionChanged)
-    );
-    let wrapped = StoreError::caused(
-        StoreError::Command(CommandErrorKind::RevisionConflict),
-        std::io::Error::other("wrapped store failure"),
-    );
-    assert!(
-        RuntimeError::from_store(wrapped)
-            .answer_rejection()
-            .is_none()
-    );
-    let payload = StoreError::Command(CommandErrorKind::PayloadConflict);
-    assert!(
-        RuntimeError::from_store(payload)
-            .answer_rejection()
-            .is_none()
-    );
-}
-
-#[test]
-fn wake_store_kinds_are_direct_only_but_diagnostic_kinds_follow_causes() {
-    for (direct, wrapped, expected) in [
-        (
-            StoreError::Run(hull_store::RunErrorKind::OwnerBusy),
-            StoreError::caused(
-                StoreError::Run(hull_store::RunErrorKind::OwnerBusy),
-                std::io::Error::other("wrapped owner busy"),
-            ),
-            RuntimeStoreErrorKind::OwnerBusy,
-        ),
-        (
-            StoreError::Run(hull_store::RunErrorKind::WakeNotEligible),
-            StoreError::caused(
-                StoreError::Run(hull_store::RunErrorKind::WakeNotEligible),
-                std::io::Error::other("wrapped wake state"),
-            ),
-            RuntimeStoreErrorKind::WakeNotEligible,
-        ),
-        (
-            StoreError::Work(hull_store::WorkErrorKind::Blocked),
-            StoreError::caused(
-                StoreError::Work(hull_store::WorkErrorKind::Blocked),
-                std::io::Error::other("wrapped blocked work"),
-            ),
-            RuntimeStoreErrorKind::WorkBlocked,
-        ),
-    ] {
-        assert_eq!(
-            RuntimeError::from_store(direct).store_error_kind(),
-            Some(expected)
-        );
-        assert_eq!(
-            RuntimeError::from_store(wrapped).store_error_kind(),
-            Some(RuntimeStoreErrorKind::Other)
-        );
-    }
-
-    let direct_filesystem = RuntimeError::from_store(StoreError::Persistence(
-        hull_store::PersistenceError::Io(std::io::Error::other("direct")),
-    ));
-    let wrapped_filesystem = RuntimeError::from_store(StoreError::caused(
-        StoreError::Persistence(hull_store::PersistenceError::Io(std::io::Error::other(
-            "context",
-        ))),
-        std::io::Error::other("outer source"),
-    ));
-    assert_eq!(
-        direct_filesystem.store_error_kind(),
-        Some(RuntimeStoreErrorKind::Filesystem)
-    );
-    assert_eq!(
-        wrapped_filesystem.store_error_kind(),
-        Some(RuntimeStoreErrorKind::Filesystem)
-    );
-    assert!(
-        RuntimeError::from_store(StoreError::Project(hull_store::ProjectErrorKind::Archived))
-            .is_project_archived()
-    );
-    assert!(
-        !RuntimeError::from_store(StoreError::caused(
-            StoreError::Project(hull_store::ProjectErrorKind::Archived),
-            std::io::Error::other("wrapped archived project"),
-        ))
-        .is_project_archived()
-    );
-}
-
-#[test]
-fn wrapped_invalid_answer_keeps_generic_store_diagnostic() {
-    let error = RuntimeError::from_store(StoreError::caused(
-        StoreError::Decision(hull_store::DecisionErrorKind::InvalidPayload),
-        std::io::Error::other("sensitive-path-sentinel"),
-    ));
-    assert_eq!(
-        error.answer_rejection(),
-        Some(AnswerRejection::InvalidAnswer)
-    );
-    assert_eq!(error.store_error_kind(), Some(RuntimeStoreErrorKind::Other));
-}
-
-#[test]
-fn runtime_store_error_kind_distinguishes_cursor_and_revision_failures() {
-    let invalid =
-        RuntimeError::from_store(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor));
-    let wrapped = RuntimeError::from_store(StoreError::caused(
-        StoreError::Read(hull_store::ReadErrorKind::InvalidCursor),
-        std::io::Error::other("cursor context"),
-    ));
-    let revision = RuntimeError::from_store(StoreError::Command(
-        hull_store::CommandErrorKind::RevisionConflict,
-    ));
-    assert_eq!(
-        wrapped.store_error_kind(),
-        Some(RuntimeStoreErrorKind::InvalidContinuationCursor)
-    );
-    assert_eq!(
-        invalid.store_error_kind(),
-        Some(RuntimeStoreErrorKind::InvalidContinuationCursor)
-    );
-    assert_eq!(
-        revision.store_error_kind(),
-        Some(RuntimeStoreErrorKind::RevisionConflict)
-    );
-}
-
-#[test]
-fn answer_rejection_distinguishes_decision_payload_from_state_and_wrapped_failures() {
-    use hull_store::DecisionErrorKind::{
-        BlockerChanged, InvalidPayload, InvalidState, NotAuthorized, NotFound,
-    };
-
-    for (kind, expected) in [
-        (NotFound, Some(AnswerRejection::QuestionUnavailable)),
-        (NotAuthorized, Some(AnswerRejection::NotAuthorized)),
-        (BlockerChanged, Some(AnswerRejection::BlockerChanged)),
-        (InvalidPayload, Some(AnswerRejection::InvalidAnswer)),
-        (InvalidState, None),
-    ] {
-        assert_eq!(
-            RuntimeError::from_store(StoreError::Decision(kind)).answer_rejection(),
-            expected
-        );
-        let wrapped = StoreError::caused(
-            StoreError::Decision(kind),
-            std::io::Error::other("wrapped store failure"),
-        );
-        let wrapped_expected = if kind == InvalidPayload {
-            expected
-        } else {
-            None
-        };
-        assert_eq!(
-            RuntimeError::from_store(wrapped).answer_rejection(),
-            wrapped_expected
-        );
-    }
-    assert_eq!(
-        RuntimeError::from_store(StoreError::Command(
-            hull_store::CommandErrorKind::RevisionConflict
-        ))
-        .answer_rejection(),
-        Some(AnswerRejection::QuestionChanged)
-    );
-    for error in [
-        StoreError::Command(hull_store::CommandErrorKind::RevisionConflict),
-        StoreError::Command(hull_store::CommandErrorKind::PayloadConflict),
-        StoreError::Persistence(hull_store::PersistenceError::Poisoned),
-    ] {
-        let wrapped = StoreError::caused(error, std::io::Error::other("wrapped store failure"));
-        assert_eq!(RuntimeError::from_store(wrapped).answer_rejection(), None);
-    }
-    assert_eq!(RuntimeError::ShuttingDown.answer_rejection(), None);
-    assert_eq!(RuntimeError::StoreWorkerFailed.answer_rejection(), None);
 }

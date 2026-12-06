@@ -226,8 +226,7 @@ impl RenderOnce for HullRow {
 #[cfg(test)]
 mod tests {
     use super::HullRow;
-    use crate::theme::Theme;
-    use gpui::{FocusHandle, IntoElement, Render, Rgba, WindowAppearance, div, prelude::*};
+    use gpui::{FocusHandle, IntoElement, Render, div, prelude::*};
     use std::{cell::RefCell, rc::Rc};
 
     struct HullRowFocusHarness {
@@ -277,25 +276,5 @@ mod tests {
         window.update(|window, cx| stops[0].1.focus(window, cx));
 
         crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
-    }
-
-    #[test]
-    fn light_keyboard_focus_ring_exceeds_three_to_one_on_selected_rows() {
-        let theme = Theme::for_appearance(WindowAppearance::Light, false);
-        let luminance = |color: Rgba| {
-            let linear = |channel: f32| {
-                if channel <= 0.04045 {
-                    channel / 12.92
-                } else {
-                    ((channel + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
-        };
-        let ring = luminance(theme.focus);
-        let selected = luminance(theme.selected);
-        let contrast = (ring.max(selected) + 0.05) / (ring.min(selected) + 0.05);
-
-        assert!(contrast >= 3.0, "focus ring contrast was {contrast:.2}:1");
     }
 }

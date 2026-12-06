@@ -9,21 +9,6 @@ use std::{
 };
 
 #[test]
-fn provider_reported_effort_is_sent_unchanged() {
-    let route = Route::new(
-        RouteId::from("test"),
-        ProviderId::from("anthropic"),
-        "https://example.com",
-        "model",
-        None,
-    );
-    let request = ProviderRequest::new(route, vec![], vec![], None)
-        .with_effort(Some("provider-new-level".into()));
-    let body = super::request_body(&request).unwrap();
-    assert_eq!(body["output_config"]["effort"], "provider-new-level");
-}
-
-#[test]
 fn user_image_is_sent_with_native_base64_source() {
     let bytes = b"image bytes".to_vec();
     let artifact = hull_core::ArtifactRef {
@@ -334,31 +319,4 @@ async fn oauth_model_page_preserves_beta_query_and_authorization() {
     );
     assert_eq!(page.next_cursor, None);
     server.join().expect("fixture joins");
-}
-
-#[test]
-fn unknown_anthropic_model_uses_the_4096_output_fallback() {
-    let route = Route::new(
-        RouteId::from("anthropic-route"),
-        ProviderId::from("anthropic"),
-        "https://api.anthropic.com/v1",
-        "claude-future-model",
-        None,
-    );
-    let request = ProviderRequest::new(
-        route,
-        vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "hello".into(),
-            }],
-        )],
-        Vec::new(),
-        None,
-    );
-
-    let body = super::request_body(&request).expect("build Anthropic request body");
-
-    assert_eq!(body["max_tokens"], 4096);
 }

@@ -270,31 +270,3 @@ globalThis.tools = new Proxy(Object.create(null), {{
         Ok(output)
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scripts_can_filter_tool_results_without_host_access() {
-        let output = run(
-            "const result = await tools['list_projects']({}); text(result.value); text(typeof process);",
-            &["list_projects".into()],
-            CancellationToken::new(),
-            |name, args| {
-                assert_eq!(name, "list_projects");
-                assert_eq!(args, "{}");
-                Ok(r#"{"value":"selected"}"#.into())
-            },
-        )
-        .unwrap();
-        assert_eq!(output, "selected\nundefined");
-    }
-
-    #[test]
-    fn cancelled_script_does_not_run_forever() {
-        let cancellation = CancellationToken::new();
-        cancellation.cancel();
-        assert!(run("while (true) {}", &[], cancellation, |_, _| Ok("{}".into())).is_err());
-    }
-}

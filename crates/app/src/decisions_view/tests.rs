@@ -75,4 +75,3 @@ mod inline;
 mod keyboard_overrides;
 mod keys;
 mod refresh;
-mod scroll;

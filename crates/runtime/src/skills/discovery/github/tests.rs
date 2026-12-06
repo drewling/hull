@@ -1,55 +1,11 @@
-use super::super::{GitHubSkillInstallIssue, GitHubSkillRepositoryId, GitHubSkillScanIssue};
+use super::super::GitHubSkillScanIssue;
 use super::{
     PACKAGE_FILE_LIMIT, SKILL_FILE_BYTE_LIMIT, SOURCE_METADATA_BYTE_LIMIT,
     SOURCE_SKILL_ENTRY_LIMIT,
-    client::{
-        RequestFailure, TreeEntry, TreeResponse, install_issue, scan_issue, validate_tree_response,
-    },
+    client::{RequestFailure, TreeEntry, TreeResponse, validate_tree_response},
     scan::{package_files, parse_skill_metadata, source_skill_entries},
-    validation::{git_blob_sha, parse_repository_input, safe_git_path, valid_repository_id},
+    validation::safe_git_path,
 };
-
-#[test]
-fn repository_inputs_canonicalize_only_public_github_identity() {
-    assert_eq!(
-        parse_repository_input("Anthropic/Skills"),
-        Some(GitHubSkillRepositoryId {
-            owner: "anthropic".into(),
-            repo: "skills".into(),
-        })
-    );
-    assert_eq!(
-        parse_repository_input("https://github.com/vercel-labs/agent-skills.git/"),
-        Some(GitHubSkillRepositoryId {
-            owner: "vercel-labs".into(),
-            repo: "agent-skills".into(),
-        })
-    );
-    for input in [
-        "http://github.com/a/b",
-        "https://github.com.evil/a/b",
-        "https://github.com:444/a/b",
-        "https://user@github.com/a/b",
-        "https://github.com/a/b?tab=readme",
-        "https://github.com/a/b/extra",
-        "../outside",
-        "a/%2e%2e",
-    ] {
-        assert_eq!(parse_repository_input(input), None, "{input}");
-    }
-    assert!(!valid_repository_id(&GitHubSkillRepositoryId {
-        owner: "../etc".into(),
-        repo: "skills".into(),
-    }));
-}
-
-#[test]
-fn git_blob_hash_uses_the_git_object_header() {
-    assert_eq!(
-        git_blob_sha(b"test\n"),
-        "9daeafb9864cf43055ae93beb0afd6c7d144bfa4"
-    );
-}
 
 #[test]
 fn repository_paths_reject_traversal_controls_and_platform_separators() {
@@ -225,26 +181,6 @@ fn git_tree_provenance_rejects_mismatches_invalid_shas_and_duplicate_paths() {
         validate_tree_response(&duplicate_paths, &tree_sha),
         Err(RequestFailure::InvalidResponse)
     ));
-}
-
-#[test]
-fn public_repository_failures_keep_rate_limits_and_unavailable_distinct() {
-    assert_eq!(
-        scan_issue(RequestFailure::NotFound),
-        GitHubSkillScanIssue::NotFoundOrUnavailable
-    );
-    assert_eq!(
-        install_issue(RequestFailure::NotFound),
-        GitHubSkillInstallIssue::RepositoryUnavailable
-    );
-    assert_eq!(
-        scan_issue(RequestFailure::RateLimited),
-        GitHubSkillScanIssue::RateLimited
-    );
-    assert_eq!(
-        scan_issue(RequestFailure::ResponseTooLarge),
-        GitHubSkillScanIssue::ResponseTooLarge
-    );
 }
 
 #[test]

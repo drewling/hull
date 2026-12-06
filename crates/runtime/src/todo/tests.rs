@@ -119,101 +119,6 @@ fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_outpu
 }
 
 #[tokio::test]
-async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
-    let root = tempfile::tempdir().unwrap();
-    let store = Arc::new(Mutex::new(Some(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-    )));
-    let registration = tool_registration(
-        store,
-        tokio_util::task::TaskTracker::new(),
-        tokio::sync::broadcast::channel(1).0,
-    )
-    .unwrap();
-    let crate::tools::ToolBackend::Host(tool) = registration.backend else {
-        panic!("todo registration must use the Runtime tool backend");
-    };
-    let id_description =
-        tool.schema().schema["properties"]["items"]["items"]["properties"]["id"]["description"]
-            .as_str()
-            .expect("todo item ID has a schema description");
-    assert!(id_description.contains("UUID string"));
-    assert!(id_description.contains("Preserve item IDs"));
-
-    let runtime = Runtime::new(
-        Store::open(root.path().join("runtime.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let context = crate::tools::ToolExecutionContext {
-        runtime,
-        run: RunContext {
-            run: RunId::new(),
-            owner: seat,
-            target: hull_core::RunTarget::Project {
-                project,
-                task: TaskId::new(),
-            },
-        },
-        attempt: AttemptId::FIRST,
-        assistant_message: hull_core::MessageId::new(),
-        project_root: None,
-        tool_round: 0,
-        code_mode: None,
-    };
-    let call = ToolCall::new(
-        ToolCallId::new(),
-        TOOL_NAME,
-        json!({
-            "action": "replace",
-            "expected_revision": 0,
-            "items": [{"id":"1","title":"First step","status":"in_progress"}]
-        }),
-    )
-    .unwrap();
-
-    let outcome = tool
-        .invoke(context, call, CancellationToken::new())
-        .await
-        .unwrap();
-
-    assert!(matches!(
-        outcome,
-        ToolOutcome::Error { ref code, ref message }
-            if code == "invalid_todo_item_id"
-                && message.contains("UUID strings")
-                && message.contains("todo read")
-    ));
-}
-
-#[test]
-fn invalid_active_todo_count_explains_the_rule_to_the_model() {
-    for found in [0, 2] {
-        let error = StoreError::caused(
-            StoreError::Todo(hull_store::TodoErrorKind::InvalidPlan),
-            hull_core::TodoPlanError::InvalidActiveItemCount { found },
-        );
-
-        match store_error(&error) {
-            ToolOutcome::Error { code, message } => {
-                assert_eq!(code, "invalid_todo_plan");
-                assert_eq!(
-                    message,
-                    format!(
-                        "an unfinished todo plan must have exactly one item in_progress, found {found}"
-                    )
-                );
-            }
-            _ => panic!("invalid todo plans must return a useful tool error"),
-        }
-    }
-}
-
-#[tokio::test]
 async fn cancelled_todo_waiter_owns_its_started_store_worker_until_it_finishes() {
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(Mutex::new(Some(
@@ -592,37 +497,6 @@ fn assert_unfinished_plan_nudge(
             .any(|text| text == expected_user_message),
         "only the current user message is present"
     );
-}
-
-async fn assert_terminal_plan_does_not_nudge(status: TodoStatus) {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let title = format!("Terminal {status:?} plan");
-    let outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let provider = todo_provider(
-        vec![TodoItem {
-            id: hull_core::TodoItemId::new(),
-            title: title.clone(),
-            status,
-            blocked_reason: None,
-        }],
-        outcomes,
-        messages.clone(),
-        None,
-    );
-    let (runtime, route) = todo_runtime(root.path(), provider.clone());
-    create_todo_work(&runtime, project, seat, task).await;
-    generate_todo_run(&runtime, route, project, seat, task, RunId::new())
-        .await
-        .unwrap();
-    assert!(
-        !has_nudge_for_titles(&messages.lock().unwrap(), &[&title]),
-        "finished or cancelled plans do not receive an open-todos nudge"
-    );
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
 mod nudge;

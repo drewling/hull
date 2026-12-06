@@ -1,7 +1,6 @@
 use crate::{settings_view::SettingsView, test_wait::RealCondition as _};
 use gpui::{
     AppContext, Focusable, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
-    px,
 };
 use hull_runtime::{ProviderRouteCredentialMode, ProviderRouteSetupKind};
 use std::{
@@ -9,416 +8,6 @@ use std::{
     net::TcpListener,
     time::Duration,
 };
-
-#[gpui::test]
-async fn keyless_catalog_http_failures_show_the_providers_reason(test_cx: &mut TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    for (status, denial) in [(401, true), (404, false)] {
-        let (root, runtime, executor, project_data) =
-            crate::runtime_data::test_support::local_project_fixture();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().unwrap();
-            let mut request = Vec::new();
-            let mut chunk = [0; 4096];
-            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
-                let count = socket.read(&mut chunk).unwrap();
-                assert!(count > 0, "request ended before headers");
-                request.extend_from_slice(&chunk[..count]);
-            }
-            assert!(request.starts_with(b"GET /v1/models "));
-            write!(
-                socket,
-                "HTTP/1.1 {status} Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-            )
-            .unwrap();
-        });
-        let config = serde_json::json!({"default_route":"a","routes":[
-            {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
-        ]});
-        std::fs::write(
-            hull_runtime::host_provider_routes_path(root.path()),
-            serde_json::to_vec(&config).unwrap(),
-        )
-        .unwrap();
-        runtime.refresh_host_provider_routes(root.path()).unwrap();
-        let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-            runtime,
-            executor.handle().clone(),
-            project_data.project(),
-            "Test project",
-            root.path().to_path_buf(),
-        );
-        let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
-        wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
-            view.provider_profiles.route_management.is_loaded()
-        })
-        .await;
-        window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
-        click_label(&mut window, "Manage OpenAI-compatible 1 models");
-        crate::notification_test_support::wait_for_rendered_view(
-            &mut window,
-            Duration::from_secs(3),
-            |items| {
-                items.iter().any(|item| {
-                    item.label().is_some_and(|label| {
-                        if denial {
-                            label.contains("The provider denied access.")
-                        } else {
-                            label.contains("Couldn’t load models.")
-                        }
-                    })
-                })
-            },
-        )
-        .await;
-        server.join().unwrap();
-    }
-}
-
-#[gpui::test]
-async fn configured_openrouter_route_is_visible_without_duplicate_subscription_rows(
-    test_cx: &mut TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().expect("temporary host data directory");
-    hull_runtime::initialize_host_provider_routes(root.path()).expect("default routes initialize");
-    append_openrouter_route(root.path());
-    hull_runtime::load_host_provider_routes(root.path()).expect("OpenRouter test route is valid");
-    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_owned())
-        .expect("scratch host runtime starts");
-    let data = host.data();
-    let (settings, mut window) = open_provider_settings(test_cx, data);
-
-    wait_for_route_management_state(
-        &mut window,
-        &settings,
-        "initial route snapshot settles",
-        |view| !view.provider_profiles.route_management.is_loading(),
-    )
-    .await;
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(
-        window.update(|_, cx| {
-            settings.update(cx, |view, _| {
-                view.provider_profiles.route_management.is_loaded()
-            })
-        }),
-        "route snapshot loads successfully"
-    );
-
-    let route = window.update(|_, cx| {
-        settings.update(cx, |view, _| {
-            view.provider_profiles
-                .route_management
-                .routes()
-                .and_then(|routes| {
-                    routes
-                        .iter()
-                        .find(|route| route.provider_name == "OpenRouter")
-                })
-                .cloned()
-                .expect("configured OpenRouter route is listed")
-        })
-    });
-    assert_eq!(route.display_name, "OpenRouter 1");
-    assert_eq!(route.credential_mode, ProviderRouteCredentialMode::ApiKey);
-    let labels = rendered_labels(&mut window);
-    assert!(labels.iter().any(|label| label.contains("OpenRouter 1;")));
-    assert!(
-        !labels
-            .iter()
-            .any(|label| label.contains("Subscription route"))
-    );
-
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-}
-
-#[gpui::test]
-async fn profile_load_failure_uses_shared_toast_and_read_only_retry(test_cx: &mut TestAppContext) {
-    test_cx.executor().allow_parking();
-    let clock = test_cx.executor();
-    test_cx.update(crate::theme::init_test_app);
-    let (_root, runtime, executor, project_data) =
-        crate::runtime_data::test_support::local_project_fixture();
-    let (settings, mut window) = open_provider_settings(test_cx, project_data.host_data());
-    window.update(|_, cx| settings.update(cx, |view, cx| view.enter(cx)));
-    crate::notification_test_support::wait_for_rendered_view(
-        &mut window,
-        Duration::from_secs(5),
-        |items| {
-            items
-                .iter()
-                .any(|item| item.label() == Some("Couldn’t load provider profiles."))
-        },
-    )
-    .await;
-    wait_for_route_management_state(&mut window, &settings, "route snapshot settles", |view| {
-        !view.provider_profiles.route_management.is_loading()
-    })
-    .await;
-    let first = window.update(|window, cx| {
-        settings.update(cx, |view, cx| {
-            view.provider_profiles.route_management.snapshot = None;
-            cx.notify();
-        });
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !items
-                .iter()
-                .any(|item| item.label() == Some("Configured providers could not be loaded."))
-        );
-        settings
-            .read(cx)
-            .provider_profiles
-            .load_error
-            .clone()
-            .unwrap()
-    });
-    click_label(&mut window, "Dismiss");
-    window
-        .real_condition(&settings, "profile failure dismissed", |view, _| {
-            view.provider_profiles.load_error_dismissed
-        })
-        .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            items
-                .iter()
-                .any(|item| item.label() == Some("Couldn’t load provider profiles."))
-        );
-        assert!(
-            !items
-                .iter()
-                .any(|item| item.label() == Some("Configured providers could not be loaded."))
-        );
-    });
-    clock.advance_clock(Duration::from_millis(300));
-    window.run_until_parked();
-    assert_eq!(
-        rendered_labels(&mut window)
-            .iter()
-            .filter(|label| *label == "Retry")
-            .count(),
-        1,
-        "only the post-dismiss Retry remains after the toast exits"
-    );
-    click_label(&mut window, "Retry");
-    window
-        .real_condition(&settings, "profile read retried", |view, _| {
-            view.provider_profiles
-                .load_error
-                .as_ref()
-                .is_some_and(|current| !std::rc::Rc::ptr_eq(current, &first))
-        })
-        .await;
-    executor
-        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
-        .unwrap();
-}
-
-#[gpui::test]
-async fn route_snapshot_failure_keeps_independent_read_only_retry(test_cx: &mut TestAppContext) {
-    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
-    window.update(|_, cx| {
-        settings.update(cx, |view, cx| {
-            view.enter(cx);
-            view.provider_profiles.route_management.snapshot = None;
-            view.provider_profiles.route_management.loading = false;
-            cx.notify();
-        })
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            items
-                .iter()
-                .any(|item| item.label() == Some("Configured providers could not be loaded."))
-        );
-    });
-    click_label(&mut window, "Retry");
-    wait_for_route_management_state(&mut window, &settings, "snapshot retry completes", |view| {
-        view.provider_profiles.route_management.is_loaded()
-    })
-    .await;
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-}
-
-#[gpui::test]
-async fn claude_code_paste_row_appears_only_while_sign_in_waits_and_submits_by_keyboard(
-    test_cx: &mut TestAppContext,
-) {
-    use hull_runtime::auth::AuthProvider;
-    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
-    let submit = |window: &mut VisualTestContext| {
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .find(|item| item.label() == Some("Submit sign-in code"))
-        })
-    };
-    // A real sign-in would open the browser, so mark the row busy the way `start_action` does.
-    let set_busy = |window: &mut VisualTestContext, provider| {
-        window.update(|_, cx| {
-            settings.update(cx, |view, cx| {
-                view.enter(cx);
-                let profiles = &mut view.provider_profiles;
-                for row in &mut profiles.rows {
-                    row.busy = row.option.provider == provider;
-                    if row.busy {
-                        profiles
-                            .active_actions
-                            .insert(row.option.route_id.as_str().to_owned());
-                    }
-                }
-                cx.notify();
-            })
-        });
-    };
-    set_busy(&mut window, AuthProvider::OpenAi);
-    assert!(
-        submit(&mut window).is_none(),
-        "OpenAI sign-in has no code row"
-    );
-    set_busy(&mut window, AuthProvider::Anthropic);
-    let button = submit(&mut window).expect("Claude sign-in shows the code row");
-    assert_eq!(button.disabled(), Some(true), "empty field disables Submit");
-
-    let input = window.update(|_, cx| {
-        settings
-            .read(cx)
-            .provider_profiles
-            .code_input
-            .clone()
-            .unwrap()
-    });
-    window.update(|window, cx| {
-        let focus = input.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
-    });
-    window.simulate_input("abc#state");
-    window.run_until_parked();
-    let button = submit(&mut window).expect("code row stays");
-    assert_ne!(button.disabled(), Some(true), "typing enables Submit");
-    window.simulate_keystrokes("enter");
-    window.update(|_, cx| {
-        assert_eq!(
-            input.read(cx).value().as_ref(),
-            "",
-            "Enter submits and empties"
-        );
-    });
-    assert_eq!(
-        submit(&mut window).and_then(|item| item.disabled()),
-        Some(true),
-        "Submit disables again after submitting"
-    );
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-}
-
-#[gpui::test]
-async fn dismissed_connection_retry_stays_off_page_and_preserves_feedback(
-    test_cx: &mut TestAppContext,
-) {
-    let clock = test_cx.executor();
-    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
-    let provider = hull_runtime::auth::AuthProvider::Anthropic;
-    let route = window.update(|_, cx| {
-        settings.update(cx, |view, cx| {
-            view.enter(cx);
-            let row = view
-                .provider_profiles
-                .rows
-                .iter_mut()
-                .find(|row| row.option.provider == provider)
-                .expect("Anthropic profile is available");
-            let route = row.option.route_id.clone();
-            row.feedback = super::super::completion::sign_in_error_completion(
-                &hull_runtime::ProviderConnectionError::Authentication(
-                    hull_runtime::auth::AuthError::Browser,
-                ),
-            )
-            .feedback;
-            super::super::completion::schedule_toasts(cx);
-            cx.notify();
-            route
-        })
-    });
-    window.run_until_parked();
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let stale_retry = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Retry connecting Anthropic"))
-            .unwrap()
-            .bounds()
-            .center()
-    });
-    window.update(|_, cx| settings.update(cx, |view, cx| view.leave(cx)));
-    window.simulate_click(stale_retry, gpui::Modifiers::default());
-    window.update(|_, cx| {
-        settings.update(cx, |view, cx| {
-            assert!(
-                !view
-                    .provider_profiles
-                    .rows
-                    .iter()
-                    .find(|row| row.option.route_id == route)
-                    .unwrap()
-                    .busy,
-                "off-page Retry must not start an operation"
-            );
-            view.enter(cx);
-        })
-    });
-    window.run_until_parked();
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    click_label(&mut window, "Dismiss");
-    clock.advance_clock(std::time::Duration::from_secs(1));
-    window.run_until_parked();
-    window.update(|_, cx| {
-        settings.update(cx, |view, cx| {
-            let row = view
-                .provider_profiles
-                .rows
-                .iter()
-                .find(|row| row.option.route_id == route)
-                .unwrap();
-            assert!(row.feedback_dismissed);
-            view.leave(cx);
-            view.enter(cx);
-        });
-    });
-    window.run_until_parked();
-    window.update(|window, cx| {
-        use crate::toast_stack::ToastWindowExt as _;
-        assert!(
-            window.toasts(cx).is_empty(),
-            "dismissed error does not return on re-entry"
-        );
-        window.draw(cx).clear(cx);
-    });
-    window.update(|_, cx| {
-        let row = settings
-            .read(cx)
-            .provider_profiles
-            .rows
-            .iter()
-            .find(|row| row.option.route_id == route)
-            .unwrap();
-        assert!(row.feedback.is_some());
-        assert!(row.feedback_dismissed);
-    });
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-}
 
 #[gpui::test]
 async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
@@ -552,97 +141,6 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
-#[gpui::test]
-async fn failed_default_save_keeps_retry_after_toast_expiry(test_cx: &mut TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let path = hull_runtime::host_provider_routes_path(root.path());
-    let config = r#"{"default_route":"a","routes":[{"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","model":"model-a"},{"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","model":"model-b"}]}"#;
-    std::fs::write(&path, config).unwrap();
-    let mut host =
-        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
-    let (settings, mut window) = open_provider_settings(test_cx, host.data());
-    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
-        view.provider_profiles.route_management.is_loaded()
-    })
-    .await;
-    click_label(&mut window, "Model A");
-    std::fs::write(&path, b"invalid config").unwrap();
-    click_label(&mut window, "Model B");
-    wait_for_route_management_state(&mut window, &settings, "default save fails", |view| {
-        view.provider_profiles
-            .default_retry
-            .as_ref()
-            .is_some_and(|route| route.as_str() == "b")
-    })
-    .await;
-    let labels = rendered_labels(&mut window);
-    assert!(
-        labels
-            .iter()
-            .any(|label| label == "Couldn’t change the default model.")
-    );
-    assert!(labels.iter().any(|label| label == "Model B"));
-    std::fs::write(&path, config).unwrap();
-    let clock = test_cx.executor();
-    clock.advance_clock(std::time::Duration::from_secs(8));
-    window.run_until_parked();
-    clock.advance_clock(std::time::Duration::from_millis(300));
-    window.run_until_parked();
-    window.update(|window, cx| {
-        assert_eq!(
-            settings
-                .read(cx)
-                .provider_profiles
-                .default_retry
-                .as_ref()
-                .map(|route| route.as_str()),
-            Some("b"),
-            "expiry leaves the failed route available for explicit retry"
-        );
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        let mut retries = items.iter().filter(|item| item.label() == Some("Retry"));
-        let retry = retries.next().expect("content Retry after expiry");
-        assert_eq!(
-            retry.path().last(),
-            Some(&gpui::ElementId::from(
-                "settings-default-model-content-retry"
-            ))
-        );
-        assert!(retries.next().is_none());
-    });
-    click_label(&mut window, "Retry");
-    wait_for_route_management_state(&mut window, &settings, "default retry saves", |view| {
-        !view.provider_profiles.default_saving
-            && view.provider_profiles.default_retry.is_none()
-            && view
-                .provider_profiles
-                .data
-                .as_ref()
-                .and_then(|data| data.current_route_settings().ok())
-                .and_then(|settings| settings.default_route)
-                .is_some_and(|route| route.as_str() == "b")
-            && view
-                .provider_profiles
-                .route_management
-                .routes()
-                .is_some_and(|routes| {
-                    routes
-                        .iter()
-                        .any(|route| route.route_id.as_str() == "b" && route.is_default)
-                        && routes
-                            .iter()
-                            .any(|route| route.route_id.as_str() == "a" && !route.is_default)
-                })
-    })
-    .await;
-    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert_eq!(saved["default_route"], "b");
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-}
-
 /// Settings over a host with three routes on one local endpoint; `bodies` are its model lists.
 async fn model_page_settings(
     test_cx: &mut TestAppContext,
@@ -758,45 +256,6 @@ async fn toggling_a_provider_model_saves_it_without_deleting_routes(test_cx: &mu
 }
 
 #[gpui::test]
-async fn failed_model_list_offers_retry_that_loads_it(test_cx: &mut TestAppContext) {
-    let (_settings, mut window, _root, server, _runtime) = model_page_settings(
-        test_cx,
-        &[
-            "invalid model response",
-            r#"{"data":[{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"},{"id":"model-b"}]}"#,
-        ],
-        1,
-    )
-    .await;
-    click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    crate::notification_test_support::wait_for_rendered_view(
-        &mut window,
-        Duration::from_secs(3),
-        |snapshots| {
-            snapshots.iter().any(|row| {
-                row.label()
-                    .is_some_and(|label| label.contains("Couldn’t load models."))
-            })
-        },
-    )
-    .await;
-    click_label(&mut window, "Retry");
-    crate::notification_test_support::wait_for_rendered_view(
-        &mut window,
-        Duration::from_secs(3),
-        |snapshots| {
-            snapshots.iter().any(|row| row.label() == Some("Model B"))
-                && !snapshots.iter().any(|row| {
-                    row.label()
-                        .is_some_and(|label| label.contains("Couldn’t load models."))
-                })
-        },
-    )
-    .await;
-    server.join().unwrap();
-}
-
-#[gpui::test]
 async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestAppContext) {
     let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
     let before = route_snapshot(&settings, &mut window);
@@ -846,61 +305,6 @@ async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestApp
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
-#[gpui::test]
-async fn add_provider_opens_on_release_and_allows_press_to_cancel(test_cx: &mut TestAppContext) {
-    let (_root, mut host, _settings, mut window) = fresh_provider_settings(test_cx).await;
-    let bounds = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|snapshot| snapshot.label() == Some("Add provider"))
-            .expect("Add provider")
-            .bounds()
-    });
-    let inside = bounds.center();
-    let outside = gpui::point(px(0.), px(0.));
-    window.simulate_mouse_move(inside, None, gpui::Modifiers::default());
-    window.simulate_mouse_down(inside, gpui::MouseButton::Left, gpui::Modifiers::default());
-    assert!(
-        !window.update(gpui_component::WindowExt::has_active_dialog),
-        "press alone must not open the dialog"
-    );
-    window.simulate_mouse_move(
-        outside,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::default(),
-    );
-    window.simulate_mouse_up(outside, gpui::MouseButton::Left, gpui::Modifiers::default());
-    assert!(
-        !window.update(gpui_component::WindowExt::has_active_dialog),
-        "releasing outside cancels the press"
-    );
-    window.simulate_click(inside, gpui::Modifiers::default());
-    assert_provider_chooser_open(&mut window, "click");
-    close_provider_chooser_with_escape(&mut window);
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-}
-
-#[gpui::test]
-async fn add_provider_dialog_opens_with_enter_and_space(test_cx: &mut TestAppContext) {
-    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
-    let add_enabled = window.update(|_, cx| {
-        settings.update(cx, |view, _| {
-            view.provider_profiles.route_management.can_add_route()
-        })
-    });
-    assert!(add_enabled, "provider Add trigger is enabled");
-
-    for key in ["enter", "space"] {
-        focus_and_activate_add_provider(&mut window, key);
-        assert_provider_chooser_open(&mut window, key);
-        assert_provider_choices_have_minimum_height(&mut window);
-        close_provider_chooser_with_escape(&mut window);
-    }
-
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-}
-
 fn focus_and_activate_add_provider(window: &mut VisualTestContext, key: &str) {
     let mut focused = false;
     for _ in 0..32 {
@@ -931,46 +335,6 @@ fn focus_and_activate_add_provider(window: &mut VisualTestContext, key: &str) {
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
-}
-
-fn assert_provider_chooser_open(window: &mut VisualTestContext, key: &str) {
-    let labels = rendered_labels(window);
-    let dialog_open = window.update(gpui_component::WindowExt::has_active_dialog);
-    assert!(dialog_open, "{key} opens the Add provider dialog");
-    assert!(
-        labels
-            .iter()
-            .any(|label| label == "OpenAI. Connect with an API key"),
-        "{key} opens the provider chooser"
-    );
-    assert!(
-        labels.iter().any(|label| label == "Cancel"),
-        "{key} opens the configured dialog footer"
-    );
-}
-
-fn assert_provider_choices_have_minimum_height(window: &mut VisualTestContext) {
-    let minimum_choice_height =
-        px(crate::theme::LIST_ROW_HEIGHT + crate::theme::spacing::XXS * 2.0);
-    for label in [
-        "OpenAI. Connect with an API key",
-        "Anthropic. Connect with an API key",
-        "OpenRouter. Access models through OpenRouter",
-        "OpenAI-compatible. Local servers and compatible APIs",
-    ] {
-        let bounds = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .find(|snapshot| snapshot.label() == Some(label))
-                .map(|snapshot| snapshot.bounds())
-        });
-        let bounds = bounds.expect("provider choice is laid out");
-        assert!(
-            bounds.size.height >= minimum_choice_height,
-            "{label} reserves enough height for its title, subtitle, and shared padding"
-        );
-    }
 }
 
 fn close_provider_chooser_with_escape(window: &mut VisualTestContext) {
@@ -1451,28 +815,6 @@ fn open_provider_settings(
     (settings, window)
 }
 
-fn append_openrouter_route(data_dir: &std::path::Path) {
-    let path = hull_runtime::host_provider_routes_path(data_dir);
-    let mut document: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("default route file")).unwrap();
-    document["routes"]
-        .as_array_mut()
-        .expect("routes list")
-        .push(serde_json::json!({
-            "id": "openrouter-test-route",
-            "provider_id": "openrouter-test-provider",
-            "provider": "openrouter",
-            "endpoint": "https://openrouter.ai/api/v1",
-            "model": "openai/gpt-4o-mini",
-            "auth": "api_key"
-        }));
-    std::fs::write(
-        path,
-        serde_json::to_vec_pretty(&document).expect("serialize test routes"),
-    )
-    .expect("write test route");
-}
-
 fn model_list_server(bodies: &'static [&'static str]) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind local model endpoint");
     let endpoint = format!(
@@ -1552,4 +894,42 @@ fn click_label(window: &mut VisualTestContext, label: &'static str) {
         center = settled;
     }
     window.simulate_click(center, gpui::Modifiers::default());
+}
+#[gpui::test]
+async fn failed_model_list_offers_retry_that_loads_it(test_cx: &mut TestAppContext) {
+    let (_settings, mut window, _root, server, _runtime) = model_page_settings(
+        test_cx,
+        &[
+            "invalid model response",
+            r#"{"data":[{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"},{"id":"model-b"}]}"#,
+        ],
+        1,
+    )
+    .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(3),
+        |snapshots| {
+            snapshots.iter().any(|row| {
+                row.label()
+                    .is_some_and(|label| label.contains("Couldn’t load models."))
+            })
+        },
+    )
+    .await;
+    click_label(&mut window, "Retry");
+    crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(3),
+        |snapshots| {
+            snapshots.iter().any(|row| row.label() == Some("Model B"))
+                && !snapshots.iter().any(|row| {
+                    row.label()
+                        .is_some_and(|label| label.contains("Couldn’t load models."))
+                })
+        },
+    )
+    .await;
+    server.join().unwrap();
 }

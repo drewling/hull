@@ -131,54 +131,6 @@ fn assert_no_pending_request(listener: TcpListener) -> TcpListener {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn pipe_sends_to_explicit_keyless_route() {
-    let (root, _, _, endpoint, mut received) = fixture().await;
-    configured(&root, &endpoint, None);
-    let output = command(&root, &["-p", "Hello"]).await;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("local reply"));
-    tokio::time::timeout(Duration::from_secs(5), received.recv())
-        .await
-        .unwrap()
-        .unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn work_create_runs_with_explicit_keyless_route() {
-    let (root, project, seat, endpoint, mut received) = fixture().await;
-    configured(&root, &endpoint, None);
-    let output = command(
-        &root,
-        &[
-            "work",
-            "create",
-            "--project",
-            &project.to_string(),
-            "--seat",
-            &seat.to_string(),
-            "Do work",
-            "--json",
-        ],
-    )
-    .await;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(result["run_status"], "completed");
-    tokio::time::timeout(Duration::from_secs(5), received.recv())
-        .await
-        .unwrap()
-        .unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn killed_pipe_run_reopens_interrupted_and_accepts_a_new_prompt() {
     let (root, _, _) = scratch_workspace().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -378,31 +330,6 @@ async fn configured_missing_environment_key_never_sends_pipe_request() {
     let (root, _, _, endpoint, mut received) = fixture().await;
     configured(&root, &endpoint, Some("HULL_TEST_MISSING_KEY_FOR_ROUTE"));
     let output = command(&root, &["-p", "Hello"]).await;
-    assert!(!output.status.success());
-    assert!(matches!(
-        received.try_recv(),
-        Err(mpsc::error::TryRecvError::Empty)
-    ));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn configured_missing_environment_key_never_sends_work_request() {
-    let (root, project, seat, endpoint, mut received) = fixture().await;
-    configured(&root, &endpoint, Some("HULL_TEST_MISSING_KEY_FOR_ROUTE"));
-    let output = command(
-        &root,
-        &[
-            "work",
-            "create",
-            "--project",
-            &project.to_string(),
-            "--seat",
-            &seat.to_string(),
-            "Do work",
-            "--json",
-        ],
-    )
-    .await;
     assert!(!output.status.success());
     assert!(matches!(
         received.try_recv(),

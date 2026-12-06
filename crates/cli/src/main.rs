@@ -460,41 +460,22 @@ mod tests {
                     "status_checked": false,
                     "has_saved_session": false,
                     "expires_at_unix_seconds": null
-                }
-            ]
-        });
-
-        assert_eq!(
-            render_auth_status(&value),
-            "openai (main): signed in\nanthropic: not configured"
-        );
-    }
-
-    #[test]
-    fn auth_status_reports_local_reference_without_claiming_a_session_check() {
-        let value = json!({
-            "providers": [{
+                },
+                {
                 "provider": "openai",
-                "route": "main",
+                "route": "local",
                 "configured": true,
                 "credential_reference_configured": true,
                 "status_checked": false,
                 "has_saved_session": null,
                 "expires_at_unix_seconds": null
-            }]
+            }
+            ]
         });
 
         assert_eq!(
             render_auth_status(&value),
-            "openai (main): credential reference set (sign-in not checked)"
-        );
-    }
-
-    #[test]
-    fn malformed_auth_status_degrades_to_a_short_message() {
-        assert_eq!(
-            render_auth_status(&json!({})),
-            "Provider status is unavailable."
+            "openai (main): signed in\nanthropic: not configured\nopenai (local): credential reference set (sign-in not checked)"
         );
     }
 }

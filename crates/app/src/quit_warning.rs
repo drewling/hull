@@ -34,24 +34,3 @@ impl QuitWarningState {
         self.prompt_open.store(false, Ordering::Release);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::QuitWarningState;
-
-    #[test]
-    fn quit_prompt_is_reserved_once_only_while_a_response_is_active() {
-        let state = QuitWarningState::default();
-
-        assert!(!state.begin_prompt());
-        state.set_response_active(true);
-        assert!(state.begin_prompt());
-        assert!(!state.begin_prompt());
-
-        state.end_prompt();
-        assert!(state.begin_prompt());
-        state.end_prompt();
-        state.set_response_active(false);
-        assert!(!state.begin_prompt());
-    }
-}

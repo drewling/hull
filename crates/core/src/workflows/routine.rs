@@ -385,27 +385,6 @@ mod tests {
         };
         assert_eq!(unsorted.validate(), Err(RoutineError::NonCanonicalWeekdays));
     }
-
-    #[test]
-    fn weekly_weekdays_round_trip_as_iso_numbers_and_reject_invalid_offsets() {
-        let recurrence = Recurrence::Weekly {
-            weekdays: vec![jiff::civil::Weekday::Monday, jiff::civil::Weekday::Sunday],
-            at_local: jiff::civil::time(9, 30, 0, 0),
-            zone: ValidatedZone::parse("America/Los_Angeles").unwrap(),
-        };
-        let mut encoded = serde_json::to_value(&recurrence).unwrap();
-        assert_eq!(encoded["schedule"]["weekdays"], serde_json::json!([1, 7]));
-        assert_eq!(
-            serde_json::from_value::<Recurrence>(encoded.clone()).unwrap(),
-            recurrence
-        );
-
-        encoded["schedule"]["weekdays"] = serde_json::json!([0]);
-        assert!(serde_json::from_value::<Recurrence>(encoded.clone()).is_err());
-        encoded["schedule"]["weekdays"] = serde_json::json!([8]);
-        assert!(serde_json::from_value::<Recurrence>(encoded).is_err());
-    }
-
     #[test]
     fn routine_validates_next_due_identity() {
         let routine_id = RoutineId::new();

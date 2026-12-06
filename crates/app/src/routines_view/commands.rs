@@ -51,19 +51,6 @@ fn expired_paused_one_off(recurrence: &Recurrence, enabled: bool, now: Timestamp
     !enabled && matches!(recurrence, Recurrence::OneOff { at } if *at <= now)
 }
 
-#[cfg(test)]
-#[test]
-fn paused_one_off_requires_a_future_instant_at_each_submission() {
-    let at = Timestamp::from_utc(jiff::Timestamp::new(2_000_000_000, 0).unwrap()).unwrap();
-    let before = Timestamp::from_utc(jiff::Timestamp::new(1_999_999_999, 0).unwrap()).unwrap();
-    let after = Timestamp::from_utc(jiff::Timestamp::new(2_000_000_001, 0).unwrap()).unwrap();
-    let recurrence = Recurrence::OneOff { at };
-    assert!(!expired_paused_one_off(&recurrence, false, before));
-    assert!(expired_paused_one_off(&recurrence, false, at));
-    assert!(expired_paused_one_off(&recurrence, false, after));
-    assert!(!expired_paused_one_off(&recurrence, true, after));
-}
-
 impl RoutinesView {
     pub(super) fn matches_author_draft(&self, author: &PendingAuthor, cx: &Context<Self>) -> bool {
         self.outcome_input.read(cx).value().trim() == author.title
@@ -625,4 +612,16 @@ impl RoutinesView {
         .detach();
         cx.notify();
     }
+}
+#[cfg(test)]
+#[test]
+fn paused_one_off_requires_a_future_instant_at_each_submission() {
+    let at = Timestamp::from_utc(jiff::Timestamp::new(2_000_000_000, 0).unwrap()).unwrap();
+    let before = Timestamp::from_utc(jiff::Timestamp::new(1_999_999_999, 0).unwrap()).unwrap();
+    let after = Timestamp::from_utc(jiff::Timestamp::new(2_000_000_001, 0).unwrap()).unwrap();
+    let recurrence = Recurrence::OneOff { at };
+    assert!(!expired_paused_one_off(&recurrence, false, before));
+    assert!(expired_paused_one_off(&recurrence, false, at));
+    assert!(expired_paused_one_off(&recurrence, false, after));
+    assert!(!expired_paused_one_off(&recurrence, true, after));
 }

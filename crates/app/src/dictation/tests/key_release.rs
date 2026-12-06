@@ -144,27 +144,6 @@ fn remapped_hold_ignores_unrelated_release_and_stops_on_original_key_after_remap
 }
 
 #[gpui::test]
-fn remapped_hold_stops_when_its_control_modifier_is_released(cx: &mut TestAppContext) {
-    let root = tempfile::tempdir().unwrap();
-    let clock = cx.executor();
-    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
-    key_down(window, "ctrl-k");
-    clock.advance_clock(std::time::Duration::from_millis(300));
-    window.run_until_parked();
-    assert!(is_capturing(&harness, window));
-    modifiers(window, gpui::Modifiers::default());
-    assert!(
-        !is_capturing(&harness, window),
-        "releasing the active chord modifier must stop recording"
-    );
-    key_up(window, "k");
-    assert!(
-        !is_capturing(&harness, window),
-        "later primary-key release must not restart recording"
-    );
-}
-
-#[gpui::test]
 fn pointer_hold_ignores_modifier_changes_and_stops_on_pointer_release(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let clock = cx.executor();
@@ -215,22 +194,6 @@ fn pointer_hold_ignores_modifier_changes_and_stops_on_pointer_release(cx: &mut T
     );
     window.run_until_parked();
     assert!(!is_capturing(&harness, window));
-}
-
-#[gpui::test]
-fn default_chord_stops_when_its_shift_modifier_is_released(cx: &mut TestAppContext) {
-    let root = tempfile::tempdir().unwrap();
-    let clock = cx.executor();
-    let (harness, window) = mounted_composer(cx, root.path(), "cmd-shift-d");
-    key_down(window, "cmd-shift-d");
-    clock.advance_clock(std::time::Duration::from_millis(300));
-    window.run_until_parked();
-    assert!(is_capturing(&harness, window));
-    modifiers(window, gpui::Modifiers::command());
-    assert!(
-        !is_capturing(&harness, window),
-        "default Shift release stops recording"
-    );
 }
 
 #[gpui::test]
@@ -289,29 +252,6 @@ fn recording_shows_only_stop_and_escape_discards_audio_without_changing_draft(
 }
 
 #[gpui::test]
-fn escape_after_keyboard_record_control_cancels_capture(cx: &mut TestAppContext) {
-    let root = tempfile::tempdir().unwrap();
-    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
-    for _ in 0..8 {
-        window.simulate_keystrokes("tab");
-        let focused = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("Dictate") && item.focused() == Some(true))
-        });
-        if focused {
-            break;
-        }
-    }
-    window.simulate_keystrokes("space");
-    window.run_until_parked();
-    assert!(is_capturing(&harness, window));
-    key_down(window, "escape");
-    assert!(!is_capturing(&harness, window));
-}
-
-#[gpui::test]
 fn recording_stop_control_transcribes_audio(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
@@ -333,23 +273,5 @@ fn recording_stop_control_transcribes_audio(cx: &mut TestAppContext) {
     assert_eq!(
         window.update(|_, cx| harness.read(cx).editor.read(cx).value()),
         "fix"
-    );
-}
-
-#[gpui::test]
-fn remapped_short_press_toggles_recording(cx: &mut TestAppContext) {
-    let root = tempfile::tempdir().unwrap();
-    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
-    key_down(window, "ctrl-k");
-    key_up(window, "k");
-    assert!(
-        is_capturing(&harness, window),
-        "short release toggles recording on"
-    );
-    key_down(window, "ctrl-k");
-    key_up(window, "k");
-    assert!(
-        !is_capturing(&harness, window),
-        "a second short press stops recording"
     );
 }

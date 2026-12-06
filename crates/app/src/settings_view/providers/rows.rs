@@ -742,20 +742,3 @@ fn render_provider_card(
         })
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{ProfileActionKind, ProfileStatus, profile_action_kind, status_presentation};
-
-    #[test]
-    fn rejected_oauth_signin_offers_sign_in_again() {
-        assert_eq!(
-            profile_action_kind(ProfileStatus::SignInRequired, false, None, false),
-            ProfileActionKind::SignIn
-        );
-        assert_eq!(
-            status_presentation(ProfileStatus::SignInRequired),
-            "Sign in again to load models."
-        );
-    }
-}

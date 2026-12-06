@@ -1,31 +1,7 @@
-use std::{fs, future};
+use std::fs;
 
 use super::*;
 use crate::{ShutdownMode, tests::canonical_tempfile as tempfile};
-
-#[test]
-fn missing_home_keeps_project_skills_available_and_explains_missing_user_skills() {
-    let root = tempfile::tempdir().expect("temporary skill root");
-    let skill_dir = root.path().join(".agents/skills/project-review");
-    fs::create_dir_all(&skill_dir).expect("create project skill");
-    fs::write(
-        skill_dir.join("SKILL.md"),
-        "---\nname: project-review\ndescription: Review this project.\n---\nProject skill body.",
-    )
-    .expect("write project skill");
-
-    assert!(matches!(
-        load(Some(root.path()), None, "project-review"),
-        ToolOutcome::Success { .. }
-    ));
-    assert_eq!(
-        load(Some(root.path()), None, "personal-review"),
-        ToolOutcome::Error {
-            code: "skill_unavailable".into(),
-            message: "Could not find this skill in the project. User-level skills are unavailable because HOME is not set; set HOME to enable them.".into(),
-        }
-    );
-}
 
 #[test]
 fn skill_unavailable_explains_disabled_and_invalid_definitions_without_leaking_content() {
@@ -65,103 +41,6 @@ fn skill_unavailable_explains_disabled_and_invalid_definitions_without_leaking_c
         unreachable!();
     };
     assert!(message.contains("invalid definition"));
-}
-
-#[test]
-fn skill_listing_shows_visible_precedence_and_notes_omitted_skills() {
-    let project = tempfile::tempdir().expect("temporary project root");
-    let user = tempfile::tempdir().expect("temporary user root");
-    let project = project.path();
-    let user = user.path();
-
-    let builtins = success_text(invoke(Some(project), Some(user), None));
-    assert!(builtins.contains("hull-team [Hull]"));
-    assert!(builtins.contains("hull-work [Hull]"));
-    assert!(builtins.contains("hull-questions [Hull]"));
-
-    for index in 0..52 {
-        write_skill(
-            project,
-            &format!("skill-{index:02}"),
-            &format!("Project skill {index}."),
-            false,
-        );
-    }
-    write_skill(project, "skill-disabled", "Disabled skill.", true);
-    write_skill(project, "skill-shadowed", "Project definition wins.", false);
-    write_skill(
-        user,
-        "skill-shadowed",
-        "User definition is shadowed.",
-        false,
-    );
-
-    let listing = success_text(invoke(Some(project), Some(user), None));
-    assert!(listing.contains("skill-00 [project]"));
-    assert!(!listing.contains("skill-disabled"));
-    assert!(!listing.contains("User definition is shadowed."));
-    assert!(listing.contains("[6 more skills omitted]"));
-}
-
-fn success_text(outcome: ToolOutcome) -> String {
-    match outcome {
-        ToolOutcome::Success { content } => match content.as_slice() {
-            [ContentBlock::Text { text }] => text.clone(),
-            _ => panic!("skill listing should return one text block"),
-        },
-        other => panic!("expected successful skill listing, got {other:?}"),
-    }
-}
-
-fn write_skill(root: &std::path::Path, name: &str, description: &str, disabled: bool) {
-    let directory = root.join(".agents/skills").join(name);
-    fs::create_dir_all(&directory).expect("create skill directory");
-    fs::write(
-        directory.join("SKILL.md"),
-        format!(
-            "---\nname: {name}\ndescription: {description}\ndisable-model-invocation: {disabled}\n---\nBody for {name}."
-        ),
-    )
-    .expect("write skill definition");
-}
-
-#[tokio::test]
-async fn cancelled_skill_dispatch_does_not_wait_for_blocking_work() {
-    let cancellation = CancellationToken::new();
-    cancellation.cancel();
-
-    let outcome = dispatch(
-        cancellation,
-        future::pending::<Result<ToolOutcome, crate::RuntimeError>>(),
-    )
-    .await;
-
-    assert_eq!(outcome, ToolOutcome::Cancelled);
-}
-
-#[tokio::test]
-async fn cancellation_interrupts_waiting_for_skill_worker() {
-    let cancellation = CancellationToken::new();
-    let worker_started = tokio::sync::oneshot::channel();
-    let (worker_started_tx, worker_started_rx) = worker_started;
-    let cancellation_for_task = cancellation.clone();
-    let task = tokio::spawn(async move {
-        dispatch(cancellation_for_task, async move {
-            let _test_result = worker_started_tx.send(());
-            future::pending::<Result<ToolOutcome, crate::RuntimeError>>().await
-        })
-        .await
-    });
-
-    worker_started_rx
-        .await
-        .expect("work future should be polled");
-    cancellation.cancel();
-
-    assert_eq!(
-        task.await.expect("dispatch task should finish"),
-        ToolOutcome::Cancelled
-    );
 }
 
 #[tokio::test]

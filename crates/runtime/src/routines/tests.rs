@@ -87,42 +87,6 @@ fn missed_ticks_keep_paused_ticks_explicit_without_recording_coalesced_ticks() {
 }
 
 #[test]
-fn authored_instruction_is_readable_from_its_project_scoped_hash_pin() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let instruction = "Review the latest release notes and report risks.";
-    let authored = write_routine_input(
-        root.path(),
-        project,
-        vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: instruction.to_owned(),
-            }],
-        )],
-        &RoutineId::new().to_string(),
-    )
-    .unwrap();
-
-    assert!(
-        authored
-            .path
-            .as_str()
-            .starts_with(&format!("{project}/routines/"))
-    );
-    let loaded =
-        crate::workflows::read_work_execution_input(root.path(), project, &authored).unwrap();
-    assert_eq!(loaded.version, 1);
-    assert_eq!(
-        loaded.messages[0].content(),
-        &[ContentBlock::Text {
-            text: instruction.to_owned(),
-        }]
-    );
-}
-
-#[test]
 fn interrupted_routine_payload_write_never_publishes_partial_final_artifact() {
     let root = tempfile::tempdir().unwrap();
     let destination = root.path().join("routine.json");

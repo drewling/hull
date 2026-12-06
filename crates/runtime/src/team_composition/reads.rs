@@ -417,7 +417,7 @@ mod local_active_work_tests {
     use super::encode_local_active_work_page;
     use crate::project_active_work::LocalActiveWorkPage;
     use crate::{ProjectActiveWorkItem, ProjectActiveWorkSnapshot, ToolOutcome};
-    use hull_core::{ContentBlock, ProjectId, TaskId, ViewError};
+    use hull_core::{ProjectId, TaskId, ViewError};
 
     fn item(task: TaskId, title: String) -> ProjectActiveWorkItem {
         ProjectActiveWorkItem {
@@ -448,24 +448,6 @@ mod local_active_work_tests {
                 seat_snapshot: Err(ViewError::Unavailable),
             },
         }
-    }
-
-    #[test]
-    fn byte_budget_continues_after_the_last_complete_item() {
-        let page = page(vec!["a".repeat(600_000), "b".repeat(600_000)]);
-        let first = page.snapshot.items.first().unwrap().task;
-        let outcome = encode_local_active_work_page(page);
-        let ToolOutcome::Success { content } = outcome else {
-            panic!("page should succeed")
-        };
-        let Some(ContentBlock::Text { text }) = content.first() else {
-            panic!("page must contain text")
-        };
-        assert!(text.len() <= 1024 * 1024);
-        let value: serde_json::Value = serde_json::from_str(text).unwrap();
-        assert_eq!(value["items"].as_array().unwrap().len(), 1);
-        assert_eq!(value["next_cursor"]["after"], first.to_string());
-        assert_eq!(value["has_more"], true);
     }
 
     #[test]

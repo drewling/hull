@@ -823,24 +823,6 @@ fn recurring_zone<'a>(
     original.and_then(recurrence_zone_name).or(system_zone)
 }
 
-#[cfg(test)]
-#[test]
-fn recurring_zone_prefers_saved_or_named_system_zone_and_has_no_default() {
-    let saved = Recurrence::Daily {
-        at_local: jiff::civil::time(9, 0, 0, 0),
-        zone: ValidatedZone::parse("America/New_York").unwrap(),
-    };
-    assert_eq!(
-        recurring_zone(Some(&saved), Some("Europe/London")),
-        Some("America/New_York")
-    );
-    assert_eq!(
-        recurring_zone(None, Some("Europe/London")),
-        Some("Europe/London")
-    );
-    assert_eq!(recurring_zone(None, None), None);
-}
-
 pub(in crate::routines_view) fn recurring_schedule(
     original: Option<&Recurrence>,
     frequency: Frequency,

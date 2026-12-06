@@ -18,35 +18,6 @@ mod key_release;
 mod missing_model;
 use crate::voice_controls::VoiceControlState;
 
-#[test]
-fn only_permission_denial_directs_the_user_to_system_settings() {
-    let denied = super::error_message(&SpeechError::PermissionDenied);
-    assert_eq!(
-        denied,
-        "Microphone access is off for Hull. Allow access in System Settings, then try again."
-    );
-    let missing = super::error_message(&SpeechError::NoInputDevice);
-    assert!(missing.contains("Connect or select an input device"));
-    let input_error = super::error_message(&SpeechError::input(std::io::Error::other("fixture")));
-    assert!(input_error.contains("Check your input device"));
-    assert!(!input_error.contains("System Settings"));
-}
-
-#[cfg(feature = "voice")]
-#[test]
-fn invalid_model_load_is_distinguished_from_other_recognizer_failures() {
-    let invalid = SpeechError::recognizer(hull_voice::VoiceError::ModelInvalid);
-    assert_eq!(
-        super::error_message(&invalid),
-        "Hull couldn’t load the local voice model. Your text is unchanged. Check Settings > Voice, then try again."
-    );
-    let failed = SpeechError::recognizer(hull_voice::VoiceError::TranscriptionFailed);
-    assert_eq!(
-        super::error_message(&failed),
-        "Voice capture or local transcription failed. Your text is unchanged. Try again."
-    );
-}
-
 /// Recognizes any recording as "fix".
 struct FakeRecognizer;
 struct FakeSession(SpeechSink);

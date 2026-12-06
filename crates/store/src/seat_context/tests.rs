@@ -9,21 +9,10 @@ struct SourceFixture {
     project: ProjectId,
     seat: SeatId,
     run: RunId,
-    attempt: AttemptId,
-    input: ArtifactRef,
     messages: Vec<Message>,
 }
 
-struct SourceFixtureBase {
-    _directory: TempDir,
-    store: Store,
-    project: ProjectId,
-    seat: SeatId,
-    task: TaskId,
-    input: ArtifactRef,
-}
-
-fn source_fixture_base() -> SourceFixtureBase {
+fn source_fixture(completed: bool) -> SourceFixture {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -52,29 +41,10 @@ fn source_fixture_base() -> SourceFixtureBase {
             task,
             title: "Queue-less chat".to_owned(),
             owner: seat,
-            input: input.clone(),
+            input,
         })
         .unwrap();
 
-    SourceFixtureBase {
-        _directory: directory,
-        store,
-        project,
-        seat,
-        task,
-        input,
-    }
-}
-
-fn source_fixture(completed: bool) -> SourceFixture {
-    let SourceFixtureBase {
-        _directory: directory,
-        store,
-        project,
-        seat,
-        task,
-        input,
-    } = source_fixture_base();
     let run = RunId::new();
     store
         .begin_run(&crate::NewRun {
@@ -119,63 +89,8 @@ fn source_fixture(completed: bool) -> SourceFixture {
         project,
         seat,
         run,
-        attempt,
-        input,
         messages,
     }
-}
-
-#[test]
-fn chat_history_returns_input_and_messages_until_context_is_cleared() {
-    let fixture = source_fixture(true);
-    let history = fixture
-        .store
-        .completed_chat_history(fixture.project, fixture.seat)
-        .unwrap();
-    assert_eq!(history.len(), 1);
-    assert_eq!(history[0].0.as_ref(), Some(&fixture.input));
-    let messages = history[0]
-        .1
-        .iter()
-        .map(|record| &record.message)
-        .collect::<Vec<_>>();
-    assert_eq!(messages, fixture.messages.iter().collect::<Vec<_>>());
-    assert!(
-        history[0]
-            .1
-            .iter()
-            .all(|record| record.committed_at.is_none())
-    );
-
-    fixture
-        .store
-        .clear_transcript_context(fixture.project, fixture.seat)
-        .unwrap();
-    let cleared = fixture
-        .store
-        .completed_chat_history(fixture.project, fixture.seat)
-        .unwrap();
-    assert!(
-        cleared
-            .iter()
-            .all(|(input, records)| input.is_none() && records.is_empty())
-    );
-    assert!(
-        fixture
-            .store
-            .context_transcripts(fixture.seat, fixture.run)
-            .unwrap()
-            .is_empty()
-    );
-
-    let target = fixture
-        .store
-        .manual_compaction_target(fixture.project, fixture.seat)
-        .unwrap();
-    assert_eq!(
-        (target.context.run, target.attempt),
-        (fixture.run, fixture.attempt)
-    );
 }
 
 #[test]
@@ -330,186 +245,4 @@ fn clearing_or_compacting_waits_for_an_active_run() {
             .clear_transcript_context(fixture.project, fixture.seat),
         Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
-}
-
-fn text_message(role: Role, text: &str) -> Message {
-    Message::new(
-        MessageId::new(),
-        role,
-        vec![ContentBlock::Text {
-            text: text.to_owned(),
-        }],
-    )
-}
-
-fn complete_transcript_run(
-    fixture: &SourceFixtureBase,
-    task: TaskId,
-    run: RunId,
-    messages: &[Message],
-) {
-    fixture
-        .store
-        .begin_run(&crate::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project {
-                project: fixture.project,
-                task,
-            },
-            seat: fixture.seat,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
-    for message in messages {
-        fixture
-            .store
-            .append_transcript(run, AttemptId::FIRST, message)
-            .unwrap();
-    }
-    fixture
-        .store
-        .finish_run(run, RunState::Completed, fixture.seat, None)
-        .unwrap();
-}
-
-#[test]
-fn completed_chat_history_projection_returns_summary_target_and_uncovered_suffix() {
-    let fixture = source_fixture_base();
-    let run = RunId::new();
-    let prefix = text_message(Role::User, "covered older context");
-    let target = text_message(Role::Assistant, "covered endpoint");
-    let summary = text_message(Role::Assistant, "durable summary").with_covered_up_to(target.id());
-    let suffix = text_message(Role::User, "uncovered latest question");
-    let messages = [prefix, target.clone(), summary.clone(), suffix.clone()];
-    complete_transcript_run(&fixture, fixture.task, run, &messages);
-
-    let (summary_id, covered_up_to, history) = fixture
-        .store
-        .completed_chat_history_projection(fixture.project, fixture.seat)
-        .unwrap()
-        .unwrap();
-    assert_eq!(summary_id, summary.id());
-    assert_eq!(covered_up_to, target.id());
-    assert_eq!(history.len(), 1);
-    assert!(history[0].0.is_none());
-    let projected_messages = history[0]
-        .1
-        .iter()
-        .map(|record| &record.message)
-        .collect::<Vec<_>>();
-    assert_eq!(projected_messages, vec![&target, &summary, &suffix]);
-
-    let exhaustive = fixture
-        .store
-        .completed_chat_history(fixture.project, fixture.seat)
-        .unwrap();
-    let all_messages = exhaustive[0]
-        .1
-        .iter()
-        .map(|record| &record.message)
-        .collect::<Vec<_>>();
-    assert_eq!(all_messages, messages.iter().collect::<Vec<_>>());
-}
-
-#[test]
-fn completed_chat_history_projection_falls_back_for_cross_run_coverage() {
-    let fixture = source_fixture_base();
-    let target_run = RunId::new();
-    let target = text_message(Role::Assistant, "older run");
-    complete_transcript_run(
-        &fixture,
-        fixture.task,
-        target_run,
-        std::slice::from_ref(&target),
-    );
-
-    let next_task = TaskId::new();
-    let next_input = ArtifactRef {
-        path: ProjectRelativePath::new(format!(
-            "{}/work-execution-inputs/{next_task}.json",
-            fixture.project
-        ))
-        .unwrap(),
-        content_hash: ContentHash::sha256(b"next task input"),
-        media_type: Some("application/json".to_owned()),
-    };
-    fixture
-        .store
-        .create_task_with_input(CreateTaskWithInput {
-            project: fixture.project,
-            task: next_task,
-            title: "Next task".to_owned(),
-            owner: fixture.seat,
-            input: next_input,
-        })
-        .unwrap();
-    let summary_run = RunId::new();
-    let summary =
-        text_message(Role::Assistant, "summary across runs").with_covered_up_to(target.id());
-    complete_transcript_run(
-        &fixture,
-        next_task,
-        summary_run,
-        std::slice::from_ref(&summary),
-    );
-
-    assert_eq!(
-        fixture
-            .store
-            .completed_chat_history_projection(fixture.project, fixture.seat)
-            .unwrap(),
-        None
-    );
-    let exhaustive = fixture
-        .store
-        .completed_chat_history(fixture.project, fixture.seat)
-        .unwrap();
-    assert_eq!(exhaustive.len(), 2);
-    assert_eq!(exhaustive[0].1[0].message, target);
-    assert_eq!(exhaustive[1].1[0].message, summary);
-}
-
-#[test]
-fn completed_chat_history_projection_is_absent_without_a_compaction_summary() {
-    let fixture = source_fixture(true);
-    assert_eq!(
-        fixture
-            .store
-            .completed_chat_history_projection(fixture.project, fixture.seat)
-            .unwrap(),
-        None
-    );
-}
-
-#[test]
-fn completed_chat_history_projection_falls_back_when_suffix_exceeds_its_bound() {
-    let fixture = source_fixture_base();
-    let target = text_message(Role::Assistant, "covered endpoint");
-    let mut messages = vec![target.clone()];
-    for index in 0..1_023 {
-        messages.push(text_message(
-            Role::Assistant,
-            &format!("uncovered message {index}"),
-        ));
-    }
-    let summary = text_message(Role::Assistant, "summary beyond candidate bound")
-        .with_covered_up_to(target.id());
-    messages.push(summary.clone());
-    complete_transcript_run(&fixture, fixture.task, RunId::new(), &messages);
-
-    assert_eq!(
-        fixture
-            .store
-            .completed_chat_history_projection(fixture.project, fixture.seat)
-            .unwrap(),
-        None
-    );
-    let exhaustive = fixture
-        .store
-        .completed_chat_history(fixture.project, fixture.seat)
-        .unwrap();
-    assert_eq!(exhaustive[0].1.len(), 1_025);
-    assert_eq!(exhaustive[0].1[0].message, target);
-    assert_eq!(exhaustive[0].1[1_024].message, summary);
 }

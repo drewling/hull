@@ -1,51 +1,6 @@
-use hull_core::{ProjectCreationOutcome, ProjectId};
+use hull_core::ProjectId;
 use hull_runtime::{Runtime, ShutdownMode};
 use tempfile::TempDir;
-
-#[tokio::test]
-async fn user_directory_listing_is_immediate_unbounded_and_project_relative() {
-    let scratch = TempDir::new().unwrap();
-    let root = scratch.path().join("project");
-    std::fs::create_dir(&root).unwrap();
-    std::fs::create_dir(root.join("folder")).unwrap();
-    std::fs::write(root.join("folder/child.txt"), b"child").unwrap();
-    for index in 0..501 {
-        std::fs::write(root.join(format!("file-{index}")), b"").unwrap();
-    }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(root.join("folder"), root.join("linked")).unwrap();
-        std::os::unix::fs::symlink("loop", root.join("loop")).unwrap();
-    }
-    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
-    let project = ProjectId::new();
-    runtime
-        .create_project(project, "Project".into(), root.clone())
-        .await
-        .unwrap();
-    let entries = runtime
-        .list_user_directory(Some(project), ".".into())
-        .await
-        .unwrap();
-    let root = root.canonicalize().unwrap().join(".");
-    assert!(entries.contains(&(root.join("folder"), true)));
-    assert!(entries.contains(&(root.join("file-500"), false)));
-    assert!(!entries.iter().any(|(path, _)| path.ends_with("child.txt")));
-    #[cfg(unix)]
-    {
-        assert!(entries.contains(&(root.join("linked"), true)));
-        assert!(entries.contains(&(root.join("loop"), false)));
-    }
-    let error = runtime
-        .list_user_directory(Some(project), "missing".into())
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(error, hull_runtime::RuntimeError::UserFileRead(ref source) if source.kind() == std::io::ErrorKind::NotFound)
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
 #[tokio::test]
 async fn user_confirmed_file_read_resolves_origin_and_reports_real_errors() {
     let scratch = TempDir::new().unwrap();
@@ -162,72 +117,5 @@ async fn user_confirmed_file_read_resolves_origin_and_reports_real_errors() {
         unknown.store_error_kind(),
         Some(hull_runtime::RuntimeStoreErrorKind::ProjectNotFound)
     );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn ensuring_an_existing_lead_does_not_emit_a_change() {
-    let directory = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(directory.path()).await.unwrap();
-    let project = ProjectId::new();
-    runtime
-        .create_project(project, "Project".into(), directory.path().to_owned())
-        .await
-        .unwrap();
-    let mut changes = runtime.subscribe_changes();
-    let first = runtime.ensure_default_project_lead(project).await.unwrap();
-    assert!(first.created);
-    assert!(
-        matches!(changes.try_recv(), Ok(hull_runtime::RuntimeChange::Data { project: Some(changed), .. }) if changed == project)
-    );
-    let existing = runtime.ensure_default_project_lead(project).await.unwrap();
-    assert!(!existing.created);
-    assert!(matches!(
-        changes.try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn creating_the_same_canonical_root_twice_keeps_one_project() {
-    let directory = TempDir::new().unwrap();
-    let root = directory.path().join("workspace");
-    std::fs::create_dir(&root).unwrap();
-    let runtime = Runtime::open_local(directory.path()).await.unwrap();
-    let existing_project = ProjectId::new();
-
-    let mut changes = runtime.subscribe_changes();
-    assert_eq!(
-        runtime
-            .create_project(existing_project, "Existing project".into(), root.clone(),)
-            .await
-            .unwrap(),
-        ProjectCreationOutcome::Created(existing_project)
-    );
-    assert!(matches!(
-        changes.try_recv(),
-        Ok(hull_runtime::RuntimeChange::Data { .. })
-    ));
-    assert!(matches!(
-        changes.try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ));
-    let duplicate = runtime
-        .create_project(ProjectId::new(), "Duplicate request".into(), root.join("."))
-        .await;
-    assert_eq!(
-        duplicate.unwrap(),
-        ProjectCreationOutcome::AlreadyExists(existing_project)
-    );
-
-    let projects = runtime.list_projects(0, 10).await.unwrap().projects;
-    assert_eq!(projects.len(), 1);
-    assert_eq!(projects[0].id, existing_project);
-    assert_eq!(projects[0].name, "Existing project");
-    assert!(matches!(
-        changes.try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

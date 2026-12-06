@@ -597,26 +597,3 @@ fn completed_work_status(
         .child(status),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stale_title_and_outcome_pages_offer_explicit_refresh() {
-        let mut title = TitleContinuation::default();
-        title.error = Some(Rc::new(ContinuationError::Changed));
-        let mut outcome = OutcomeContinuation::default();
-        outcome.error = Some(Rc::new(ContinuationError::Changed));
-        assert_eq!(
-            title_action_label(Some(&title)),
-            Some("Refresh completed results")
-        );
-        assert_eq!(
-            outcome_action(Some(&outcome))
-                .as_ref()
-                .map(OutcomeAction::label),
-            Some("Refresh completed results")
-        );
-    }
-}

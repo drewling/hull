@@ -549,80 +549,43 @@ fn forged_tool_call_provenance_is_rejected_without_writing() {
     let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
     let request = run_decision_request(project, owner, task);
     let valid_source = run_decision_source(&store, run, attempt, request.id);
-    let forged_source = match valid_source {
-        hull_core::DecisionSource::ToolCall {
+    let hull_core::DecisionSource::ToolCall {
+        assistant_message,
+        call,
+        ..
+    } = valid_source
+    else {
+        panic!("fixture must record an assistant tool call");
+    };
+    for (attempt, call) in [
+        (attempt, hull_core::ToolCallId::new()),
+        (AttemptId::from_number(2).unwrap(), call),
+    ] {
+        let source = hull_core::DecisionSource::ToolCall {
             run,
             attempt,
             assistant_message,
-            ..
-        } => hull_core::DecisionSource::ToolCall {
-            run,
-            attempt,
-            assistant_message,
-            call: hull_core::ToolCallId::new(),
-        },
-        hull_core::DecisionSource::Run { .. } => unreachable!(),
-    };
-    assert!(matches!(
-        store.create_decision_for_run(CreateDecisionForRunInput {
-            source: forged_source,
-            actor: Actor::Seat(owner),
-            owner,
-            request: request.clone(),
-        }),
-        Err(StoreError::Decision(
-            hull_store::DecisionErrorKind::InvalidState
-        ))
-    ));
+            call,
+        };
+        assert!(
+            matches!(
+                store.create_decision_for_run(CreateDecisionForRunInput {
+                    source,
+                    actor: Actor::Seat(owner),
+                    owner,
+                    request: request.clone(),
+                }),
+                Err(StoreError::Decision(
+                    hull_store::DecisionErrorKind::InvalidState
+                ))
+            ),
+            "unexpected decision admission for attempt {attempt:?}, call {call:?}"
+        );
+    }
     assert!(matches!(
         store.get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project),),
-            request.id,
-        ),
-        Err(StoreError::Decision(
-            hull_store::DecisionErrorKind::NotFound
-        ))
-    ));
-}
-
-#[test]
-fn stale_tool_call_provenance_is_rejected_without_writing() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
-    let request = run_decision_request(project, owner, task);
-    let valid_source = run_decision_source(&store, run, attempt, request.id);
-    let stale_source = match valid_source {
-        hull_core::DecisionSource::ToolCall {
-            run,
-            assistant_message,
-            call,
-            ..
-        } => hull_core::DecisionSource::ToolCall {
-            run,
-            attempt: AttemptId::from_number(2).unwrap(),
-            assistant_message,
-            call,
-        },
-        hull_core::DecisionSource::Run { .. } => unreachable!(),
-    };
-    assert!(matches!(
-        store.create_decision_for_run(CreateDecisionForRunInput {
-            source: stale_source,
-            actor: Actor::Seat(owner),
-            owner,
-            request: request.clone(),
-        }),
-        Err(StoreError::Decision(
-            hull_store::DecisionErrorKind::InvalidState
-        ))
-    ));
-    assert!(matches!(
-        store.get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project),),
-            request.id,
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
+            request.id
         ),
         Err(StoreError::Decision(
             hull_store::DecisionErrorKind::NotFound

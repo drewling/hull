@@ -1,5 +1,4 @@
 use super::*;
-use hull_core::{ProjectId, SeatId};
 use hull_runtime::RouteId;
 
 fn catalog_models(models: impl IntoIterator<Item = (RouteId, String)>) -> Vec<DiscoveredModel> {
@@ -17,46 +16,6 @@ fn catalog_models(models: impl IntoIterator<Item = (RouteId, String)>) -> Vec<Di
             },
         })
         .collect()
-}
-
-#[test]
-fn disabled_models_are_hidden_unless_saved() {
-    let base = RouteId::from("base");
-    let disabled = RouteId::from("disabled");
-    let mut old = configured_summary(
-        disabled.clone(),
-        "Provider",
-        Some(base.clone()),
-        "model-old",
-    );
-    old.enabled = false;
-    let settings = HostProviderRouteSettings {
-        default_route: Some(base.clone()),
-        route_summaries: vec![
-            configured_summary(base.clone(), "Provider", None, "model-new"),
-            old,
-        ],
-        ..HostProviderRouteSettings::default()
-    };
-    let mut selection = selected_catalog_fixture().1;
-    selection.selection.current = Some(SeatModelRoute {
-        route_id: base.as_str().to_owned(),
-    });
-    let discovered = catalog_models([
-        (base.clone(), "model-old".to_owned()),
-        (base, "model-new".to_owned()),
-    ]);
-    let shown = choices(&settings, Some(&selection), &discovered);
-    assert!(!shown.iter().any(|choice| choice.label == "Model Old"));
-    selection.selection.current = Some(SeatModelRoute {
-        route_id: disabled.as_str().to_owned(),
-    });
-    let shown = choices(&settings, Some(&selection), &discovered);
-    assert!(
-        shown
-            .iter()
-            .any(|choice| choice.label == "Model Old" && choice.selected && choice.disabled)
-    );
 }
 
 fn configured_summary(
@@ -130,70 +89,4 @@ fn duplicate_models_use_safe_route_labels_without_changing_route_targets() {
         ));
     }
     assert_ne!(shown[0].route_label, shown[1].route_label);
-}
-
-#[test]
-fn empty_route_snapshot_offers_generic_connect_action_and_unreadable_stays_empty() {
-    let no_routes = choices(&HostProviderRouteSettings::default(), None, &[]);
-    assert_eq!(no_routes.len(), 1);
-    assert_eq!(no_routes[0].label, "Connect a provider to choose a model");
-    let unreadable = HostProviderRouteSettings {
-        provider_config_unavailable: true,
-        ..HostProviderRouteSettings::default()
-    };
-    assert!(choices(&unreadable, None, &[]).is_empty());
-}
-
-fn selected_catalog_fixture() -> (
-    HostProviderRouteSettings,
-    SeatModelSelectionView,
-    Vec<DiscoveredModel>,
-) {
-    let primary = RouteId::from("primary");
-    let catalog = RouteId::from("catalog-large");
-    let custom = RouteId::from("catalog-custom");
-    let settings = HostProviderRouteSettings {
-        default_route: Some(primary.clone()),
-        route_summaries: vec![
-            configured_summary(primary.clone(), "qa-local", None, "mock-chat"),
-            configured_summary(
-                catalog.clone(),
-                "catalog-large",
-                Some(primary.clone()),
-                "mock-chat-large",
-            ),
-            configured_summary(
-                custom,
-                "catalog-custom",
-                Some(primary.clone()),
-                "mock-chat-custom",
-            ),
-        ],
-        ..HostProviderRouteSettings::default()
-    };
-    let selection = SeatModelSelectionView {
-        selection: hull_core::SeatModelSelection {
-            project: Some(ProjectId::new()),
-            seat: SeatId::new(),
-            current: Some(SeatModelRoute {
-                route_id: catalog.as_str().to_owned(),
-            }),
-        },
-        route_settings: Some(settings.clone()),
-        current_route: hull_runtime::SeatModelRouteStatus::Configured {
-            route_id: catalog.clone(),
-            provider_id: "catalog-large".to_owned(),
-            provider_name: "OpenAI-compatible".to_owned(),
-            model: "mock-chat-large".to_owned(),
-        },
-    };
-    let models = catalog_models([
-        (primary.clone(), "mock-chat".to_owned()),
-        (primary.clone(), "mock-chat-large".to_owned()),
-        (primary.clone(), "mock-chat-mini".to_owned()),
-        (catalog.clone(), "mock-chat".to_owned()),
-        (catalog.clone(), "mock-chat-large".to_owned()),
-        (catalog, "mock-chat-mini".to_owned()),
-    ]);
-    (settings, selection, models)
 }

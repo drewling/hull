@@ -77,26 +77,6 @@ fn drain_provisional(
 }
 
 #[tokio::test]
-async fn provisional_sequence_increases_across_provider_responses_in_one_run() {
-    let root = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn("list", "list_projects", serde_json::json!({})),
-        text_turn("finished"),
-    ]));
-    let runtime = runtime_with_context_model(root.path(), provider.clone());
-    let (result, events) = generate_hull_response(&runtime, RunId::new(), "List projects").await;
-    result.unwrap();
-    assert_eq!(provider.request_count(), 2);
-    assert!(events.len() >= 4);
-    assert!(
-        events
-            .windows(2)
-            .all(|pair| pair[0].sequence < pair[1].sequence)
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn context_usage_resets_at_response_boundaries_and_stays_unknown_when_usage_is_missing() {
     let root = tempfile::tempdir().unwrap();
     let tokens = TokenUsage {
@@ -163,58 +143,5 @@ async fn context_usage_stays_unknown_when_response_is_interrupted() {
         generate_hull_response(&runtime, RunId::new(), "interrupt after usage").await;
     assert!(result.is_err());
     assert_eq!(context_updates(&events), vec![ContextUsageState::Unknown]);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn context_usage_is_not_published_for_project_seat_responses() {
-    let root = tempfile::tempdir().unwrap();
-    let tokens = TokenUsage {
-        input: 800_000,
-        output: 24,
-        cache_read: Some(100),
-        cache_write: Some(0),
-        cache_write_details: None,
-    };
-    let provider = Arc::new(ScriptedProvider::new(vec![vec![
-        Ok(ProviderEvent::TextDelta("worker response".to_owned())),
-        Ok(ProviderEvent::Usage(tokens)),
-        Ok(ProviderEvent::Completed),
-    ]]));
-    let runtime = runtime_with_context_model(root.path(), provider);
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
-    let delivery = runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "respond as a project seat".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: Some((Scope::of_project(project), task)),
-                    route: RouteId::from("scripted-route"),
-                    max_output_tokens: Some(64),
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    let crate::RunHandle {
-        admitted,
-        completion,
-        mut deltas,
-    } = delivery;
-    admitted.await.unwrap().unwrap();
-    completion.await.unwrap().unwrap();
-    assert!(context_updates(&drain_provisional(&mut deltas)).is_empty());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

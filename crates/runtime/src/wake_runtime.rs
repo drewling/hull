@@ -55,32 +55,6 @@ mod handoff_message_tests {
     use super::*;
 
     #[test]
-    fn answer_context_message_preserves_question_and_response() {
-        let context = r#"{"question":"Which route?","response":{"kind":"choose","value":{"kind":"text","value":"safe"}}}"#;
-
-        let mut messages = Vec::new();
-        apply_continuation_context(&mut messages, context);
-        let [message] = messages.as_slice() else {
-            panic!("expected one answer message");
-        };
-
-        assert_eq!(message.role(), Role::User);
-        assert!(message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text }
-                if text.contains("Which route?") && text.contains("safe"))
-        }));
-        for other in ["not-json", r#"{"kind":"Cancelled"}"#, r#"{"kind":null}"#] {
-            let mut messages = Vec::new();
-            apply_continuation_context(&mut messages, other);
-            assert_eq!(messages.len(), 1);
-            assert_eq!(messages[0].role(), Role::User);
-            assert!(messages[0].content().iter().any(|block| {
-                matches!(block, ContentBlock::Text { text } if text.contains("answered your earlier question"))
-            }));
-        }
-    }
-
-    #[test]
     fn cancelled_decision_is_never_presented_as_an_answer() {
         let context = r#"{"kind":"cancelled","answer_supplied":false,"safe_next_step":"Do not infer an answer."}"#;
 

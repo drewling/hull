@@ -122,20 +122,14 @@ class DocsFastPathTests(unittest.TestCase):
         self.write("crates/core/src/lib.rs", "pub fn value() -> u8 { 2 }\n")
         earlier_code_push = self.commit("code change")
         self.write("GOAL.md", "# Updated goal\n")
+        self.write("assets/readme/hero.webp", "synthetic image\n")
         candidate = self.commit("later documentation change")
 
         environment = self.environment(candidate, GITHUB_EVENT_BEFORE=earlier_code_push)
         self.assertIsNone(self.classify(environment))
 
-    def test_mixed_code_and_image_push_keeps_compiled_checks(self):
-        self.write("crates/core/src/lib.rs", "pub fn value() -> u8 { 2 }\n")
-        self.write("assets/readme/hero.webp", "synthetic image\n")
-        candidate = self.commit("code and image change")
-
-        self.assertIsNone(self.classify(self.environment(candidate)))
-
     def test_code_configuration_and_scripts_changes_run_full_checks(self):
-        for path in (".github/workflows/ci.yml", "scripts/check", "Cargo.lock", "crates/core/src/lib.rs"):
+        for path in (".github/workflows/ci.yml", "scripts/check", "Cargo.lock", "assets/icon/Hull.icon/icon.json"):
             with self.subTest(path=path):
                 self.git("reset", "--hard", self.green_sha)
                 self.write(path, "changed\n")
@@ -145,12 +139,6 @@ class DocsFastPathTests(unittest.TestCase):
     def test_executable_markdown_is_not_approved(self):
         (self.repository / "README.md").chmod(0o755)
         candidate = self.commit("make markdown executable")
-
-        self.assertIsNone(self.classify(self.environment(candidate)))
-
-    def test_non_image_asset_metadata_is_not_documentation_only(self):
-        self.write("assets/icon/Hull.icon/icon.json", '{"version": 1}\n')
-        candidate = self.commit("change icon metadata")
 
         self.assertIsNone(self.classify(self.environment(candidate)))
 

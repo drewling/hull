@@ -210,40 +210,7 @@ fn project_read_cause(error: impl std::error::Error + Send + Sync + 'static) -> 
 mod tests {
     use super::*;
     use hull_core::{ContentBlock, Message, MessageId, Role, ToolCallId, ToolResult};
-    use std::{error::Error, fs};
-
-    #[test]
-    fn project_file_read_io_failure_retains_cause_and_public_message() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = ProjectRelativePath::new("missing.txt".to_owned()).unwrap();
-
-        let error =
-            read_project_text(&fs::canonicalize(directory.path()).unwrap(), &path).unwrap_err();
-
-        assert_eq!(
-            error.to_string(),
-            "provider stream output could not be durably written"
-        );
-        assert!(
-            error
-                .source()
-                .and_then(|cause| cause.downcast_ref::<std::io::Error>())
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn internal_project_text_read_is_not_capped_at_public_page_threshold() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = ProjectRelativePath::new("large.txt".to_owned()).unwrap();
-        let contents = "x".repeat(MAX_PROJECT_FILE_BYTES + 1);
-        fs::write(directory.path().join(path.as_str()), &contents).unwrap();
-
-        assert_eq!(
-            read_project_text(&fs::canonicalize(directory.path()).unwrap(), &path).unwrap(),
-            contents
-        );
-    }
+    use std::fs;
 
     #[test]
     fn maximum_size_project_read_pages_before_tool_result_exceeds_transcript_budget() {

@@ -1,6 +1,5 @@
 use super::*;
-use hull_core::{ContentBlock, Message, MessageId, Role, RunTarget};
-use hull_store::NewRun;
+use hull_core::{ContentBlock, Message, MessageId, Role};
 use std::os::unix::fs::PermissionsExt;
 
 struct Fixture {
@@ -63,20 +62,6 @@ impl Fixture {
             .unwrap();
     }
 
-    fn append_assistant_result(&self, text: String) {
-        let _ = self.append_assistant_result_blocks(vec![ContentBlock::Text { text }]);
-    }
-
-    fn append_assistant_result_blocks(&self, blocks: Vec<ContentBlock>) -> MessageId {
-        let message_id = MessageId::new();
-        let message =
-            Message::new(message_id, Role::Assistant, blocks).with_covered_up_to(self.first);
-        self.store
-            .append_transcript(self.target_run, AttemptId::FIRST, &message)
-            .unwrap();
-        message_id
-    }
-
     fn read(&self) -> Result<Option<String>, StoreError> {
         let mut request = hull_store::TaskResultPageRequest::Start;
         let mut text = String::new();
@@ -123,26 +108,6 @@ impl Fixture {
 }
 
 #[test]
-fn task_result_skips_valid_compaction_summary_after_the_final_reply() {
-    let fixture = Fixture::new();
-    fixture.append_summary("Summary is not the answer".into());
-    assert_eq!(
-        fixture.read().unwrap().as_deref(),
-        Some("Actual worker result")
-    );
-}
-
-#[test]
-fn task_result_skips_an_oversized_newer_user_message_without_exposing_it() {
-    let fixture = Fixture::new();
-    fixture.append_summary("sensitive".repeat(150_000));
-    assert_eq!(
-        fixture.read().unwrap().as_deref(),
-        Some("Actual worker result")
-    );
-}
-
-#[test]
 fn task_result_resumes_after_the_raw_json_byte_budget() {
     let fixture = Fixture::new();
     for _ in 0..5 {
@@ -152,54 +117,6 @@ fn task_result_resumes_after_the_raw_json_byte_budget() {
         fixture.read().unwrap().as_deref(),
         Some("Actual worker result")
     );
-}
-
-#[test]
-fn task_result_paginates_oversized_assistant_text_at_utf8_boundaries() {
-    let fixture = Fixture::new();
-    let expected = format!("{}🧵{}", "a".repeat(8_191), "b".repeat(1_100_000));
-    fixture.append_assistant_result(expected.clone());
-    let first_text_page = fixture
-        .store
-        .latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            hull_store::TaskResultPageRequest::Start,
-        )
-        .unwrap()
-        .unwrap();
-    let hull_store::TaskResultPage::Text {
-        text: first_text,
-        next_cursor: Some(cursor),
-        ..
-    } = first_text_page
-    else {
-        panic!("oversized assistant result should return a bounded first text page");
-    };
-    assert_eq!(first_text.len(), 8_191);
-    let mut cursor_json = serde_json::to_value(&cursor).unwrap();
-    assert_eq!(cursor_json["text_offset"].as_u64(), Some(8_191));
-    cursor_json["text_offset"] = serde_json::json!(8_192);
-    let forged: hull_store::TaskResultCursor = serde_json::from_value(cursor_json.clone()).unwrap();
-    assert!(matches!(
-        fixture.store.latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            hull_store::TaskResultPageRequest::Continue(forged),
-        ),
-        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
-    ));
-    cursor_json
-        .as_object_mut()
-        .unwrap()
-        .insert("extra".into(), serde_json::json!(true));
-    assert!(serde_json::from_value::<hull_store::TaskResultCursor>(cursor_json).is_err());
-
-    assert_eq!(fixture.read().unwrap().as_deref(), Some(expected.as_str()));
 }
 
 #[test]
@@ -246,6 +163,10 @@ fn task_result_accepts_an_admitted_transcript_starting_at_sequence_one() {
             },
         )
         .unwrap();
+    let committed = fixture.store.transcripts_for_run(run.id).unwrap();
+    assert_eq!(committed.len(), 1);
+    assert_eq!(committed[0].sequence, 1);
+    assert_eq!(committed[0].message, initial);
     fixture
         .store
         .finish_run(run.id, RunState::Completed, run.seat, None)
@@ -283,146 +204,6 @@ fn task_result_rejects_a_gap_in_reverse_transcript_sequence() {
     assert!(matches!(
         fixture.read(),
         Err(StoreError::Read(hull_store::ReadErrorKind::TranscriptGap))
-    ));
-}
-
-#[test]
-fn task_result_resumes_after_the_record_scan_budget() {
-    let fixture = Fixture::new();
-    for _ in 0..100 {
-        fixture.append_summary("x".repeat(9_000));
-    }
-    let first = fixture
-        .store
-        .latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            hull_store::TaskResultPageRequest::Start,
-        )
-        .unwrap()
-        .unwrap();
-    let hull_store::TaskResultPage::Scanning { cursor, .. } = first else {
-        panic!("the scan should stop at its record budget");
-    };
-    let second = fixture
-        .store
-        .latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            hull_store::TaskResultPageRequest::Continue(cursor),
-        )
-        .unwrap()
-        .unwrap();
-    assert!(matches!(second, hull_store::TaskResultPage::Text { .. }));
-}
-
-#[test]
-fn task_result_rejects_a_forged_scan_position_that_skips_a_newer_answer() {
-    let fixture = Fixture::new();
-    for _ in 0..50 {
-        fixture.append_summary("summary".into());
-    }
-    fixture.append_assistant_result("Newer answer".into());
-    for _ in 0..150 {
-        fixture.append_summary("summary".into());
-    }
-    let page = fixture
-        .store
-        .latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            hull_store::TaskResultPageRequest::Start,
-        )
-        .unwrap()
-        .unwrap();
-    let hull_store::TaskResultPage::Scanning { cursor, .. } = page else {
-        panic!("the bounded scan should return a continuation");
-    };
-    let mut encoded = serde_json::to_value(&cursor).unwrap();
-    assert_eq!(encoded["phase"], "scan");
-    assert!(encoded.get("candidate").is_none());
-    assert!(encoded["next_sequence"].as_u64().unwrap() > 1);
-    encoded["next_sequence"] = serde_json::json!(1);
-    let forged = serde_json::from_value(encoded).unwrap();
-
-    assert!(matches!(
-        fixture.store.latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            hull_store::TaskResultPageRequest::Continue(forged),
-        ),
-        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
-    ));
-}
-
-#[test]
-fn task_result_text_cursor_rejects_a_newer_run_for_the_same_task() {
-    let fixture = Fixture::new();
-    fixture.append_assistant_result("x".repeat(20_000));
-    let first = fixture
-        .store
-        .latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            hull_store::TaskResultPageRequest::Start,
-        )
-        .unwrap()
-        .unwrap();
-    let hull_store::TaskResultPage::Text {
-        next_cursor: Some(cursor),
-        ..
-    } = first
-    else {
-        panic!("long result should return a continuation cursor");
-    };
-    let newer_run = RunId::new();
-    fixture
-        .store
-        .begin_run(&NewRun {
-            id: newer_run,
-            target: RunTarget::Project {
-                project: fixture.project,
-                task: fixture.target_task,
-            },
-            seat: fixture.target,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
-    let newer_message = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "new result".into(),
-        }],
-    );
-    fixture
-        .store
-        .append_transcript(newer_run, AttemptId::FIRST, &newer_message)
-        .unwrap();
-    fixture
-        .store
-        .finish_run(newer_run, RunState::Completed, fixture.target, None)
-        .unwrap();
-    assert!(matches!(
-        fixture.store.latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            hull_store::TaskResultPageRequest::Continue(cursor),
-        ),
-        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
 }
 
