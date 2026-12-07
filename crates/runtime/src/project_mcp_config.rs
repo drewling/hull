@@ -132,7 +132,9 @@ fn install_cua_perception(data_dir: &Path) -> Result<(), String> {
         .map(drop)
     })();
     // The driver copies what it installs; the 400 MB download is not kept.
-    let _ = std::fs::remove_dir_all(&directory);
+    if let Err(error) = std::fs::remove_dir_all(&directory) {
+        tracing::warn!(%error, "could not remove the Cua Perception download");
+    }
     result
 }
 
