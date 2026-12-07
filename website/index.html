@@ -12,10 +12,11 @@
   <meta property="og:image" content="https://drewling.github.io/hull/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="The Hull app icon over a soft blue and peach colour field, with the headline: Run a team of AI agents on your Mac.">
+  <meta property="og:image:alt" content="The Hull app icon glowing in soft blue, with the line: A team of AI agents on your Mac.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#fafaf9">
-  <link rel="icon" href="img/about.png">
+  <link rel="icon" href="img/favicon.png">
+  <link rel="preload" href="img/inbox.webp" as="image" fetchpriority="high">
   <link rel="preload" href="fonts/instrument-serif-italic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -24,7 +25,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="bar">
     <div class="nav wrap">
-    <a class="brand" href="./" aria-label="Hull home"><img src="img/about.png" alt="" width="24" height="24">Hull</a>
+    <a class="brand" href="./" aria-label="Hull home"><img src="img/icon.webp" alt="" width="24" height="24">Hull</a>
     <nav aria-label="Main">
       <a class="link" href="https://github.com/drewling/hull">GitHub</a>
       <a class="link" href="https://github.com/drewling/hull/blob/main/docs/usage.md">Docs</a>
@@ -35,7 +36,7 @@
 
   <main id="main">
     <section class="hero wrap intro">
-      <img class="app-icon" src="img/about.png" alt="" width="72" height="72">
+      <img class="app-icon" src="img/icon.webp" alt="" width="72" height="72">
       <p class="badge glass">Alpha · macOS on Apple silicon</p>
       <h1>Run a team of AI agents <br class="wide"><em>on your Mac.</em></h1>
       <p class="lede">Talk to one lead. Watch every seat work. <br class="wide">Answer the team’s questions in one inbox.</p>
@@ -48,7 +49,7 @@
 
     <figure class="hero-shot">
       <div class="tilt">
-      <img class="shot" src="img/inbox.webp" width="2560" height="1600" alt="Hull’s Inbox with 11 questions from the team, and a reviewer’s question about whether to merge now or wait for cost data open on the right.">
+      <img class="shot" src="img/inbox.webp" width="2560" height="1600" fetchpriority="high" alt="Hull’s Inbox with 11 questions from the team, and a reviewer’s question about whether to merge now or wait for cost data open on the right.">
       </div>
       <div class="cards" aria-hidden="true">
         <div class="card glass c1"><p class="card-meta"><span class="seat" style="--tone:#7044a5"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/></svg></span>Reviewer asks · blocks release</p><p>Merge now, or wait for cost data?</p></div>
@@ -63,21 +64,21 @@
           <h2>Seats you can watch</h2>
           <p>Every agent in a project is a seat. Open one to follow its work as it happens, and message it mid-run. Your note reaches its next turn.</p>
         </div>
-        <img class="shot" src="img/hero.webp" width="2560" height="1600" loading="lazy" alt="A project in dark mode with five seats in the sidebar and four tasks in Active work.">
+        <img class="shot" src="img/hero.webp" width="1600" height="1000" decoding="async" alt="A project in dark mode with five seats in the sidebar and four tasks in Active work.">
       </article>
       <article class="feature flip reveal">
         <div class="copy">
           <h2>Start work in a sentence</h2>
           <p>Press <kbd>⌘N</kbd>, describe the task and send. The lead hands it to the right seat and reports back in the same conversation.</p>
         </div>
-        <img class="shot" src="img/root-delegation.webp" width="2560" height="1600" loading="lazy" alt="Hull hands a release-notes check to the Reviewer seat, who replies in the same conversation.">
+        <img class="shot" src="img/root-delegation.webp" width="1600" height="1000" decoding="async" alt="Hull hands a release-notes check to the Reviewer seat, who replies in the same conversation.">
       </article>
       <article class="feature reveal">
         <div class="copy">
           <h2>Step away. Get a briefing.</h2>
           <p>Turn on Away and Hull answers ordinary questions for you, with its reasons logged. When you’re back, a briefing shows what happened and what still waits.</p>
         </div>
-        <img class="shot" src="img/away.webp" width="2560" height="1600" loading="lazy" alt="The Away briefing lists the questions waiting for you and the seat that asked each one.">
+        <img class="shot" src="img/away.webp" width="1600" height="1000" decoding="async" alt="The Away briefing lists the questions waiting for you and the seat that asked each one.">
       </article>
     </section>
 
@@ -96,7 +97,7 @@
     </section>
 
     <section class="closing wrap reveal">
-      <img class="app-icon" src="img/about.png" alt="" width="56" height="56" loading="lazy">
+      <img class="app-icon" src="img/icon.webp" alt="" width="56" height="56">
       <h2>Fast, light and <em>native.</em></h2>
       <p class="lede">Hull is alpha. It runs on macOS with Apple silicon, and the code is on GitHub.</p>
       <div class="ctas">
@@ -133,7 +134,7 @@
         const r = shot.getBoundingClientRect();
         const p = Math.min(1, Math.max(0, 1 - (r.top - innerHeight * 0.25) / (innerHeight * 0.6)));
         shot.style.setProperty("--p", p.toFixed(3));
-        cards.forEach((c, i) => c.classList.toggle("in", p > 0.3 + i * 0.22));
+        cards.forEach((c) => { if (c.getBoundingClientRect().top < innerHeight * 0.8) c.classList.add("in"); });
         ticking = false;
       };
       addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(tilt); } }, { passive: true });
