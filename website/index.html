@@ -10,9 +10,11 @@
   <meta property="og:image" content="img/inbox.webp">
   <meta name="theme-color" content="#fafaf9">
   <link rel="icon" href="img/about.png">
+  <link rel="preload" href="fonts/instrument-serif-italic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div class="glow" aria-hidden="true"></div>
   <a class="skip" href="#main">Skip to content</a>
   <header class="nav wrap">
     <a class="brand" href="./" aria-label="Hull home"><img src="img/about.png" alt="" width="24" height="24">Hull</a>
@@ -24,39 +26,49 @@
   </header>
 
   <main id="main">
-    <section class="hero wrap">
+    <section class="hero wrap intro">
       <img class="app-icon" src="img/about.png" alt="" width="72" height="72">
       <p class="badge">Alpha · macOS on Apple silicon</p>
-      <h1>Run a team of AI agents <br class="wide">on your Mac.</h1>
+      <h1>Run a team of AI agents <br class="wide"><em>on your Mac.</em></h1>
       <p class="lede">Talk to one lead. Watch every seat work. <br class="wide">Answer the team’s questions in one inbox.</p>
       <div class="ctas">
         <a class="btn btn-primary" href="https://github.com/tayoonabule/hull/releases">Download for Mac</a>
         <a class="btn btn-secondary" href="https://github.com/tayoonabule/hull">View on GitHub</a>
       </div>
-      <p class="meta">Free and open source · Apache-2.0 · Native Rust, built on GPUI</p>
+      <p class="meta">Free and open source · <span class="nowrap">Apache-2.0</span> · Native Rust, built on GPUI</p>
     </section>
 
     <figure class="hero-shot">
+      <div class="tilt">
       <img class="shot" src="img/inbox.webp" width="2560" height="1600" alt="Hull’s Inbox with 11 questions from the team, and a reviewer’s question about whether to merge now or wait for cost data open on the right.">
+      </div>
+      <div class="cards" aria-hidden="true">
+        <div class="card c1"><p class="card-meta"><i style="--dot:#f59e0b"></i>Reviewer asks · blocks release</p><p>Merge now, or wait for cost data?</p></div>
+        <div class="card c2"><p class="card-meta"><i style="--dot:#22c55e"></i>Builder · finished</p><p>Release notes checked against the changelog</p></div>
+        <div class="card c3"><p class="card-meta"><i style="--dot:#3651d4"></i>While you were away</p><p>3 questions answered, 2 still need you</p></div>
+      </div>
     </figure>
 
     <section class="features wrap" aria-label="Features">
-      <article class="feature">
+      <article class="feature reveal">
         <div class="copy">
+          <p class="eyebrow">01 · Seats</p>
           <h2>Seats you can watch</h2>
           <p>Every agent in a project is a seat. Open one to follow its work as it happens, and message it mid-run. Your note reaches its next turn.</p>
         </div>
         <img class="shot" src="img/hero.webp" width="2560" height="1600" loading="lazy" alt="A project in dark mode with five seats in the sidebar and four tasks in Active work.">
       </article>
-      <article class="feature flip">
+      <article class="feature flip reveal">
         <div class="copy">
+          <p class="eyebrow">02 · Delegation</p>
           <h2>Start work in a sentence</h2>
           <p>Press <kbd>⌘N</kbd>, describe the task and send. The lead hands it to the right seat and reports back in the same conversation.</p>
         </div>
         <img class="shot" src="img/root-delegation.webp" width="2560" height="1600" loading="lazy" alt="Hull hands a release-notes check to the Reviewer seat, who replies in the same conversation.">
       </article>
-      <article class="feature">
+      <article class="feature reveal">
         <div class="copy">
+          <p class="eyebrow">03 · Away</p>
           <h2>Step away. Get a briefing.</h2>
           <p>Turn on Away and Hull answers ordinary questions for you, with its reasons logged. When you’re back, a briefing shows what happened and what still waits.</p>
         </div>
@@ -64,7 +76,8 @@
       </article>
     </section>
 
-    <section class="details wrap" aria-labelledby="details-title">
+    <section class="details" aria-labelledby="details-title">
+      <div class="band reveal">
       <h2 id="details-title">Everything else a team needs</h2>
       <ul>
         <li><h3>Keyboard first</h3><p><kbd>⌘K</kbd> finds seats, actions, commands and skills. <kbd>J</kbd> and <kbd>K</kbd> move through the inbox.</p></li>
@@ -74,11 +87,14 @@
         <li><h3>MCP, skills and hooks</h3><p>Bring the servers, skills and hooks you already use. One server serves every seat.</p></li>
         <li><h3><code>hull -p</code></h3><p>The CLI shares the app’s harness and data. Script a seat from the terminal or CI.</p></li>
       </ul>
+      <pre class="term"><code><span class="prompt">$</span> hull -p "Summarize what changed since the last release"
+<span class="out">Runs on a CLI seat with the app’s tools, then saves the run and its transcript.</span></code></pre>
+      </div>
     </section>
 
-    <section class="closing wrap">
+    <section class="closing wrap reveal">
       <img class="app-icon" src="img/about.png" alt="" width="56" height="56" loading="lazy">
-      <h2>Fast, light and native.</h2>
+      <h2>Fast, light and <em>native.</em></h2>
       <p class="lede">Hull is alpha. It runs on macOS with Apple silicon, and the code is on GitHub.</p>
       <div class="ctas">
         <a class="btn btn-primary" href="https://github.com/tayoonabule/hull/releases">Download for Mac</a>
@@ -95,5 +111,28 @@
       <a href="https://github.com/tayoonabule/hull/blob/main/LICENSE">License</a>
     </nav>
   </footer>
+  <script>
+    // ponytail: ~20 lines, no library. Reveals on enter; scroll-linked tilt on the hero shot.
+    const root = document.documentElement;
+    root.classList.add("js");
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const io = new IntersectionObserver((es) => es.forEach((e) => {
+        if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+      }), { rootMargin: "0px 0px -12% 0px" });
+      document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+      const shot = document.querySelector(".hero-shot");
+      let ticking = false;
+      const tilt = () => {
+        const r = shot.getBoundingClientRect();
+        const p = Math.min(1, Math.max(0, 1 - (r.top - innerHeight * 0.25) / (innerHeight * 0.6)));
+        shot.style.setProperty("--p", p.toFixed(3));
+        ticking = false;
+      };
+      addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(tilt); } }, { passive: true });
+      tilt();
+    } else {
+      document.querySelectorAll(".reveal").forEach((el) => el.classList.add("in"));
+    }
+  </script>
 </body>
 </html>
