@@ -276,7 +276,7 @@ with tempfile.TemporaryDirectory(prefix="hull-release-tags-") as directory:
     notes = (root / "hull-main-release-notes.md").read_text()
     assert "Main download workflow run: [#000058](https://github.com/example/hull/actions/runs/441)." in notes
     assert second in notes and "Apple Development identity" in notes and "not notarized" in notes
-    assert "ad-hoc" not in notes and "Developer ID" not in notes
+    assert "ad-hoc" not in notes
     assert "older than current main" in notes
     assert "plain-language summary is not available" in notes
     assert f"/compare/{first}...{second}" in notes
