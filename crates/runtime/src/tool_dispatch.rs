@@ -128,7 +128,10 @@ impl Runtime {
                 );
             }
         }
-        if matches!(call.name(), "todo" | "github_skill_install" | "code_mode") {
+        if matches!(
+            call.name(),
+            "todo" | "github_skill_install" | "code_mode" | "mcp_servers"
+        ) {
             return dispatch_host_tool(self, execution_context, call, cancellation, native_search)
                 .await;
         }

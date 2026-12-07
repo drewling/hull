@@ -83,6 +83,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::project::host_task_result_schema(),
         crate::project_list_dir::schema(),
         super::messaging::tool_schema(),
+        super::mcp_servers::schema(),
     ]
 }
 
@@ -324,6 +325,10 @@ async fn execute(
                 .await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
+        "mcp_servers" => tokio::select! {
+            outcome = super::mcp_servers::execute(runtime, call) => outcome,
+            () = cancellation.cancelled() => ToolOutcome::Cancelled,
+        },
         "github_skill_install" => {
             super::skill_install::dispatch(
                 runtime,

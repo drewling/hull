@@ -40,6 +40,7 @@ mod generation_routes;
 mod hooks_acceptance;
 mod host_delayed_triage;
 mod host_run_owner;
+mod mcp_servers_tool;
 mod messaging;
 mod pinned_work_input;
 mod portable_project_generation;
