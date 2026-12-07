@@ -53,6 +53,25 @@ nor building the CLI establishes that the shared Runtime is portable. Capture th
 native result before choosing the first implementation change; dependency,
 toolchain or linker failures may occur before any of these source files compile.
 
+## First source patch: explicit platform limits
+
+The first source patch keeps the existing Unix implementations intact behind
+`cfg(unix)`. On Windows, ordinary SQLite persistence and project-root validation
+retain their shared code paths. Two operations are explicitly unavailable until equivalent
+platform safeguards are implemented:
+
+- Persistent task-result cursor signing and continuation: no key sidecar is
+  created and no unsigned continuation is accepted. A task-result page that needs
+  no cursor can still be returned.
+- Atomic portable-instruction replacement: it returns before touching the source
+  file or SQLite metadata.
+
+Both report `StoreError::UnsupportedPlatform`, surfaced as
+`RuntimeStoreErrorKind::UnsupportedPlatform`. This is not a weaker path-based
+write implementation or an in-memory signing-key fallback. Unix HMAC format,
+private key checks, descriptor-relative identity checks and atomic writes are
+unchanged. Native rebuild and behavior tests for this patch remain pending.
+
 ## Prepare an isolated run
 
 Use a native Windows x64 PowerShell session in a separate feature-branch checkout

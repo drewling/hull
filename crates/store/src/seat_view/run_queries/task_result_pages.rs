@@ -44,9 +44,7 @@ pub(super) fn sign_page_cursor(
         TaskResultPage::NoResult { .. } => None,
     };
     if let Some(cursor) = cursor {
-        cursor.sign(key_file.ok_or(StoreError::Read(
-            crate::ReadErrorKind::CursorSigningUnavailable,
-        ))?)?;
+        cursor.sign(key_file.ok_or_else(crate::cursor_signing::unavailable)?)?;
     }
     Ok(page)
 }

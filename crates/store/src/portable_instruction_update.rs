@@ -1,7 +1,14 @@
-use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId, SourceRevision};
+#[cfg(unix)]
+use hull_core::ProjectRelativePath;
+use hull_core::{ContentHash, ProjectId, RunId, SeatId, SourceRevision};
+#[cfg(unix)]
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
+#[cfg(unix)]
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::{
     ffi::CString,
     fs::{self, File, OpenOptions},
@@ -15,8 +22,11 @@ use std::{
     },
 };
 
-use crate::{Store, StoreError, project_paths};
+#[cfg(unix)]
+use crate::project_paths;
+use crate::{Store, StoreError};
 
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProjectFileWriteError {
     InvalidPath,
@@ -25,11 +35,13 @@ pub(crate) enum ProjectFileWriteError {
 }
 
 /// Resolves a portable source and anchors its final mutation to the opened parent directory.
+#[cfg(unix)]
 struct OpenedProjectFileTarget {
     parent: File,
     leaf: CString,
 }
 
+#[cfg(unix)]
 fn open_project_file_target(
     root: &Path,
     path: &ProjectRelativePath,
@@ -62,6 +74,7 @@ fn open_project_file_target(
     Ok(OpenedProjectFileTarget { parent, leaf })
 }
 
+#[cfg(unix)]
 fn atomic_replace_opened_file<R: Read>(
     target: &OpenedProjectFileTarget,
     expected_hash: Option<&ContentHash>,
@@ -87,6 +100,7 @@ fn atomic_replace_opened_file<R: Read>(
     )
 }
 
+#[cfg(unix)]
 fn map_project_file_write_error(error: ProjectFileWriteError) -> StoreError {
     match error {
         ProjectFileWriteError::Conflict => {
@@ -101,6 +115,7 @@ fn map_project_file_write_error(error: ProjectFileWriteError) -> StoreError {
     }
 }
 
+#[cfg(unix)]
 fn delete_file_at(
     parent: &File,
     leaf: &CString,
@@ -116,6 +131,7 @@ fn delete_file_at(
     Ok(())
 }
 
+#[cfg(unix)]
 fn write_replacement<R: Read>(
     parent: &File,
     leaf: &CString,
@@ -145,6 +161,7 @@ fn write_replacement<R: Read>(
     result
 }
 
+#[cfg(unix)]
 fn create_temporary_file(parent: &File) -> Result<(CString, File), ProjectFileWriteError> {
     let name = CString::new(format!(".hull-{}.tmp", SeatId::new()))
         .map_err(|_| ProjectFileWriteError::Io)?;
@@ -165,6 +182,7 @@ fn create_temporary_file(parent: &File) -> Result<(CString, File), ProjectFileWr
     Ok((name, file))
 }
 
+#[cfg(unix)]
 fn install_temporary_file(
     parent: &File,
     temporary: &CString,
@@ -210,6 +228,7 @@ fn install_temporary_file(
     Ok(())
 }
 
+#[cfg(unix)]
 fn remove_temporary_file(parent: &File, temporary: &CString, temporary_file: &File) {
     if verify_named_file_matches(parent, temporary, temporary_file).is_err() {
         tracing::warn!("temporary project write entry changed; leaving it untouched");
@@ -221,6 +240,7 @@ fn remove_temporary_file(parent: &File, temporary: &CString, temporary_file: &Fi
     }
 }
 
+#[cfg(unix)]
 fn open_named_file(parent: &File, name: &CString) -> Result<Option<File>, ProjectFileWriteError> {
     // SAFETY: parent is an open directory and name is NUL-terminated.
     let descriptor = unsafe {
@@ -244,6 +264,7 @@ fn open_named_file(parent: &File, name: &CString) -> Result<Option<File>, Projec
     Ok(Some(unsafe { File::from_raw_fd(descriptor) }))
 }
 
+#[cfg(unix)]
 fn verify_named_file_matches(
     parent: &File,
     name: &CString,
@@ -279,6 +300,7 @@ fn verify_named_file_matches(
     Ok(())
 }
 
+#[cfg(unix)]
 fn hash_open_file(
     file: &mut File,
 ) -> Result<(ContentHash, fs::Permissions), ProjectFileWriteError> {
@@ -308,6 +330,7 @@ fn hash_open_file(
     Ok((hash, metadata.permissions()))
 }
 
+#[cfg(unix)]
 fn current_hash(
     parent: &File,
     name: &CString,
@@ -330,6 +353,7 @@ pub struct ReplaceLeadSeatInstruction {
     pub owner: SeatId,
 }
 
+#[cfg(unix)]
 impl Store {
     /// Compares the portable source before installation, atomically replaces its file, then
     /// commits the new source hash. A Store failure after replacement triggers a hash-checked
@@ -418,6 +442,7 @@ impl Store {
     }
 }
 
+#[cfg(unix)]
 fn validate_portable_source(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
@@ -445,5 +470,62 @@ fn validate_portable_source(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(not(unix))]
+impl Store {
+    /// Rejects atomic instruction writes until equivalent platform safeguards are available.
+    pub fn replace_lead_seat_instruction(
+        &self,
+        _input: ReplaceLeadSeatInstruction,
+    ) -> Result<ContentHash, StoreError> {
+        Err(StoreError::UnsupportedPlatform(
+            "atomic portable instruction replacement",
+        ))
+    }
+}
+
+#[cfg(all(test, not(unix)))]
+mod unsupported_tests {
+    use super::*;
+    use hull_core::ProjectRelativePath;
+
+    #[test]
+    fn unsupported_instruction_replacement_leaves_file_and_store_unchanged() {
+        let directory = tempfile::tempdir().unwrap();
+        let project_root = directory.path().join("project");
+        std::fs::create_dir(&project_root).unwrap();
+        let source = project_root.join("lead.md");
+        std::fs::write(&source, b"original instructions").unwrap();
+        let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+        let before_changes: i64 = store
+            .with_connection(|connection| {
+                Ok(connection.query_row("SELECT total_changes()", [], |row| row.get(0))?)
+            })
+            .unwrap();
+
+        let result = store.replace_lead_seat_instruction(ReplaceLeadSeatInstruction {
+            project_root: project_root.clone(),
+            project: ProjectId::new(),
+            run: RunId::new(),
+            expected_source: SourceRevision::new(
+                ProjectRelativePath::new("lead.md").unwrap(),
+                ContentHash::sha256(b"original instructions"),
+            ),
+            before_bytes: b"original instructions".to_vec(),
+            bytes: b"replacement instructions".to_vec(),
+            owner: SeatId::new(),
+        });
+
+        assert!(matches!(result, Err(StoreError::UnsupportedPlatform(_))));
+        assert_eq!(std::fs::read(&source).unwrap(), b"original instructions");
+        assert_eq!(std::fs::read_dir(&project_root).unwrap().count(), 1);
+        let after_changes: i64 = store
+            .with_connection(|connection| {
+                Ok(connection.query_row("SELECT total_changes()", [], |row| row.get(0))?)
+            })
+            .unwrap();
+        assert_eq!(before_changes, after_changes);
+    }
+}

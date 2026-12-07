@@ -43,6 +43,7 @@ pub enum AnswerRejection {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum RuntimeStoreErrorKind {
+    UnsupportedPlatform,
     OwnerBusy,
     WakeNotEligible,
     WorkBlocked,
@@ -76,6 +77,7 @@ impl RuntimeStoreFailure {
     #[must_use]
     pub fn direct_kind(&self) -> RuntimeStoreErrorKind {
         match self.0 {
+            StoreError::UnsupportedPlatform(_) => RuntimeStoreErrorKind::UnsupportedPlatform,
             StoreError::Run(hull_store::RunErrorKind::OwnerBusy) => {
                 RuntimeStoreErrorKind::OwnerBusy
             }
@@ -305,6 +307,7 @@ impl RuntimeError {
             cause = context;
         }
         let diagnostic_kind = match cause {
+            StoreError::UnsupportedPlatform(_) => Some(RuntimeStoreErrorKind::UnsupportedPlatform),
             StoreError::Persistence(hull_store::PersistenceError::Sqlite(_)) => {
                 Some(RuntimeStoreErrorKind::Database)
             }
@@ -363,5 +366,34 @@ impl RuntimeError {
     #[must_use]
     pub fn is_revision_conflict(&self) -> bool {
         matches!(self, Self::Store(failure) if failure.direct_kind() == RuntimeStoreErrorKind::RevisionConflict)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_store_operations_keep_their_runtime_classification() {
+        let error = RuntimeError::from_store(StoreError::UnsupportedPlatform(
+            "atomic portable instruction replacement",
+        ));
+        assert_eq!(
+            error.store_error_kind(),
+            Some(RuntimeStoreErrorKind::UnsupportedPlatform)
+        );
+        assert_eq!(
+            error.to_string(),
+            "atomic portable instruction replacement is not supported on this platform"
+        );
+
+        let wrapped = RuntimeError::from_store(StoreError::caused(
+            StoreError::UnsupportedPlatform("persistent task-result cursor signing"),
+            std::io::Error::new(std::io::ErrorKind::Unsupported, "unsupported platform"),
+        ));
+        assert_eq!(
+            wrapped.store_error_kind(),
+            Some(RuntimeStoreErrorKind::UnsupportedPlatform)
+        );
     }
 }

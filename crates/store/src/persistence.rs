@@ -5,12 +5,16 @@ use super::{
 use fs4::{FileExt, TryLockError};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::{
-    ffi::CString,
     fs::{File, OpenOptions},
-    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
+};
+
+#[cfg(unix)]
+use std::{
+    ffi::CString,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
 };
 
 #[derive(Debug)]
@@ -68,6 +72,7 @@ impl From<serde_json::Error> for StoreError {
     }
 }
 
+#[cfg(unix)]
 impl crate::cursor_signing::CursorKeyFile {
     /// Opens the database directory without following any path-component symlinks.
     pub(crate) fn open_for_database(database_path: &Path) -> std::io::Result<Self> {

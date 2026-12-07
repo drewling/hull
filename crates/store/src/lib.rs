@@ -114,6 +114,8 @@ const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
+    #[error("{0} is not supported on this platform")]
+    UnsupportedPlatform(&'static str),
     #[error(transparent)]
     Open(StoreOpenError),
     #[error(transparent)]

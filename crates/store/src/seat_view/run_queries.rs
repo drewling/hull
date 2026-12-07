@@ -325,9 +325,11 @@ impl Store {
     ) -> Result<TaskResultPage, StoreError> {
         let high_water = task_high_water(transaction, record.context.run)?
             .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
-        let key_file = self.inner.cursor_key_file.as_ref().ok_or(StoreError::Read(
-            crate::ReadErrorKind::CursorSigningUnavailable,
-        ))?;
+        let key_file = self
+            .inner
+            .cursor_key_file
+            .as_ref()
+            .ok_or_else(crate::cursor_signing::unavailable)?;
         cursor.verify(key_file)?;
         let scope = cursor.scope();
         validate_task_result_scope(*identity, record, scope, high_water)?;
