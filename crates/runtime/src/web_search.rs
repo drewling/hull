@@ -333,6 +333,7 @@ impl WebSearchTool {
                 }
             }
         }
+        keyed.push((WebSearchProvider::Firecrawl, None));
         for (provider, key) in keyed {
             if !state.results.is_empty() {
                 break;
@@ -366,37 +367,6 @@ impl WebSearchTool {
                 Err(SearchFailure::Refused) => return Err(SearchFailure::Refused),
                 Err(SearchFailure::CredentialRejected) if key.is_none() => "keyless_refused",
                 Err(SearchFailure::CredentialRejected) => "credential_rejected",
-                Err(SearchFailure::Unavailable) => "provider_unavailable",
-            };
-            state.attempts.push(SearchAttempt {
-                provider: label,
-                reason,
-            });
-        }
-        if state.results.is_empty()
-            && !self
-                .is_cooling_down(WebSearchProvider::Firecrawl.label())
-                .await
-        {
-            let provider = WebSearchProvider::Firecrawl;
-            let label = provider.label();
-            let reason = match self
-                .search_provider(provider, None, query, max_results, cancellation)
-                .await
-            {
-                Ok(found) if found.is_empty() => "empty_results",
-                Ok(found) => {
-                    state.results = found;
-                    return Ok(state.into_output(query, max_results));
-                }
-                Err(SearchFailure::RateLimited(delay)) => {
-                    self.set_cooldown(label, delay).await;
-                    "rate_limited"
-                }
-                Err(SearchFailure::Cancelled) => return Err(SearchFailure::Cancelled),
-                Err(SearchFailure::Deadline) => return Err(SearchFailure::Deadline),
-                Err(SearchFailure::Refused) => return Err(SearchFailure::Refused),
-                Err(SearchFailure::CredentialRejected) => "keyless_refused",
                 Err(SearchFailure::Unavailable) => "provider_unavailable",
             };
             state.attempts.push(SearchAttempt {

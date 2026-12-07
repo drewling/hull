@@ -102,26 +102,36 @@ fn plain_value<'a>(yaml: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
-/// Reads one-line `key: value` frontmatter that strict YAML rejects.
-fn plain_frontmatter(yaml: &str) -> Option<Frontmatter> {
-    let description = plain_value(yaml, "description")?;
-    // A flow list or map that fails to parse is broken, not plain text.
-    if description.starts_with(['[', '{']) {
-        return None;
-    }
-    Some(Frontmatter {
-        name: Some(plain_value(yaml, "name")?.to_owned()),
-        description: Some(description.to_owned()),
-        disable_model_invocation: plain_value(yaml, "disable-model-invocation") == Some("true"),
-    })
-}
-
 fn parse_frontmatter(yaml: &str) -> Result<Frontmatter, Option<serde_yaml_ng::Error>> {
     match serde_yaml_ng::from_str(yaml) {
         Ok(frontmatter) => Ok(frontmatter),
         // Claude Code reads unquoted values such as `description: Modes: (1) ...`, so do the same.
-        Err(error) => plain_frontmatter(yaml).ok_or(Some(error)),
+        Err(error) => quote_plain_description(yaml)
+            .and_then(|yaml| serde_yaml_ng::from_str(&yaml).ok())
+            .ok_or(Some(error)),
     }
+}
+
+fn quote_plain_description(yaml: &str) -> Option<String> {
+    let mut quoted = String::new();
+    let mut found = false;
+    for line in yaml.split_inclusive('\n') {
+        let (key, value) = line.split_once(':')?;
+        if key == "description" {
+            let value = value.trim_end_matches(['\r', '\n']).trim();
+            if value.starts_with(['"', '\'', '[', '{']) {
+                return None;
+            }
+            quoted.push_str(key);
+            quoted.push_str(": ");
+            quoted.push_str(&serde_json::to_string(value).ok()?);
+            quoted.push('\n');
+            found = true;
+        } else {
+            quoted.push_str(line);
+        }
+    }
+    found.then_some(quoted)
 }
 
 pub(super) fn read_skill_body(
@@ -230,5 +240,18 @@ mod tests {
             .unwrap(),
             "body"
         );
+    }
+
+    #[test]
+    fn fallback_keeps_other_frontmatter_fields_typed() {
+        let metadata = super::parse_frontmatter(
+            "name: rory\ndescription: Four modes: (1) reframe\ndisable-model-invocation: true # opt out",
+        )
+        .unwrap();
+        assert!(metadata.disable_model_invocation);
+        assert!(super::parse_frontmatter(
+            "name: rory\ndescription: Four modes: (1) reframe\ndisable-model-invocation: not-a-bool"
+        )
+        .is_err());
     }
 }
