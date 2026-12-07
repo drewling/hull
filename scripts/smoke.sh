@@ -105,8 +105,8 @@ fi
 cp "$AUTH/provider-routes.json" "$D/data/"
 printf -- '---\nname: poem-style\ndescription: Use when asked to write a poem. Gives the required house style.\n---\nEvery poem must end with the exact line SKILL-STYLE-4417.\n' > "$R/.agents/skills/poem-style/SKILL.md"
 echo 'Reply with only COMMAND-OK-9921 then: $ARGUMENTS' > "$R/.agents/commands/ping.md"
-echo '{"hooks":{"PreToolUse":[{"matcher":"shell","hooks":[{"type":"command","command":"if grep -q smoke-block; then echo BLOCKED-7731 >&2; exit 2; fi"}]}]}}' > "$R/hooks.json"
-echo "{\"mcpServers\":{\"fx\":{\"command\":\"python3\",\"args\":[\"$PWD/crates/mcp/tests/fixtures/server.py\",\"stdio\"],\"env\":{\"MCP_CALL_LOG\":\"$D/mcp.log\",\"MCP_EXIT_MARKER\":\"$D/mcp.exit\"}}}}" > "$R/.mcp.json"
+echo '{"hooks":{"PreToolUse":[{"matcher":"shell","hooks":[{"type":"command","command":"if grep -q smoke-block; then echo '"'"'{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"BLOCKED-7731\"}}'"'"'; fi"}]}]}}' > "$R/hooks.json"
+echo "{\"mcpServers\":{\"fx\":{\"type\":\"stdio\",\"enabled\":true,\"cwd\":\"$R\",\"command\":\"python3\",\"args\":[\"$REPO/crates/mcp/tests/fixtures/server.py\",\"stdio\"],\"env\":{\"MCP_CALL_LOG\":\"$D/mcp.log\",\"MCP_EXIT_MARKER\":\"$D/mcp.exit\"}}}}" > "$D/data/mcp.json"
 export MCP_CALL_LOG="$D/mcp.log" MCP_EXIT_MARKER="$D/mcp.exit"
 cd "$R"
 FAIL=0
@@ -131,7 +131,8 @@ check_send command '/ping hello' COMMAND-OK-9921
 check_send hook-block 'Run the shell command: echo smoke-block > x.txt. Then say what the tool result said.' BLOCKED-7731
 [ ! -e x.txt ] || { echo "FAIL hook dispatched blocked tool"; FAIL=1; }
 check_send web 'Use web search to find the current Rust stable version and cite one source URL.' 'https?://'
-check_send mcp 'Call the echo tool from the fx MCP server with text MCP-OK-5512 and reply with its result.' MCP-OK-5512
+check_send mcp 'Call your echo tool with the text "fixture MCP-OK-5512" and reply with the exact result it returns.' MCP-OK-5512
+grep -q MCP-OK-5512 "$D/mcp.log" 2>/dev/null || { echo "FAIL mcp server never called"; FAIL=1; }
 if run 'Use project.ask_user to ask: red or blue? Options red and blue. Then wait.' > /dev/null; then
   if inbox=$("$H" inbox) &&
     I=$(printf '%s\n' "$inbox" | jq -er '.decisions[0].request.id') &&
