@@ -43,10 +43,11 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             "search_chat_history",
             serde_json::json!({
                 "type": "object",
-                "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches; long text is trimmed around the match.",
+                "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Pass next_cursor to continue. Long text is trimmed around the match.",
                 "properties": {
                     "query": {"type": "string", "minLength": 1},
-                    "seat_id": {"type": "string"}
+                    "seat_id": {"type": "string"},
+                    "cursor": {"type": "integer", "minimum": 1}
                 },
                 "required": ["query"],
                 "additionalProperties": false
@@ -429,20 +430,24 @@ async fn search_chat_history(
             Err(_) => return invalid_tool_arguments(),
         },
     };
+    let cursor = match arguments.get("cursor") {
+        None => None,
+        Some(value) => match serde_json::from_value::<i64>(value.clone()) {
+            Ok(cursor) if cursor > 0 => Some(cursor),
+            _ => return invalid_tool_arguments(),
+        },
+    };
     let project = context.run.project();
     match runtime
         .store_call(move |store| {
-            store.search_chat_history(project, seat, &query, CHAT_SEARCH_LIMIT)
+            store.search_chat_history(project, seat, &query, cursor, CHAT_SEARCH_LIMIT)
         })
         .await
     {
-        Ok((matches, truncated)) => {
-            let mut result = serde_json::json!({"matches": matches, "truncated": truncated});
-            if truncated {
-                result["hint"] = "More matches exist. Narrow the query or pass seat_id.".into();
-            }
-            crate::tools::tool_success(result.to_string())
-        }
+        Ok(page) => crate::tools::tool_success(
+            serde_json::json!({"matches": page.matches, "next_cursor": page.next_cursor})
+                .to_string(),
+        ),
         Err(_) => tool_error("search_failed", "Chat history could not be searched."),
     }
 }

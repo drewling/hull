@@ -19,10 +19,19 @@ pub struct ChatHistoryMatch {
     pub text_trimmed: bool,
 }
 
+/// One bounded page of history search results.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChatHistorySearchPage {
+    pub matches: Vec<ChatHistoryMatch>,
+    /// Pass this to the next search to continue with older matches.
+    pub next_cursor: Option<i64>,
+}
+
 impl Store {
     /// Finds user and assistant text, newest first, in every seat of `project` (every seat
     /// when `None`), including history cleared from context. Tool calls and results are
-    /// never returned. Returns at most `limit` matches and whether more exist.
+    /// never returned. Returns at most `limit` matches. `cursor` continues from a previous page
+    /// and `next_cursor` is present when older matches remain.
     ///
     /// # Errors
     /// Returns a database or serialization error if persisted rows cannot be read.
@@ -31,8 +40,9 @@ impl Store {
         project: Option<ProjectId>,
         seat: Option<SeatId>,
         query: &str,
+        cursor: Option<i64>,
         limit: usize,
-    ) -> Result<(Vec<ChatHistoryMatch>, bool), StoreError> {
+    ) -> Result<ChatHistorySearchPage, StoreError> {
         let needle = query.to_lowercase();
         // SQL LIKE only folds ASCII case, so a non-ASCII query is filtered in Rust alone.
         let pattern = if needle.is_ascii() {
@@ -47,20 +57,22 @@ impl Store {
         };
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT t.message_json,t.created_at,r.id,s.id,s.name,s.project_id
+                "SELECT t.id,t.message_json,t.created_at,r.id,s.id,s.name,s.project_id
                    FROM transcripts t JOIN runs r ON r.id=t.run_id JOIN seats s ON s.id=r.seat_id
                   WHERE t.message_json LIKE ?1 ESCAPE '\\'
                     AND (?2 IS NULL OR s.project_id=?2) AND (?3 IS NULL OR s.id=?3)
+                    AND (?4 IS NULL OR t.id < ?4)
                   ORDER BY t.id DESC",
             )?;
             let mut rows = statement.query(params![
                 pattern,
                 project.map(|project| project.to_string()),
                 seat.map(|seat| seat.to_string()),
+                cursor,
             ])?;
             let mut matches = Vec::new();
             while let Some(row) = rows.next()? {
-                let message: Message = serde_json::from_str(&row.get::<_, String>(0)?)?;
+                let message: Message = serde_json::from_str(&row.get::<_, String>(1)?)?;
                 if !matches!(message.role(), Role::User | Role::Assistant) {
                     continue;
                 }
@@ -73,21 +85,30 @@ impl Store {
                     continue;
                 };
                 if matches.len() == limit {
-                    return Ok((matches, true));
+                    return Ok(ChatHistorySearchPage {
+                        next_cursor: matches.last().map(|(_, cursor)| *cursor),
+                        matches: matches.into_iter().map(|(entry, _)| entry).collect(),
+                    });
                 }
-                let project_id: Option<String> = row.get(5)?;
-                matches.push(ChatHistoryMatch {
-                    seat_id: parse_id(&row.get::<_, String>(3)?)?,
-                    seat_name: row.get(4)?,
-                    project_id: project_id.as_deref().map(parse_id).transpose()?,
-                    run_id: parse_id(&row.get::<_, String>(2)?)?,
-                    role: message.role(),
-                    created_at: row.get(1)?,
-                    text,
-                    text_trimmed,
-                });
+                let project_id: Option<String> = row.get(6)?;
+                matches.push((
+                    ChatHistoryMatch {
+                        seat_id: parse_id(&row.get::<_, String>(4)?)?,
+                        seat_name: row.get(5)?,
+                        project_id: project_id.as_deref().map(parse_id).transpose()?,
+                        run_id: parse_id(&row.get::<_, String>(3)?)?,
+                        role: message.role(),
+                        created_at: row.get(2)?,
+                        text,
+                        text_trimmed,
+                    },
+                    row.get(0)?,
+                ));
             }
-            Ok((matches, false))
+            Ok(ChatHistorySearchPage {
+                matches: matches.into_iter().map(|(entry, _)| entry).collect(),
+                next_cursor: None,
+            })
         })
     }
 }
@@ -174,11 +195,15 @@ mod tests {
             .clear_transcript_context(None, SeatId::HULL_LEAD)
             .unwrap();
 
-        let (found, truncated) = store
-            .search_chat_history(None, None, "ZEBRA_100%", 10)
+        let found = store
+            .search_chat_history(None, None, "ZEBRA_100%", None, 10)
             .unwrap();
-        assert!(!truncated);
-        let texts: Vec<_> = found.iter().map(|found| found.text.as_str()).collect();
+        assert_eq!(found.next_cursor, None);
+        let texts: Vec<_> = found
+            .matches
+            .iter()
+            .map(|found| found.text.as_str())
+            .collect();
         assert_eq!(
             texts,
             [
@@ -186,8 +211,16 @@ mod tests {
                 "Where is the Zebra_100% report?"
             ]
         );
-        assert_eq!(found[0].role, Role::Assistant);
-        let (capped, truncated) = store.search_chat_history(None, None, "zebra", 1).unwrap();
-        assert!(truncated && capped.len() == 1);
+        assert_eq!(found.matches[0].role, Role::Assistant);
+        let first_page = store
+            .search_chat_history(None, None, "zebra", None, 1)
+            .unwrap();
+        let second_page = store
+            .search_chat_history(None, None, "zebra", first_page.next_cursor, 1)
+            .unwrap();
+        assert_eq!(first_page.matches.len(), 1);
+        assert!(first_page.next_cursor.is_some());
+        assert_eq!(second_page.matches.len(), 1);
+        assert_eq!(second_page.next_cursor, None);
     }
 }

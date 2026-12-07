@@ -274,12 +274,25 @@ fn clearing_the_hull_chat_hides_earlier_runs_and_keeps_them_stored() {
     store
         .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
+    let empty_run = RunId::new();
+    store
+        .begin_run(&crate::NewRun {
+            id: empty_run,
+            target: hull_core::RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    store
+        .finish_run(empty_run, RunState::Completed, SeatId::HULL_LEAD, None)
+        .unwrap();
     assert_eq!(
         store
             .seat_transcript_run_sources(None, SeatId::HULL_LEAD)
             .unwrap()
             .len(),
-        1
+        2
     );
 
     store

@@ -45,6 +45,7 @@ impl Store {
                     -- run that wrote no transcript stays listed.
                     AND NOT EXISTS(SELECT 1 FROM transcripts t, seats s
                                     WHERE t.run_id=r.id AND s.id=r.seat_id AND t.id<s.context_start_id)
+                    AND r.rowid >= -(SELECT MIN(context_start_id) FROM seats WHERE id=r.seat_id)
                   ORDER BY r.rowid",
             )?;
             let rows = statement.query_map(

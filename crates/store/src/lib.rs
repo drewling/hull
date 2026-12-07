@@ -1,4 +1,4 @@
-pub use chat_history_search::ChatHistoryMatch;
+pub use chat_history_search::{ChatHistoryMatch, ChatHistorySearchPage};
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::RunRecord;
 pub use hull_core::SeatWorkingDirectory;
