@@ -607,4 +607,47 @@ mod tests {
     ) {
         assert_eq!(return_in_text_input_runs_default_action(cx, false), 0);
     }
+
+    /// A dialog opened by a click shows no focus ring on its focused field; a key press brings it.
+    #[gpui::test]
+    fn focus_ring_in_a_dialog_is_keyboard_only(cx: &mut gpui::TestAppContext) {
+        use gpui::{Focusable as _, ParentElement as _};
+        use gpui_component::input::{Input, InputState};
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(false);
+        });
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host);
+            gpui_component::Root::new(host, window, cx)
+        });
+        let input = window.update(|window, cx| cx.new(|cx| InputState::new(window, cx)));
+        let field = input.clone();
+        window.update(|window, cx| {
+            window.open_dialog(cx, move |dialog, _, _| {
+                dialog.title("Form").child(Input::new(&field))
+            });
+        });
+        window
+            .executor()
+            .advance_clock(*gpui_component::dialog::ANIMATION_DURATION);
+        let rings = |window: &mut gpui::VisualTestContext| {
+            window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let min = 2.5 * window.scale_factor();
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|quad| quad.border_widths.top.0 >= min)
+                    .count()
+            })
+        };
+        window.simulate_event(gpui::MouseMoveEvent::default());
+        window.update(|window, cx| {
+            input.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        assert_eq!(rings(window), 0, "no ring after a pointer-driven open");
+        window.simulate_keystrokes("left");
+        assert!(rings(window) > 0, "a key press shows the ring");
+    }
 }

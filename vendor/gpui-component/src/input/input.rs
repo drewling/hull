@@ -829,6 +829,8 @@ impl RenderOnce for Input {
             })
             .read(cx)
             .clone();
+        // Like the ring, the focused border is for keyboard focus only.
+        let keyboard_focus = window.last_input_was_keyboard();
         let focused = !presentation.is_disabled()
             && (state.has_selection_focus(window, cx)
                 || frame_focus_handle.contains_focused(window, cx));
@@ -915,7 +917,10 @@ impl RenderOnce for Input {
             .styles(|styles| {
                 styles.focused(|style| {
                     style.when(
-                        self.appearance && self.bordered && self.focus_bordered,
+                        self.appearance
+                            && self.bordered
+                            && self.focus_bordered
+                            && keyboard_focus,
                         // A caller's border colour (the invalid state) stays visible while focused.
                         |style| {
                             style

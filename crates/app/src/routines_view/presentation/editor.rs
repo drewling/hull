@@ -60,6 +60,9 @@ impl RoutinesView {
                     .id("routine-editor-fields")
                     .min_h_0()
                     .overflow_y_scroll()
+                    // The scroll area clips its sides too; leave a focus ring room on each.
+                    .px(px(3.))
+                    .mx(px(-3.))
                     .track_scroll(&self.editor_scroll)
                     .child(self.render_editor_fields(target_name, cx)),
             )
