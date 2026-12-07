@@ -69,7 +69,6 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $bundle_version" "$app/Contents/Info.plist"
           cp "$CARGO_TARGET_DIR/release/hull-app" "$app/Contents/MacOS/hull-app"
           mkdir -p "$app/Contents/Resources"
-          xcrun actool assets/icon/Hull.icon --compile "$app/Contents/Resources" --app-icon Hull --enable-on-demand-resources NO --development-region en --target-device mac --platform macosx --minimum-deployment-target 26.0 --output-partial-info-plist "$RUNNER_TEMP/icon-info.plist" > /dev/null
           cp "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt" LICENSE "$app/Contents/Resources/"
           grep -q "Lucide Icons and Contributors" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           grep -q "Cole Bemis" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"

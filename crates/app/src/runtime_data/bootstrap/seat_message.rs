@@ -31,7 +31,7 @@ impl RuntimeProjectData {
             && hull_runtime::commands::parse_clear_command(&text)
                 .map_err(|error| error.to_string())?
         {
-            self.clear_chat(Some(self.project), seat.seat).await?;
+            self.clear_seat_transcript_context(seat).await?;
             return Ok(SeatMessageResult::Cleared);
         }
         if !has_attachment
@@ -137,13 +137,6 @@ impl super::RuntimeHostData {
                 let text = text.trim().to_owned();
                 if text.is_empty() && attachment.is_none() {
                     return Err("Write a message for Hull.".to_owned());
-                }
-                if attachment.is_none()
-                    && hull_runtime::commands::parse_clear_command(&text)
-                        .map_err(|error| error.to_string())?
-                {
-                    self.clear_chat(None, target.seat).await?;
-                    return Ok(SeatMessageResult::Cleared);
                 }
                 let route = super::RuntimeModelData::new(self.clone(), None)
                     .resolve_seat_route(target.seat)

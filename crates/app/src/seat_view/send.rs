@@ -200,65 +200,6 @@ impl SeatView {
         });
     }
 
-    /// Clears the chat from the seat menu; `/clear` in the composer lands in the same place.
-    pub(crate) fn clear_chat(&mut self, cx: &mut Context<Self>) {
-        if self.composer_sending {
-            return;
-        }
-        // Holding the composer keeps a new run from starting before the transcript resets.
-        self.composer_sending = true;
-        cx.notify();
-        let data = self.data.clone();
-        let target = self.target;
-        let window_handle = self.window_handle;
-        cx.spawn(async move |this, cx| {
-            let result = data.clear_chat(target.project, target.seat).await;
-            // The view or window may already be closed.
-            window_handle
-                .update(cx, |_, window, cx| {
-                    this.update(cx, |this, cx| {
-                        if this.target == target {
-                            this.apply_clear_result(result, window, cx);
-                        }
-                    })
-                    .ok();
-                })
-                .ok();
-        })
-        .detach();
-    }
-
-    fn apply_clear_result(
-        &mut self,
-        result: Result<(), String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.composer_sending = false;
-        cx.notify();
-        if let Err(error) = result {
-            self.composer_error = Some(error.into());
-            return;
-        }
-        self.transcript
-            .update(cx, |transcript, cx| transcript.clear_history(cx));
-        let message = "Chat cleared. Earlier messages stay searchable.";
-        window.push_toast(
-            crate::toast_stack::Notice::default()
-                .id1::<Self>("context-cleared")
-                .content(move || {
-                    div()
-                        .id("context-cleared-message")
-                        .role(gpui::Role::Status)
-                        .aria_label(message)
-                        .child(message)
-                        .test_support()
-                        .into_any_element()
-                }),
-            cx,
-        );
-    }
-
     pub(super) fn apply_send_result(
         &mut self,
         result: Result<crate::runtime_data::SeatMessageResult, String>,
@@ -286,7 +227,21 @@ impl SeatView {
             }
             Ok(crate::runtime_data::SeatMessageResult::Cleared) => {
                 self.complete_pending_sent_draft(run, cx);
-                self.apply_clear_result(Ok(()), window, cx);
+                let message = "Context cleared. Nothing deleted.";
+                window.push_toast(
+                    crate::toast_stack::Notice::default()
+                        .id1::<Self>("context-cleared")
+                        .content(move || {
+                            div()
+                                .id("context-cleared-message")
+                                .role(gpui::Role::Status)
+                                .aria_label(message)
+                                .child(message)
+                                .test_support()
+                                .into_any_element()
+                        }),
+                    cx,
+                );
             }
             Err(error) => {
                 self.pending_sent_drafts
