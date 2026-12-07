@@ -348,7 +348,12 @@ impl TranscriptView {
                     chat_column()
                         .flex()
                         .flex_col()
-                        .child(render_provisional(&provisional_text, &assistant_name, cx))
+                        .child(render_provisional(
+                            &provisional_text,
+                            &assistant_name,
+                            weak,
+                            cx,
+                        ))
                         .when(activity_visible, |column| {
                             column.child(render_inline_activity(activity_description.clone(), cx))
                         }),
@@ -543,6 +548,7 @@ impl TranscriptView {
                                         row.child(render_provisional(
                                             &provisional_text,
                                             &assistant_name,
+                                            render_context.weak,
                                             render_context.cx,
                                         ))
                                     })

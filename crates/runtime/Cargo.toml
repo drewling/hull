@@ -33,6 +33,7 @@ tempfile.workspace = true
 uuid.workspace = true
 libc.workspace = true
 reqwest.workspace = true
+regex.workspace = true
 rquickjs.workspace = true
 httpdate.workspace = true
 html2md-rs.workspace = true

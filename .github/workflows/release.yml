@@ -72,6 +72,7 @@ jobs:
           mkdir -p "$app/Contents/Resources"
           { printf '\n%s\nCua Driver\n' '================================================================================'; cat "$app/Contents/MacOS/cua-driver.LICENSE" "$app/Contents/MacOS/cua-driver.THIRD_PARTY_NOTICES.md"; } >> "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
           rm "$app/Contents/MacOS/cua-driver.LICENSE" "$app/Contents/MacOS/cua-driver.THIRD_PARTY_NOTICES.md"
+          xcrun actool assets/icon/Hull.icon --compile "$app/Contents/Resources" --app-icon Hull --enable-on-demand-resources NO --development-region en --target-device mac --platform macosx --minimum-deployment-target 26.0 --output-partial-info-plist "$RUNNER_TEMP/icon-info.plist" > /dev/null
           cp "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt" LICENSE "$app/Contents/Resources/"
           grep -q "Lucide Icons and Contributors" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           grep -q "Cole Bemis" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"

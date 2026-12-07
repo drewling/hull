@@ -1,3 +1,4 @@
+pub use chat_history_search::{ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource};
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::RunRecord;
 pub use hull_core::SeatWorkingDirectory;
@@ -17,6 +18,7 @@ use thiserror::Error;
 
 mod away;
 mod briefing;
+mod chat_history_search;
 mod cursor_signing;
 mod decision;
 mod generation_admission;

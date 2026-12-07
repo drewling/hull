@@ -3773,6 +3773,7 @@ dependencies = [
  "ignore",
  "jiff 0.2.38",
  "libc",
+ "regex",
  "reqwest",
  "rquickjs",
  "rusqlite",
