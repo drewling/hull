@@ -243,7 +243,7 @@ class DocsFastPathTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertRegex(workflow, r"(?m)^  push:\n(?:    .*\n)+  workflow_dispatch:")
         self.assertNotRegex(workflow, r"(?m)^  pull_request(?:_target)?:")
-        self.assertIn("if: github.repository == 'tayoonabule/hull'", workflow)
+        self.assertIn("if: github.repository == 'drewling/hull'", workflow)
         self.assertIn("name: fmt, clippy, test", workflow)
         self.assertIn("  actions: read", workflow)
         self.assertIn("ref: ${{ github.sha }}", workflow)
