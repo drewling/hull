@@ -4,4 +4,4 @@ One static page: `index.html`, `styles.css` and `img/`. No build step and no Jav
 
 Preview: `python3 -m http.server 4321 -d website`, then open http://127.0.0.1:4321.
 
-Deploy the `website/` folder as-is to any static host.
+Merges to main that touch `website/` deploy it to GitHub Pages (`.github/workflows/pages.yml`).
