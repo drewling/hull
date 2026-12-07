@@ -13,7 +13,7 @@
   <img src="assets/readme/inbox.webp" width="100%" alt="Hull’s Inbox with 11 team questions and “Wait for cost data” selected for Reviewer’s release question.">
 </p>
 
-<p align="center"><sub>Captured in the signed macOS app at <a href="https://github.com/tayoonabule/hull/commit/6c85f8c62f74770cf5d35e89d45e4631761e6c79"><code>6c85f8c</code></a> using a sample release-review project.</sub></p>
+<p align="center"><sub>Captured in the signed macOS app at <a href="https://github.com/drewling/hull/commit/6c85f8c62f74770cf5d35e89d45e4631761e6c79"><code>6c85f8c</code></a> using a sample release-review project.</sub></p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
@@ -70,14 +70,14 @@ Hull is an alpha macOS app. [GOAL.md](GOAL.md) lists what it does and the open w
 
 ## Quick start
 
-Download the latest `Hull-*-macos-arm64.zip` from [Releases](https://github.com/tayoonabule/hull/releases), unzip it and open Hull. The app is signed and needs nothing else installed.
+Download the latest `Hull-*-macos-arm64.zip` from [Releases](https://github.com/drewling/hull/releases), unzip it and open Hull. The app is signed and needs nothing else installed.
 
 ### Build from source
 
 You need macOS and [rustup](https://rustup.rs). The toolchain (Rust 1.100.0) is pinned in `rust-toolchain.toml` and installs itself on first build.
 
 ```sh
-git clone https://github.com/tayoonabule/hull.git
+git clone https://github.com/drewling/hull.git
 cd hull
 cargo run --release -p hull-app
 ```

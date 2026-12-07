@@ -27,7 +27,7 @@ env:
 jobs:
   classify:
     name: Classify CI scope
-    if: github.repository == 'tayoonabule/hull'
+    if: github.repository == 'drewling/hull'
     runs-on: [self-hosted, macOS, ARM64, hull-local]
     timeout-minutes: 60
     outputs:
@@ -98,7 +98,7 @@ jobs:
   rust:
     name: fmt, clippy, test
     needs: [classify, lint, tests]
-    if: always() && github.repository == 'tayoonabule/hull'
+    if: always() && github.repository == 'drewling/hull'
     runs-on: [self-hosted, macOS, ARM64, hull-local]
     timeout-minutes: 60
     steps:

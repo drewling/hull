@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-REPOSITORY = "tayoonabule/hull"
+REPOSITORY = "drewling/hull"
 JOB_NAME = "fmt, clippy, test"
 REQUIRED_STEPS = (
     "Check out source",
@@ -69,7 +69,7 @@ def has_full_successful_job(response):
 
 
 def trusted_main_sha():
-    endpoint = "repos/tayoonabule/hull/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=20"
+    endpoint = "repos/drewling/hull/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=20"
     response = github_api(endpoint)
     runs = response.get("workflow_runs") if isinstance(response, dict) else None
     if not isinstance(runs, list):
