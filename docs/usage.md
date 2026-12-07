@@ -4,7 +4,7 @@ Hull is alpha software. See [README](../README.md) for setup and [GOAL](../GOAL.
 
 ## Download and start
 
-Successful main-branch Rust CI can publish an Apple Silicon prerelease for macOS 26 or later on the repository Releases page. Compare its `dev-<number>` tag and commit SHA with main: builds can finish out of order. Failed or cancelled CI does not publish. Builds use an Apple Development certificate, not Developer ID, and are not notarized; use macOS Privacy & Security only for a build you trust. Download the zip and checksum, verify SHA-256, then extract. Quit Hull and back up data before replacing it: alpha schema changes may require a fresh file and sign-in. There is no in-app updater. Release notes use merged PR New/Improved/Fixed bullets when available, otherwise link the commit.
+Successful main-branch Rust CI can publish an Apple Silicon prerelease for macOS 26 or later on the repository Releases page. Compare its `dev-<number>` tag and commit SHA with main: builds can finish out of order. Failed or cancelled CI does not publish. Builds use an Apple Development certificate and are not notarized; use macOS Privacy & Security only for a build you trust. Download the zip and checksum, verify SHA-256, then extract. Quit Hull and back up data before replacing it: alpha schema changes may require a fresh file and sign-in. There is no in-app updater. Release notes use merged PR New/Improved/Fixed bullets when available, otherwise link the commit.
 
 Open a project folder (**Open folder**, ⌘O), then sign in to a provider in Settings. Select a project in the sidebar. ⌘K finds seats, app actions, commands and skills.
 
