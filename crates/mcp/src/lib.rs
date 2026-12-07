@@ -505,7 +505,7 @@ impl McpSession {
                 "server returned a non-final tool response".into(),
             ));
         };
-        let content = response
+        let mut content = response
             .content
             .iter()
             .map(|block| {
@@ -519,6 +519,15 @@ impl McpSession {
                 }
             })
             .collect::<Vec<_>>();
+        // Structured results can hold handles (such as a capture id) the text leaves out; keep
+        // them, minus strings the text already carries.
+        if let Some(serde_json::Value::Object(mut fields)) = response.structured_content.clone() {
+            let text = content.join("\n");
+            fields.retain(|_, value| value.as_str().is_none_or(|value| !text.contains(value)));
+            if !fields.is_empty() {
+                content.push(serde_json::Value::Object(fields).to_string());
+            }
+        }
         let outcome = if response.is_error.unwrap_or(false) {
             ToolOutcome::Error {
                 code: "mcp_tool_error".into(),

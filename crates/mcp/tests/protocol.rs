@@ -149,10 +149,20 @@ async fn stdio_connects_and_invokes_one_tool() {
         .invoke_with_dispatch_hook(&call, &CancellationToken::new(), || ())
         .await
         .unwrap();
-    assert!(matches!(
+    // Structured fields reach the model once; the echoed text is not repeated.
+    assert_eq!(
         result.outcome(),
-        hull_core::ToolOutcome::Success { .. }
-    ));
+        &hull_core::ToolOutcome::Success {
+            content: vec![
+                hull_core::ContentBlock::Text {
+                    text: "hello from Hull".into()
+                },
+                hull_core::ContentBlock::Text {
+                    text: r#"{"capture_id":"capture-1"}"#.into()
+                },
+            ]
+        }
+    );
     assert_eq!(log_lines(&call_log), 1);
 
     session.close().await.unwrap();

@@ -257,10 +257,9 @@ async fn invoke(
     };
     let outcome = result.outcome();
     if matches!(outcome, ToolOutcome::Cancelled) {
+        // Stop the script only: a cancelled run already ends through the parent's token, and
+        // code mode's own timeout must reach the model as an error, not end the run.
         cancellation.cancel();
-        drop(state.feedback.send(Err(crate::RuntimeError::Provider(
-            hull_providers::ProviderError::Cancelled,
-        ))));
         return Err("tool was cancelled".into());
     }
     if !matches!(outcome, ToolOutcome::Error { code, .. } if code == "invalid_project_root") {
