@@ -6,6 +6,8 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | --- | --- |
 | Product | [Inbox in light mode](previews/inbox-light.png) · [Dark mode](previews/inbox-dark.png) |
 | Settings > Tools | [Light mode](previews/settings-tools-light.png) · [Dark mode](previews/settings-tools-dark.png) |
+| Settings > Instructions | [Light mode](previews/settings-instructions-light.png) · [Dark mode](previews/settings-instructions-dark.png) |
+| About and updates | [Light mode](previews/about-updates-light.png) · [Dark mode](previews/about-updates-dark.png) |
 | Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) |
 
 ## Edit a branch copy
@@ -53,6 +55,10 @@ Include before/after PNGs for the frames changed and name the page and frame in 
 "$fc" export docs/design/product.figcraft --node 98784256750 --out docs/design/previews/inbox-dark.png
 "$fc" export docs/design/product.figcraft --node 85899356349 --out docs/design/previews/settings-tools-light.png
 "$fc" export docs/design/product.figcraft --node 85899356584 --out docs/design/previews/settings-tools-dark.png
+"$fc" export docs/design/product.figcraft --node 9972914088811 --out docs/design/previews/settings-instructions-light.png
+"$fc" export docs/design/product.figcraft --node 9972914089154 --out docs/design/previews/settings-instructions-dark.png
+"$fc" export docs/design/product.figcraft --node 9972914088671 --out docs/design/previews/about-updates-light.png
+"$fc" export docs/design/product.figcraft --node 9972914088760 --out docs/design/previews/about-updates-dark.png
 "$fc" export docs/design/website.figcraft --node 12884901889 --out docs/design/previews/website-desktop.png
 "$fc" export docs/design/website.figcraft --node 12884901985 --out docs/design/previews/website-mobile.png
 ```
