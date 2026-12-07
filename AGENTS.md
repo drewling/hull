@@ -27,7 +27,8 @@ Build UI from the shared components and `theme.rs` tokens, matching the checked-
 - GPUI tests scroll with `simulate_event`, measure `debug_bounds` on a `debug_selector`, and mutate state through `window.update` with a live `VisualTestContext`. A new Runtime `ToolBackend` variant updates the exhaustive dispatch validator; check `supported_host_tool_schema` before adding JSON Schema keywords.
 - Before push run `scripts/pre-push` (format and whitespace) and a focused check or test of what you touched. CI on main is the gate. Say which checks you did not run.
 - Name branches and title PRs as `CONTRIBUTING.md` says. Open focused conventional-commit PRs that say what was deleted. For ordinary work, squash-merge the PR yourself once the checks you ran pass, unless the owner asks you to stop at the PR. If main goes red, fix forward when small, otherwise revert.
-- When the owner asks to start or work on a release, finish the checks, open the PR and leave it unmerged. An explicit request to cut or publish the release triggers [the release workflow](.claude/skills/release/SKILL.md), including tagging and publishing.
+- When the owner asks to start or work on a release, finish the checks, open the PR and leave it unmerged.
+- When the owner says "release", follow `.claude/skills/release/SKILL.md`; it is the only way anything reaches the Releases page.
 - Use worktrees under `~/.openrig/worktrees/`; delete merged branches and finished worktrees, keeping any unique work.
 
 ## Check before running

@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut and publish a Hull release. Use when the owner explicitly asks to cut or publish a release. Requests to start or work on a release stop at an open PR as described in AGENTS.md.
+description: Cut and publish a Hull release. Use whenever the owner says "release", "ship a release", "cut a build", "publish a version" or asks for the latest build on the Releases page.
 ---
 
 # Release Hull
