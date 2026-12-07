@@ -18,7 +18,8 @@ use task_result_pages::{
 };
 
 impl Store {
-    /// Returns every run for a seat with its pinned task-input artifact, oldest first.
+    /// Returns every run after the seat's last clear with its pinned task-input artifact, oldest
+    /// first. Cleared runs stay stored.
     ///
     /// The run list and input references come from one SQLite snapshot. Runtime verifies and
     /// decodes the artifact bytes outside the Store boundary.
@@ -40,6 +41,10 @@ impl Store {
                    LEFT JOIN tasks wi
                      ON wi.id=r.task_id AND wi.project_id=r.project_id
                   WHERE r.project_id IS ?1 AND r.seat_id=?2
+                    -- ponytail: a run never spans a clear, so one earlier row marks it cleared; a
+                    -- run that wrote no transcript stays listed.
+                    AND NOT EXISTS(SELECT 1 FROM transcripts t, seats s
+                                    WHERE t.run_id=r.id AND s.id=r.seat_id AND t.id<s.context_start_id)
                   ORDER BY r.rowid",
             )?;
             let rows = statement.query_map(

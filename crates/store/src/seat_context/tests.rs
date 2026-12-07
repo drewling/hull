@@ -242,7 +242,62 @@ fn clearing_or_compacting_waits_for_an_active_run() {
     assert!(matches!(
         fixture
             .store
-            .clear_transcript_context(fixture.project, fixture.seat),
+            .clear_transcript_context(Some(fixture.project), fixture.seat),
         Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
+}
+
+#[test]
+fn clearing_the_hull_chat_hides_earlier_runs_and_keeps_them_stored() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(&crate::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Before the clear".to_owned(),
+        }],
+    );
+    store
+        .append_transcript(run, AttemptId::FIRST, &message)
+        .unwrap();
+    store
+        .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
+        .unwrap();
+    assert_eq!(
+        store
+            .seat_transcript_run_sources(None, SeatId::HULL_LEAD)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    store
+        .clear_transcript_context(None, SeatId::HULL_LEAD)
+        .unwrap();
+
+    assert!(
+        store
+            .seat_transcript_run_sources(None, SeatId::HULL_LEAD)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .host_chat_history()
+            .unwrap()
+            .iter()
+            .all(|(_, transcripts)| transcripts.is_empty())
+    );
+    assert!(store.run_record(None, run).unwrap().is_some());
 }

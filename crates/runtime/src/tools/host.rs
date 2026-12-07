@@ -39,6 +39,19 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
                 "additionalProperties": false
             }),
         ),
+        schema(
+            "search_chat_history",
+            serde_json::json!({
+                "type": "object",
+                "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches; long text is trimmed around the match.",
+                "properties": {
+                    "query": {"type": "string", "minLength": 1},
+                    "seat_id": {"type": "string"}
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            }),
+        ),
         super::away_decision::schema(),
         super::project::seat_listing_schema(),
         super::ToolRegistration::project_shell(ProjectId::new())
@@ -216,6 +229,7 @@ async fn execute(
     match call.name() {
         "code_mode" => super::code_mode::execute(context, call, cancellation, native_search).await,
         "list_projects" => list_projects(runtime, (context.run.run, context.run.owner)).await,
+        "search_chat_history" => search_chat_history(runtime, &context, call).await,
         "answer_decision" => super::away_decision::answer(runtime, &context, call).await,
         "project.create_pod"
         | "project.create_seat"
@@ -393,6 +407,43 @@ async fn list_projects(runtime: &Runtime, caller: (RunId, SeatId)) -> ToolOutcom
             Err(_) => tool_error("list_failed", "The project list could not be encoded."),
         },
         Err(_) => tool_error("list_failed", "The project list could not be read."),
+    }
+}
+
+const CHAT_SEARCH_LIMIT: usize = 50;
+
+async fn search_chat_history(
+    runtime: &Runtime,
+    context: &ToolExecutionContext,
+    call: &ToolCall,
+) -> ToolOutcome {
+    let arguments = call.arguments();
+    let Some(query) = arguments.get("query").and_then(|query| query.as_str()) else {
+        return invalid_tool_arguments();
+    };
+    let query = query.to_owned();
+    let seat = match arguments.get("seat_id") {
+        None => None,
+        Some(value) => match serde_json::from_value::<SeatId>(value.clone()) {
+            Ok(seat) => Some(seat),
+            Err(_) => return invalid_tool_arguments(),
+        },
+    };
+    let project = context.run.project();
+    match runtime
+        .store_call(move |store| {
+            store.search_chat_history(project, seat, &query, CHAT_SEARCH_LIMIT)
+        })
+        .await
+    {
+        Ok((matches, truncated)) => {
+            let mut result = serde_json::json!({"matches": matches, "truncated": truncated});
+            if truncated {
+                result["hint"] = "More matches exist. Narrow the query or pass seat_id.".into();
+            }
+            crate::tools::tool_success(result.to_string())
+        }
+        Err(_) => tool_error("search_failed", "Chat history could not be searched."),
     }
 }
 
