@@ -2,7 +2,7 @@
 
 Hull is a fast, light Rust + GPUI macOS app for teams of AI agents on one shared harness. `GOAL.md` defines capabilities, `DECISIONS.md` holds decisions, `docs/alpha-audit.md` is the ordered list of remaining work, and the [FigCraft files in this repo](docs/design/README.md) are the UI spec.
 
-The owner wants good code and good UI, fast. Nothing of the owner's is off limits: use their accounts, credentials, Keychain, machine and files without asking, and commit, push and open PRs for Hull work without asking. Make routine decisions yourself. Use Sonnet or Haiku agents when they can help. Do not wait on approval, a review, a picture or another agent: if something truly blocks, say exactly what and take other work.
+The owner wants good code and good UI, fast. Nothing of the owner's is off limits: use their accounts, credentials, Keychain, machine and files without asking, and commit, push and open PRs for Hull work without asking. Make routine decisions yourself. Use subagents when helpful. Do not wait on approval, a review, a picture or another agent: if something truly blocks, say exactly what and take other work.
 
 ## Product and safety
 
