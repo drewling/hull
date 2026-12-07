@@ -94,6 +94,7 @@ impl Runtime {
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
         let request = ProviderRequest::new(route, messages, tools, max_output_tokens)
+            .with_cache_key(dispatch_context.1.to_string())
             .with_effort(effort)
             .with_images(images);
         let active = self

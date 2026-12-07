@@ -52,7 +52,7 @@ mod project_mcp_config;
 pub use host_mcp_api::{
     HostMcpEdit, HostMcpFieldPresence, HostMcpImportAction, HostMcpImportClassification,
     HostMcpImportDecision, HostMcpImportEntry, HostMcpImportPreview, HostMcpRecordedStatus,
-    HostMcpSummary, HostMcpTransport, McpFieldChange,
+    HostMcpSummary, HostMcpTestFailure, HostMcpTestResult, HostMcpTransport, McpFieldChange,
 };
 mod project_mutation;
 mod project_root;
@@ -103,6 +103,7 @@ mod tool_dispatch;
 mod tool_schema;
 mod transcript_artifacts;
 mod turn_loop;
+pub mod update;
 mod user_profile;
 mod web_fetch;
 mod web_search;

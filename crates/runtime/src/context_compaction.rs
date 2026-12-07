@@ -177,7 +177,7 @@ pub(super) fn complete_projection(
     history: &[Message],
     request_messages: &[Message],
     current_transcript_ids: &HashSet<MessageId>,
-    todo_nudge: Option<&Message>,
+    todo_nudge: Option<(&Message, MessageId)>,
 ) -> Vec<Message> {
     let request_ids = request_messages
         .iter()
@@ -205,8 +205,13 @@ pub(super) fn complete_projection(
             .cloned(),
     );
     messages.extend(history[current_history_start..].iter().cloned());
-    if let Some(nudge) = todo_nudge {
-        messages.push(nudge.clone());
+    if let Some((nudge, anchor)) = todo_nudge {
+        // Fixed behind the run's input so each tool round extends the previous request.
+        let position = messages
+            .iter()
+            .position(|message| message.id() == anchor)
+            .map_or(messages.len(), |index| index + 1);
+        messages.insert(position, nudge.clone());
     }
     messages
 }

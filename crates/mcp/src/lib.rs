@@ -236,6 +236,21 @@ impl McpError {
         }
     }
 
+    /// True when the stdio server's program does not exist.
+    #[must_use]
+    pub fn missing_executable(&self) -> bool {
+        match self {
+            Self::Caused { context, source } => {
+                context.missing_executable()
+                    || source
+                        .0
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            }
+            _ => false,
+        }
+    }
+
     fn caused(context: Self, source: impl StdError + Send + Sync + 'static) -> Self {
         Self::Caused {
             context: Box::new(context),

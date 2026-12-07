@@ -1,5 +1,6 @@
 use std::{collections::HashSet, path::Path, sync::Arc};
 
+use crate::HostMcpTestFailure;
 use hull_core::{ContentHash, ProjectId};
 use hull_mcp::{HttpHeaders, McpSession, McpToolCatalog, SessionKey, StdioServer};
 use tokio_util::sync::CancellationToken;
@@ -108,6 +109,20 @@ fn offers(patterns: &[String], name: &str) -> bool {
 /// Failure reason of an HTTP server that answered 401 and can be fixed by signing in.
 pub(crate) const SIGN_IN_NEEDED: &str = "Sign in needed";
 
+impl HostMcpTestFailure {
+    /// The redacted reason recorded for a server that failed to register.
+    fn reason(&self) -> &'static str {
+        match self {
+            Self::NeedsSignIn => SIGN_IN_NEEDED,
+            Self::CommandNotFound(_) => "MCP server command was not found.",
+            Self::InvalidConfig => "MCP server configuration is invalid.",
+            Self::TimedOut => "MCP server did not answer in time.",
+            Self::CouldNotConnect => "MCP server could not connect.",
+            Self::NoValidTools => "MCP server could not list valid tools.",
+        }
+    }
+}
+
 /// How long one server gets to start, initialize and list its tools, so a server that never
 /// answers cannot hold up every MCP change and listing.
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
@@ -141,20 +156,15 @@ pub(crate) async fn connect_mcp_servers(
         let server = registration.key.server().to_owned();
         let project = registration.key.project();
         let result = if seen.insert(registration.key.clone()) {
-            // ponytail: a timeout drops the session unclosed; RMCP kills a dropped stdio child.
-            tokio::time::timeout(
-                CONNECT_TIMEOUT,
-                connect_one(
-                    registration,
-                    shell_environment,
-                    auth_directory,
-                    cancellation.clone(),
-                ),
+            connect_with_timeout(
+                registration,
+                shell_environment,
+                auth_directory,
+                cancellation.clone(),
             )
             .await
-            .unwrap_or(Err("MCP server did not answer in time."))
         } else {
-            Err("MCP server could not connect.")
+            Err(HostMcpTestFailure::CouldNotConnect)
         };
         match result {
             Ok(entry) => connected.push(entry),
@@ -162,7 +172,7 @@ pub(crate) async fn connect_mcp_servers(
                 project,
                 McpServerFailure {
                     server,
-                    reason: reason.into(),
+                    reason: reason.reason().into(),
                 },
             )),
         }
@@ -170,25 +180,54 @@ pub(crate) async fn connect_mcp_servers(
     (connected, failures)
 }
 
+pub(crate) async fn connect_with_timeout(
+    registration: McpServerRegistration,
+    shell_environment: Option<&crate::ShellEnvironment>,
+    auth_directory: Option<&Path>,
+    cancellation: CancellationToken,
+) -> Result<ConnectedMcpServer, HostMcpTestFailure> {
+    // ponytail: a timeout drops the session unclosed; RMCP kills a dropped stdio child.
+    tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        connect_one(
+            registration,
+            shell_environment,
+            auth_directory,
+            cancellation,
+        ),
+    )
+    .await
+    .unwrap_or(Err(HostMcpTestFailure::TimedOut))
+}
+
 async fn connect_one(
     mut registration: McpServerRegistration,
     shell_environment: Option<&crate::ShellEnvironment>,
     auth_directory: Option<&Path>,
     cancellation: CancellationToken,
-) -> Result<ConnectedMcpServer, &'static str> {
+) -> Result<ConnectedMcpServer, HostMcpTestFailure> {
     let patterns = std::mem::take(&mut registration.tools);
     let session = match registration.transport {
-        McpTransportConfig::Stdio(server) => McpSession::connect_stdio(
-            registration.key,
-            server,
-            shell_environment
-                .ok_or("MCP server could not connect.")?
-                .values
-                .clone(),
-            cancellation,
-        )
-        .await
-        .map_err(|_| "MCP server could not connect.")?,
+        McpTransportConfig::Stdio(server) => {
+            let command = server.program.to_string_lossy().into_owned();
+            McpSession::connect_stdio(
+                registration.key,
+                server,
+                shell_environment
+                    .ok_or(HostMcpTestFailure::CouldNotConnect)?
+                    .values
+                    .clone(),
+                cancellation,
+            )
+            .await
+            .map_err(|error| {
+                if error.missing_executable() {
+                    HostMcpTestFailure::CommandNotFound(command)
+                } else {
+                    HostMcpTestFailure::CouldNotConnect
+                }
+            })?
+        }
         McpTransportConfig::StreamableHttp { endpoint, headers } => McpSession::connect_http(
             registration.key,
             endpoint,
@@ -199,9 +238,9 @@ async fn connect_one(
         .await
         .map_err(|error| {
             if error.needs_sign_in() {
-                SIGN_IN_NEEDED
+                HostMcpTestFailure::NeedsSignIn
             } else {
-                "MCP server could not connect."
+                HostMcpTestFailure::CouldNotConnect
             }
         })?,
     };
@@ -215,7 +254,7 @@ async fn connect_one(
         }
     }
     close_logged(std::slice::from_ref(&session)).await;
-    Err("MCP server could not list valid tools.")
+    Err(HostMcpTestFailure::NoValidTools)
 }
 
 /// Close sessions during cleanup, where the caller already has a more important error.

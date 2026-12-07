@@ -5,8 +5,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::{
-    HostMcpEdit, HostMcpFieldPresence, HostMcpRecordedStatus, HostMcpSummary, HostMcpTransport,
-    McpFieldChange, Runtime, RuntimeError,
+    HostMcpEdit, HostMcpFieldPresence, HostMcpRecordedStatus, HostMcpSummary, HostMcpTestFailure,
+    HostMcpTestResult, HostMcpTransport, McpFieldChange, Runtime, RuntimeError,
     host_mcp_registry::{HostMcpChanges, apply_host_mcp_changes, read_host_mcp_registry},
     project_mcp_config::validate_host_mcp_import,
 };
@@ -72,6 +72,56 @@ impl Runtime {
                 )
             })
             .collect()
+    }
+
+    /// Connects to a saved or built-in host server once, even if disabled, and lists the tools
+    /// seats would get. The session is closed and no live state or recorded status changes.
+    ///
+    /// # Errors
+    /// Returns an error when the registry is unavailable or has no such server; a server that
+    /// cannot connect is a successful [`HostMcpTestResult::Failed`].
+    pub async fn test_host_mcp_server(
+        &self,
+        name: String,
+    ) -> Result<HostMcpTestResult, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let directory = self.host_mcp_directory()?;
+        let registry_dir = directory.clone();
+        let mut server = self
+            .blocking_call(move || read_registry(&registry_dir))
+            .await
+            .map(crate::project_mcp_config::with_builtin_mcp_servers)?
+            .remove(&name)
+            .ok_or(RuntimeError::McpRegistryChanged)?;
+        if let Some(fields) = server.as_object_mut() {
+            fields.insert("enabled".into(), Value::Bool(true));
+        }
+        let (mut registrations, failures) =
+            crate::project_mcp_config::load_host_mcp_servers(BTreeMap::from([(name, server)]));
+        let (Some(registration), true) = (registrations.pop(), failures.is_empty()) else {
+            return Ok(HostMcpTestResult::Failed(HostMcpTestFailure::InvalidConfig));
+        };
+        let connected = crate::tools::connect_with_timeout(
+            registration,
+            self.inner.shell_environment.as_ref(),
+            Some(&crate::host_mcp_lifecycle::auth_directory(&directory)),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
+        Ok(match connected {
+            Ok(entry) => {
+                crate::tools::close_logged(std::slice::from_ref(&entry.session)).await;
+                let mut tools: Vec<_> = entry
+                    .catalog
+                    .tools
+                    .into_iter()
+                    .map(|tool| tool.name)
+                    .collect();
+                tools.sort();
+                HostMcpTestResult::Connected(tools)
+            }
+            Err(failure) => HostMcpTestResult::Failed(failure),
+        })
     }
 
     /// Adds, edits or renames a host server using the displayed revision for an edit.

@@ -272,3 +272,31 @@ fn tool_result_screenshots_reach_the_model() {
         "data:image/png;base64,aW1hZ2UgYnl0ZXM="
     );
 }
+
+#[test]
+fn anthropic_pins_the_stable_prefix_within_the_breakpoint_limit() {
+    let tool = |name: &str| ToolSchema {
+        name: name.to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(name.as_bytes()),
+    };
+    let input = request(
+        "http://localhost".to_owned(),
+        vec![
+            text_message(Role::System, "first"),
+            text_message(Role::System, "last"),
+            text_message(Role::User, "hi"),
+        ],
+        vec![tool("alpha"), tool("beta")],
+    );
+
+    let body = super::anthropic::request_body(&input).unwrap();
+    let pinned = json!({"type": "ephemeral"});
+    assert_eq!(body["cache_control"], pinned);
+    assert!(body["system"][0].get("cache_control").is_none());
+    assert_eq!(body["system"][1]["cache_control"], pinned);
+    assert!(body["tools"][0].get("cache_control").is_none());
+    assert_eq!(body["tools"][1]["cache_control"], pinned);
+    assert!(body.to_string().matches("cache_control").count() <= 4);
+}

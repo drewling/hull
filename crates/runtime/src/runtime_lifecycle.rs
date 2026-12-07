@@ -18,6 +18,15 @@ pub enum ShutdownMode {
 }
 
 impl Runtime {
+    /// Whether any Hull chat, lead or seat run is executing, so an update can wait or warn.
+    #[must_use]
+    pub fn has_active_runs(&self) -> bool {
+        self.inner
+            .active
+            .lock()
+            .map_or(true, |active| !active.is_empty())
+    }
+
     /// Returns the in-progress response for an active run, if one has started.
     #[must_use]
     pub fn live_response(&self, run: RunId) -> Option<ProvisionalOutput> {

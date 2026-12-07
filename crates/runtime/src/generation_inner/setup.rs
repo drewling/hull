@@ -157,6 +157,7 @@ async fn all_tool_schemas(
         if github_skill_install_enabled {
             schemas.push(crate::tools::skill_install::schema());
         }
+        schemas.sort_by(|left, right| left.name.cmp(&right.name));
         return Ok(schemas);
     };
     let project_has_skill = runtime
