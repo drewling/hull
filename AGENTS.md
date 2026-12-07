@@ -24,7 +24,8 @@ Build UI from the shared components and `theme.rs` tokens, matching live FigCraf
 - Tests protect user behavior or costly silent failure, not wiring. Drive Runtime APIs or view actions; no test-only production fields or `*_for_test` methods. Use `hull_runtime::testing::ScriptedProvider` and deterministic waits.
 - GPUI tests scroll with `simulate_event`, measure `debug_bounds` on a `debug_selector`, and mutate state through `window.update` with a live `VisualTestContext`. A new Runtime `ToolBackend` variant updates the exhaustive dispatch validator; check `supported_host_tool_schema` before adding JSON Schema keywords.
 - Before push run `scripts/pre-push` (format and whitespace) and a focused check or test of what you touched. CI on main is the gate. Say which checks you did not run.
-- Open focused conventional-commit PRs that say what was deleted, and squash-merge them yourself once checks you ran pass. If main goes red, fix forward when small, otherwise revert.
+- When the owner says "release", follow `.claude/skills/release/SKILL.md`; it is the only way anything reaches the Releases page.
+- Name branches and title PRs as `CONTRIBUTING.md` says. Open focused conventional-commit PRs that say what was deleted, and squash-merge them yourself once checks you ran pass. If main goes red, fix forward when small, otherwise revert.
 - Use worktrees under `~/.openrig/worktrees/`; delete merged branches and finished worktrees, keeping any unique work.
 
 ## Check before running

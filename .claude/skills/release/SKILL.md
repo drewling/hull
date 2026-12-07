@@ -1,0 +1,21 @@
+---
+name: release
+description: Cut and publish a Hull release. Use whenever the owner says "release", "ship a release", "cut a build", "publish a version" or asks for the latest build on the Releases page.
+---
+
+# Release Hull
+
+The Release workflow is the only thing that publishes to the GitHub Releases page. Main pushes never do. A release is a `v*` tag on main plus its `CHANGELOG.md` section.
+
+1. **Pick the version.** `git fetch --tags origin`, then find the last release with `git describe --tags --abbrev=0 --match 'v*' origin/main`. During alpha, bump the prerelease number (`v0.1.0-alpha.4` becomes `v0.1.0-alpha.5`). Leave alpha only when the owner says so.
+2. **Write the changelog.** Read what landed since the last tag: `git log --format=%s <last>..origin/main`, plus the "What changed" sections of the merged PRs. Add a `## vX.Y.Z-… (YYYY-MM-DD)` section at the top of `CHANGELOG.md` with `### New`, `### Improved` and `### Fixed` groups. Write for users, not for the codebase: name things a user would notice, merge related PRs into one bullet, drop refactors, tests, CI and docs, and leave out empty groups. Do not mention the data reset; the workflow adds that line itself (step 5).
+3. **Land it.** Open a `release/vX.Y.Z-…` PR titled `chore(release): vX.Y.Z-…` with only the changelog section, and squash-merge it once CI on main is green.
+4. **Tag and publish.** Tag the merge commit and run the workflow:
+   ```sh
+   git fetch origin main && git tag -a vX.Y.Z-… origin/main -m "Hull vX.Y.Z-…" && git push origin vX.Y.Z-…
+   gh workflow run release.yml -f tag=vX.Y.Z-…
+   gh run watch "$(gh run list -w Release -L 1 --json databaseId -q '.[0].databaseId')"
+   ```
+5. **Check the result.** The workflow fails if the tag is not on main or has no changelog section. If `CURRENT_SCHEMA_VERSION` in `crates/store/src/lib.rs` changed since the last tag, it adds a notice that Hull saves the old data as a backup and starts fresh. During alpha that is how a database change ships: there are no migrations. Open the release, read the notes and confirm that the zip and `SHA256SUMS.txt` are attached. Give the owner the link.
+
+Never publish a release by hand with `gh release create`, and never edit or delete an earlier release.

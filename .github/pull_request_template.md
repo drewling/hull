@@ -1,16 +1,10 @@
-## What changed
-<!-- For release notes, write concise verified user-facing bullets under ### New, ### Improved or ### Fixed; omit empty groups. Otherwise describe the change plainly. -->
+<!-- Title: type(scope): summary, e.g. fix(app): keep the Inbox selection after answering. See CONTRIBUTING.md. -->
 
-## User-visible copy
-- [ ] Every new or changed user-visible string appears in a named frame in the live "Hull · Product design" document. If no frame covers a string, update FigCraft before implementation.
-- Frame names and IDs:
-<!-- Write "None" if no user-visible copy changed. -->
+## What changed
+<!-- What users or developers will notice. Link the issue: Fixes #123. -->
 
 ## Show it
-<!-- Screenshot (name the build) or the command and its output. -->
+<!-- UI change: a screenshot from a real build. Otherwise the command you ran and its result. -->
 
 ## Deleted
-<!-- What this PR removed: code, tests, docs, tables. "Nothing" needs a reason. -->
-
-## Justification
-<!-- Only if CI's PR rules ask: GOAL <n>, and Observed failure: <issue or log link>. -->
+<!-- What this PR removed: code, tests, docs. If it adds more than it removes, say why. -->
