@@ -112,27 +112,15 @@ impl Composer {
         if !status.attachment_busy && !status.sending {
             order.push(handles.attach_file.clone());
         }
-        if config.reserve_model_status_line
-            && status.model_chip_state == ModelChipState::Unavailable
-        {
-            order.push(handles.model.clone());
-            if !status.model_status_quiet && config.provider_sign_in {
+        match self.model_focus_target() {
+            Some(ModelFocusTarget::Picker) => order.push(handles.model.clone()),
+            Some(ModelFocusTarget::ProviderSettings) => {
                 order.push(handles.provider_settings.clone());
             }
-        } else {
-            match self.model_focus_target() {
-                Some(ModelFocusTarget::Picker) => order.push(handles.model.clone()),
-                Some(ModelFocusTarget::ProviderSettings) => {
-                    order.push(handles.provider_settings.clone());
-                }
-                None => {}
-            }
+            None => {}
         }
         if status.effort.is_some() && !status.effort_saving && !status.sending {
             order.push(handles.effort.clone());
-            if let Some(focus) = &handles.effort_recovery {
-                order.push(focus.clone());
-            }
         }
         if config.show_routine {
             order.push(handles.routine.clone());
@@ -186,8 +174,6 @@ impl Composer {
             self.dictation.clone(),
         );
         let folder_focus = self.focus.open_folder.clone();
-        let effort_focus = self.focus.effort_recovery.clone();
-        let effort_identity = self.status.effort_recovery.clone();
         let recovery_focus = self.focus.recovery_actions.first().cloned();
         let recovery_identity = self
             .status
@@ -220,10 +206,7 @@ impl Composer {
                     let recovery = recovery_focus
                         .as_ref()
                         .is_some_and(|focus| focus.is_focused(window));
-                    let effort = effort_focus
-                        .as_ref()
-                        .is_some_and(|focus| focus.is_focused(window));
-                    if folder || recovery || effort {
+                    if folder || recovery {
                         window.prevent_default();
                         cx.stop_propagation();
                         // The composer may have closed before the key was delivered.
@@ -232,8 +215,6 @@ impl Composer {
                                 cx.emit(ComposerEvent::OpenFolder);
                             } else if recovery && let Some(identity) = &recovery_identity {
                                 cx.emit(ComposerEvent::RecoveryAction(0, identity.clone()));
-                            } else if effort && let Some(identity) = &effort_identity {
-                                cx.emit(ComposerEvent::RetryEffort(identity.clone()));
                             }
                         })
                         .ok();

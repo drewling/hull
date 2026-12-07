@@ -1,15 +1,7 @@
 # 760x480, HULL_CAPTURE_ATTACHMENT_READ_ERROR=1 and HULL_CAPTURE_CONFIGURED_MODEL=ready.
 # The hidden picker supplies a nonexistent scratch path; no native dialog or model turn.
 wait-for-visible Attached file: notes.md
-click-button Model: No model selected
-sleep:1000
-enter
-sleep:500
-click:200,125
-text:Can_you_review_the_attached_file?
-wait-for-input-value Message Hull = Can you review the attached file?
 click-button Attach file. Files up to 5 MiB.
 wait-for-visible Couldn’t read file. Try again.
 wait-for-visible Attached file: notes.md
-wait-for-input-value Message Hull = Can you review the attached file?
 shot attachment-read-error

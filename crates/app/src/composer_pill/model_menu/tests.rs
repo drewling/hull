@@ -52,7 +52,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 show_schedule: false,
                 show_model_chip: true,
                 provider_sign_in: true,
-                reserve_model_status_line: false,
             },
             editor,
             None,
@@ -124,47 +123,84 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
 }
 
 #[gpui::test]
-fn failed_send_recovery_stays_actionable_alongside_a_notice(cx: &mut TestAppContext) {
+fn failed_send_recovery_is_an_actionable_toast_outside_the_composer(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
-    let (view, window) = cx.add_window_view(fixture);
+    let slot = Rc::new(std::cell::RefCell::new(None));
+    let (_root, window) = cx.add_window_view({
+        let slot = slot.clone();
+        move |window, cx| {
+            let harness = cx.new(|cx| fixture(window, cx));
+            *slot.borrow_mut() = Some(harness.clone());
+            gpui_kit::base::Root::new(harness, window, cx)
+        }
+    });
+    let view = slot.borrow().clone().expect("harness");
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
             this.props.error = Some("Could not send the failed message".to_owned());
             this.props.error_action = Some("Edit");
-            this.props.notice =
-                Some("Earlier failed messages remain in the transcript.".to_owned());
             cx.notify();
         });
     });
-    window.update(|window, cx| {
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    let action = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let labels: Vec<_> = snapshots
-            .iter()
-            .filter_map(|snapshot| snapshot.label())
-            .map(str::to_owned)
-            .collect();
         assert!(
-            labels
+            snapshots
                 .iter()
-                .any(|label| label.contains("Earlier failed messages"))
+                .any(|item| item.label() == Some("Could not send the failed message")),
+            "the failure reaches the user"
         );
-        assert!(labels.iter().any(|label| label == "Edit"));
+        snapshots
+            .iter()
+            .find(|item| item.label() == Some("Edit"))
+            .expect("the toast offers Edit")
+            .bounds()
+    });
+    assert!(
+        window.debug_bounds("composer-retry").is_none(),
+        "the composer no longer draws the message or its action"
+    );
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(12));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
         assert!(
-            labels
+            gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|label| label.contains("Could not send the failed message")),
-            "the failure stays visible alongside the separate notice"
+                .any(|item| item.label() == Some("Edit")),
+            "a failure with an action stays until it is used"
         );
     });
-    let action = window.debug_bounds("composer-retry").unwrap();
-    let surface = window.debug_bounds("composer-surface").unwrap();
-    assert!(
-        action.top() >= surface.top() && action.bottom() <= surface.bottom(),
-        "failed-send recovery stays inside the composer"
-    );
     window.simulate_click(action.center(), gpui::Modifiers::default());
     window.update(|_, cx| assert!(view.read(cx).retry_requested));
+}
+
+#[gpui::test]
+fn an_attachment_does_not_make_the_composer_taller(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    let height = |window: &mut VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.debug_bounds("composer-surface").unwrap().size.height
+    };
+    let empty = height(window);
+    window.update(|_, cx| {
+        view.update(cx, |this, cx| {
+            let attachment = std::sync::Arc::new(crate::runtime_data::PendingAttachment {
+                display_name: "notes.txt".to_owned(),
+                contents: crate::runtime_data::AttachmentContent::File(b"notes".to_vec()),
+            });
+            this.props.attachment_name = Some(attachment.display_name.clone());
+            this.props.attachment_identity = Some(attachment);
+            cx.notify();
+        });
+    });
+    assert_eq!(height(window), empty);
 }
 
 fn assert_navigation_skips_disabled_routes(

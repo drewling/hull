@@ -11,6 +11,18 @@ use std::sync::{
 use tempfile::TempDir;
 use tokio::sync::Notify;
 
+/// Composer messages reach the toast layer one turn after the render that finds them.
+pub(super) fn settle_toasts(window: &mut gpui::VisualTestContext) {
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    // Let the toast finish entering so its bounds are where a click lands.
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+}
+
 pub(crate) fn diagnostic(view: &SeatView, cx: &gpui::App) -> String {
     let current_run = match &view.current_run {
         Ok(Some(_)) => "present",
@@ -95,6 +107,29 @@ impl Render for SeatViewFocusHarness {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().size_full().flex().flex_col().child(self.view.clone())
     }
+}
+
+/// A seat view inside a `Root`, the host of the toast layer that carries composer messages.
+pub(super) fn add_rooted_seat<'a>(
+    test_cx: &'a mut gpui::TestAppContext,
+    build: impl FnOnce(&mut Window, &mut gpui::App) -> Entity<SeatView>,
+) -> (Entity<SeatView>, &'a mut gpui::VisualTestContext) {
+    let (root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = build(window, cx);
+        let harness = cx.new(|_| SeatViewFocusHarness { view });
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let view = window.update(|_, cx| {
+        root.read(cx)
+            .view()
+            .clone()
+            .downcast::<SeatViewFocusHarness>()
+            .unwrap()
+            .read(cx)
+            .view
+            .clone()
+    });
+    (view, window)
 }
 
 pub(crate) mod catalog;

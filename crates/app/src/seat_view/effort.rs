@@ -10,7 +10,6 @@ struct EffortSaveNotice;
 pub(super) struct EffortSaveFailure {
     route: RouteId,
     effort: Option<ProviderEffort>,
-    dismissed: bool,
     identity: Rc<()>,
 }
 
@@ -82,7 +81,6 @@ impl SeatView {
         let replacement = Rc::new(EffortSaveFailure {
             route: failure.route.clone(),
             effort: failure.effort.clone(),
-            dismissed: failure.dismissed,
             identity: Rc::new(()),
         });
         let key = ("effort", cx.entity_id());
@@ -106,11 +104,7 @@ impl SeatView {
     }
 
     pub(super) fn restore_effort_retry_toast(&self, cx: &mut Context<Self>) {
-        let Some(failure) = self
-            .effort_retry
-            .clone()
-            .filter(|failure| !failure.dismissed)
-        else {
+        let Some(failure) = self.effort_retry.clone() else {
             return;
         };
         let handle = self.window_handle;
@@ -148,29 +142,35 @@ impl SeatView {
             return;
         }
         let target = self.target;
-        let dismiss_view = cx.weak_entity();
-        let dismiss_failure = failure.clone();
+        let view = cx.weak_entity();
+        let (retry_view, retry_identity) = (view.clone(), failure.identity.clone());
         window.push_toast(
             Notice::error()
                 .id1::<EffortSaveNotice>(("effort", cx.entity_id()))
                 .message("Couldn’t save reasoning effort.")
+                .sticky()
+                .action(move |_, _| {
+                    let (view, identity) = (retry_view.clone(), retry_identity.clone());
+                    crate::theme::toast_retry("retry-effort-save")
+                        .accessibility_label("Retry saving effort")
+                        .on_click(move |_, window, cx| {
+                            // The seat can close before the toast is used.
+                            drop(view.update(cx, |view, cx| {
+                                view.retry_effort_save(&identity, window, cx);
+                            }));
+                        })
+                })
                 .with_dismiss("dismiss-effort-save")
                 .on_dismiss(move |_, cx| {
                     // The seat can close before the toast is dismissed.
-                    drop(dismiss_view.update(cx, |view, cx| {
-                        if view.active
-                            && view.target == target
+                    drop(view.update(cx, |view, cx| {
+                        if view.target == target
                             && view
                                 .effort_retry
                                 .as_ref()
-                                .is_some_and(|current| Rc::ptr_eq(current, &dismiss_failure))
+                                .is_some_and(|current| Rc::ptr_eq(current, &failure))
                         {
-                            view.effort_retry = Some(Rc::new(EffortSaveFailure {
-                                route: dismiss_failure.route.clone(),
-                                effort: dismiss_failure.effort.clone(),
-                                dismissed: true,
-                                identity: Rc::new(()),
-                            }));
+                            view.effort_retry = None;
                             cx.notify();
                         }
                     }));
@@ -217,7 +217,6 @@ impl SeatView {
                     let failure = Rc::new(EffortSaveFailure {
                         route: route.clone(),
                         effort,
-                        dismissed: false,
                         identity: Rc::new(()),
                     });
                     view.effort_retry = Some(failure.clone());
