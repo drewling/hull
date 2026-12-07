@@ -52,6 +52,7 @@ impl RenderOnce for DialogFooter {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         // Mirrored in RTL: the primary action stays on the end edge.
         h_flex()
+            .key_context("DialogFooter")
             .flex_row_dir(cx)
             .gap_2()
             .justify_flex_end()

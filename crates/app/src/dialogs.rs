@@ -381,4 +381,104 @@ mod tests {
         assert!(height(window).is_none(), "dialog is gone after its exit");
         assert!(!draft.get(), "state was cleared after the exit");
     }
+    #[gpui::test]
+    fn enter_activates_the_focused_dialog_button(cx: &mut gpui::TestAppContext) {
+        use gpui::{KeyDownEvent, KeyUpEvent, ParentElement as _};
+        use std::{cell::Cell, rc::Rc};
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(false);
+        });
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host);
+            gpui_component::Root::new(host, window, cx)
+        });
+        let clicks = Rc::new(Cell::new(0));
+        let count = clicks.clone();
+        window.update(|window, cx| {
+            window.open_dialog(cx, move |dialog, _, cx| {
+                let count = count.clone();
+                dialog
+                    .title("Add")
+                    .child(div().h(px(40.)))
+                    .footer(
+                        crate::components::dialog_footer(cx).child(
+                            crate::components::action_button(
+                                "save",
+                                crate::components::ActionVariant::Primary,
+                                crate::components::ActionSize::Default,
+                            )
+                            .label("Save")
+                            .on_click(move |_, _, _| count.set(count.get() + 1)),
+                        ),
+                    )
+                    .on_ok(|_, _, _| false)
+            });
+        });
+        window
+            .executor()
+            .advance_clock(*gpui_component::dialog::ANIMATION_DURATION);
+        let focused = |window: &mut gpui::VisualTestContext| {
+            window.update(|window, _| {
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() == Some("Save") && item.focused() == Some(true))
+            })
+        };
+        for _ in 0..8 {
+            if focused(window) {
+                break;
+            }
+            window.update(|window, cx| {
+                window.focus_next(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        assert!(focused(window), "Save is keyboard focusable");
+        let keystroke = crate::keymap::parse_chord("enter").unwrap();
+        window.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        window.simulate_event(KeyUpEvent { keystroke });
+        assert_eq!(clicks.get(), 1, "Enter activates the focused button once");
+    }
+    #[gpui::test]
+    fn enter_with_no_button_focused_runs_the_default_action(cx: &mut gpui::TestAppContext) {
+        use gpui::ParentElement as _;
+        use std::{cell::Cell, rc::Rc};
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(false);
+        });
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host);
+            gpui_component::Root::new(host, window, cx)
+        });
+        let confirmed = Rc::new(Cell::new(0));
+        let count = confirmed.clone();
+        window.update(|window, cx| {
+            window.open_dialog(cx, move |dialog, _, _| {
+                let count = count.clone();
+                dialog
+                    .title("Rename")
+                    .child(div().h(px(40.)))
+                    .on_ok(move |_, _, _| {
+                        count.set(count.get() + 1);
+                        true
+                    })
+            });
+        });
+        window
+            .executor()
+            .advance_clock(*gpui_component::dialog::ANIMATION_DURATION);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.simulate_keystrokes("enter");
+        assert_eq!(
+            confirmed.get(),
+            1,
+            "Return confirms the dialog's default action"
+        );
+    }
 }
