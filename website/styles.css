@@ -107,8 +107,12 @@ h1 { font-size: 76px; line-height: 1.1; font-weight: 600; letter-spacing: -0.025
     0 1px 2px rgb(24 24 27 / .06),
     0 18px 44px -10px rgb(24 24 27 / .22);
   font-size: 15px; font-weight: 500; line-height: 1.35;
-  animation: pop .6s cubic-bezier(.2, .8, .2, 1) both, drift 6s ease-in-out infinite alternate;
+  animation: drift 6s ease-in-out infinite alternate;
+  opacity: 0; transform: translateY(16px) scale(.94);
+  transition: opacity .5s ease, transform .6s cubic-bezier(.3, 1.4, .5, 1);
 }
+.card.in { opacity: 1; transform: none; }
+html:not(.js) .card { opacity: 1; transform: none; }
 .card::before {
   /* gradient rim: bright top-left edge fading to a faint lower-right one */
   content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; z-index: -1;
@@ -122,11 +126,10 @@ h1 { font-size: 76px; line-height: 1.1; font-weight: 600; letter-spacing: -0.025
   background: linear-gradient(180deg, rgb(255 255 255 / .55), transparent); opacity: .6; pointer-events: none;
 }
 .card-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
-.card-meta i { width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
-.c1 { left: 210px; top: 300px; animation-delay: .9s, 1.5s; }
-.c2 { right: 60px; top: 150px; animation-delay: 1.02s, 0s; }
-.c3 { right: 24px; top: 610px; width: 320px; animation-delay: 1.14s, .8s; }
-@keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.96); } }
+.seat svg { display: block; width: 14px; height: 14px; fill: none; stroke: var(--tone); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.c1 { left: 210px; top: 300px; animation-delay: -1.5s; }
+.c2 { right: 60px; top: 150px; }
+.c3 { right: 24px; top: 610px; width: 320px; animation-delay: -3s; }
 @keyframes drift { to { translate: 0 -4px; } }
 
 /* Entrance */
