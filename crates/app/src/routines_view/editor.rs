@@ -323,7 +323,9 @@ impl RoutinesView {
                     })
                     .content(move |content, _window, app| {
                         match content_view.update(app, |view, cx| {
-                            if view.editor_dialog.as_ref().is_some_and(|(owner, current)| {
+                            // A closed editor keeps its content while the dialog leaves; only a
+                            // newer editor dialog takes the content away.
+                            if view.editor_dialog.as_ref().is_none_or(|(owner, current)| {
                                 owner.as_ref() == Some(&content_owner)
                                     && Rc::ptr_eq(current, &content_intent)
                             }) {
@@ -442,12 +444,21 @@ impl RoutinesView {
             draft.instruction_editable = self.instruction_editable;
         }
         self.editor_open = false;
+        // The dialog shows the routine it edits while it leaves, so that clears after the exit.
+        let clear_edit = |view: &mut Self, cx: &mut Context<Self>| {
+            view.editing = None;
+            view.edit_base_state = EditBaseState::Current;
+            view.editor_error = None;
+            cx.notify();
+        };
         if let Some((Some(owner), _)) = self.editor_dialog.take() {
-            window.close_owned_dialog(&owner, cx);
+            let weak = cx.weak_entity();
+            window.close_owned_dialog_then(&owner, cx, move |_, cx| {
+                weak.update(cx, clear_edit).ok();
+            });
+        } else {
+            clear_edit(self, cx);
         }
-        self.editing = None;
-        self.edit_base_state = EditBaseState::Current;
-        self.editor_error = None;
         if let Some(EditorReturnTarget::Focus(focus)) = self.editor_return.take()
             && self.editor_focus.contains_focused(window, cx)
         {
