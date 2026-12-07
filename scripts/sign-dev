@@ -11,6 +11,7 @@ for binary in "$@"; do
             codesign --force --timestamp=none --sign "$identity" --identifier com.hull.desktop.app \
                 --entitlements "$(dirname "$0")/macos/Hull.entitlements" "$binary"
             ;;
+        cua-driver) codesign --force --timestamp=none --sign "$identity" --identifier com.hull.desktop.cua-driver "$binary" ;;
         hull-app) codesign --force --timestamp=none --sign "$identity" --identifier com.hull.desktop.app "$binary" ;;
         # The CLI shares the app identity so signed-identity behaviour matches the app.
         *) codesign --force --timestamp=none --sign "$identity" --identifier com.hull.desktop.app "$binary" ;;

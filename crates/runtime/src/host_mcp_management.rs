@@ -170,6 +170,14 @@ impl Runtime {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
             let saved = registry.get(&name).cloned();
+            // A built-in keeps only its switch, so its bundled driver path never goes stale.
+            if listed.get(&name) != saved.as_ref()
+                && saved
+                    .as_ref()
+                    .is_none_or(|server| server.get("command").is_none())
+            {
+                replacement = serde_json::json!({ "enabled": enabled });
+            }
             Ok(HostMcpChanges::from([(name, (saved, Some(replacement)))]))
         })
         .await

@@ -1,7 +1,11 @@
 use hull_core::ContentHash;
 use hull_mcp::{HttpHeaders, StdioServer};
 use serde::Deserialize;
-use std::{collections::BTreeMap, ffi::OsString, path::Path};
+use std::{
+    collections::BTreeMap,
+    ffi::{OsString, c_void},
+    path::{Path, PathBuf},
+};
 use thiserror::Error;
 
 use crate::{McpServerFailure, McpServerRegistration};
@@ -40,8 +44,12 @@ struct ProjectMcpServer {
     tools: Vec<String>,
 }
 
-/// Cua Driver's install location; its macOS permissions belong to this app bundle.
-const CUA_DRIVER: &str = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
+/// Hull ships Cua Driver beside its own executable and runs it in embedded mode, so macOS
+/// attributes its Accessibility and Screen Recording use to Hull and the driver never prompts.
+fn cua_driver() -> Option<PathBuf> {
+    let driver = std::env::current_exe().ok()?.with_file_name("cua-driver");
+    driver.is_file().then_some(driver)
+}
 const CUA_BROWSER_TOOLS: [&str; 3] = ["browser_*", "get_browser_state", "page"];
 
 /// The host MCP servers from `mcp.json`.
@@ -51,12 +59,16 @@ pub(crate) fn host_mcp_servers(
     let servers =
         with_builtin_mcp_servers(crate::host_mcp_registry::read_host_mcp_registry(data_dir)?);
     let computer_use = &servers.get("computer-use").cloned().unwrap_or_default();
-    if computer_use["command"] == CUA_DRIVER && computer_use["enabled"] != false {
-        static INSTALL: std::sync::Once = std::sync::Once::new();
+    if let Some(driver) = cua_driver()
+        && computer_use["command"] == driver.to_string_lossy().as_ref()
+        && computer_use["enabled"] != false
+    {
+        static SETUP: std::sync::Once = std::sync::Once::new();
         let data_dir = data_dir.to_owned();
-        INSTALL.call_once(|| {
+        SETUP.call_once(|| {
             std::thread::spawn(move || {
-                if let Err(error) = install_cua_perception(&data_dir) {
+                request_screen_access();
+                if let Err(error) = install_cua_perception(&driver, &data_dir) {
                     tracing::warn!(%error, "could not install Cua Perception");
                 }
             });
@@ -65,14 +77,60 @@ pub(crate) fn host_mcp_servers(
     Ok(load_host_mcp_servers(servers))
 }
 
-/// The pinned signed Cua Perception release for Apple silicon. The driver checks the catalog's
+/// Asks macOS, in Hull's name, for the Accessibility and Screen Recording access the built-in
+/// computer-use server needs. Each call returns at once; macOS shows its own prompt only while
+/// access is undecided, and the user answers it in System Settings.
+fn request_screen_access() {
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        static kAXTrustedCheckOptionPrompt: *const c_void;
+        fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFBooleanTrue: *const c_void;
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+        fn CFDictionaryCreate(
+            allocator: *const c_void,
+            keys: *const *const c_void,
+            values: *const *const c_void,
+            count: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> *const c_void;
+        fn CFRelease(object: *const c_void);
+    }
+    // SAFETY: documented CoreFoundation and ApplicationServices calls; the dictionary is
+    // released after the call that borrows it.
+    unsafe {
+        let options = CFDictionaryCreate(
+            std::ptr::null(),
+            &kAXTrustedCheckOptionPrompt,
+            &kCFBooleanTrue,
+            1,
+            &kCFTypeDictionaryKeyCallBacks,
+            &kCFTypeDictionaryValueCallBacks,
+        );
+        AXIsProcessTrustedWithOptions(options);
+        CFRelease(options);
+        if !CGPreflightScreenCaptureAccess() {
+            CGRequestScreenCaptureAccess();
+        }
+    }
+}
+
+/// The pinned signed Cua Perception release. Hull ships for Apple silicon only. The driver checks the catalog's
 /// signature and the archive's hashes before it installs anything.
 const CUA_PERCEPTION: &str = "https://github.com/trycua/cua/releases/download/cua-perception-v0.2.1/cua-perception-0.2.1-aarch64-apple-darwin";
 
 /// Installs Cua Perception, the local screenshot parser behind computer-use's
 /// `parse_visual_regions`, once per launch when it is missing. ponytail: one attempt per launch
 /// and no progress UI; the tool reports `not_installed` until it lands.
-fn install_cua_perception(data_dir: &Path) -> Result<(), String> {
+fn install_cua_perception(driver: &Path, data_dir: &Path) -> Result<(), String> {
+    let driver = &*driver.to_string_lossy();
     let run = |program: &str, args: &[&str]| {
         std::process::Command::new(program)
             .args(args)
@@ -86,11 +144,8 @@ fn install_cua_perception(data_dir: &Path) -> Result<(), String> {
                 }
             })
     };
-    let status = run(
-        CUA_DRIVER,
-        &["extension", "status", "cua-perception", "--json"],
-    )?;
-    if !cfg!(target_arch = "aarch64") || status.contains("\"installed\": true") {
+    let status = run(driver, &["extension", "status", "cua-perception", "--json"])?;
+    if status.contains("\"installed\": true") {
         return Ok(());
     }
     let directory = data_dir.join("cua-perception");
@@ -120,7 +175,7 @@ fn install_cua_perception(data_dir: &Path) -> Result<(), String> {
         }
         let catalog = catalog.to_string_lossy();
         run(
-            CUA_DRIVER,
+            driver,
             &[
                 "extension",
                 "install",
@@ -138,35 +193,41 @@ fn install_cua_perception(data_dir: &Path) -> Result<(), String> {
     result
 }
 
-/// Adds the built-in `computer-use` and `browser-use` servers when Cua Driver is installed.
-/// An `mcp.json` entry with the same name replaces a built-in, so turning one off in
-/// Settings writes that entry with `"enabled": false`.
+/// Adds the built-in `computer-use` and `browser-use` servers, both run by the bundled Cua
+/// Driver. An `mcp.json` entry with a command or URL under the same name replaces a built-in;
+/// the Settings switch saves only `{"enabled": …}`, which keeps the built-in and its current
+/// driver path.
 pub(crate) fn with_builtin_mcp_servers(
     mut servers: BTreeMap<String, serde_json::Value>,
 ) -> BTreeMap<String, serde_json::Value> {
-    // ponytail: the driver reaches its daemon through a socket under this cache folder, which
-    // its first run creates. Without it `cua-driver mcp` waits 10 s per server and stalls
-    // startup, so the built-ins appear once the user has run Cua Driver (its installer does).
-    if let Some(home) = std::env::home_dir()
-        && Path::new(CUA_DRIVER).is_file()
-        && home.join("Library/Caches/cua-driver").is_dir()
-    {
-        for (name, tools) in [
-            (
-                "computer-use",
-                CUA_BROWSER_TOOLS.map(|tool| format!("!{tool}")),
-            ),
-            ("browser-use", CUA_BROWSER_TOOLS.map(str::to_owned)),
-        ] {
-            servers.entry(name.to_owned()).or_insert_with(|| {
+    let driver = cua_driver();
+    for (name, tools) in [
+        (
+            "computer-use",
+            CUA_BROWSER_TOOLS.map(|tool| format!("!{tool}")),
+        ),
+        ("browser-use", CUA_BROWSER_TOOLS.map(str::to_owned)),
+    ] {
+        let saved = servers.remove(name);
+        if let Some(server) = &saved
+            && (server.get("command").is_some() || server.get("url").is_some())
+        {
+            servers.insert(name.to_owned(), server.clone());
+        } else if let Some(driver) = &driver
+            && let Some(home) = std::env::home_dir()
+        {
+            let enabled = saved.and_then(|server| server.get("enabled").cloned());
+            servers.insert(
+                name.to_owned(),
                 serde_json::json!({
-                    "command": CUA_DRIVER,
-                    "args": ["mcp"],
+                    "command": driver,
+                    "args": ["mcp", "--embedded", "--direct", "--host-bundle-id", "com.hull.desktop.app"],
                     "cwd": home,
-                    "env": {"CUA_DRIVER_RS_TELEMETRY_ENABLED": "0"},
+                    "env": {"CUA_DRIVER_EMBEDDED": "1", "CUA_DRIVER_RS_TELEMETRY_ENABLED": "0"},
                     "tools": tools,
-                })
-            });
+                    "enabled": enabled.unwrap_or(true.into()),
+                }),
+            );
         }
     }
     servers

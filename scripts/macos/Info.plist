@@ -26,6 +26,8 @@
 	<string>26.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Hull's computer and browser use control other apps only when an agent you run asks to.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Hull uses the microphone only after you choose to start voice capture. Audio is processed on this Mac.</string>
 </dict>
