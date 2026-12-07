@@ -11,9 +11,8 @@ use gpui_component::{
 use hull_runtime::HostMcpTransport;
 
 use super::{McpSettingsView, editor::McpEditor};
-use crate::{
-    components::{ActionSize, ActionVariant, action_button},
-    theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, RELAXED_LINE_HEIGHT, spacing},
+use crate::theme::{
+    ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, RELAXED_LINE_HEIGHT, spacing,
 };
 
 pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSettingsView>) {
@@ -34,34 +33,29 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
         let close_context = context.clone();
         let save_weak = weak.clone();
         let save_context = context.clone();
+        let save = crate::components::DefaultAction::new(valid, move |window, app| {
+            if !save_context.is_cancelled() {
+                drop(save_weak.update(app, |view, cx| {
+                    let same = view.editor.as_ref().is_some_and(|editor| {
+                        std::rc::Rc::ptr_eq(&editor.intent, &intent)
+                            && editor.payload(cx).ok() == payload
+                    });
+                    if same && !view.restart_required {
+                        view.save_editor(window, cx);
+                    }
+                }));
+            }
+        });
         let footer = crate::components::dialog_footer(app)
             .child(crate::components::dialog_close_action("Cancel", busy))
             .child(
-                action_button(
-                    "mcp-editor-save",
-                    ActionVariant::Primary,
-                    ActionSize::Default,
-                )
-                .label(if view.error.is_some() {
-                    "Retry"
-                } else {
-                    "Add server"
-                })
-                .accessibility_label("Confirm add server")
-                .disabled(!valid)
-                .on_click(move |_, window, app| {
-                    if !save_context.is_cancelled() {
-                        drop(save_weak.update(app, |view, cx| {
-                            let same = view.editor.as_ref().is_some_and(|editor| {
-                                std::rc::Rc::ptr_eq(&editor.intent, &intent)
-                                    && editor.payload(cx).ok() == payload
-                            });
-                            if same && !view.restart_required {
-                                view.save_editor(window, cx);
-                            }
-                        }));
-                    }
-                }),
+                save.button("mcp-editor-save")
+                    .label(if view.error.is_some() {
+                        "Retry"
+                    } else {
+                        "Add server"
+                    })
+                    .accessibility_label("Confirm add server"),
             );
         dialog
             .title("Add MCP server")
@@ -77,7 +71,7 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
                 app,
             ))
             .footer(footer)
-            .on_ok(|_, _, _| false)
+            .on_ok(save.confirm())
             .on_close(move |_, _, app| {
                 if !close_context.is_cancelled() {
                     drop(close_weak.update(app, |view, cx| view.close_draft(cx)));

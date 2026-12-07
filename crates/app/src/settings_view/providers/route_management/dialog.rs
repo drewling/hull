@@ -91,13 +91,11 @@ fn configured_add_dialog(
     let title = display.provider.map_or("Add provider", setup_title);
     let mut footer = crate::components::dialog_footer(app)
         .child(crate::components::dialog_close_action("Cancel", false));
+    let mut confirm = None;
     if display.provider.is_some() {
-        footer = footer.child(render_submit_action(
-            &display,
-            enabled,
-            weak_content.clone(),
-            app,
-        ));
+        let (button, action) = render_submit_action(&display, enabled, weak_content.clone(), app);
+        footer = footer.child(button);
+        confirm = Some(action);
     }
     dialog
         .title(title)
@@ -105,7 +103,11 @@ fn configured_add_dialog(
         .content(move |content, _window, app| {
             render_add_content(content, &display, weak_content.clone(), app)
         })
-        .on_ok(|_, _, _| false)
+        .on_ok(move |event, window, app| {
+            confirm
+                .as_ref()
+                .is_some_and(|action| action.confirm()(event, window, app))
+        })
         .footer(footer)
         .on_close(move |_, window, app| {
             weak_close
@@ -176,7 +178,7 @@ fn render_submit_action(
     enabled: bool,
     weak: gpui::WeakEntity<SettingsView>,
     cx: &mut App,
-) -> Button {
+) -> (Button, crate::components::DefaultAction) {
     let can_submit = if display.models.is_empty() {
         setup_fields_present(display, cx)
     } else {
@@ -190,22 +192,7 @@ fn render_submit_action(
         .map(|(focus, _, _)| focus.clone());
     let checking = display.models.is_empty();
     let rendered_enabled = enabled && !display.previewing && can_submit;
-    crate::components::action_button(
-        "provider-add-submit",
-        crate::components::ActionVariant::Primary,
-        crate::components::ActionSize::Default,
-    )
-    .label(submit_label(display))
-    .accessibility_label(if display.previewing {
-        "Checking…"
-    } else if display.models.is_empty() {
-        "Check provider models"
-    } else {
-        "Add selected provider route"
-    })
-    .when(display.previewing, |button| button.role(gpui::Role::Status))
-    .disabled(!rendered_enabled)
-    .on_click(move |_, window, app| {
+    let action = crate::components::DefaultAction::new(rendered_enabled, move |window, app| {
         let should_close = weak
             .update(app, |view, cx| {
                 let management = &mut view.provider_profiles.route_management;
@@ -240,7 +227,19 @@ fn render_submit_action(
                 .ok();
             });
         }
-    })
+    });
+    let button = action
+        .button("provider-add-submit")
+        .label(submit_label(display))
+        .accessibility_label(if display.previewing {
+            "Checking…"
+        } else if display.models.is_empty() {
+            "Check provider models"
+        } else {
+            "Add selected provider route"
+        })
+        .when(display.previewing, |button| button.role(gpui::Role::Status));
+    (button, action)
 }
 
 fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) -> AnyElement {
