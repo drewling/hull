@@ -82,7 +82,7 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "$TAG" origin/main || { echo "$TAG is not on main." >&2; exit 1; }
           # The changelog section is the release notes; a release without one does not publish.
-          awk -v h="## $TAG" '$0 == h || index($0, h " ") == 1 {on = 1; next} on && /^## / {exit} on' CHANGELOG.md > "$RUNNER_TEMP/changes.md"
+          awk -v h="## $TAG" '$0 == h || index($0, h " ") == 1 {on = 1; next} on && /^## / {exit} on && (seen || NF) {seen = 1; print}' CHANGELOG.md > "$RUNNER_TEMP/changes.md"
           grep -q '[^[:space:]]' "$RUNNER_TEMP/changes.md" || { echo "CHANGELOG.md has no section for $TAG." >&2; exit 1; }
           previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)
           schema() { git show "$1:crates/store/src/lib.rs" | sed -nE 's/^pub const CURRENT_SCHEMA_VERSION: i64 = ([0-9]+);$/\1/p'; }
