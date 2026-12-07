@@ -1833,6 +1833,12 @@ pub(crate) mod tests {
         cx.background_executor
             .advance_clock(*ANIMATION_DURATION + Duration::from_millis(1));
         frame(cx);
+        assert!(
+            cx.debug_bounds("focus-ring").is_none(),
+            "a dialog opened without the keyboard shows no ring on its focused input"
+        );
+        cx.simulate_keystrokes("left");
+        frame(cx);
         let ring = cx
             .debug_bounds("focus-ring")
             .expect("the focused input draws its ring");
