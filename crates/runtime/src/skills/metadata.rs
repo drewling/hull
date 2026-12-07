@@ -72,22 +72,66 @@ pub(super) fn read_frontmatter(
         return Err(MetadataReadError::MissingFrontmatter);
     };
     let definition_hash = ContentHash::sha256(content.as_bytes());
-    let frontmatter =
-        serde_yaml_ng::from_str(yaml).map_err(|error| MetadataReadError::Invalid {
-            name: recover_name(yaml),
+    let frontmatter = parse_frontmatter(yaml).map_err(|error| match error {
+        Some(error) => MetadataReadError::Invalid {
+            name: plain_value(yaml, "name")
+                .filter(|name| valid_name(name))
+                .map(str::to_owned),
             line: error
                 .location()
                 .map(|location| location.line().saturating_add(1)),
-        })?;
+        },
+        None => MetadataReadError::Invalid {
+            name: plain_value(yaml, "name")
+                .filter(|name| valid_name(name))
+                .map(str::to_owned),
+            line: None,
+        },
+    })?;
     Ok((frontmatter, definition_hash))
 }
 
-fn recover_name(yaml: &str) -> Option<String> {
-    let name = yaml.lines().find_map(|line| {
+fn plain_value<'a>(yaml: &'a str, key: &str) -> Option<&'a str> {
+    yaml.lines().find_map(|line| {
+        let (candidate, value) = line.split_once(':')?;
+        let value = value.trim();
+        let unquoted = ['"', '\'']
+            .into_iter()
+            .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote));
+        (candidate == key).then(|| unquoted.unwrap_or(value))
+    })
+}
+
+fn parse_frontmatter(yaml: &str) -> Result<Frontmatter, Option<serde_yaml_ng::Error>> {
+    match serde_yaml_ng::from_str(yaml) {
+        Ok(frontmatter) => Ok(frontmatter),
+        // Claude Code reads unquoted values such as `description: Modes: (1) ...`, so do the same.
+        Err(error) => quote_plain_description(yaml)
+            .and_then(|yaml| serde_yaml_ng::from_str(&yaml).ok())
+            .ok_or(Some(error)),
+    }
+}
+
+fn quote_plain_description(yaml: &str) -> Option<String> {
+    let mut quoted = String::new();
+    let mut found = false;
+    for line in yaml.split_inclusive('\n') {
         let (key, value) = line.split_once(':')?;
-        (key.trim() == "name").then(|| value.trim().trim_matches(['"', '\'']))
-    })?;
-    valid_name(name).then(|| name.to_owned())
+        if key == "description" {
+            let value = value.trim_end_matches(['\r', '\n']).trim();
+            if value.starts_with(['"', '\'', '[', '{']) {
+                return None;
+            }
+            quoted.push_str(key);
+            quoted.push_str(": ");
+            quoted.push_str(&serde_json::to_string(value).ok()?);
+            quoted.push('\n');
+            found = true;
+        } else {
+            quoted.push_str(line);
+        }
+    }
+    found.then_some(quoted)
 }
 
 pub(super) fn read_skill_body(
@@ -119,8 +163,7 @@ pub(super) fn parse_skill_body<'a>(
     expected_name: &str,
 ) -> Result<&'a str, SkillLoadError> {
     let (frontmatter, body) = split_frontmatter(content).ok_or(SkillLoadError::Changed)?;
-    let metadata: Frontmatter =
-        serde_yaml_ng::from_str(frontmatter).map_err(|_| SkillLoadError::Changed)?;
+    let metadata = parse_frontmatter(frontmatter).map_err(|_| SkillLoadError::Changed)?;
     if metadata.name.as_deref() != Some(expected_name)
         || metadata.description.as_deref().is_none_or(str::is_empty)
     {
@@ -170,4 +213,45 @@ pub(super) fn valid_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
         && !name.starts_with('-')
         && !name.ends_with('-')
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unquoted_colon_in_description_still_loads() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let path = directory.path().join("SKILL.md");
+        std::fs::write(
+            &path,
+            "---\nname: rory\ndescription: Four modes: (1) reframe \"this\"\n---\nbody",
+        )
+        .unwrap();
+        let (frontmatter, _) = super::read_frontmatter(&path).unwrap();
+        assert_eq!(frontmatter.name.as_deref(), Some("rory"));
+        assert_eq!(
+            frontmatter.description.as_deref(),
+            Some("Four modes: (1) reframe \"this\"")
+        );
+        assert_eq!(
+            super::parse_skill_body(
+                "---\nname: rory\ndescription: Four modes: (1) reframe \"this\"\n---\nbody",
+                "rory"
+            )
+            .unwrap(),
+            "body"
+        );
+    }
+
+    #[test]
+    fn fallback_keeps_other_frontmatter_fields_typed() {
+        let metadata = super::parse_frontmatter(
+            "name: rory\ndescription: Four modes: (1) reframe\ndisable-model-invocation: true # opt out",
+        )
+        .unwrap();
+        assert!(metadata.disable_model_invocation);
+        assert!(super::parse_frontmatter(
+            "name: rory\ndescription: Four modes: (1) reframe\ndisable-model-invocation: not-a-bool"
+        )
+        .is_err());
+    }
 }

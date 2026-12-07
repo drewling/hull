@@ -22,7 +22,12 @@ pub enum PaletteCommandId {
     OpenHull,
     OpenInbox,
     OpenSettings,
-    OpenShortcuts,
+    OpenSettingsPage(crate::settings_view::SettingsPage),
+    OpenAwayBriefing,
+    FindInChat,
+    ToggleAway,
+    BrowseProjectFiles,
+    Dictate,
     OpenRoutines,
     OpenUserModel,
     NewWork,
@@ -80,6 +85,9 @@ pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &Key
             PaletteCommandId::OpenInbox => Some(ActionId::OpenInbox),
             PaletteCommandId::OpenSettings => Some(ActionId::OpenSettings),
             PaletteCommandId::NewWork => Some(ActionId::NewWork),
+            PaletteCommandId::OpenAwayBriefing => Some(ActionId::OpenAwayBriefing),
+            PaletteCommandId::FindInChat => Some(ActionId::FindInChat),
+            PaletteCommandId::Dictate => Some(ActionId::Dictate),
             _ => None,
         };
         if let Some(action) = action {
@@ -123,12 +131,13 @@ pub fn app_palette_results(
     let selected_seat =
         selected_seat_id.and_then(|id| snapshot.seats.iter().find(|seat| seat.seat == id));
     let no_project = snapshot.project_name.is_none();
-    let runtime_unavailable = Availability::Unavailable(if no_project {
-        NO_PROJECT_REASON.to_owned()
-    } else {
-        "Connect Hull to use actions".to_owned()
-    });
-    let mut results = action_results(&runtime_unavailable, no_project);
+    let runtime_availability =
+        if snapshot.availability == crate::view_model::RosterAvailability::Unavailable {
+            Availability::Unavailable("Connect Hull to use actions".to_owned())
+        } else {
+            Availability::Available
+        };
+    let mut results = action_results(&runtime_availability, no_project);
     results.extend(project_actions());
     results.extend(navigation_actions(
         snapshot,
@@ -273,8 +282,7 @@ pub(crate) fn append_prompt_command_diagnostics(
     results.push(result);
 }
 
-fn action_results(runtime_unavailable: &Availability, no_project: bool) -> Vec<PaletteResult> {
-    let project_unavailable = || Availability::Unavailable(NO_PROJECT_REASON.to_owned());
+fn action_results(runtime_availability: &Availability, no_project: bool) -> Vec<PaletteResult> {
     vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::NewWork),
@@ -288,7 +296,7 @@ fn action_results(runtime_unavailable: &Availability, no_project: bool) -> Vec<P
             .to_owned(),
             &["new", "work", "task", "composer", "lead"],
             keymap::chord(ActionId::NewWork).map(str::to_owned),
-            Availability::Available,
+            runtime_availability.clone(),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher),
@@ -303,18 +311,10 @@ fn action_results(runtime_unavailable: &Availability, no_project: bool) -> Vec<P
             PaletteResultId::Command(PaletteCommandId::StopWork),
             "Actions",
             "Stop work…".to_owned(),
-            if no_project {
-                NO_PROJECT_REASON.to_owned()
-            } else {
-                "Stop project work after confirmation".to_owned()
-            },
+            "Stop the open chat's current run".to_owned(),
             &["cancel", "terminate"],
             None,
-            if no_project {
-                project_unavailable()
-            } else {
-                runtime_unavailable.clone()
-            },
+            runtime_availability.clone(),
         ),
     ]
 }
@@ -390,6 +390,24 @@ fn palette_navigation_actions(no_project: bool) -> Vec<PaletteResult> {
             },
         ),
         PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::ToggleAway),
+            "Navigation",
+            "Toggle Away".to_owned(),
+            "Turn Away mode on or off".to_owned(),
+            &["away", "present", "back", "afk", "triage"],
+            None,
+            Availability::Available,
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::OpenAwayBriefing),
+            "Navigation",
+            "Open Away briefing".to_owned(),
+            "See what happened while you were away".to_owned(),
+            &["away", "briefing", "summary", "catch up"],
+            keymap::chord(ActionId::OpenAwayBriefing).map(str::to_owned),
+            Availability::Available,
+        ),
+        PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenUserModel),
             "Navigation",
             "What Hull has learned".to_owned(),
@@ -460,6 +478,37 @@ fn palette_project_actions(
             Availability::Available,
         ),
         PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::FindInChat),
+            "Actions",
+            "Find in chat".to_owned(),
+            "Search the open conversation".to_owned(),
+            &["search", "transcript", "find"],
+            keymap::chord(ActionId::FindInChat).map(str::to_owned),
+            Availability::Available,
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::BrowseProjectFiles),
+            "Actions",
+            "Browse project files".to_owned(),
+            "Open the file tree for the open chat".to_owned(),
+            &["files", "tree", "folder", "viewer"],
+            None,
+            if no_project {
+                Availability::Unavailable(NO_PROJECT_REASON.to_owned())
+            } else {
+                Availability::Available
+            },
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::Dictate),
+            "Actions",
+            "Dictate".to_owned(),
+            "Start or stop voice input in the open chat".to_owned(),
+            &["voice", "speech", "microphone", "talk"],
+            keymap::chord(ActionId::Dictate).map(str::to_owned),
+            Availability::Available,
+        ),
+        PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat),
             "Actions",
             "Open seat".to_owned(),
@@ -488,8 +537,19 @@ fn palette_project_actions(
     ]
 }
 
-fn settings_palette_actions() -> [PaletteResult; 2] {
-    [
+fn settings_palette_actions() -> Vec<PaletteResult> {
+    let page = |command, label: &str, detail: &str, keywords: &[&str]| {
+        PaletteResult::new(
+            PaletteResultId::Command(command),
+            "Navigation",
+            label.to_owned(),
+            detail.to_owned(),
+            keywords,
+            None,
+            Availability::Available,
+        )
+    };
+    vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenSettings),
             "Navigation",
@@ -499,14 +559,60 @@ fn settings_palette_actions() -> [PaletteResult; 2] {
             keymap::chord(ActionId::OpenSettings).map(str::to_owned),
             Availability::Available,
         ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::OpenShortcuts),
-            "Navigation",
-            "Open shortcuts".to_owned(),
-            "View and change keyboard shortcuts".to_owned(),
+        page(
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Shortcuts),
+            "Open shortcuts",
+            "View and change keyboard shortcuts",
             &["shortcuts", "keymap", "settings"],
-            None,
-            Availability::Available,
+        ),
+        page(
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Providers),
+            "Settings: Providers",
+            "Connect providers and choose models",
+            &[
+                "settings",
+                "providers",
+                "models",
+                "api key",
+                "login",
+                "account",
+            ],
+        ),
+        page(
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Learned),
+            "Settings: Learned",
+            "Review and correct what Hull has learned",
+            &["settings", "learned", "memory", "preferences"],
+        ),
+        page(
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Voice),
+            "Settings: Voice",
+            "Dictation and voice model",
+            &["settings", "voice", "dictation", "microphone", "speech"],
+        ),
+        page(
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Skills),
+            "Settings: Skills",
+            "Browse and manage skills",
+            &["settings", "skills", "commands"],
+        ),
+        page(
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Mcp),
+            "Settings: MCP",
+            "Manage MCP servers",
+            &["settings", "mcp", "servers", "connectors"],
+        ),
+        page(
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Tools),
+            "Settings: Tools",
+            "Choose which tools agents can use",
+            &["settings", "tools", "permissions"],
+        ),
+        page(
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Appearance),
+            "Settings: Appearance",
+            "Theme and display options",
+            &["settings", "appearance", "theme", "dark", "light"],
         ),
     ]
 }
@@ -664,16 +770,27 @@ pub(super) fn visible_results(
             PaletteCommandId::OpenSettings,
             PaletteCommandId::ToggleSidebar,
         ];
-        let defaults = priority
+        // The common actions lead; every other available action follows, so all are discoverable.
+        let mut defaults = priority
             .iter()
             .filter_map(|id| {
                 items.iter().find(|item| {
                     item.id == PaletteResultId::Command(*id) && item.availability.is_available()
                 })
             })
-            .take(5)
             .cloned()
             .collect::<Vec<_>>();
+        if !defaults.is_empty() {
+            defaults.extend(
+                items
+                    .iter()
+                    .filter(|item| {
+                        matches!(item.id, PaletteResultId::Command(id) if !priority.contains(&id))
+                            && item.availability.is_available()
+                    })
+                    .cloned(),
+            );
+        }
         if defaults.is_empty() {
             let mut results = items
                 .iter()
@@ -724,7 +841,7 @@ pub(super) fn visible_results(
 
 fn is_no_project(items: &[PaletteResult]) -> bool {
     items.iter().any(|item| {
-        item.id == PaletteResultId::Command(PaletteCommandId::StopWork)
+        item.id == PaletteResultId::Command(PaletteCommandId::BrowseProjectFiles)
             && matches!(
                 &item.availability,
                 Availability::Unavailable(reason) if reason == NO_PROJECT_REASON

@@ -21,6 +21,8 @@ pub enum McpTransportConfig {
 pub struct McpServerRegistration {
     pub(crate) key: SessionKey,
     pub(crate) transport: McpTransportConfig,
+    /// Tool name patterns from the server's `tools` config; empty offers every tool.
+    pub(crate) tools: Vec<String>,
 }
 
 impl McpServerRegistration {
@@ -30,6 +32,7 @@ impl McpServerRegistration {
         Self {
             key: SessionKey::host(server, revision),
             transport: McpTransportConfig::Stdio(config),
+            tools: Vec::new(),
         }
     }
 
@@ -44,6 +47,7 @@ impl McpServerRegistration {
         Self {
             key: SessionKey::host(server, revision),
             transport: McpTransportConfig::StreamableHttp { endpoint, headers },
+            tools: Vec::new(),
         }
     }
 
@@ -58,6 +62,7 @@ impl McpServerRegistration {
         Self {
             key: SessionKey::new(project, server, config_revision),
             transport: McpTransportConfig::Stdio(config),
+            tools: Vec::new(),
         }
     }
 
@@ -73,8 +78,31 @@ impl McpServerRegistration {
         Self {
             key: SessionKey::new(project, server, config_revision),
             transport: McpTransportConfig::StreamableHttp { endpoint, headers },
+            tools: Vec::new(),
         }
     }
+}
+
+impl McpServerRegistration {
+    pub(crate) fn with_tools(mut self, tools: Vec<String>) -> Self {
+        self.tools = tools;
+        self
+    }
+}
+
+/// `name` passes when it matches an include pattern (or there are none) and no `!` pattern.
+/// A trailing `*` matches a prefix.
+fn offers(patterns: &[String], name: &str) -> bool {
+    let matches = |pattern: &str| {
+        pattern
+            .strip_suffix('*')
+            .map_or(pattern == name, |prefix| name.starts_with(prefix))
+    };
+    let (excluded, included): (Vec<_>, Vec<_>) = patterns
+        .iter()
+        .partition(|pattern| pattern.starts_with('!'));
+    (included.is_empty() || included.iter().any(|pattern| matches(pattern)))
+        && !excluded.iter().any(|pattern| matches(&pattern[1..]))
 }
 
 /// Failure reason of an HTTP server that answered 401 and can be fixed by signing in.
@@ -143,11 +171,12 @@ pub(crate) async fn connect_mcp_servers(
 }
 
 async fn connect_one(
-    registration: McpServerRegistration,
+    mut registration: McpServerRegistration,
     shell_environment: Option<&crate::ShellEnvironment>,
     auth_directory: Option<&Path>,
     cancellation: CancellationToken,
 ) -> Result<ConnectedMcpServer, &'static str> {
+    let patterns = std::mem::take(&mut registration.tools);
     let session = match registration.transport {
         McpTransportConfig::Stdio(server) => McpSession::connect_stdio(
             registration.key,
@@ -177,15 +206,13 @@ async fn connect_one(
         })?,
     };
     let session = Arc::new(session);
-    match session.discover_tools().await {
-        Ok(catalog)
-            if catalog.tools.iter().all(|schema| {
-                !schema.name.trim().is_empty() && schema.version > 0 && schema.schema.is_object()
-            }) =>
-        {
+    if let Ok(mut catalog) = session.discover_tools().await {
+        catalog.tools.retain(|tool| offers(&patterns, &tool.name));
+        if catalog.tools.iter().all(|schema| {
+            !schema.name.trim().is_empty() && schema.version > 0 && schema.schema.is_object()
+        }) {
             return Ok(ConnectedMcpServer { session, catalog });
         }
-        _ => {}
     }
     close_logged(std::slice::from_ref(&session)).await;
     Err("MCP server could not list valid tools.")
@@ -195,5 +222,23 @@ async fn connect_one(
 pub(crate) async fn close_logged(sessions: &[Arc<McpSession>]) {
     if let Err(error) = crate::close_mcp_sessions(sessions).await {
         tracing::warn!(%error, "closing MCP sessions failed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tool_patterns_include_exclude_and_match_prefixes() {
+        let browser = ["browser_*".to_owned(), "get_browser_state".to_owned()];
+        let computer = ["!browser_*".to_owned(), "!get_browser_state".to_owned()];
+        for (name, in_browser) in [
+            ("browser_click", true),
+            ("get_browser_state", true),
+            ("click", false),
+        ] {
+            assert_eq!(super::offers(&browser, name), in_browser, "{name}");
+            assert_eq!(super::offers(&computer, name), !in_browser, "{name}");
+        }
+        assert!(super::offers(&[], "anything"));
     }
 }

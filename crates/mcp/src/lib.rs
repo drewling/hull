@@ -150,6 +150,7 @@ pub struct McpSession {
     cancellation: CancellationToken,
     retiring: std::sync::Mutex<bool>,
     admitted: tokio_util::task::TaskTracker,
+    instructions: Option<String>,
 }
 
 #[derive(Default)]
@@ -340,9 +341,13 @@ impl McpSession {
                 })
             }
         }?;
-        service.peer_info().ok_or_else(|| {
-            McpError::Connection("MCP server did not negotiate a protocol version".into())
-        })?;
+        let instructions = service
+            .peer_info()
+            .ok_or_else(|| {
+                McpError::Connection("MCP server did not negotiate a protocol version".into())
+            })?
+            .instructions
+            .clone();
         Ok(Self {
             key,
             peer: service.peer().clone(),
@@ -352,7 +357,14 @@ impl McpSession {
             cancellation,
             retiring: std::sync::Mutex::new(false),
             admitted: tokio_util::task::TaskTracker::new(),
+            instructions,
         })
+    }
+
+    /// The server's own guidance for using its tools, if it sent any.
+    #[must_use]
+    pub fn instructions(&self) -> Option<&str> {
+        self.instructions.as_deref()
     }
 
     #[must_use]
@@ -376,12 +388,20 @@ impl McpSession {
         let mut schemas = tools
             .into_iter()
             .map(|tool| {
-                let schema = serde_json::to_value(tool.input_schema).map_err(|source| {
+                let mut schema = serde_json::to_value(tool.input_schema).map_err(|source| {
                     McpError::caused(
                         McpError::Discovery("MCP tool schema serialization failed".into()),
                         source,
                     )
                 })?;
+                // Hull tool descriptions travel inside the schema, as for built-in tools.
+                if let (Some(object), Some(description)) =
+                    (schema.as_object_mut(), tool.description.as_deref())
+                {
+                    object
+                        .entry("description")
+                        .or_insert_with(|| description.into());
+                }
                 let bytes = serde_json::to_vec(&schema).map_err(|source| {
                     McpError::caused(
                         McpError::Discovery("MCP tool schema serialization failed".into()),
@@ -426,6 +446,8 @@ impl McpSession {
     ///
     /// This hook is for local lifecycle observation only. It receives no call or argument data.
     ///
+    /// Images come back beside the result as `(media type, bytes)` for the caller to store.
+    ///
     /// # Errors
     /// Returns an error when validation fails before dispatch, or [`McpError::CallFailed`] when the
     /// transport outcome is unknown after dispatch.
@@ -434,7 +456,7 @@ impl McpSession {
         call: &McpCall,
         cancellation: &CancellationToken,
         on_dispatch: F,
-    ) -> Result<ToolResult, McpError>
+    ) -> Result<(ToolResult, Vec<(String, Vec<u8>)>), McpError>
     where
         F: FnOnce() -> G + Send,
         G: Send,
@@ -487,7 +509,7 @@ impl McpSession {
             biased;
             () = cancellation.cancelled() => return Err(McpError::CallFailed("cancelled after dispatch".into())),
             () = self.cancellation.cancelled() => return Err(McpError::CallFailed("session closed after dispatch".into())),
-            () = tokio::time::sleep_until(deadline) => return Err(McpError::CallFailed("deadline elapsed after dispatch".into())),
+            () = tokio::time::sleep_until(deadline) => return Err(McpError::CallFailed("no reply before the call deadline".into())),
             result = self.peer.call_tool_once(request) => result.map_err(|source| {
                 McpError::caused(McpError::CallFailed("MCP tool call failed".into()), source)
             })?,
@@ -497,20 +519,33 @@ impl McpSession {
                 "server returned a non-final tool response".into(),
             ));
         };
-        let content = response
-            .content
-            .iter()
-            .map(|block| {
-                if let Some(text) = block.as_text() {
-                    text.text.clone()
-                } else if let Some(image) = block.as_image() {
-                    format!("[image: {}]", image.mime_type)
-                } else {
-                    serde_json::to_string(block)
-                        .unwrap_or_else(|_| "[unserializable MCP content]".into())
+        let mut images = Vec::new();
+        let mut content = Vec::new();
+        for block in &response.content {
+            if let Some(text) = block.as_text() {
+                content.push(text.text.clone());
+            } else if let Some(image) = block.as_image() {
+                use base64::Engine as _;
+                match base64::engine::general_purpose::STANDARD.decode(&image.data) {
+                    Ok(bytes) => images.push((image.mime_type.clone(), bytes)),
+                    Err(_) => content.push(format!("[invalid {} image]", image.mime_type)),
                 }
-            })
-            .collect::<Vec<_>>();
+            } else {
+                content.push(
+                    serde_json::to_string(block)
+                        .unwrap_or_else(|_| "[unserializable MCP content]".into()),
+                );
+            }
+        }
+        // Structured results can hold handles (such as a capture id) the text leaves out; keep
+        // them, minus strings the text already carries.
+        if let Some(serde_json::Value::Object(mut fields)) = response.structured_content.clone() {
+            let text = content.join("\n");
+            fields.retain(|_, value| value.as_str().is_none_or(|value| !text.contains(value)));
+            if !fields.is_empty() {
+                content.push(serde_json::Value::Object(fields).to_string());
+            }
+        }
         let outcome = if response.is_error.unwrap_or(false) {
             ToolOutcome::Error {
                 code: "mcp_tool_error".into(),
@@ -524,7 +559,7 @@ impl McpSession {
                     .collect(),
             }
         };
-        Ok(ToolResult::new(call.call.id(), outcome))
+        Ok((ToolResult::new(call.call.id(), outcome), images))
     }
 
     /// The one pre-dispatch check: cancelled, closed or past the deadline.

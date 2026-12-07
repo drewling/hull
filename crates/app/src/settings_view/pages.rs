@@ -17,7 +17,7 @@ use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, INLINE_ICON_
 const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
 const BACK_BUTTON_TOP_SHIFT: f32 = 8.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Ord, PartialOrd)]
 pub(crate) enum SettingsPage {
     Providers,
     Appearance,

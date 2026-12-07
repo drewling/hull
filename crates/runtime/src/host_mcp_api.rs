@@ -6,6 +6,8 @@ pub struct HostMcpSummary {
     pub name: String,
     pub transport: HostMcpTransport,
     pub enabled: bool,
+    /// Bundled by Hull and represented in `mcp.json` only by an optional enabled switch.
+    pub built_in: bool,
     pub status: HostMcpRecordedStatus,
     pub revision: String,
     pub fields: HostMcpFieldPresence,

@@ -4,7 +4,7 @@ use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt;
 
 mod credential_redaction;
-mod message_content;
+pub(crate) mod message_content;
 pub(crate) use message_content::code_scroll_bindings;
 mod research;
 mod tool_calls;
@@ -310,17 +310,22 @@ impl TranscriptView {
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
         let provisional_text = self.provisional_text.clone();
-        let activity_visible = self.run_waiting()
-            || self.tool_activity.as_ref().is_some_and(|activity| {
-                self.run == Some(activity.run)
-                    && activity.phase != hull_runtime::ToolActivityPhase::Finished
-            });
-        let activity_description = self.tool_activity.as_ref().and_then(|activity| {
-            (self.run == Some(activity.run)
-                && activity.phase == hull_runtime::ToolActivityPhase::Active)
+        let activity = self
+            .tool_activity
+            .as_ref()
+            .filter(|activity| self.run == Some(activity.run));
+        let activity_description = activity.and_then(|activity| {
+            (activity.phase == hull_runtime::ToolActivityPhase::Active)
                 .then(|| activity.description.clone())
                 .flatten()
         });
+        let activity_visible = self.run_waiting()
+            || activity.is_some_and(|activity| {
+                activity.phase != hull_runtime::ToolActivityPhase::Finished
+            });
+        let quiet_tool = activity_description.is_none()
+            && activity
+                .is_some_and(|activity| activity.phase == hull_runtime::ToolActivityPhase::Active);
         let assistant_name =
             if self.target.project.is_none() && self.target.seat == self.data.hull_seat_id() {
                 "Hull".to_owned()
@@ -361,6 +366,17 @@ impl TranscriptView {
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
+        // A running tool row already shows a spinner; the status line repeats it only to say
+        // what the tool is doing.
+        let activity_visible = activity_visible
+            && !(quiet_tool
+                && rows.iter().any(|row| {
+                    self.run == Some(row.run)
+                        && row.message().content().iter().any(|block| {
+                            matches!(block, ContentBlock::ToolCall(call)
+                                if !tool_pairs.results.contains_key(&(row.run, call.id())))
+                        })
+                }));
         let terminal_notices: HashMap<_, _> = self
             .loaded_runs
             .iter()

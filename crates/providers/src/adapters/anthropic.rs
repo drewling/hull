@@ -1,7 +1,7 @@
 use super::{
     AnthropicOAuthSessionManager, AuthError, CredentialSource,
     anthropic_oauth::{API_BASE_URL, HULL_USER_AGENT},
-    shared::{tool_result_text, wire_tool_name, wire_tool_names},
+    shared::{tool_result_images, tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
     CredentialRef, FailureKind, Provider, ProviderError, ProviderFuture, ProviderId,
@@ -528,10 +528,24 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                         .get(&result.call_id())
                         .cloned()
                         .ok_or(ProviderError::InvalidRequest)?;
+                    let mut output =
+                        vec![json!({"type":"text", "text":tool_result_text(result.outcome())})];
+                    for artifact in tool_result_images(result.outcome()) {
+                        let (media_type, bytes) = request.image(artifact)?;
+                        output.push(json!({"type":"image", "source": {
+                            "type":"base64", "media_type":media_type,
+                            "data":base64::engine::general_purpose::STANDARD.encode(bytes)
+                        }}));
+                    }
+                    let output = if output.len() == 1 {
+                        output[0]["text"].clone()
+                    } else {
+                        json!(output)
+                    };
                     content.push(json!({
                         "type":"tool_result",
                         "tool_use_id":id,
-                        "content":tool_result_text(result.outcome()),
+                        "content":output,
                         "is_error":!matches!(result.outcome(), ToolOutcome::Success { .. }),
                     }));
                 }

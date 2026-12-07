@@ -81,6 +81,20 @@ pub(super) fn wire_tool_names(
     Ok(names)
 }
 
+/// Images a successful tool returned, such as a screenshot, for the model to see.
+pub(super) fn tool_result_images(
+    outcome: &ToolOutcome,
+) -> impl Iterator<Item = &hull_core::ArtifactRef> {
+    let content = match outcome {
+        ToolOutcome::Success { content } => content.as_slice(),
+        _ => &[],
+    };
+    content.iter().filter_map(|block| match block {
+        ContentBlock::Image { artifact } => Some(artifact),
+        _ => None,
+    })
+}
+
 pub(super) fn tool_result_text(outcome: &ToolOutcome) -> String {
     match outcome {
         ToolOutcome::Success { content } => content

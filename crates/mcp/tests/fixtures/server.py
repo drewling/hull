@@ -36,12 +36,14 @@ def dispatch(message):
             "capabilities": {"tools": {"listChanged": True}},
             "ttlMs": 0,
             "cacheScope": "private",
+            "instructions": "Pass a session label on every call.",
         }}
     if method == "initialize":
         return {"jsonrpc": "2.0", "id": request_id, "result": {
             "protocolVersion": params.get("protocolVersion", "2025-11-25"),
             "capabilities": {"tools": {"listChanged": True}},
             "serverInfo": {"name": "hull-mcp-fixture", "version": "0.1.0"},
+            "instructions": "Pass a session label on every call.",
         }}
     if method == "tools/list":
         properties = {"text": {"type": "string", "pattern": "^fixture.*$"}}
@@ -67,7 +69,10 @@ def dispatch(message):
         if text == "rendezvous":
             RENDEZVOUS.wait(timeout=10)
         return {"jsonrpc": "2.0", "id": request_id, "result": {
-            "content": [{"type": "text", "text": text}], "isError": False
+            "content": [{"type": "text", "text": text},
+                        {"type": "image", "data": "iVBORw0K", "mimeType": "image/png"}],
+            "isError": False,
+            "structuredContent": {"echo": text, "capture_id": "capture-1"}
         }}
     if request_id is None:
         return None

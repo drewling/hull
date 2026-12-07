@@ -12,6 +12,7 @@ pub(super) struct ToolTurnInput<'a> {
     pub(super) provider_adapter: &'a std::sync::Arc<dyn Provider>,
     pub(super) route: &'a Route,
     pub(super) request_tool_names: &'a [String],
+    pub(super) code_tools: &'a [String],
     pub(super) cancellation: &'a CancellationToken,
 }
 
@@ -44,6 +45,7 @@ pub(super) async fn run(
         provider_adapter,
         route,
         request_tool_names,
+        code_tools,
         cancellation,
     } = input;
     let ToolTurnState {
@@ -83,7 +85,7 @@ pub(super) async fn run(
             (
                 Some(std::sync::Arc::new(
                     crate::tools::code_mode::CodeModeContext {
-                        available_tools: request_tool_names.to_vec(),
+                        available_tools: [request_tool_names, code_tools].concat(),
                         feedback: sender,
                     },
                 )),

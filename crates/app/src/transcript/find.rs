@@ -131,7 +131,9 @@ impl TranscriptView {
                         (text, false, Some(index))
                     }
                 };
-                let rich = markdown.then(|| cx.new(|cx| TextViewState::markdown(&text, cx)));
+                let rich = markdown.then(|| {
+                    cx.new(|cx| TextViewState::markdown(&super::links::linkify_paths(&text), cx))
+                });
                 if let Some(rich) = &rich {
                     subscriptions.push(cx.observe(rich, |this, rich, cx| {
                         this.refresh_find_matches(false, false, Some(rich.entity_id()), cx)

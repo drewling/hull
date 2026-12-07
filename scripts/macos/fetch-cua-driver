@@ -1,0 +1,17 @@
+#!/bin/sh
+# Put the pinned Cua Driver (MIT) beside a Hull executable: scripts/macos/fetch-cua-driver <dir>.
+# Hull runs it from there in embedded mode, so its permissions belong to Hull.
+set -eu
+version=0.73.3
+sha256=fdc79ec65300b25a3ea0d15e907ff081d717e5ed5738edeaedc0110f039c5983
+name=cua-driver-rs-$version-darwin-arm64
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+curl -fsSL --retry 2 -o "$work/driver.tar.gz" \
+    "https://github.com/trycua/cua/releases/download/cua-driver-rs-v$version/$name.tar.gz"
+echo "$sha256  $work/driver.tar.gz" | shasum -a 256 -c - >/dev/null
+tar -xzf "$work/driver.tar.gz" -C "$work" "$name/cua-driver" "$name/LICENSE" "$name/THIRD_PARTY_NOTICES.md"
+lipo "$work/$name/cua-driver" -thin arm64 -output "$1/cua-driver"
+"$(dirname "$0")/../sign-dev" "$1/cua-driver"
+cp "$work/$name/LICENSE" "$1/cua-driver.LICENSE"
+cp "$work/$name/THIRD_PARTY_NOTICES.md" "$1/cua-driver.THIRD_PARTY_NOTICES.md"

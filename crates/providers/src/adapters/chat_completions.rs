@@ -5,8 +5,8 @@
 use super::{
     CredentialSource,
     shared::{
-        SseResponseStream, checked_response, send_cancellable, tool_result_text, wire_tool_name,
-        wire_tool_names,
+        SseResponseStream, checked_response, send_cancellable, tool_result_images,
+        tool_result_text, wire_tool_name, wire_tool_names,
     },
 };
 use crate::{
@@ -205,10 +205,14 @@ impl Provider for ChatCompletionsAdapter {
     }
 }
 
-fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
+pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
     let mut provider_ids = BTreeMap::new();
     let mut messages = Vec::new();
+    let mut tool_images = Vec::new();
     for message in request.messages() {
+        if message.role() != Role::Tool && !tool_images.is_empty() {
+            messages.push(json!({"role": "user", "content": std::mem::take(&mut tool_images)}));
+        }
         let mut text = Vec::new();
         let mut content = Vec::new();
         let mut has_media = false;
@@ -269,6 +273,12 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
                             .ok_or(ProviderError::InvalidRequest)?,
                         "content": tool_result_text(result.outcome()),
                     }));
+                    // Tool messages carry text only, so images follow in one user message.
+                    for artifact in tool_result_images(result.outcome()) {
+                        let (media_type, bytes) = request.image(artifact)?;
+                        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                        tool_images.push(json!({"type":"image_url", "image_url":{"url":format!("data:{media_type};base64,{data}")}}));
+                    }
                 }
             }
         }
@@ -288,6 +298,9 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
             wire["tool_calls"] = Value::Array(tool_calls);
         }
         messages.push(wire);
+    }
+    if !tool_images.is_empty() {
+        messages.push(json!({"role": "user", "content": tool_images}));
     }
     let mut body = json!({
         "model": request.route().model,

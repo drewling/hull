@@ -27,9 +27,10 @@ impl Runtime {
             .await
             .map_err(|_| RuntimeError::ShuttingDown)?;
         let directory = self.host_mcp_directory()?;
-        let registry = self
+        let saved_registry = self
             .blocking_call(move || read_registry(&directory))
             .await?;
+        let registry = crate::project_mcp_config::with_builtin_mcp_servers(saved_registry.clone());
         let host = self
             .inner
             .host_mcp
@@ -63,7 +64,12 @@ impl Runtime {
                 } else {
                     HostMcpRecordedStatus::NotObserved
                 };
-                summarize(name, &server, status)
+                summarize(
+                    name.clone(),
+                    &server,
+                    status,
+                    is_builtin(&name, &saved_registry),
+                )
             })
             .collect()
     }
@@ -157,7 +163,9 @@ impl Runtime {
         expected_revision: String,
     ) -> Result<(), RuntimeError> {
         self.update_host_mcp(move |registry| {
-            let original = matching_server(registry, &name, &expected_revision)?.clone();
+            // A built-in server has no `mcp.json` entry until its switch writes one.
+            let listed = crate::project_mcp_config::with_builtin_mcp_servers(registry.clone());
+            let original = matching_server(&listed, &name, &expected_revision)?.clone();
             let mut replacement = original.clone();
             replacement
                 .as_object_mut()
@@ -166,10 +174,16 @@ impl Runtime {
             if enabled && !validate_host_mcp_import(&name, &replacement) {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
-            Ok(HostMcpChanges::from([(
-                name,
-                (Some(original), Some(replacement)),
-            )]))
+            let saved = registry.get(&name).cloned();
+            // A built-in keeps only its switch, so its bundled driver path never goes stale.
+            if listed.get(&name) != saved.as_ref()
+                && saved
+                    .as_ref()
+                    .is_none_or(|server| server.get("command").is_none())
+            {
+                replacement = serde_json::json!({ "enabled": enabled });
+            }
+            Ok(HostMcpChanges::from([(name, (saved, Some(replacement)))]))
         })
         .await
     }
@@ -269,6 +283,7 @@ fn summarize(
     name: String,
     server: &Value,
     status: HostMcpRecordedStatus,
+    built_in: bool,
 ) -> Result<HostMcpSummary, RuntimeError> {
     let present = |field| server.get(field).is_some_and(|value| !value.is_null());
     let transport = match server.get("type") {
@@ -281,6 +296,7 @@ fn summarize(
         name,
         transport,
         enabled: server_enabled(server),
+        built_in,
         status,
         revision: revision(server)?,
         fields: HostMcpFieldPresence {
@@ -292,6 +308,13 @@ fn summarize(
             headers: present("headers"),
         },
     })
+}
+
+fn is_builtin(name: &str, saved: &Registry) -> bool {
+    matches!(name, "computer-use" | "browser-use")
+        && saved
+            .get(name)
+            .is_none_or(|server| server.get("command").is_none() && server.get("url").is_none())
 }
 
 fn edited_server(

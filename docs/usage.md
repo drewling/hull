@@ -43,18 +43,19 @@ If a saved change cannot refresh, restart before further changes; do not repeat 
 
 For OpenRouter use `provider` `openrouter`, `auth` `api_key` and its exact model ID; Hull reads `OPENROUTER_API_KEY`. Prompts and tool schemas go to OpenRouter and the model provider, so review their data handling. In `provider-routes.json`, `connect_timeout_seconds` defaults to 10 and `stream_idle_timeout_seconds` to 600, resetting on each read; `null` permits long silence. Runs remain cancellable.
 
-`web-search.json` in the data directory can name up to two providers and their key environment variables in fallback order. Without it, Hull tries Exa then Tavily; model-native search goes first. Never put key values in the file.
+`web_search` uses the model's own search first, then any key added in **Settings > Tools** (Firecrawl, Exa, Parallel, Tavily, in that order), then Firecrawl's free keyless tier, which is rate limited per IP address and refuses VPN and proxy addresses. Keys are saved in `credentials.json`; `FIRECRAWL_API_KEY`, `EXA_API_KEY`, `PARALLEL_API_KEY` and `TAVILY_API_KEY` work too. A saved key applies to the next search.
 
-```json
-{ "providers": [ { "provider": "exa", "api_key_env": "EXA_API_KEY" },
-  { "provider": "tavily", "api_key_env": "TAVILY_API_KEY" } ] }
-```
+## Code mode, computer use and browser use
+
+MCP tools are not offered to the model directly. `code_mode` lists each one as a short signature, and the model calls them from JavaScript as `await tools.get_screen_size({})`, so it can chain calls and keep only what it needs from the results. An `mcp.json` server can limit the tools it offers with `"tools": ["name", "prefix*", "!left_out*"]`.
+
+Hull has two built-in MCP servers: `computer-use` for native apps and `browser-use` for its `browser_*`, `get_browser_state` and `page` tools. Both run the [Cua Driver](https://github.com/trycua/cua/tree/main/libs/cua-driver) that ships inside Hull.app, in embedded mode with Cua's telemetry off, so macOS asks for Accessibility and Screen Recording in Hull's name and lists only Hull in System Settings. Hull asks when computer use is on; turn it off in Settings > MCP to stop asking. Hull also downloads Cua Perception (the driver's signed, AGPL-licensed screenshot parser behind `parse_visual_regions`) once, in the background; the driver verifies its signature before installing it. An `mcp.json` entry with the same name and its own `command` or `url` replaces a built-in; the Settings switch saves only `{"enabled": false}`. Development builds get the driver with `scripts/macos/fetch-cua-driver target/debug`.
 
 ## Project import and data
 
 An optional `.hull/project.json` version 1 can provide stable project `id`, `name`, `project_lead_seat_id` and at least one seat with an `instructions` file inside the folder. Paths are project-relative; symlinks are rejected. Use stable UUIDs so re-imports match. `pods` and `missions` are optional. Source paths and content hashes are stored for later verification; manifest and referenced files are limited to 1 MiB each. Without it the folder is an ordinary project.
 
-The default data directory is `~/Library/Application Support/Hull`. The CLI uses `HULL_DATA_DIR`; the app uses `--data-dir PATH`, so set both when sharing a nondefault directory. Provider API keys and sign-ins live in `credentials.json` inside the data directory (mode 0600), so a separate data directory is a separate set of credentials. The CLI also reads `OPENROUTER_API_KEY`, `EXA_API_KEY` and `TAVILY_API_KEY` from a repository `.env` in development; real environment values win.
+The default data directory is `~/Library/Application Support/Hull`. The CLI uses `HULL_DATA_DIR`; the app uses `--data-dir PATH`, so set both when sharing a nondefault directory. Provider API keys and sign-ins live in `credentials.json` inside the data directory (mode 0600), so a separate data directory is a separate set of credentials. The CLI also reads `OPENROUTER_API_KEY` and the web search keys above from a repository `.env` in development; real environment values win.
 
 ## CLI
 

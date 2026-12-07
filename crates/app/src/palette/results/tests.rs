@@ -22,3 +22,28 @@ fn empty_palette_surfaces_running_seats_and_selected_seat_actions() {
     assert_eq!(open.availability, Availability::Available);
     assert_eq!(open.detail, snapshot.seats[0].display_name);
 }
+
+#[test]
+fn hull_chat_actions_remain_available_without_a_project() {
+    let items = app_palette_results(&fixture_snapshot(CaptureState::NoProject), None);
+    let availability = |id| {
+        items
+            .iter()
+            .find(|item| item.id == PaletteResultId::Command(id))
+            .expect("palette command")
+            .availability
+            .clone()
+    };
+    assert_eq!(
+        availability(PaletteCommandId::FindInChat),
+        Availability::Available
+    );
+    assert_eq!(
+        availability(PaletteCommandId::StopWork),
+        Availability::Available
+    );
+    assert_eq!(
+        availability(PaletteCommandId::OpenRoutines),
+        Availability::Unavailable(NO_PROJECT_REASON.to_owned())
+    );
+}

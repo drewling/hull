@@ -1,5 +1,5 @@
 use super::{
-    DEFAULT_COOLDOWN, ProviderKind, SearchFailure, SearchProvider, WebSearchTool, retry_after,
+    DEFAULT_COOLDOWN, SearchFailure, WebSearchProvider, WebSearchTool, parse_results, retry_after,
     tool_schema,
 };
 use hull_core::{ContentHash, ToolSchema};
@@ -53,11 +53,7 @@ async fn native_refusal_stops_search_before_fallback() {
             schema,
         },
         client: reqwest::Client::builder().build(),
-        providers: vec![SearchProvider {
-            kind: ProviderKind::Exa,
-            key: None,
-        }],
-        configuration_error: false,
+        data_dir: std::env::temp_dir(),
         cooldowns: Mutex::new(HashMap::new()),
     };
     let route = Route::new(
@@ -110,8 +106,7 @@ async fn cooldown_keeps_the_latest_deadline_and_unrepresentable_deadlines_stay_b
             schema,
         },
         client: reqwest::Client::builder().build(),
-        providers: Vec::new(),
-        configuration_error: false,
+        data_dir: std::env::temp_dir(),
         cooldowns: Mutex::new(HashMap::new()),
     };
     tool.set_cooldown("exa", Duration::from_secs(7200)).await;
@@ -124,4 +119,28 @@ async fn cooldown_keeps_the_latest_deadline_and_unrepresentable_deadlines_stay_b
     tool.set_cooldown("exa", Duration::ZERO).await;
     assert!(tool.is_cooling_down("exa").await);
     assert!(!tool.is_cooling_down("tavily").await);
+}
+
+#[test]
+fn firecrawl_and_parallel_results_normalize_and_drop_non_web_urls() {
+    let firecrawl = parse_results(
+        WebSearchProvider::Firecrawl,
+        br#"{"success":true,"data":{"web":[{"title":"A","url":"https://a.example","description":"one"},{"url":"file:///etc/passwd"}]}}"#,
+    )
+    .unwrap();
+    assert_eq!(firecrawl.len(), 1);
+    assert_eq!(
+        (firecrawl[0].snippet.as_str(), firecrawl[0].provider),
+        ("one", "firecrawl")
+    );
+    let parallel = parse_results(
+        WebSearchProvider::Parallel,
+        br#"{"results":[{"url":"https://b.example","title":null,"excerpts":["x","y"]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        (parallel[0].title.as_str(), parallel[0].snippet.as_str()),
+        ("", "x y")
+    );
+    assert!(parse_results(WebSearchProvider::Exa, b"not json").is_none());
 }

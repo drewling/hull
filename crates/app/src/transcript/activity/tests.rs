@@ -103,12 +103,16 @@ async fn running_tool_activity_is_visible_until_the_tool_finishes(cx: &mut gpui:
     .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("Hull is working")
-                    && item.role() == Some(gpui::Role::Status))
-        );
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        // Either the running tool row or, before that row loads, the status line says so.
+        let running_row = snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.ends_with("status Running"))
+        });
+        let status_line = snapshots.iter().any(|item| {
+            item.label() == Some("Hull is working") && item.role() == Some(gpui::Role::Status)
+        });
+        assert!(running_row != status_line, "exactly one running indicator");
     });
     let (released, release_result) = std::sync::mpsc::channel();
     let writer = std::thread::spawn(move || released.send(std::fs::write(fifo, b"continue\n")));

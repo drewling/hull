@@ -708,42 +708,67 @@ fn file_content(
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    match extension.as_str() {
-        "png" => FileContent::Image(Arc::new(Image::from_bytes(ImageFormat::Png, bytes))),
-        "jpg" | "jpeg" => FileContent::Image(Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes))),
-        "md" | "markdown" => {
-            String::from_utf8(bytes).map_or(FileContent::Unsupported, FileContent::Markdown)
-        }
-        "" | "txt" | "rs" | "toml" | "json" | "yaml" | "yml" | "js" | "ts" | "tsx" | "jsx"
-        | "py" | "sh" | "css" | "html" | "c" | "h" | "cpp" | "hpp" | "go" | "java" | "swift"
-        | "sql" | "xml" | "csv" | "log" => {
-            String::from_utf8(bytes).map_or(FileContent::Unsupported, |text| {
-                let language = if text.len() <= crate::components::MAX_CODE_BLOCK_HIGHLIGHT_BYTES {
-                    let name = match extension.as_str() {
-                        "h" => "c",
-                        "hpp" => "cpp",
-                        "jsx" => "javascript",
-                        name => name,
-                    };
-                    gpui_component::highlighter::LanguageRegistry::singleton()
-                        .language(name)
-                        .map(|config| config.name)
-                } else {
-                    None
-                };
-                FileContent::Source(cx.new(|cx| {
-                    let editor = EditorState::new(window, cx)
-                        .soft_wrap(false)
-                        .folding(false)
-                        .default_value(text);
-                    if let Some(language) = language {
-                        editor.language(language)
-                    } else {
-                        editor
-                    }
-                }))
-            })
-        }
-        _ => FileContent::Unsupported,
+    let image = match extension.as_str() {
+        "png" => Some(ImageFormat::Png),
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "gif" => Some(ImageFormat::Gif),
+        "webp" => Some(ImageFormat::Webp),
+        "bmp" => Some(ImageFormat::Bmp),
+        "tif" | "tiff" => Some(ImageFormat::Tiff),
+        "svg" => Some(ImageFormat::Svg),
+        _ => None,
+    };
+    if let Some(format) = image {
+        return FileContent::Image(Arc::new(Image::from_bytes(format, bytes)));
     }
+    // Any UTF-8 file without NUL bytes is text, whatever its extension.
+    let Ok(text) = String::from_utf8(bytes) else {
+        return FileContent::Unsupported;
+    };
+    if text.contains('\0') {
+        return FileContent::Unsupported;
+    }
+    if matches!(extension.as_str(), "md" | "markdown" | "mdx") {
+        return FileContent::Markdown(text);
+    }
+    let language = (text.len() <= crate::components::MAX_CODE_BLOCK_HIGHLIGHT_BYTES)
+        .then(|| {
+            // Extensionless files such as Makefile or .zshrc go by their name.
+            let file_name = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default()
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+            let key = if extension.is_empty() {
+                file_name.as_str()
+            } else {
+                extension.as_str()
+            };
+            let name = match key {
+                "zshrc" | "zprofile" | "zshenv" | "bashrc" | "bash_profile" | "profile" => "sh",
+                "h" => "c",
+                "hpp" | "cc" | "hh" => "cpp",
+                "jsx" | "mjs" | "cjs" => "javascript",
+                "yml" => "yaml",
+                "zsh" | "bash" => "sh",
+                "htm" => "html",
+                name => name,
+            };
+            gpui_component::highlighter::LanguageRegistry::singleton()
+                .language(name)
+                .map(|config| config.name)
+        })
+        .flatten();
+    FileContent::Source(cx.new(|cx| {
+        let editor = EditorState::new(window, cx)
+            .soft_wrap(false)
+            .folding(false)
+            .default_value(text);
+        if let Some(language) = language {
+            editor.language(language)
+        } else {
+            editor
+        }
+    }))
 }

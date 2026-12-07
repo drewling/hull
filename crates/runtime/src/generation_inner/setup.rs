@@ -55,7 +55,63 @@ pub(super) async fn prepare(
     Ok((prompt_veto, pre_dispatch_error))
 }
 
+/// Model-facing schemas and the MCP tool names reachable only through `code_mode`.
+///
+/// MCP tools stay out of the direct list so their schemas do not fill every request; the
+/// `code_mode` description carries one compact signature per tool instead.
 pub(super) async fn prepare_tool_schemas(
+    runtime: &Runtime,
+    project: Option<ProjectId>,
+    dispatch_ready: bool,
+) -> Result<(Vec<ToolSchema>, Vec<String>), RuntimeError> {
+    let schemas = all_tool_schemas(runtime, project, dispatch_ready).await?;
+    let mut mcp_names = std::collections::HashSet::new();
+    // Keyed by text: servers run by one program share their guidance.
+    let mut instructions = std::collections::BTreeMap::<String, Vec<String>>::new();
+    let mut note = |tool: &crate::ToolRegistration| {
+        if let crate::ToolBackend::Mcp { session, .. } = &tool.backend {
+            mcp_names.insert(tool.schema().name.clone());
+            if let Some(text) = session.instructions() {
+                let servers = instructions.entry(text.to_owned()).or_default();
+                let server = session.key().server().to_owned();
+                if !servers.contains(&server) {
+                    servers.push(server);
+                }
+            }
+        }
+    };
+    runtime
+        .inner
+        .host_mcp
+        .read()
+        .map_err(|_| RuntimeError::StoreWorkerFailed)?
+        .tools
+        .values()
+        .for_each(&mut note);
+    runtime
+        .inner
+        .tools
+        .iter()
+        .filter(|((scope, _), _)| scope.is_none() || *scope == project)
+        .for_each(|(_, tool)| note(tool));
+    if let (Some(project), Ok(contexts)) = (project, runtime.inner.project_host_contexts.read())
+        && let Some(context) = contexts.get(&project)
+    {
+        context.tools.values().for_each(&mut note);
+    }
+    let (code_only, mut direct): (Vec<_>, Vec<_>) = schemas
+        .into_iter()
+        .partition(|schema| mcp_names.contains(&schema.name));
+    if let Some(code_mode) = direct.iter_mut().find(|schema| schema.name == "code_mode") {
+        *code_mode = crate::tools::code_mode::schema(&code_only, &instructions);
+    }
+    Ok((
+        direct,
+        code_only.into_iter().map(|schema| schema.name).collect(),
+    ))
+}
+
+async fn all_tool_schemas(
     runtime: &Runtime,
     project: Option<ProjectId>,
     dispatch_ready: bool,
@@ -196,7 +252,7 @@ mod tests {
         let project = ProjectId::new();
 
         for scope in [None, Some(project)] {
-            let schemas = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
+            let (schemas, _) = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
             assert!(
                 !schemas
                     .iter()
@@ -209,7 +265,7 @@ mod tests {
             .await
             .unwrap();
         for scope in [None, Some(project)] {
-            let schemas = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
+            let (schemas, _) = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
             assert!(
                 schemas
                     .iter()
@@ -222,7 +278,7 @@ mod tests {
             .await
             .unwrap();
         for scope in [None, Some(project)] {
-            let schemas = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
+            let (schemas, _) = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
             assert!(
                 !schemas
                     .iter()
