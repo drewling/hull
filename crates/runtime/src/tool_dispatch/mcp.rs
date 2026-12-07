@@ -71,11 +71,11 @@ pub(super) async fn invoke_mcp_tool(
         Ok((result, images)) => return Ok((result.outcome().clone(), images)),
         Err(McpError::CancelledBeforeDispatch | McpError::Closed) => ToolOutcome::Cancelled,
         Err(McpError::CallFailed(_)) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
-        Err(McpError::CallFailed(_)) => ToolOutcome::Error {
+        Err(McpError::CallFailed(reason)) => ToolOutcome::Error {
             code: "mcp_call_failed".into(),
-            message:
-                "MCP call may have been sent; check state before retrying. It is not replayed."
-                    .into(),
+            message: format!(
+                "MCP call failed after it was sent ({reason}). It may still have acted; check state before retrying. It is not replayed."
+            ),
         },
         Err(_) => return Err(RuntimeError::McpCallRejected),
     };

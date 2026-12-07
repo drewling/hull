@@ -141,11 +141,6 @@ pub(super) fn render_tool_call_row(
     } else {
         crate::theme::ICON_SIZE
     };
-    let row_gap = if failed_or_denied {
-        crate::theme::spacing::XS
-    } else {
-        crate::theme::spacing::SM
-    };
     let title_color = if failed_or_denied {
         status_color
     } else {
@@ -169,8 +164,17 @@ pub(super) fn render_tool_call_row(
         .w_full()
         .flex()
         .items_center()
-        .gap(px(row_gap))
-        .child(div().flex_none().child(status_icon))
+        // Same gap and icon slot as a finished row, so the title never shifts when a call ends.
+        .gap(px(crate::theme::spacing::ICON_GAP))
+        .child(
+            div()
+                .flex_none()
+                .size(px(crate::theme::ICON_SIZE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(status_icon),
+        )
         .child(render_tool_card_title(
             &title,
             file_details.and_then(|details| details.preview.as_deref()),
