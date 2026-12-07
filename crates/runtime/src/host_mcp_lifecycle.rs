@@ -164,11 +164,7 @@ impl Runtime {
                 host_schemas.iter().any(|host| host.name == schema.name)
                     || matches!(
                         schema.name.as_str(),
-                        "github_skill_install"
-                            | "project.ask_user"
-                            | "todo"
-                            | "add_mcp_server"
-                            | "remove_mcp_server"
+                        "github_skill_install" | "project.ask_user" | "todo"
                     )
                     || tools.contains_key(&schema.name)
                     || self

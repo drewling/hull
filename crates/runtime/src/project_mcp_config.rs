@@ -48,8 +48,92 @@ const CUA_BROWSER_TOOLS: [&str; 3] = ["browser_*", "get_browser_state", "page"];
 pub(crate) fn host_mcp_servers(
     data_dir: &Path,
 ) -> std::io::Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>)> {
-    let servers = crate::host_mcp_registry::read_host_mcp_registry(data_dir)?;
-    Ok(load_host_mcp_servers(with_builtin_mcp_servers(servers)))
+    let servers =
+        with_builtin_mcp_servers(crate::host_mcp_registry::read_host_mcp_registry(data_dir)?);
+    let computer_use = &servers.get("computer-use").cloned().unwrap_or_default();
+    if computer_use["command"] == CUA_DRIVER && computer_use["enabled"] != false {
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        let data_dir = data_dir.to_owned();
+        INSTALL.call_once(|| {
+            std::thread::spawn(move || {
+                if let Err(error) = install_cua_perception(&data_dir) {
+                    tracing::warn!(%error, "could not install Cua Perception");
+                }
+            });
+        });
+    }
+    Ok(load_host_mcp_servers(servers))
+}
+
+/// The pinned signed Cua Perception release for Apple silicon. The driver checks the catalog's
+/// signature and the archive's hashes before it installs anything.
+const CUA_PERCEPTION: &str = "https://github.com/trycua/cua/releases/download/cua-perception-v0.2.1/cua-perception-0.2.1-aarch64-apple-darwin";
+
+/// Installs Cua Perception, the local screenshot parser behind computer-use's
+/// `parse_visual_regions`, once per launch when it is missing. ponytail: one attempt per launch
+/// and no progress UI; the tool reports `not_installed` until it lands.
+fn install_cua_perception(data_dir: &Path) -> Result<(), String> {
+    let run = |program: &str, args: &[&str]| {
+        std::process::Command::new(program)
+            .args(args)
+            .output()
+            .map_err(|error| format!("{program}: {error}"))
+            .and_then(|output| {
+                if output.status.success() {
+                    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+                } else {
+                    Err(format!("{program} {}: {}", args[0], output.status))
+                }
+            })
+    };
+    let status = run(
+        CUA_DRIVER,
+        &["extension", "status", "cua-perception", "--json"],
+    )?;
+    if !cfg!(target_arch = "aarch64") || status.contains("\"installed\": true") {
+        return Ok(());
+    }
+    let directory = data_dir.join("cua-perception");
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let catalog = directory.join("catalog.json");
+    let result = (|| {
+        for (suffix, file) in [
+            (".catalog.json", catalog.clone()),
+            // The catalog names the archive relative to itself.
+            (
+                ".tar.gz",
+                directory.join("cua-perception-0.2.1-aarch64-apple-darwin.tar.gz"),
+            ),
+        ] {
+            let file = file.to_string_lossy();
+            run(
+                "/usr/bin/curl",
+                &[
+                    "-fsSL",
+                    "--retry",
+                    "2",
+                    "-o",
+                    &file,
+                    &format!("{CUA_PERCEPTION}{suffix}"),
+                ],
+            )?;
+        }
+        let catalog = catalog.to_string_lossy();
+        run(
+            CUA_DRIVER,
+            &[
+                "extension",
+                "install",
+                "cua-perception",
+                "--catalog",
+                &catalog,
+            ],
+        )
+        .map(drop)
+    })();
+    // The driver copies what it installs; the 400 MB download is not kept.
+    let _ = std::fs::remove_dir_all(&directory);
+    result
 }
 
 /// Adds the built-in `computer-use` and `browser-use` servers when Cua Driver is installed.

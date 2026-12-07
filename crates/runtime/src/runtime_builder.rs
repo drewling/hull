@@ -272,7 +272,6 @@ impl Runtime {
                     || schema.name == "github_skill_install"
                     || schema.name == "project.ask_user"
                     || schema.name == "todo"
-                    || matches!(schema.name.as_str(), "add_mcp_server" | "remove_mcp_server")
                     || host_tools.contains_key(&schema.name)
                     || tools.iter().any(|tool| {
                         tool.schema().name == schema.name
