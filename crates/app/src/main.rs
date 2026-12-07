@@ -54,7 +54,7 @@ mod voice_preferences;
 use about::AboutWindow;
 use gpui::{
     App, AppContext, Bounds, KeyBinding, Menu, MenuItem, PromptButton, PromptLevel, Styled as _,
-    SystemMenuType, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, point, px, size,
+    SystemMenuType, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, px, size,
 };
 use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
@@ -62,8 +62,6 @@ use shell::AppShell;
 
 actions!(hull_app, [ShowAbout, Quit]);
 
-const MAIN_WINDOW_MIN_WIDTH: f32 = 760.0;
-const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
 const DEFAULT_LOG_FILTER: &str =
     "hull_runtime=info,hull_providers=info,hull_mcp=info,hull_startup=info";
 
@@ -298,22 +296,8 @@ fn open_main_window(
     show: bool,
     cx: &mut App,
 ) -> Option<(gpui::AnyWindowHandle, gpui::Entity<AppShell>)> {
-    let bounds = Bounds::centered(None, window_size, cx);
     match gpui_kit::open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Hull".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(
-                    px(TITLEBAR_LIGHT_POSITION),
-                    px(TITLEBAR_LIGHT_POSITION),
-                )),
-            }),
-            window_min_size: Some(size(px(MAIN_WINDOW_MIN_WIDTH), px(480.))),
-            show,
-            ..Default::default()
-        },
+        hull_desktop_shell::window_options(window_size, show, cx),
         cx,
         move |window, cx| {
             let shell = cx.new(|cx| AppShell::new(window, cx, launch));

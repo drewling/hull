@@ -6,6 +6,13 @@ disabled. The CLI is only a diagnostic for separating shared Runtime failures fr
 desktop failures. Voice, installers, releases and full platform parity are outside
 this milestone.
 
+## Desktop-only entry
+
+The full agent app still stops in Unix-dependent Runtime code. The separate
+[Windows desktop preview](windows-desktop-preview.md) tests native GPUI window
+and input behavior without linking or simulating Runtime. Its build and smoke
+results are pending; it is not a regular Windows-support claim.
+
 ## Current evidence
 
 The initial source inspection used main at

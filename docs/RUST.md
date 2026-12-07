@@ -22,6 +22,7 @@ Build the simplest thing through existing seams. Workspace deny lints fail CI; `
 
 Dependencies flow `core <- store/providers/mcp/voice <- runtime <- app/cli`; `voice` is also used directly by app behind its feature and by CLI for model install. `scripts/check-deps` enforces edges. gpui, tracing-subscriber, dotenvy, clap and anyhow are surface-only.
 
+- The presentation-only `hull-desktop-shell` and `hull-desktop-preview` may use GPUI surface dependencies. The shared shell has no Hull service dependency; the preview may depend only on that shell, never Runtime/Core/Store/Providers/MCP/Voice. They introduce no agent or persistence path.
 - Core owns domain records and pure validation; no IO, UI formatting, audio or provider code. Store owns tables/queries, with project filesystem IO only in `persistence.rs`. Queried/constrained data is a column, not `json_extract`; each table names its GOAL item.
 - Runtime is the app/CLI API: intent methods and DTOs, run IDs assigned there, no store type re-exports. App owns views/entity models, not orchestration, wake dispatch or retry policy. CLI uses Runtime, plus voice for model installation.
 - Tools use one `RuntimeTool` implementation and registration, not a closed enum or per-tool dispatch chain. One fake provider is re-exported as `hull_runtime::testing`; one integration binary per crate. No `*_for_test` methods or test-only production fields. Tests protect user behavior or costly silent failures, not wiring. `#[cfg(test)]` is for `mod` and `use` items.

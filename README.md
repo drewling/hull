@@ -82,7 +82,7 @@ cd hull
 cargo run --release -p hull-app
 ```
 
-Windows bring-up is experimental. See the [native Windows build baseline](docs/windows.md) for reproducible diagnostics and the minimal desktop acceptance criteria.
+Windows work is experimental. The [desktop-only preview](docs/windows-desktop-preview.md) isolates native window/input checks without the agent Runtime. The [full-app baseline](docs/windows.md) records the current porting blockers.
 
 Optional for contributors: `scripts/setup-dev` writes a shared target directory and sccache to `~/.cargo/config.toml` if you have none.
 

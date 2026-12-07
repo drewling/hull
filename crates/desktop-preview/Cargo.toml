@@ -1,0 +1,19 @@
+[package]
+name = "hull-desktop-preview"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+
+[target.'cfg(all(target_os = "windows", target_arch = "x86_64"))'.dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.15" }
+gpui-component = { version = "=0.12.0", default-features = false, features = ["gpui-pre"] }
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+hull-desktop-shell = { path = "../desktop-shell" }
+
+[lints]
+workspace = true

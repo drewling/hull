@@ -13,6 +13,16 @@ The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforc
 `scripts/check-deps`. The headless `hull` CLI is the `hull-cli` crate
 (`crates/cli/src/main.rs`). Each crate README says what it owns and where to start.
 
+## Desktop-only preview boundary
+
+`hull-desktop-shell` owns shared non-seat embedded assets, native window options,
+and font-size/spacing tokens. The normal app delegates to these same primitives.
+`hull-desktop-preview` is a separate native Windows x64 diagnostic surface using
+GPUI, GPUI Kit and GPUI Component. Its new diagnostic body is not the full
+`AppShell`; it cannot depend on Runtime, Store, Providers, MCP, Voice or Core.
+The dependency guard enforces these explicit UI-only edges. No agent or persisted
+work state is simulated. See [the preview plan](windows-desktop-preview.md).
+
 ## One store, one process
 
 - All operational state is one SQLite file per data dir, owned by `hull-store`. Store is

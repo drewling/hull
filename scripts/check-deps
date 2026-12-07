@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hull crates depend only along core <- store/providers/mcp/voice <- runtime <- app/cli;
 # app and cli may also use voice directly (dictation, model install).
-# Surface-only externals stay in hull-app and hull-cli.
+# Surface-only externals stay in presentation crates; the preview/shared shell have no service edge.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo metadata --locked --format-version 1 --no-deps | jq -r '
@@ -10,7 +10,8 @@ cargo metadata --locked --format-version 1 --no-deps | jq -r '
     "hull-mcp": ["hull-core"], "hull-voice": ["hull-core"],
     "hull-runtime": ["hull-core", "hull-store", "hull-providers", "hull-mcp", "hull-voice"],
     "hull-cli": ["hull-core", "hull-runtime", "hull-voice"],
-    "hull-app": ["hull-core", "hull-runtime", "hull-voice"]
+    "hull-app": ["hull-core", "hull-runtime", "hull-voice", "hull-desktop-shell"],
+    "hull-desktop-shell": [], "hull-desktop-preview": ["hull-desktop-shell"]
   };
   def surface_only: ["gpui-pre", "gpui-pre-platform", "gpui-component", "gpui-kit",
                      "tracing-subscriber", "dotenvy", "anyhow", "clap"];
@@ -18,6 +19,7 @@ cargo metadata --locked --format-version 1 --no-deps | jq -r '
   | .dependencies[] | select(.kind == null) | .name as $d
   | if ($d | startswith("hull-")) and (allowed[$p] | index($d)) == null
       then "FAIL \($p) -> \($d): not an allowed edge"
-    elif (surface_only | index($d)) != null and ($p != "hull-app" and $p != "hull-cli")
+    elif (surface_only | index($d)) != null and ($p != "hull-app" and $p != "hull-cli"
+        and $p != "hull-desktop-shell" and $p != "hull-desktop-preview")
       then "FAIL \($p) -> \($d): surface-only dependency"
     else empty end' | { if grep .; then exit 1; fi; }

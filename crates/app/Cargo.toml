@@ -22,6 +22,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
 hull-core = { path = "../core" }
+hull-desktop-shell = { path = "../desktop-shell" }
 hull-runtime = { path = "../runtime" }
 hull-voice = { path = "../voice", features = ["transcribe"], optional = true }
 tokio.workspace = true

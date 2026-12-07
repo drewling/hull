@@ -3630,6 +3630,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "hull-core",
+ "hull-desktop-shell",
  "hull-runtime",
  "hull-voice",
  "jiff 0.2.38",
@@ -3686,6 +3687,24 @@ dependencies = [
  "thiserror 2.0.21",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "hull-desktop-preview"
+version = "0.1.0"
+dependencies = [
+ "gpui-component",
+ "gpui-kit",
+ "gpui-pre",
+ "hull-desktop-shell",
+]
+
+[[package]]
+name = "hull-desktop-shell"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "gpui-pre",
 ]
 
 [[package]]

@@ -1,3 +1,4 @@
+pub use hull_desktop_shell::{BODY_SIZE, PAGE_TITLE_SIZE, TITLE_SIZE};
 use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*, px, rgb, rgba};
 
 pub(crate) const SIDEBAR_MATERIAL_OPACITY: f32 = 0.92;
@@ -398,7 +399,6 @@ impl Theme {
 // The kit type defaults (14/16 px) are web sized. Keep Hull on the macOS scale
 // below, which sits between Zed's Small (12) and Default (14) like Finder and Mail.
 
-pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub(crate) const BUTTON_HOVER_BASE_WEIGHT: f32 = 0.92;
 pub(crate) const BUTTON_ACTIVE_BASE_WEIGHT: f32 = 0.84;
@@ -410,8 +410,7 @@ pub(crate) const LARGE_BODY_SIZE: f32 = 14.0;
 pub(crate) const LABEL_LINE_HEIGHT: f32 = 13.0;
 pub(crate) const BODY_LINE_HEIGHT: f32 = 16.0;
 pub(crate) const RELAXED_LINE_HEIGHT: f32 = 18.0;
-pub const TITLE_SIZE: f32 = 15.0;
-pub const PAGE_TITLE_SIZE: f32 = 22.0;
+
 pub const PAGE_TITLE_LINE: f32 = 28.0;
 
 pub const CONTROL_RADIUS: f32 = 6.0;
@@ -461,20 +460,7 @@ pub(crate) struct AppearanceOverrides {
 
 /// The spacing scale. Any raw padding, margin or gap snaps to one of these
 /// (see `docs/design/ia.md`, Shared patterns).
-pub mod spacing {
-    pub const XXXS: f32 = 2.0;
-    pub const XXS: f32 = 4.0;
-    /// Between an icon and its label, and the inner padding of compact chips.
-    pub const ICON_GAP: f32 = 6.0;
-    pub const XS: f32 = 8.0;
-    pub const COMPACT: f32 = 10.0;
-    pub const SM: f32 = 12.0;
-    pub const MD: f32 = 16.0;
-    pub const LG: f32 = 24.0;
-    pub const XL: f32 = 32.0;
-    /// Spacious page inset for broad desktop content.
-    pub const XXXL: f32 = 64.0;
-}
+pub use hull_desktop_shell::spacing;
 
 /// Window threshold shared by the shell and Settings.
 pub(crate) const NARROW_WINDOW_BREAKPOINT: f32 = 960.0;
