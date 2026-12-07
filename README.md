@@ -126,7 +126,7 @@ Agent teams work best with a clear structure: missions and slices, a lead you ca
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and PRs. [GOAL.md](GOAL.md) is the source of truth, [docs/design/ia.md](docs/design/ia.md) describes every screen.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for issues, branch names, commits and pull requests. [GOAL.md](GOAL.md) is the source of truth and [docs/design/ia.md](docs/design/ia.md) describes every screen. Report security issues as described in [SECURITY.md](SECURITY.md).
 
 ### Repo map
 
@@ -144,12 +144,12 @@ Other folders include [`scripts`](scripts), with the build gate, signing and UI 
 
 ### Workflow
 
-Pick an open GitHub issue and use `cargo check -p <crate>` while working. For the PR workflow, see [AGENTS.md](AGENTS.md#pull-requests).
+Pick an open GitHub issue and use `cargo check -p <crate>` while working. [CONTRIBUTING.md](CONTRIBUTING.md) covers checks and pull requests.
 
 ## Docs
 
 - [Using Hull](docs/usage.md): tasks for work, Inbox, routines, commands and skills, hooks, MCP and the CLI
-- [Decisions](DECISIONS.md) and [Architecture](docs/architecture.md)
+- [Changelog](CHANGELOG.md), [Decisions](DECISIONS.md) and [Architecture](docs/architecture.md)
 
 ## Credits
 
