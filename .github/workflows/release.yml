@@ -51,8 +51,6 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/hull-release-target
           TAG: ${{ github.event.inputs.tag }}
-          HULL_SIGN_IDENTITY: ${{ secrets.HULL_SIGN_IDENTITY }}
-          HULL_NOTARY_PROFILE: ${{ secrets.HULL_NOTARY_PROFILE }}
         run: |
           set -euo pipefail
           app="$RUNNER_TEMP/Hull.app"
@@ -72,7 +70,7 @@ jobs:
           cp "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt" LICENSE "$app/Contents/Resources/"
           grep -q "Lucide Icons and Contributors" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           grep -q "Cole Bemis" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
-          scripts/sign-release "$app"
+          scripts/sign-dev "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
 
       - name: Publish GitHub release
@@ -86,4 +84,4 @@ jobs:
             release_flags+=(--prerelease)
           fi
           gh release create "$TAG" "$RUNNER_TEMP/Hull-$TAG-macos-arm64.zip" \
-            --title "$TAG" --notes "macOS app archive for $TAG." "${release_flags[@]}"
+            --title "$TAG" --notes "macOS app archive for $TAG. Apple Silicon, macOS 26 or later. Signed with an Apple Development identity and not notarized: see docs/usage.md before opening it." "${release_flags[@]}"
