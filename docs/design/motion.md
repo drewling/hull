@@ -9,7 +9,7 @@ One token set drives every animation. Tokens live in `vendor/gpui-component/src/
 - The duration of a spring is perceptual (its period), not its settling time. Never wait on settling to act; the tail is long. [1]
 - Dialog exits are shorter than entrances so the UI under them is usable sooner. This is a design choice: Apple's own app open and close springs are 0.24s and 0.336s [4]. Menus and dropdowns are near instant, 150ms or less. [4]
 - Reduce Motion replaces movement with a fade; never keep the travel or the blur. Dialogs crossfade over `duration_fast` (`DialogCrossfade`, registered in `main.rs`; tests that do not register it get an instant change). [3]
-- Dialog `on_close` runs after the exit finishes, so builders that read state `on_close` clears keep their content while the dialog leaves. Escape, Cancel and the backdrop still end the dialog at once.
+- Dialog `on_close` runs after the exit finishes, so builders that read state `on_close` clears keep their content while the dialog leaves. Escape, Cancel and the backdrop still end the dialog at once, and a dialog opened during the exit (the same one reopened) drops the stale `on_close`.
 - GPUI has no element scale transform (images and SVGs only), so surfaces fade and travel a few points rather than scaling from 0.97 as AppKit and SwiftUI sheets do.
 
 ## Tokens
