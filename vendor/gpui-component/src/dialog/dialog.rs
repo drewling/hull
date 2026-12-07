@@ -762,7 +762,7 @@ impl RenderOnce for Dialog {
         let surface_overlay = cx.try_global::<DialogSurfaceOverlay>().copied().map(|overlay| {
             (overlay.0)(
                 format!("dialog-surface-overlay-{}", self.stack_depth),
-                1.0 - visibility,
+                if cx.reduce_motion() { 0. } else { 1.0 - visibility },
             )
         });
         let travel = motion.distance_medium.to_pixels(window.rem_size());
