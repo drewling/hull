@@ -46,6 +46,8 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/hull-release-target
           RUSTC_WRAPPER: ""
           RUSTC_WORKSPACE_WRAPPER: ""
+          # The app reads this to know which release it is; the Cargo version has no -alpha.N.
+          HULL_VERSION: ${{ github.event.inputs.tag }}
         run: |
           cargo build -j4 --locked --release -p hull-app
 

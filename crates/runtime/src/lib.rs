@@ -103,6 +103,7 @@ mod tool_dispatch;
 mod tool_schema;
 mod transcript_artifacts;
 mod turn_loop;
+pub mod update;
 mod user_profile;
 mod web_fetch;
 mod web_search;
