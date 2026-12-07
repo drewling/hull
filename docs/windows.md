@@ -96,6 +96,24 @@ the new behavior tests and the displayed UI still need verification at the exact
 provider-patch commit; clearing an earlier crate's diagnostics is not a successful
 desktop build.
 
+## MCP prototype boundary
+
+Kit's native build of `70b414a120f827dd96db4b4ba4ff5888f241a6f3` did not repeat
+the earlier Store/Providers diagnostics in the observed output. It then reported
+two `hull-mcp` errors: E0433 at `crates/mcp/src/oauth.rs:5` for Unix imports,
+and E0599 at line 50 for POSIX directory mode. Other jobs were still winding
+down when reported; no final exit status or app launch is asserted here.
+
+The MCP patch keeps the Unix token store and protocol behavior unchanged.
+On Windows, token load/save/clear, OAuth sign-in and stored-session restoration
+are explicitly unsupported. Stdio and HTTP session entry points also return
+`McpError::UnsupportedPlatform` before starting any transport. No token-file,
+callback-listener, browser or network work is performed by these entry points.
+MCP connectivity and authentication are outside the local desktop milestone.
+
+Native compilation, the added synthetic-token / no-transport tests and the
+desktop UI still require verification at the exact MCP patch commit.
+
 ## Prepare an isolated run
 
 Use a native Windows x64 PowerShell session in a separate feature-branch checkout

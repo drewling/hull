@@ -1,11 +1,13 @@
 //! OAuth for Streamable HTTP servers: a file credential store and the loopback browser sign-in.
 
 use std::{
-    io::{self, Write as _},
-    os::unix::fs::DirBuilderExt as _,
+    io,
     path::{Path, PathBuf},
     time::Duration,
 };
+
+#[cfg(unix)]
+use std::{io::Write as _, os::unix::fs::DirBuilderExt as _};
 
 use async_trait::async_trait;
 use hull_core::ContentHash;
@@ -40,6 +42,7 @@ impl FileCredentialStore {
         Self(directory.join(format!("{name}.json")))
     }
 
+    #[cfg(unix)]
     fn write(&self, credentials: &StoredCredentials) -> io::Result<()> {
         let directory = self
             .0
@@ -56,6 +59,7 @@ impl FileCredentialStore {
         Ok(())
     }
 
+    #[cfg(unix)]
     fn read(&self) -> io::Result<Option<StoredCredentials>> {
         match std::fs::read(&self.0) {
             Ok(bytes) => Ok(Some(
@@ -64,6 +68,21 @@ impl FileCredentialStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+    #[cfg(not(unix))]
+    fn write(&self, _credentials: &StoredCredentials) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "MCP OAuth token storage is unsupported on this platform",
+        ))
+    }
+
+    #[cfg(not(unix))]
+    fn read(&self) -> io::Result<Option<StoredCredentials>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "MCP OAuth token storage is unsupported on this platform",
+        ))
     }
 }
 
@@ -83,16 +102,31 @@ async fn blocking<T: Send + 'static>(
 #[async_trait]
 impl CredentialStore for FileCredentialStore {
     async fn load(&self) -> Result<Option<StoredCredentials>, AuthError> {
+        if !cfg!(unix) {
+            return Err(AuthError::CredentialStoreError(
+                "MCP OAuth token storage is unsupported on this platform".into(),
+            ));
+        }
         let store = Self(self.0.clone());
         blocking(move || store.read()).await
     }
 
     async fn save(&self, credentials: StoredCredentials) -> Result<(), AuthError> {
+        if !cfg!(unix) {
+            return Err(AuthError::CredentialStoreError(
+                "MCP OAuth token storage is unsupported on this platform".into(),
+            ));
+        }
         let store = Self(self.0.clone());
         blocking(move || store.write(&credentials)).await
     }
 
     async fn clear(&self) -> Result<(), AuthError> {
+        if !cfg!(unix) {
+            return Err(AuthError::CredentialStoreError(
+                "MCP OAuth token storage is unsupported on this platform".into(),
+            ));
+        }
         let path = self.0.clone();
         blocking(move || match std::fs::remove_file(path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -107,6 +141,9 @@ pub(crate) async fn stored_manager(
     endpoint: &str,
     auth_directory: &Path,
 ) -> Result<Option<AuthorizationManager>, McpError> {
+    if !cfg!(unix) {
+        return Err(McpError::UnsupportedPlatform);
+    }
     let mut manager = manager(endpoint, auth_directory).await?;
     match manager.initialize_from_store().await {
         Ok(true) => Ok(Some(manager)),
@@ -122,6 +159,9 @@ pub(crate) async fn stored_manager(
 }
 
 async fn manager(endpoint: &str, auth_directory: &Path) -> Result<AuthorizationManager, McpError> {
+    if !cfg!(unix) {
+        return Err(McpError::UnsupportedPlatform);
+    }
     let mut manager = AuthorizationManager::new(endpoint)
         .await
         .map_err(|source| {
@@ -145,6 +185,9 @@ pub async fn sign_in(
     auth_directory: &Path,
     open_url: impl FnOnce(&str) -> io::Result<bool> + Send + 'static,
 ) -> Result<(), McpError> {
+    if !cfg!(unix) {
+        return Err(McpError::UnsupportedPlatform);
+    }
     let failed = |message: &str| McpError::SignIn(message.into());
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -220,6 +263,7 @@ fn callback_target(request: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn credentials_round_trip_through_a_private_file_and_clear() {
         let root = tempfile::tempdir().unwrap();
@@ -250,5 +294,89 @@ mod tests {
         assert!(callback_target(&get("/favicon.ico")).is_none());
         assert!(callback_target(&get("/callback")).is_none());
         assert!(callback_target("POST /callback?code=a HTTP/1.1\r\n\r\n").is_none());
+    }
+}
+
+#[cfg(all(test, not(unix)))]
+mod unsupported_platform_tests {
+    use super::*;
+    use crate::{HttpHeaders, McpSession, SessionKey, StdioServer};
+    use tokio_util::sync::CancellationToken;
+
+    #[tokio::test]
+    async fn unsupported_oauth_never_reads_or_changes_token_files() {
+        let root = tempfile::tempdir().unwrap();
+        let store = FileCredentialStore::new(root.path(), "synthetic endpoint");
+        std::fs::write(&store.0, b"synthetic invalid token file").unwrap();
+        assert!(matches!(
+            store.read(),
+            Err(error) if error.kind() == io::ErrorKind::Unsupported
+        ));
+        assert!(matches!(
+            store.load().await,
+            Err(AuthError::CredentialStoreError(_))
+        ));
+        let credentials = StoredCredentials::new("synthetic-client".into(), None, Vec::new(), None);
+        assert!(matches!(
+            store.save(credentials).await,
+            Err(AuthError::CredentialStoreError(_))
+        ));
+        assert!(matches!(
+            store.clear().await,
+            Err(AuthError::CredentialStoreError(_))
+        ));
+        assert!(matches!(
+            stored_manager("not a URL", root.path()).await,
+            Err(McpError::UnsupportedPlatform)
+        ));
+        assert!(matches!(
+            manager("not a URL", root.path()).await,
+            Err(McpError::UnsupportedPlatform)
+        ));
+        assert!(matches!(
+            sign_in("not a URL", root.path(), |_| {
+                panic!("the unsupported prototype must not open a browser")
+            })
+            .await,
+            Err(McpError::UnsupportedPlatform)
+        ));
+        assert_eq!(
+            std::fs::read(&store.0).unwrap(),
+            b"synthetic invalid token file"
+        );
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn unsupported_mcp_connections_decline_before_starting_a_transport() {
+        let root = tempfile::tempdir().unwrap();
+        let key = || SessionKey::host("synthetic", ContentHash::sha256(b"config"));
+        assert!(matches!(
+            McpSession::connect_stdio(
+                key(),
+                StdioServer {
+                    program: PathBuf::from("HULL_WINDOWS_MCP_MUST_NOT_RUN"),
+                    arguments: Vec::new(),
+                    working_directory: root.path().to_owned(),
+                    environment: Vec::new(),
+                },
+                Vec::new(),
+                CancellationToken::new(),
+            )
+            .await,
+            Err(McpError::UnsupportedPlatform)
+        ));
+        assert!(matches!(
+            McpSession::connect_http(
+                key(),
+                "not a URL",
+                HttpHeaders::default(),
+                Some(root.path()),
+                CancellationToken::new(),
+            )
+            .await,
+            Err(McpError::UnsupportedPlatform)
+        ));
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
     }
 }

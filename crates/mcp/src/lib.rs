@@ -161,6 +161,8 @@ struct Catalog {
 /// MCP failures. A call that fails after dispatch may have been acted on by the server; never retry it.
 #[derive(Debug, Error)]
 pub enum McpError {
+    #[error("MCP connectivity and sign-in are unavailable on this platform")]
+    UnsupportedPlatform,
     #[error("MCP connection failed: {0}")]
     Connection(String),
     /// The server answered 401: it needs [`sign_in`] first.
@@ -255,6 +257,9 @@ impl McpSession {
         inherited_environment: Vec<(OsString, OsString)>,
         cancellation: CancellationToken,
     ) -> Result<Self, McpError> {
+        if !cfg!(unix) {
+            return Err(McpError::UnsupportedPlatform);
+        }
         let mut command = Command::new(server.program);
         command
             .env_clear()
@@ -286,6 +291,9 @@ impl McpSession {
         auth_directory: Option<&Path>,
         cancellation: CancellationToken,
     ) -> Result<Self, McpError> {
+        if !cfg!(unix) {
+            return Err(McpError::UnsupportedPlatform);
+        }
         let endpoint = endpoint.into();
         let mut config =
             rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig::with_uri(
