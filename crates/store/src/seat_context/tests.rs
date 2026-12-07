@@ -248,7 +248,7 @@ fn clearing_or_compacting_waits_for_an_active_run() {
 }
 
 #[test]
-fn legacy_positive_context_marker_still_hides_earlier_transcripts() {
+fn positive_context_marker_still_hides_earlier_transcripts() {
     let fixture = source_fixture(true);
     let connection =
         rusqlite::Connection::open(fixture._directory.path().join("store.sqlite3")).unwrap();

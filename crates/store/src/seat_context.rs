@@ -17,7 +17,7 @@ pub type ChatHistory = (Option<ArtifactRef>, Vec<TranscriptRecord>);
 
 impl Store {
     /// Moves the seat's context start past every run written so far, so history loads only what
-    /// comes next. Positive markers remain legacy transcript cutoffs. Negative markers encode the
+    /// comes next. Positive markers remain transcript cutoffs. Negative markers encode the
     /// first visible run row ID, which also clears completed runs without transcript rows.
     /// `None` selects the project-free Hull lead.
     ///
