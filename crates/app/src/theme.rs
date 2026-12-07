@@ -115,7 +115,6 @@ pub struct Theme {
     pub raised: Rgba,
     pub hover: Rgba,
     pub selected: Rgba,
-    pub pressed: Rgba,
     pub border: Rgba,
     pub border_strong: Rgba,
     pub disabled_surface: Rgba,
@@ -210,7 +209,6 @@ impl Theme {
                 raised: rgb(0x001c_1c1f),
                 hover: rgb(0x0023_2327),
                 selected: rgb(0x0033_333a),
-                pressed: rgb(0x0011_1114),
                 border: if increase_contrast {
                     rgb(0x0076_767f)
                 } else {
@@ -248,7 +246,6 @@ impl Theme {
                 raised: rgb(0x00ff_ffff),
                 hover: rgb(0x00eb_ebed),
                 selected: rgb(0x00e2_e2e6),
-                pressed: rgb(0x00d4_d4d8),
                 border: if increase_contrast {
                     rgb(0x007a_7a83)
                 } else {
@@ -418,7 +415,6 @@ pub const PAGE_TITLE_SIZE: f32 = 22.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
 
 pub const CONTROL_RADIUS: f32 = 6.0;
-pub(crate) const INPUT_RADIUS: f32 = 11.0;
 pub const SURFACE_RADIUS: f32 = 8.0;
 pub(crate) const MENU_RADIUS: f32 = gpui_component::MENU_RADIUS;
 pub const COMPOSER_RADIUS: f32 = 12.0;

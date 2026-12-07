@@ -1,7 +1,5 @@
 use crate::{settings_view::SettingsView, test_wait::RealCondition as _};
-use gpui::{
-    AppContext, Focusable, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
-};
+use gpui::{AppContext, Focusable, KeyDownEvent, KeyUpEvent, TestAppContext, VisualTestContext};
 use hull_runtime::{ProviderRouteCredentialMode, ProviderRouteSetupKind};
 use std::{
     io::{Read, Write},

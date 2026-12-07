@@ -96,13 +96,13 @@ impl AppShell {
                     if let Some(previous) = shell.actionable_decisions.replace(current.clone()) {
                         for (project, decision) in previous.difference(&current) {
                             let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
-                            cx.dismiss_system_notification(&format!("hull-decision-{scope}-{decision}"));
+                            cx.dismiss_system_notification(&format!("hull-decision-{scope}-{decision}")).detach();
                         }
                         for (project, decision) in current.difference(&previous) {
                             let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
                             let tag = format!("hull-decision-{scope}-{decision}");
                             if window.is_window_active() {
-                                cx.dismiss_system_notification(&tag);
+                                cx.dismiss_system_notification(&tag).detach();
                             } else {
                                 cx.show_system_notification(gpui::SystemNotification {
                                     tag: tag.into(), title: "Hull needs your input".into(),

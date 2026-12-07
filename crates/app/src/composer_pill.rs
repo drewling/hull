@@ -162,7 +162,6 @@ pub(crate) struct ComposerStatus {
     pub input_label: String,
     pub initial_history_pending: bool,
     pub show_open_folder: bool,
-    pub ordinary_welcome: bool,
     /// Only the Hull chat composer has the gradient outline and glow; seat and lead composers keep a plain outline.
     pub glow: ComposerGlow,
     pub attachment_name: Option<String>,
@@ -413,7 +412,7 @@ impl Render for Composer {
                 editor_focused,
                 editor_focused && window.last_input_was_keyboard(),
             ),
-            &self.config.id_prefix,
+            self.config.id_prefix,
             window,
             cx,
         );
