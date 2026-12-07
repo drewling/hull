@@ -2,6 +2,31 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.5 (2026-12-07)
+
+### New
+
+- Computer use and browser use are built in. Agents can see and control Mac apps and drive an isolated Chrome, and macOS asks for permission in Hull's name.
+- Agents call MCP tools through code mode, chaining several calls in one short script, so tool schemas and results cost fewer tokens.
+- Hull chat and every seat can add, enable, disable and remove MCP servers themselves.
+- Web search uses the model's own search first, then any key you save for Firecrawl, Exa, Parallel or Tavily, then Firecrawl's free tier. Add keys in Settings > Tools.
+- File paths in any chat message are links that open in the file viewer, which now previews any text file and highlights 23 languages.
+- Clear chat from the actions menu or with `/clear`. Agents can search past chat history, including what was cleared.
+- The command palette lists every action, including Find in chat, the Away briefing, Stop work, Dictate and each Settings page.
+
+### Improved
+
+- Settings > Tools lists each built-in tool with a plain-language name and description, grouped by what it does, and manages web search keys row by row.
+- When Hull hands work to a project lead, the lead's final answer comes back to Hull automatically.
+- Markdown renders while a reply is still streaming.
+- Message cards say who a message was sent to, and web search cards show how many results came back or that search was unavailable.
+
+### Fixed
+
+- An MCP server that never answers no longer freezes Settings > MCP or blocks MCP changes. It is skipped after 20 seconds.
+- Screenshots and images from MCP tools now reach the model.
+- Covered windows no longer slow agents down, and quitting Hull no longer leaves helper processes running.
+
 ## v0.1.0-alpha.4 (2026-12-06)
 
 ### New
