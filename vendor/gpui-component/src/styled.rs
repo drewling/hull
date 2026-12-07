@@ -256,6 +256,11 @@ pub(crate) fn focus_style<T: Styled + ParentElement>(
     window: &Window,
     cx: &App,
 ) -> T {
+    // Keyboard focus only: a control focused by a click, or by a dialog opening
+    // after one, shows no ring until the next key press.
+    if !window.last_input_was_keyboard() {
+        return element;
+    }
     let theme = cx.theme();
     if theme.focus_ring {
         return focus_ring(

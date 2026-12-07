@@ -35,3 +35,8 @@ The patch is about 12 lines in `src/dialog/dialog.rs`. Drop it when upstream off
 `theme::MotionTokens` gains `surface_enter` (320ms) and `surface_exit` (180ms). Dialogs and alerts enter on a critically damped spring of that perceptual duration (`FadeSlide`, now the default, with the medium travel) and leave on `easing_exit` over `surface_exit`. `Dialog::motion_transition` takes `closing`. `ANIMATION_DURATION` is the entrance's settling time. Numbers and sources are in `docs/design/motion.md`.
 
 Under Reduce Motion, `root.rs` crossfades dialogs over `duration_fast` with no travel or blur when the app registers the `DialogCrossfade` global; otherwise they change instantly. `Dialog::on_close` is deferred by the exit duration (immediate when it is zero) so builders keep their content while the dialog leaves.
+
+## Keyboard-only focus ring
+- `focus_style` (the ring every control draws) and the `Input` focused border apply only when
+  `window.last_input_was_keyboard()`. A control focused by a click, or by a dialog opening after one,
+  shows nothing until the next key press, as Hull's own `focus_ring_on` already does.
