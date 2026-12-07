@@ -39,7 +39,7 @@ pub(crate) struct WindowState {
     sheet_size: Option<DefiniteLength>,
     pending_focus_restore: Option<WeakFocusHandle>,
     /// Source of stable dialog identities, including their rendered subtrees.
-    next_dialog_id: usize,
+    pub(crate) next_dialog_id: usize,
 }
 
 #[derive(Clone)]
