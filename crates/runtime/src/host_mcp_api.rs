@@ -38,6 +38,27 @@ pub enum HostMcpRecordedStatus {
     NeedsSignIn,
 }
 
+/// Outcome of connecting to a host server once to see its tools.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum HostMcpTestResult {
+    /// The server connected; these are the tools seats get, sorted.
+    Connected(Vec<String>),
+    Failed(HostMcpTestFailure),
+}
+
+/// Why a server could not be used, limited to what a user can act on. Never carries
+/// arguments, environment values or other configuration.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum HostMcpTestFailure {
+    NeedsSignIn,
+    /// The configured program does not exist.
+    CommandNotFound(String),
+    InvalidConfig,
+    TimedOut,
+    CouldNotConnect,
+    NoValidTools,
+}
+
 /// Write-only field update. Values may contain credentials and must not be logged.
 #[derive(Clone, Eq, PartialEq)]
 pub enum McpFieldChange<T> {

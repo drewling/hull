@@ -27,7 +27,9 @@ pub(crate) mod routine;
 pub(crate) mod skill_install;
 pub(crate) mod work_outcome;
 
-pub(crate) use mcp::{ConnectedMcpServer, SIGN_IN_NEEDED, close_logged, connect_mcp_servers};
+pub(crate) use mcp::{
+    ConnectedMcpServer, SIGN_IN_NEEDED, close_logged, connect_mcp_servers, connect_with_timeout,
+};
 pub use mcp::{McpServerFailure, McpServerRegistration, McpTransportConfig};
 
 /// Builds the host-authorized tool set shared by app and CLI Runtime instances.

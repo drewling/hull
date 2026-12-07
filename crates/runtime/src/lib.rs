@@ -52,7 +52,7 @@ mod project_mcp_config;
 pub use host_mcp_api::{
     HostMcpEdit, HostMcpFieldPresence, HostMcpImportAction, HostMcpImportClassification,
     HostMcpImportDecision, HostMcpImportEntry, HostMcpImportPreview, HostMcpRecordedStatus,
-    HostMcpSummary, HostMcpTransport, McpFieldChange,
+    HostMcpSummary, HostMcpTestFailure, HostMcpTestResult, HostMcpTransport, McpFieldChange,
 };
 mod project_mutation;
 mod project_root;
