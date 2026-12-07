@@ -99,20 +99,29 @@ impl WebSearchProvider {
 }
 
 /// A saved key from the credential file wins over its environment variable.
-fn saved_key(data_dir: &Path, provider: WebSearchProvider) -> Option<String> {
-    use hull_providers::adapters::{CredentialFileStore, CredentialSource as _};
-    CredentialFileStore::new(data_dir)
-        .resolve(&provider.credential())
-        .ok()
+fn saved_key(
+    data_dir: &Path,
+    provider: WebSearchProvider,
+) -> Result<Option<String>, hull_providers::adapters::OAuthError> {
+    use hull_providers::adapters::CredentialFileStore;
+    let key = CredentialFileStore::new(data_dir)
+        .get(&provider.credential())?
         .map(|secret| secret.expose().to_owned())
         .or_else(|| env::var(provider.environment_variable()).ok())
-        .filter(|key| !key.trim().is_empty())
+        .filter(|key| !key.trim().is_empty());
+    Ok(key)
 }
 
-/// Whether `provider` has a key, saved in Settings or set in its environment variable.
-#[must_use]
-pub fn web_search_key_available(data_dir: &Path, provider: WebSearchProvider) -> bool {
-    saved_key(data_dir, provider).is_some()
+/// Whether `provider` has a key saved in Settings.
+///
+/// # Errors
+/// Returns a redacted error if the credential file cannot be read.
+pub fn web_search_key_saved(
+    data_dir: &Path,
+    provider: WebSearchProvider,
+) -> Result<bool, hull_providers::adapters::OAuthError> {
+    use hull_providers::adapters::CredentialFileStore;
+    CredentialFileStore::new(data_dir).contains(&provider.credential())
 }
 
 /// Saves or, with `None`, removes a search key in the credential file. Searches read keys
@@ -307,10 +316,20 @@ impl WebSearchTool {
         self.attempt_native_route(native_search, query, max_results, cancellation, &mut state)
             .await?;
 
-        let keyed: Vec<_> = WebSearchProvider::ALL
-            .into_iter()
-            .filter_map(|provider| Some((provider, Some(saved_key(&self.data_dir, provider)?))))
-            .collect();
+        let mut keyed = Vec::new();
+        for provider in WebSearchProvider::ALL {
+            match saved_key(&self.data_dir, provider) {
+                Ok(Some(key)) => keyed.push((provider, Some(key))),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, provider = provider.label(), "could not read web search credential");
+                    state.attempts.push(SearchAttempt {
+                        provider: provider.label(),
+                        reason: "credential_unavailable",
+                    });
+                }
+            }
+        }
         let keyless = keyed
             .iter()
             .all(|(provider, _)| *provider != WebSearchProvider::Firecrawl)

@@ -106,7 +106,7 @@ mod turn_loop;
 mod user_profile;
 mod web_fetch;
 mod web_search;
-pub use web_search::{WebSearchProvider, save_web_search_key, web_search_key_available};
+pub use web_search::{WebSearchProvider, save_web_search_key, web_search_key_saved};
 mod work_evidence_pages;
 mod workflows;
 pub use generation_activation::is_default_seat_system_message;

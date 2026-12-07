@@ -1,11 +1,9 @@
 use hull_core::ContentHash;
 use hull_mcp::{HttpHeaders, StdioServer};
 use serde::Deserialize;
-use std::{
-    collections::BTreeMap,
-    ffi::{OsString, c_void},
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, ffi::OsString, path::Path};
+#[cfg(target_os = "macos")]
+use std::{ffi::c_void, path::PathBuf};
 use thiserror::Error;
 
 use crate::{McpServerFailure, McpServerRegistration};
@@ -46,9 +44,14 @@ struct ProjectMcpServer {
 
 /// Hull ships Cua Driver beside its own executable and runs it in embedded mode, so macOS
 /// attributes its Accessibility and Screen Recording use to Hull and the driver never prompts.
+#[cfg(target_os = "macos")]
 fn cua_driver() -> Option<PathBuf> {
     let driver = std::env::current_exe().ok()?.with_file_name("cua-driver");
     driver.is_file().then_some(driver)
+}
+#[cfg(not(target_os = "macos"))]
+fn cua_driver() -> Option<std::path::PathBuf> {
+    None
 }
 const CUA_BROWSER_TOOLS: [&str; 3] = ["browser_*", "get_browser_state", "page"];
 
@@ -58,6 +61,16 @@ pub(crate) fn host_mcp_servers(
 ) -> std::io::Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>)> {
     let servers =
         with_builtin_mcp_servers(crate::host_mcp_registry::read_host_mcp_registry(data_dir)?);
+    #[cfg(target_os = "macos")]
+    start_cua_perception_setup(&servers, data_dir);
+    Ok(load_host_mcp_servers(servers))
+}
+
+/// Asks macOS, in Hull's name, for the Accessibility and Screen Recording access the built-in
+/// computer-use server needs. Each call returns at once; macOS shows its own prompt only while
+/// access is undecided, and the user answers it in System Settings.
+#[cfg(target_os = "macos")]
+fn start_cua_perception_setup(servers: &BTreeMap<String, serde_json::Value>, data_dir: &Path) {
     let computer_use = &servers.get("computer-use").cloned().unwrap_or_default();
     if let Some(driver) = cua_driver()
         && computer_use["command"] == driver.to_string_lossy().as_ref()
@@ -74,12 +87,9 @@ pub(crate) fn host_mcp_servers(
             });
         });
     }
-    Ok(load_host_mcp_servers(servers))
 }
 
-/// Asks macOS, in Hull's name, for the Accessibility and Screen Recording access the built-in
-/// computer-use server needs. Each call returns at once; macOS shows its own prompt only while
-/// access is undecided, and the user answers it in System Settings.
+#[cfg(target_os = "macos")]
 fn request_screen_access() {
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
@@ -124,11 +134,19 @@ fn request_screen_access() {
 
 /// The pinned signed Cua Perception release. Hull ships for Apple silicon only. The driver checks the catalog's
 /// signature and the archive's hashes before it installs anything.
+#[cfg(target_os = "macos")]
 const CUA_PERCEPTION: &str = "https://github.com/trycua/cua/releases/download/cua-perception-v0.2.1/cua-perception-0.2.1-aarch64-apple-darwin";
+
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+struct CuaExtensionStatus {
+    installed: bool,
+}
 
 /// Installs Cua Perception, the local screenshot parser behind computer-use's
 /// `parse_visual_regions`, once per launch when it is missing. ponytail: one attempt per launch
 /// and no progress UI; the tool reports `not_installed` until it lands.
+#[cfg(target_os = "macos")]
 fn install_cua_perception(driver: &Path, data_dir: &Path) -> Result<(), String> {
     let driver = &*driver.to_string_lossy();
     let run = |program: &str, args: &[&str]| {
@@ -144,53 +162,54 @@ fn install_cua_perception(driver: &Path, data_dir: &Path) -> Result<(), String> 
                 }
             })
     };
-    let status = run(driver, &["extension", "status", "cua-perception", "--json"])?;
-    if status.contains("\"installed\": true") {
+    let status: CuaExtensionStatus = serde_json::from_str(&run(
+        driver,
+        &["extension", "status", "cua-perception", "--json"],
+    )?)
+    .map_err(|error| format!("could not read Cua Perception status: {error}"))?;
+    if status.installed {
         return Ok(());
     }
-    let directory = data_dir.join("cua-perception");
-    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-    let catalog = directory.join("catalog.json");
-    let result = (|| {
-        for (suffix, file) in [
-            (".catalog.json", catalog.clone()),
-            // The catalog names the archive relative to itself.
-            (
-                ".tar.gz",
-                directory.join("cua-perception-0.2.1-aarch64-apple-darwin.tar.gz"),
-            ),
-        ] {
-            let file = file.to_string_lossy();
-            run(
-                "/usr/bin/curl",
-                &[
-                    "-fsSL",
-                    "--retry",
-                    "2",
-                    "-o",
-                    &file,
-                    &format!("{CUA_PERCEPTION}{suffix}"),
-                ],
-            )?;
-        }
-        let catalog = catalog.to_string_lossy();
+    let directory = tempfile::Builder::new()
+        .prefix("cua-perception-")
+        .tempdir_in(data_dir)
+        .map_err(|error| error.to_string())?;
+    let catalog = directory.path().join("catalog.json");
+    for (suffix, file) in [
+        (".catalog.json", catalog.clone()),
+        // The catalog names the archive relative to itself.
+        (
+            ".tar.gz",
+            directory
+                .path()
+                .join("cua-perception-0.2.1-aarch64-apple-darwin.tar.gz"),
+        ),
+    ] {
+        let file = file.to_string_lossy();
         run(
-            driver,
+            "/usr/bin/curl",
             &[
-                "extension",
-                "install",
-                "cua-perception",
-                "--catalog",
-                &catalog,
+                "-fsSL",
+                "--retry",
+                "2",
+                "-o",
+                &file,
+                &format!("{CUA_PERCEPTION}{suffix}"),
             ],
-        )
-        .map(drop)
-    })();
-    // The driver copies what it installs; the 400 MB download is not kept.
-    if let Err(error) = std::fs::remove_dir_all(&directory) {
-        tracing::warn!(%error, "could not remove the Cua Perception download");
+        )?;
     }
-    result
+    let catalog = catalog.to_string_lossy();
+    run(
+        driver,
+        &[
+            "extension",
+            "install",
+            "cua-perception",
+            "--catalog",
+            &catalog,
+        ],
+    )
+    .map(drop)
 }
 
 /// Adds the built-in `computer-use` and `browser-use` servers, both run by the bundled Cua

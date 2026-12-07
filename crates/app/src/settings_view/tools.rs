@@ -72,12 +72,18 @@ impl SettingsView {
             let saved = cx
                 .background_spawn(async move {
                     WebSearchProvider::ALL
-                        .map(|provider| hull_runtime::web_search_key_available(&dir, provider))
+                        .map(|provider| hull_runtime::web_search_key_saved(&dir, provider))
                 })
                 .await;
             this.update(cx, |view, cx| {
                 for (row, saved) in view.web_search_keys.iter_mut().zip(saved) {
-                    row.saved = saved;
+                    row.saved = match saved {
+                        Ok(saved) => saved,
+                        Err(error) => {
+                            tracing::warn!(%error, provider = row.provider.label(), "could not read web search credential");
+                            false
+                        }
+                    };
                 }
                 cx.notify();
             })
@@ -617,10 +623,9 @@ mod tests {
         window
             .condition(&settings, |view, _| view.web_search_keys[0].saved)
             .await;
-        assert!(hull_runtime::web_search_key_available(
-            root.path(),
-            WebSearchProvider::Firecrawl
-        ));
+        assert!(
+            hull_runtime::web_search_key_saved(root.path(), WebSearchProvider::Firecrawl).unwrap()
+        );
         window.update(|window, cx| {
             settings.update(cx, |view, cx| {
                 view.save_web_search_key(0, false, window, cx)

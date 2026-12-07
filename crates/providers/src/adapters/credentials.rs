@@ -197,14 +197,23 @@ impl CredentialFileStore {
     pub fn contains(&self, reference: &CredentialRef) -> Result<bool, OAuthError> {
         Ok(self.file.load::<String>(reference.as_str())?.is_some())
     }
+
+    /// Reads a saved key without falling back to process environment.
+    ///
+    /// # Errors
+    /// Returns a redacted error if the credential file cannot be read.
+    pub fn get(&self, reference: &CredentialRef) -> Result<Option<Secret>, OAuthError> {
+        Ok(self
+            .file
+            .load::<String>(reference.as_str())?
+            .map(Secret::new))
+    }
 }
 
 impl CredentialSource for CredentialFileStore {
     fn resolve(&self, reference: &CredentialRef) -> Result<Secret, AuthError> {
-        self.file
-            .load::<String>(reference.as_str())
+        self.get(reference)
             .map_err(AuthError::with_source)?
-            .map(Secret::new)
             .ok_or_else(AuthError::unavailable)
     }
 }
