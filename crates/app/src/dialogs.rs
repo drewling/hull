@@ -35,6 +35,15 @@ pub(crate) trait WindowDialogExt {
     /// already gone, and while a newer dialog is open above it: the root can
     /// only close the newest dialog.
     fn close_owned_dialog(&mut self, owner: &FocusHandle, cx: &mut App);
+
+    /// Like `close_owned_dialog`, then runs `then` after the exit, where callers clear the state
+    /// the dialog's builder reads. Runs at once when nothing closes.
+    fn close_owned_dialog_then(
+        &mut self,
+        owner: &FocusHandle,
+        cx: &mut App,
+        then: impl FnOnce(&mut Window, &mut App) + 'static,
+    );
 }
 
 impl WindowDialogExt for Window {
@@ -88,6 +97,27 @@ impl WindowDialogExt for Window {
         if stack.last().is_some_and(|(newest, _)| newest == owner) {
             stack.pop();
             self.close_dialog(cx);
+        }
+    }
+
+    fn close_owned_dialog_then(
+        &mut self,
+        owner: &FocusHandle,
+        cx: &mut App,
+        then: impl FnOnce(&mut Window, &mut App) + 'static,
+    ) {
+        let window_id = self.window_handle().window_id();
+        let stack = cx
+            .default_global::<OpenDialogs>()
+            .0
+            .entry(window_id)
+            .or_default();
+        stack.retain(|(_, alive)| alive.strong_count() > 0);
+        if stack.last().is_some_and(|(newest, _)| newest == owner) {
+            stack.pop();
+            self.close_dialog_then(cx, then);
+        } else {
+            then(self, cx);
         }
     }
 }
@@ -480,5 +510,43 @@ mod tests {
             1,
             "Return confirms the dialog's default action"
         );
+    }
+    #[gpui::test]
+    fn owned_close_clears_state_after_the_exit_and_only_for_the_newest_dialog(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::WindowDialogExt as _;
+        use gpui::ParentElement as _;
+        use std::{cell::Cell, rc::Rc, time::Duration};
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(false);
+        });
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host);
+            gpui_component::Root::new(host, window, cx)
+        });
+        let shown = Rc::new(Cell::new(true));
+        let state = shown.clone();
+        let owner = window.update(|window, cx| {
+            window.open_owned_dialog(cx, move |dialog, _, _| {
+                if !state.get() {
+                    return dialog;
+                }
+                dialog.title("Owned").child(div().h(px(120.)))
+            })
+        });
+        window
+            .executor()
+            .advance_clock(*gpui_component::dialog::ANIMATION_DURATION);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let cleared = shown.clone();
+        window.update(|window, cx| {
+            window.close_owned_dialog_then(&owner, cx, move |_, _| cleared.set(false));
+        });
+        assert!(shown.get(), "state is still set while the dialog leaves");
+        window.executor().advance_clock(Duration::from_millis(300));
+        window.run_until_parked();
+        assert!(!shown.get(), "state is cleared after the exit");
     }
 }
