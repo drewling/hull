@@ -4,7 +4,7 @@ use crate::components::MenuStyle as _;
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, ICON_SIZE, LABEL_SIZE, spacing};
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ListAlignment, ListSizingBehavior, ListState, Render, Window, div, list, prelude::*, px,
+    ListAlignment, ListState, Render, Window, div, list, prelude::*, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
@@ -17,6 +17,8 @@ pub(super) const MODEL_MENU_MAX_WIDTH: f32 = 280.0;
 const MODEL_HEADING_INSET: f32 = 10.0;
 const MODEL_HEADING_HEIGHT: f32 = 30.0;
 const MODEL_ICON_SIZE: f32 = 16.0;
+/// The list never grows past this, so the menu keeps one size while models load.
+const MODEL_RESULTS_MAX_HEIGHT: f32 = 340.0;
 // Model labels align with the provider headings: heading icon, gap and inset.
 const MODEL_LABEL_INDENT: f32 = 24.0;
 
@@ -200,6 +202,19 @@ impl ModelMenu {
                 .reset_with_uniform_height(items.len(), px(CONTROL_HEIGHT));
             self.items = items;
         }
+    }
+
+    /// Every entry has a fixed height, so the list's size is known without measuring it.
+    fn content_height(&self) -> f32 {
+        self.items
+            .iter()
+            .map(|item| match item {
+                Item::NoMatches => CONTROL_HEIGHT * 2.,
+                Item::Row { heading, .. } => {
+                    CONTROL_HEIGHT + heading.as_ref().map_or(0., |_| MODEL_HEADING_HEIGHT)
+                }
+            })
+            .sum()
     }
 
     fn has_models(&self) -> bool {
@@ -465,6 +480,10 @@ impl Render for ModelMenu {
         let searchable = self.has_models();
         let footer = self.footer();
         let theme = cx.hull_theme();
+        let results_height = self
+            .content_height()
+            .min(MODEL_RESULTS_MAX_HEIGHT)
+            .min(f32::from(window.viewport_size().height) / 2.);
         crate::components::composer_menu_shell("model-menu", window, cx)
             .when(!searchable, |menu| {
                 menu.track_focus(&self.menu_focus).focusable()
@@ -513,6 +532,7 @@ impl Render for ModelMenu {
                     .flex()
                     .flex_col()
                     .min_h_0()
+                    .h(px(results_height))
                     .child(
                         list(
                             self.list.clone(),
@@ -520,9 +540,7 @@ impl Render for ModelMenu {
                                 this.item(ix, keyboard, cx).into_any_element()
                             }),
                         )
-                        .with_sizing_behavior(ListSizingBehavior::Infer)
-                        .flex_shrink_1()
-                        .min_h_0(),
+                        .size_full(),
                     ),
             )
             .when_some(footer, |menu, index| {
