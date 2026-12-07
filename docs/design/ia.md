@@ -1,6 +1,6 @@
 # Hull app map
 
-The app's structure and jobs. Live FigCraft is the visual spec; the screenshots in [`references/mobbin/`](references/mobbin/README.md) are reference only.
+The app's structure and jobs. The [product FigCraft file](product.figcraft) is the visual spec. See [editing and reviewing designs](README.md) and the [Mobbin references](references/mobbin/README.md).
 
 ## Structure
 
