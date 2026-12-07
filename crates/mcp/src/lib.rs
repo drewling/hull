@@ -150,6 +150,7 @@ pub struct McpSession {
     cancellation: CancellationToken,
     retiring: std::sync::Mutex<bool>,
     admitted: tokio_util::task::TaskTracker,
+    instructions: Option<String>,
 }
 
 #[derive(Default)]
@@ -340,9 +341,13 @@ impl McpSession {
                 })
             }
         }?;
-        service.peer_info().ok_or_else(|| {
-            McpError::Connection("MCP server did not negotiate a protocol version".into())
-        })?;
+        let instructions = service
+            .peer_info()
+            .ok_or_else(|| {
+                McpError::Connection("MCP server did not negotiate a protocol version".into())
+            })?
+            .instructions
+            .clone();
         Ok(Self {
             key,
             peer: service.peer().clone(),
@@ -352,7 +357,14 @@ impl McpSession {
             cancellation,
             retiring: std::sync::Mutex::new(false),
             admitted: tokio_util::task::TaskTracker::new(),
+            instructions,
         })
+    }
+
+    /// The server's own guidance for using its tools, if it sent any.
+    #[must_use]
+    pub fn instructions(&self) -> Option<&str> {
+        self.instructions.as_deref()
     }
 
     #[must_use]

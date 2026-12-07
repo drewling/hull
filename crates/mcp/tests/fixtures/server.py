@@ -36,12 +36,14 @@ def dispatch(message):
             "capabilities": {"tools": {"listChanged": True}},
             "ttlMs": 0,
             "cacheScope": "private",
+            "instructions": "Pass a session label on every call.",
         }}
     if method == "initialize":
         return {"jsonrpc": "2.0", "id": request_id, "result": {
             "protocolVersion": params.get("protocolVersion", "2025-11-25"),
             "capabilities": {"tools": {"listChanged": True}},
             "serverInfo": {"name": "hull-mcp-fixture", "version": "0.1.0"},
+            "instructions": "Pass a session label on every call.",
         }}
     if method == "tools/list":
         properties = {"text": {"type": "string", "pattern": "^fixture.*$"}}

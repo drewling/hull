@@ -130,6 +130,10 @@ async fn stdio_connects_and_invokes_one_tool() {
     )
     .await
     .unwrap();
+    assert_eq!(
+        session.instructions(),
+        Some("Pass a session label on every call.")
+    );
 
     let catalog = session.discover_tools().await.unwrap();
     assert_eq!(catalog.tools.len(), 1);

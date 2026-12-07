@@ -172,10 +172,11 @@ fn render_tool_call_card(
         .min_w_0()
         .h(px(crate::theme::LIST_ROW_HEIGHT))
         .px(px(crate::theme::spacing::XS));
+    // Same inset as message text, so a row's edges line up with the text around it.
     let mut card = div()
         .w_full()
         .min_w_0()
-        .px(px(crate::theme::spacing::LG))
+        .px(px(crate::theme::spacing::MD))
         .py(px(crate::theme::spacing::XS))
         .child(button);
     if expanded {

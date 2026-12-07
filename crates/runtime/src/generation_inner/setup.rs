@@ -65,44 +65,45 @@ pub(super) async fn prepare_tool_schemas(
     dispatch_ready: bool,
 ) -> Result<(Vec<ToolSchema>, Vec<String>), RuntimeError> {
     let schemas = all_tool_schemas(runtime, project, dispatch_ready).await?;
-    let is_mcp = |registration: &crate::ToolRegistration| {
-        matches!(registration.backend, crate::ToolBackend::Mcp { .. })
-    };
     let mut mcp_names = std::collections::HashSet::new();
-    mcp_names.extend(
-        runtime
-            .inner
-            .host_mcp
-            .read()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .tools
-            .values()
-            .map(|tool| tool.schema().name.clone()),
-    );
-    mcp_names.extend(
-        runtime
-            .inner
-            .tools
-            .iter()
-            .filter(|((scope, _), tool)| (scope.is_none() || *scope == project) && is_mcp(tool))
-            .map(|(_, tool)| tool.schema().name.clone()),
-    );
+    // Keyed by text: servers run by one program share their guidance.
+    let mut instructions = std::collections::BTreeMap::<String, Vec<String>>::new();
+    let mut note = |tool: &crate::ToolRegistration| {
+        if let crate::ToolBackend::Mcp { session, .. } = &tool.backend {
+            mcp_names.insert(tool.schema().name.clone());
+            if let Some(text) = session.instructions() {
+                let servers = instructions.entry(text.to_owned()).or_default();
+                let server = session.key().server().to_owned();
+                if !servers.contains(&server) {
+                    servers.push(server);
+                }
+            }
+        }
+    };
+    runtime
+        .inner
+        .host_mcp
+        .read()
+        .map_err(|_| RuntimeError::StoreWorkerFailed)?
+        .tools
+        .values()
+        .for_each(&mut note);
+    runtime
+        .inner
+        .tools
+        .iter()
+        .filter(|((scope, _), _)| scope.is_none() || *scope == project)
+        .for_each(|(_, tool)| note(tool));
     if let (Some(project), Ok(contexts)) = (project, runtime.inner.project_host_contexts.read())
         && let Some(context) = contexts.get(&project)
     {
-        mcp_names.extend(
-            context
-                .tools
-                .values()
-                .filter(|tool| is_mcp(tool))
-                .map(|tool| tool.schema().name.clone()),
-        );
+        context.tools.values().for_each(&mut note);
     }
     let (code_only, mut direct): (Vec<_>, Vec<_>) = schemas
         .into_iter()
         .partition(|schema| mcp_names.contains(&schema.name));
     if let Some(code_mode) = direct.iter_mut().find(|schema| schema.name == "code_mode") {
-        *code_mode = crate::tools::code_mode::schema(&code_only);
+        *code_mode = crate::tools::code_mode::schema(&code_only, &instructions);
     }
     Ok((
         direct,

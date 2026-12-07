@@ -25,7 +25,10 @@ const DESCRIPTION: &str = "Run JavaScript (an async function body; await and ret
 
 /// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
 /// one-line signature here.
-pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
+pub(crate) fn schema(
+    code_only: &[ToolSchema],
+    instructions: &std::collections::BTreeMap<String, Vec<String>>,
+) -> ToolSchema {
     let mut description = DESCRIPTION.to_owned();
     if !code_only.is_empty() {
         description.push_str("\nMCP tools, callable only from here:");
@@ -41,6 +44,12 @@ pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
                 type_of(&tool.schema)
             ));
         }
+    }
+    // Each server's own usage guidance, such as which arguments every call needs.
+    for (text, servers) in instructions {
+        let text: String = text.chars().take(4096).collect();
+        let servers = servers.join(", ");
+        description.push_str(&format!("\n\nFrom MCP {servers}:\n{text}"));
     }
     tool_schema(
         "code_mode",
@@ -397,10 +406,21 @@ mod tests {
                 "required": ["element"]
             }),
         );
-        let schema = super::schema(&[tool]);
+        let schema = super::schema(
+            std::slice::from_ref(&tool),
+            &std::collections::BTreeMap::new(),
+        );
         let description = schema.schema["description"].as_str().unwrap();
         assert!(description.ends_with(
             r#"- tools["click"]({element: number, button?: "left"|"right", keys?: string[], note?: string|null, at?: number|string}) Click an element"#
         ));
+        // A server's own usage guidance reaches the model once, after its tools.
+        let instructions = std::collections::BTreeMap::from([(
+            "Pass a session.".into(),
+            vec!["a".into(), "b".into()],
+        )]);
+        let schema = super::schema(&[tool], &instructions);
+        let description = schema.schema["description"].as_str().unwrap();
+        assert!(description.ends_with("Click an element\n\nFrom MCP a, b:\nPass a session."));
     }
 }

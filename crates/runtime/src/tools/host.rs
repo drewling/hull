@@ -20,7 +20,7 @@ struct ProjectEntry {
 
 pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
     vec![
-        super::code_mode::schema(&[]),
+        super::code_mode::schema(&[], &std::collections::BTreeMap::new()),
         schema(
             "list_projects",
             serde_json::json!({
