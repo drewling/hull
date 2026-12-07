@@ -15,6 +15,12 @@ use tokio::sync::Notify;
 pub(super) fn settle_toasts(window: &mut gpui::VisualTestContext) {
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.run_until_parked();
+    // Let the toast finish entering so its bounds are where a click lands.
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 pub(crate) fn diagnostic(view: &SeatView, cx: &gpui::App) -> String {

@@ -432,47 +432,6 @@ impl Composer {
             .into_any_element()
     }
 
-    pub(super) fn provider_settings_control(
-        &self,
-        window: &Window,
-        cx: &gpui::App,
-    ) -> Option<AnyElement> {
-        if !self.config.provider_sign_in {
-            return None;
-        }
-        let handler: super::Listener = Rc::new(|_, window, cx| {
-            window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
-        });
-        let key_handler = handler.clone();
-        let focus = &self.focus.provider_settings;
-        let button_id = format!("{}.provider-sign-in", self.config.id_prefix);
-        use crate::components::{ActionSize, ActionVariant, action_button};
-        let button = action_button(
-            button_id.clone(),
-            ActionVariant::Primary,
-            ActionSize::Default,
-        )
-        .accessibility_id(button_id)
-        .debug_selector(|| "model-sign-in-button".to_owned())
-        .accessibility_label("Connect")
-        .label("Connect")
-        .text_size(px(crate::theme::BODY_SIZE))
-        .tab_stop(false)
-        .on_click(move |event, window, cx| handler(event, window, cx));
-        Some(
-            crate::theme::focus_ring(button, focus, window, cx)
-                .flex_shrink_0()
-                .on_key_down(move |event, window, cx| {
-                    if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        key_handler(&gpui::ClickEvent::default(), window, cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                })
-                .into_any_element(),
-        )
-    }
-
     fn model_chip_focus_actions(&self) -> ModelChipFocusActions {
         ModelChipFocusActions {
             has_model_menu: self.config.show_model_chip,

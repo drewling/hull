@@ -331,19 +331,6 @@ fn status_element(status: String, id_prefix: &str, announce: bool, cx: &gpui::Ap
     }
 }
 
-pub(crate) fn status_line(
-    status: String,
-    id_prefix: &str,
-    announce: bool,
-    cx: &gpui::App,
-) -> AnyElement {
-    div()
-        .w_full()
-        .min_w_0()
-        .child(status_element(status, id_prefix, announce, cx))
-        .into_any_element()
-}
-
 fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     let handler = props.handlers.discard.clone();
     handler.as_ref()?;

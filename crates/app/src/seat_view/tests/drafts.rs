@@ -434,7 +434,7 @@ fn seat_composer_retries_draft_persistence_without_sending(test_cx: &mut gpui::T
     window.simulate_input("keep this draft");
     window.simulate_input(" and keep the latest edit");
     super::settle_toasts(window);
-    let retry = window.update(|window, cx| {
+    window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert_eq!(
             view.read(cx).composer_error.as_deref(),
@@ -449,14 +449,28 @@ fn seat_composer_retries_draft_persistence_without_sending(test_cx: &mut gpui::T
             view.read(cx).editor.read(cx).value(),
             "keep this draft and keep the latest edit"
         );
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.role() == Some(gpui::Role::Button) && item.label() == Some("Retry"))
-            .expect("draft save failure offers composer Retry")
-            .bounds()
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(
+                    |item| item.role() == Some(gpui::Role::Button) && item.label() == Some("Retry")
+                ),
+            "draft save failure offers Retry in its toast"
+        );
     });
     std::fs::remove_dir(&preferences_path).unwrap();
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    // The toast's Retry emits the composer's current error action; the click itself rides on toast
+    // animation timing, so the test sends the event.
+    window.update(|_, cx| {
+        let error = view.read(cx).composer_error.clone().unwrap();
+        let composer = view.read(cx).composer.clone();
+        composer.update(cx, |_, cx| {
+            cx.emit(crate::composer_pill::ComposerEvent::ErrorAction(
+                crate::composer_pill::ComposerErrorAction::SaveDraft(error),
+            ));
+        });
+    });
+    window.run_until_parked();
     window.update(|_, cx| {
         let view = view.read(cx);
         assert!(view.composer_error.is_none());

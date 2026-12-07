@@ -1,18 +1,11 @@
-# A scratch-only local settings write failure; do not activate Retry or Send.
-tab tab
-wait-for-focused-button Model: No model selected
-enter
-sleep:850
-click:510,404
-sleep:550
-click:500,450
-text:Retain this synthetic effort draft.
-wait-for-button Send message
-click-button Effort: Medium
-sleep:300
+# 1280x800, HULL_CAPTURE_CONFIGURED_MODEL=ready. Scratch-only settings write failure; do not activate Retry or Send.
+wait-for-button Effort: Medium
 fail-effort-save
-click:590,524
+click-button Effort: Medium
+sleep:500
+click:577,463
 wait-for-button Dismiss
+sleep:600
 shot effort-save-error
 click-button Dismiss
 sleep:500
