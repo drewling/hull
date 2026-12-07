@@ -11,4 +11,3 @@ The ordered list of what is left before alpha. `GOAL.md` defines the product, `D
 
 ## Remaining
 
-- **E1. Light-mode focus rings.** Compared on the signed Dev build in dark and light, but light-mode focus rings were not checked.
