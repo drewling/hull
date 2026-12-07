@@ -130,6 +130,9 @@ impl RoutinesView {
         let slot = mounted.clone();
         let rendered_intent = intent.clone();
         let view = cx.weak_entity();
+        // Confirming or cancelling clears `confirm_delete` before the dialog leaves, so the
+        // routine it names is kept here to draw the exit.
+        let named = Rc::new(std::cell::RefCell::new(None));
         let owner = window.open_owned_alert_dialog(cx, move |dialog, _, app| {
             let Some(owner) = slot.borrow().clone() else {
                 return dialog;
@@ -138,7 +141,13 @@ impl RoutinesView {
                 return dialog;
             };
             view.update(app, |view, cx| {
-                view.render_delete_dialog(dialog, &owner, &rendered_intent, cx)
+                if let Some(routine) = &view.confirm_delete {
+                    named.borrow_mut().replace(routine.clone());
+                }
+                let Some(routine) = named.borrow().clone() else {
+                    return dialog;
+                };
+                view.render_delete_dialog(dialog, (&owner, &rendered_intent), &routine, cx)
             })
         });
         *mounted.borrow_mut() = Some(owner.clone());
@@ -148,13 +157,10 @@ impl RoutinesView {
     fn render_delete_dialog(
         &self,
         dialog: gpui_component::dialog::AlertDialog,
-        owner: &FocusHandle,
-        intent: &Rc<()>,
+        (owner, intent): (&FocusHandle, &Rc<()>),
+        routine: &RoutineDefinition,
         cx: &mut Context<Self>,
     ) -> gpui_component::dialog::AlertDialog {
-        let Some(routine) = self.confirm_delete.as_ref() else {
-            return dialog;
-        };
         let selection = self.selection;
         let id = routine.id;
         let revision = routine.revision;
