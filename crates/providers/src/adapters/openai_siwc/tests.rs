@@ -224,7 +224,7 @@ fn signed_id_token(
     let key = if algorithm == jsonwebtoken::Algorithm::RS256 {
         test_signing_key()
     } else {
-        EncodingKey::from_secret(b"not-used-by-rs256-validation")
+        EncodingKey::from_secret(b"not-used-by-rs256-validation").unwrap()
     };
     encode(&header, &claims, &key).expect("sign synthetic ID token")
 }
