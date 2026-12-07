@@ -106,6 +106,7 @@ pub struct ProviderRequest {
     max_output_tokens: Option<u32>,
     effort: Option<ProviderEffort>,
     images: Vec<(hull_core::ArtifactRef, Vec<u8>)>,
+    cache_key: Option<String>,
 }
 
 impl ProviderRequest {
@@ -124,7 +125,15 @@ impl ProviderRequest {
             max_output_tokens,
             effort: None,
             images: Vec::new(),
+            cache_key: None,
         }
+    }
+
+    /// Sets a stable, non-secret conversation key that routes requests to a shared prompt cache.
+    #[must_use]
+    pub fn with_cache_key(mut self, cache_key: impl Into<String>) -> Self {
+        self.cache_key = Some(cache_key.into());
+        self
     }
 
     /// Sets an optional provider-supported reasoning effort.
@@ -192,6 +201,11 @@ impl ProviderRequest {
     #[must_use]
     pub fn effort(&self) -> Option<ProviderEffort> {
         self.effort.clone()
+    }
+
+    #[must_use]
+    pub fn cache_key(&self) -> Option<&str> {
+        self.cache_key.as_deref()
     }
 }
 

@@ -574,22 +574,28 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
     if let Some(effort) = request.effort() {
         body["output_config"] = json!({ "effort": effort.as_str() });
     }
-    if !system.is_empty() {
+    // Pin the stable prefix (tools, then system) independent of the moving tail breakpoint.
+    // Three breakpoints in total, within the API limit of four.
+    let pin = json!({ "type": "ephemeral" });
+    if let Some(last) = system.last_mut() {
+        last["cache_control"] = pin.clone();
         body["system"] = Value::Array(system);
     }
     if !request.tools().is_empty() {
-        body["tools"] = Value::Array(
-            request
-                .tools()
-                .iter()
-                .map(|tool| {
-                    json!({
-                        "name":wire_tool_name(&tool.name),
-                        "input_schema":tool.schema,
-                    })
+        let mut tools = request
+            .tools()
+            .iter()
+            .map(|tool| {
+                json!({
+                    "name":wire_tool_name(&tool.name),
+                    "input_schema":tool.schema,
                 })
-                .collect(),
-        );
+            })
+            .collect::<Vec<_>>();
+        if let Some(last) = tools.last_mut() {
+            last["cache_control"] = pin;
+        }
+        body["tools"] = Value::Array(tools);
     }
     Ok(body)
 }
