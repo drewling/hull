@@ -38,12 +38,14 @@ pub(crate) fn dialog_footer(cx: &gpui::App) -> gpui_component::dialog::DialogFoo
         )
 }
 
+type DefaultRun = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// A form dialog's default action. Return and the primary button run the same closure under the
 /// same enabled state, so the two cannot drift apart. The closure closes the dialog itself.
 #[derive(Clone)]
 pub(crate) struct DefaultAction {
     enabled: bool,
-    run: Rc<dyn Fn(&mut Window, &mut App)>,
+    run: DefaultRun,
 }
 
 impl DefaultAction {
