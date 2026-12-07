@@ -383,7 +383,11 @@ fn palette_navigation_actions(no_project: bool) -> Vec<PaletteResult> {
             },
             &["routines", "automations", "schedule"],
             None,
-            Availability::Available,
+            if no_project {
+                Availability::Unavailable(NO_PROJECT_REASON.to_owned())
+            } else {
+                Availability::Available
+            },
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ToggleAway),

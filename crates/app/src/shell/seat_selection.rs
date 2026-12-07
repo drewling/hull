@@ -25,6 +25,17 @@ impl AppShell {
         })
     }
 
+    pub(super) fn active_conversation_view(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<&Entity<SeatViewEntity>> {
+        match self.destination {
+            AppDestination::HullConversation => self.hull_conversation.as_ref(),
+            AppDestination::Seats => self.active_seat_view(cx),
+            _ => None,
+        }
+    }
+
     /// A different seat gets a fresh view, so results still in flight for the old one are dropped
     /// with it. The same seat gets its latest data.
     pub(super) fn sync_seat_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {

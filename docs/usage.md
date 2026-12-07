@@ -47,7 +47,7 @@ For OpenRouter use `provider` `openrouter`, `auth` `api_key` and its exact model
 
 ## Code mode, computer use and browser use
 
-MCP tools are not offered to the model directly. `code_mode` lists each one as a short signature, and the model calls them from JavaScript as `tools["name"](args)`, so it can chain calls and keep only what it needs from the results. An `mcp.json` server can limit the tools it offers with `"tools": ["name", "prefix*", "!left_out*"]`.
+MCP tools are not offered to the model directly. `code_mode` lists each one as a short signature, and the model calls them from JavaScript as `await tools.get_screen_size({})`, so it can chain calls and keep only what it needs from the results. An `mcp.json` server can limit the tools it offers with `"tools": ["name", "prefix*", "!left_out*"]`.
 
 Hull has two built-in MCP servers: `computer-use` for native apps and `browser-use` for its `browser_*`, `get_browser_state` and `page` tools. Both run the [Cua Driver](https://github.com/trycua/cua/tree/main/libs/cua-driver) that ships inside Hull.app, in embedded mode with Cua's telemetry off, so macOS asks for Accessibility and Screen Recording in Hull's name and lists only Hull in System Settings. Hull asks when computer use is on; turn it off in Settings > MCP to stop asking. Hull also downloads Cua Perception (the driver's signed, AGPL-licensed screenshot parser behind `parse_visual_regions`) once, in the background; the driver verifies its signature before installing it. An `mcp.json` entry with the same name and its own `command` or `url` replaces a built-in; the Settings switch saves only `{"enabled": false}`. Development builds get the driver with `scripts/macos/fetch-cua-driver target/debug`.
 

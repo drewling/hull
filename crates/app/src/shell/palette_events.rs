@@ -241,7 +241,7 @@ impl AppShell {
                 | PaletteCommandId::BrowseProjectFiles
                 | PaletteCommandId::Dictate),
             ) => {
-                let Some(view) = self.active_seat_view(cx).cloned() else {
+                let Some(view) = self.active_conversation_view(cx).cloned() else {
                     if let Some(palette) = &self.palette {
                         palette.update(cx, |palette, cx| {
                             palette.set_notice("Open a chat first".to_owned(), cx);
