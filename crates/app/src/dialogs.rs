@@ -246,4 +246,58 @@ mod tests {
             .advance_clock(std::time::Duration::from_millis(130));
         assert!(!painted(window), "gone once the crossfade ends");
     }
+
+    /// A builder that reads state its own `on_close` clears, like the MCP editor, keeps its
+    /// content through the exit instead of collapsing to an empty box.
+    #[gpui::test]
+    fn dialog_content_survives_on_close_clearing_its_state(cx: &mut gpui::TestAppContext) {
+        use gpui::ParentElement as _;
+        use std::{cell::Cell, rc::Rc, time::Duration};
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(false);
+        });
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host);
+            gpui_component::Root::new(host, window, cx)
+        });
+        let open = Rc::new(Cell::new(true));
+        let state = open.clone();
+        window.update(|window, cx| {
+            window.open_dialog(cx, move |dialog, _, _| {
+                if !state.get() {
+                    return dialog;
+                }
+                let state = state.clone();
+                dialog
+                    .title("Draft")
+                    .child(div().h(px(200.)))
+                    .on_close(move |_, _, _| state.set(false))
+            });
+        });
+        let height = |window: &mut gpui::VisualTestContext| {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            window
+                .debug_bounds("dialog-0")
+                .map(|bounds| bounds.size.height)
+        };
+        window
+            .executor()
+            .advance_clock(*gpui_component::dialog::ANIMATION_DURATION);
+        let full = height(window).expect("dialog is painted");
+        window.simulate_keystrokes("escape");
+        for _ in 0..8 {
+            window.executor().advance_clock(Duration::from_millis(16));
+            if let Some(now) = height(window) {
+                assert_eq!(
+                    now, full,
+                    "content must not collapse while the dialog leaves"
+                );
+            }
+        }
+        window.executor().advance_clock(Duration::from_millis(100));
+        window.run_until_parked();
+        assert!(height(window).is_none(), "dialog is gone after its exit");
+        assert!(!open.get(), "on_close ran once the exit finished");
+    }
 }

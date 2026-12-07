@@ -728,6 +728,7 @@ impl RenderOnce for Dialog {
         let layer_ix = self.layer_ix;
         let selection_scope = self.selection_scope;
         let on_close = self.button_props.close_handler();
+        let exit_duration = self.exit_duration(cx);
         let on_ok = self.button_props.ok_handler();
         let on_cancel = self.button_props.cancel_handler();
 
@@ -761,7 +762,7 @@ impl RenderOnce for Dialog {
         let surface_overlay = cx.try_global::<DialogSurfaceOverlay>().copied().map(|overlay| {
             (overlay.0)(
                 format!("dialog-surface-overlay-{}", self.stack_depth),
-                1.0 - visibility,
+                if cx.reduce_motion() { 0. } else { 1.0 - visibility },
             )
         });
         let travel = motion.distance_medium.to_pixels(window.rem_size());
@@ -845,7 +846,24 @@ impl RenderOnce for Dialog {
                             .on_cancel(move |event, window, cx| {
                                 !closing && on_cancel(event, window, cx)
                             })
-                            .on_close(move |event, window, cx| on_close(event, window, cx))
+                            .on_close(move |event, window, cx| {
+                                // The builder runs every frame of the exit, and callers clear what it
+                                // reads here, so the callback waits for the exit to finish. The click
+                                // that closes a dialog always lands before `closing` is set.
+                                if closing {
+                                    return;
+                                }
+                                if exit_duration.is_zero() {
+                                    return on_close(event, window, cx);
+                                }
+                                let (event, on_close) = (event.clone(), on_close.clone());
+                                window
+                                    .spawn(cx, async move |cx| {
+                                        cx.background_executor().timer(exit_duration).await;
+                                        cx.update(|window, cx| on_close(&event, window, cx)).ok();
+                                    })
+                                    .detach();
+                            })
                             .request_close(move |deferred, window, cx| {
                                 // A dialog already leaving must not close
                                 // whatever sits below it.

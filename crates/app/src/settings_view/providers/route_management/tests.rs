@@ -337,6 +337,10 @@ fn focus_and_activate_add_provider(window: &mut VisualTestContext, key: &str) {
 
 fn close_provider_chooser_with_escape(window: &mut VisualTestContext) {
     window.simulate_keystrokes("escape");
+    // `on_close` runs once the exit animation has finished.
+    window
+        .executor()
+        .advance_clock(*gpui_component::dialog::ANIMATION_DURATION);
     window.update(|window, cx| {
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
