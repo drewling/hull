@@ -1,226 +1,129 @@
-use super::{Message, ProjectId, RunId, SeatId, Store, StoreError, parse_id};
-use hull_core::{ContentBlock, Role};
+use crate::{Store, StoreError, parse_id};
+use hull_core::{ArtifactRef, Message, MessageId, ProjectId, RunId, SeatId};
 use rusqlite::params;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-const WINDOW_CHARS: usize = 600;
-
-/// One user or assistant text block that contains the searched text.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ChatHistoryMatch {
-    pub seat_id: SeatId,
-    pub seat_name: String,
-    pub project_id: Option<ProjectId>,
-    pub run_id: RunId,
-    pub role: Role,
-    pub created_at: String,
-    pub text: String,
-    /// True when `text` is a window around the match, not the whole block.
-    pub text_trimmed: bool,
+/// Newest first by timestamp, with a stable tie-breaker within each source table.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub struct ChatHistoryPosition {
+    pub at: String,
+    pub transcript: bool,
+    pub row: i64,
 }
 
-/// One bounded page of history search results.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ChatHistorySearchPage {
-    pub matches: Vec<ChatHistoryMatch>,
-    /// Pass this to the next search to continue with older matches.
-    pub next_cursor: Option<i64>,
+pub enum ChatHistorySource {
+    Transcript(Message),
+    TaskInput {
+        project: ProjectId,
+        artifact: ArtifactRef,
+    },
+}
+
+pub struct ChatHistoryCandidate {
+    pub position: ChatHistoryPosition,
+    pub run: RunId,
+    pub seat: SeatId,
+    pub seat_name: String,
+    pub project: Option<ProjectId>,
+    pub source: ChatHistorySource,
 }
 
 impl Store {
-    /// Finds user and assistant text, newest first, in every seat of `project` (every seat
-    /// when `None`), including history cleared from context. Tool calls and results are
-    /// never returned. Returns at most `limit` matches. `cursor` continues from a previous page
-    /// and `next_cursor` is present when older matches remain.
+    /// Reads a bounded page of durable history, including cleared runs. Runtime opens pinned
+    /// artifacts after this read releases the database. The cursor includes its starting row.
     ///
     /// # Errors
-    /// Returns a database or serialization error if persisted rows cannot be read.
-    pub fn search_chat_history(
+    /// Returns an error if the database or a persisted message or artifact reference is invalid.
+    pub fn chat_history_candidates(
         &self,
         project: Option<ProjectId>,
         seat: Option<SeatId>,
-        query: &str,
-        cursor: Option<i64>,
-        limit: usize,
-    ) -> Result<ChatHistorySearchPage, StoreError> {
-        let needle = query.to_lowercase();
-        // SQL LIKE only folds ASCII case, so a non-ASCII query is filtered in Rust alone.
-        let pattern = if needle.is_ascii() {
-            let json = serde_json::to_string(&needle)?;
-            let escaped = json[1..json.len() - 1]
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_");
-            format!("%{escaped}%")
-        } else {
-            "%".to_owned()
-        };
+        before: Option<&ChatHistoryPosition>,
+        limit: u32,
+    ) -> Result<Vec<ChatHistoryCandidate>, StoreError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT t.id,t.message_json,t.created_at,r.id,s.id,s.name,s.project_id
-                   FROM transcripts t JOIN runs r ON r.id=t.run_id JOIN seats s ON s.id=r.seat_id
-                  WHERE t.message_json LIKE ?1 ESCAPE '\\'
-                    AND (?2 IS NULL OR s.project_id=?2) AND (?3 IS NULL OR s.id=?3)
-                    AND (?4 IS NULL OR t.id < ?4)
-                  ORDER BY t.id DESC",
+                "WITH sources(at,transcript,source_row,run) AS (
+                    SELECT t.created_at,1,t.id,r.id FROM transcripts t JOIN runs r ON r.id=t.run_id
+                     WHERE (?1 IS NULL OR r.project_id=?1) AND (?2 IS NULL OR r.seat_id=?2)
+                    UNION ALL
+                    SELECT r.started_at,0,r.rowid,r.id FROM runs r JOIN tasks w ON w.id=r.task_id
+                     WHERE w.execution_input_json IS NOT NULL
+                       AND (?1 IS NULL OR r.project_id=?1) AND (?2 IS NULL OR r.seat_id=?2)
+                       AND NOT EXISTS (SELECT 1 FROM runs prior WHERE prior.task_id=r.task_id
+                           AND prior.seat_id=r.seat_id AND prior.rowid<r.rowid)
+                 ), page AS MATERIALIZED (
+                    SELECT * FROM sources WHERE ?3 IS NULL OR (at,transcript,source_row)<=(?3,?4,?5)
+                     ORDER BY at DESC,transcript DESC,source_row DESC LIMIT ?6
+                 )
+                 SELECT p.at,p.transcript,p.source_row,r.id,s.id,s.name,r.project_id,
+                        CASE WHEN p.transcript THEN t.message_json ELSE w.execution_input_json END
+                   FROM page p JOIN runs r ON r.id=p.run JOIN seats s ON s.id=r.seat_id
+                   LEFT JOIN transcripts t ON p.transcript AND t.id=p.source_row
+                   LEFT JOIN tasks w ON NOT p.transcript AND w.id=r.task_id
+                  ORDER BY p.at DESC,p.transcript DESC,p.source_row DESC",
             )?;
             let mut rows = statement.query(params![
-                pattern,
-                project.map(|project| project.to_string()),
-                seat.map(|seat| seat.to_string()),
-                cursor,
+                project.map(|id| id.to_string()),
+                seat.map(|id| id.to_string()),
+                before.map(|p| &p.at),
+                before.map(|p| p.transcript),
+                before.map(|p| p.row),
+                limit,
             ])?;
-            let mut matches = Vec::new();
+            let mut page = Vec::new();
             while let Some(row) = rows.next()? {
-                let message: Message = serde_json::from_str(&row.get::<_, String>(1)?)?;
-                if !matches!(message.role(), Role::User | Role::Assistant) {
-                    continue;
-                }
-                let Some((text, text_trimmed)) =
-                    message.content().iter().find_map(|block| match block {
-                        ContentBlock::Text { text } => window(text, &needle),
-                        _ => None,
-                    })
-                else {
-                    continue;
+                let position = ChatHistoryPosition {
+                    at: row.get(0)?,
+                    transcript: row.get(1)?,
+                    row: row.get(2)?,
                 };
-                if matches.len() == limit {
-                    return Ok(ChatHistorySearchPage {
-                        next_cursor: matches.last().map(|(_, cursor)| *cursor),
-                        matches: matches.into_iter().map(|(entry, _)| entry).collect(),
-                    });
-                }
-                let project_id: Option<String> = row.get(6)?;
-                matches.push((
-                    ChatHistoryMatch {
-                        seat_id: parse_id(&row.get::<_, String>(4)?)?,
-                        seat_name: row.get(5)?,
-                        project_id: project_id.as_deref().map(parse_id).transpose()?,
-                        run_id: parse_id(&row.get::<_, String>(3)?)?,
-                        role: message.role(),
-                        created_at: row.get(2)?,
-                        text,
-                        text_trimmed,
-                    },
-                    row.get(0)?,
-                ));
+                let project = row
+                    .get::<_, Option<String>>(6)?
+                    .as_deref()
+                    .map(parse_id)
+                    .transpose()?;
+                let json: String = row.get(7)?;
+                let source = if position.transcript {
+                    ChatHistorySource::Transcript(serde_json::from_str(&json)?)
+                } else {
+                    ChatHistorySource::TaskInput {
+                        project: project
+                            .ok_or(crate::PersistenceError::MalformedRecord)
+                            .map_err(StoreError::Persistence)?,
+                        artifact: serde_json::from_str(&json)?,
+                    }
+                };
+                page.push(ChatHistoryCandidate {
+                    position,
+                    run: parse_id(&row.get::<_, String>(3)?)?,
+                    seat: parse_id(&row.get::<_, String>(4)?)?,
+                    seat_name: row.get(5)?,
+                    project,
+                    source,
+                });
             }
-            Ok(ChatHistorySearchPage {
-                matches: matches.into_iter().map(|(entry, _)| entry).collect(),
-                next_cursor: None,
-            })
+            Ok(page)
         })
     }
-}
 
-/// The text around the first case-insensitive occurrence of `needle` (already lowercase),
-/// whole when short, and whether it was cut.
-fn window(text: &str, needle: &str) -> Option<(String, bool)> {
-    let chars: Vec<char> = text.chars().collect();
-    let needle: Vec<char> = needle.chars().collect();
-    let start = (0..=chars.len().checked_sub(needle.len())?).find(|&start| {
-        chars[start..start + needle.len()]
-            .iter()
-            .zip(&needle)
-            .all(|(have, want)| have.to_lowercase().eq(want.to_lowercase()))
-    })?;
-    if chars.len() <= WINDOW_CHARS * 2 {
-        return Some((text.to_owned(), false));
-    }
-    let from = start.saturating_sub(WINDOW_CHARS);
-    let to = (start + needle.len() + WINDOW_CHARS).min(chars.len());
-    Some((chars[from..to].iter().collect(), true))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{AttemptId, RunState};
-    use hull_core::{MessageId, ToolCall, ToolCallId, ToolOutcome, ToolResult};
-    use tempfile::TempDir;
-
-    #[test]
-    fn cleared_history_is_found_without_tool_calls_or_results() {
-        let directory = TempDir::new().unwrap();
-        let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
-        let run = RunId::new();
-        store
-            .begin_run(&crate::NewRun {
-                id: run,
-                target: hull_core::RunTarget::Host,
-                seat: SeatId::HULL_LEAD,
-                route_id: "route".to_owned(),
-                model: "model".to_owned(),
-            })
-            .unwrap();
-        let text = |text: &str| ContentBlock::Text {
-            text: text.to_owned(),
-        };
-        let call = ToolCallId::new();
-        let messages = [
-            (Role::User, vec![text("Where is the Zebra_100% report?")]),
-            (
-                Role::Assistant,
-                vec![
-                    text("The zebra_100% report is in Q3."),
-                    ContentBlock::ToolCall(
-                        ToolCall::new(call, "grep", serde_json::json!({"pattern": "zebra_100%"}))
-                            .unwrap(),
-                    ),
-                ],
-            ),
-            (
-                Role::Tool,
-                vec![ContentBlock::ToolResult(ToolResult::new(
-                    call,
-                    ToolOutcome::Success {
-                        content: vec![text("zebra_100% tool result")],
-                    },
-                ))],
-            ),
-        ];
-        for (role, content) in messages {
-            store
-                .append_transcript(
-                    run,
-                    AttemptId::FIRST,
-                    &Message::new(MessageId::new(), role, content),
-                )
-                .unwrap();
-        }
-        store
-            .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
-            .unwrap();
-        store
-            .clear_transcript_context(None, SeatId::HULL_LEAD)
-            .unwrap();
-
-        let found = store
-            .search_chat_history(None, None, "ZEBRA_100%", None, 10)
-            .unwrap();
-        assert_eq!(found.next_cursor, None);
-        let texts: Vec<_> = found
-            .matches
-            .iter()
-            .map(|found| found.text.as_str())
-            .collect();
-        assert_eq!(
-            texts,
-            [
-                "The zebra_100% report is in Q3.",
-                "Where is the Zebra_100% report?"
-            ]
-        );
-        assert_eq!(found.matches[0].role, Role::Assistant);
-        let first_page = store
-            .search_chat_history(None, None, "zebra", None, 1)
-            .unwrap();
-        let second_page = store
-            .search_chat_history(None, None, "zebra", first_page.next_cursor, 1)
-            .unwrap();
-        assert_eq!(first_page.matches.len(), 1);
-        assert!(first_page.next_cursor.is_some());
-        assert_eq!(second_page.matches.len(), 1);
-        assert_eq!(second_page.next_cursor, None);
+    /// Checks whether the transcript already carries this task-input message, including retries.
+    ///
+    /// # Errors
+    /// Returns an error when the database read fails.
+    pub fn task_transcript_contains(
+        &self,
+        run: RunId,
+        message: MessageId,
+    ) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM transcripts t JOIN runs r ON r.id=t.run_id
+                    JOIN runs origin ON origin.task_id=r.task_id AND origin.seat_id=r.seat_id
+                    WHERE origin.id=?1 AND t.message_id=?2)",
+                params![run.to_string(), message.to_string()],
+                |row| row.get(0),
+            )?)
+        })
     }
 }
