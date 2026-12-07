@@ -10,6 +10,8 @@ so icon-only buttons lose their fixed square size.
 - `underlay: Option<AnyElement>` field and `Button::underlay(impl IntoElement)`.
 - In `render`, the underlay is appended as a child of the root just before `content`, outside it and
   not counted in the icon-button check.
+  It sits in an absolute full-size wrapper that drops to 20% opacity while the button is disabled, so
+  the fill dims with the label.
 - When an underlay is set, the root joins the `button-underlay` group. If the button is interactive and
   not selected, an absolute `underlay-feedback` overlay (the top-left corner radius of the button's
   style, else its `rounded` setting) tints on group hover (hovered bg at 20% opacity) and group
