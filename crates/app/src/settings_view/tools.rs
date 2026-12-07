@@ -63,7 +63,10 @@ const KEY_INPUT_WIDTH: f32 = 220.0;
 
 /// Built-in tools by group, in display order: runtime name, title, one-line summary.
 /// ponytail: a tool missing here still shows, under Other, by its runtime name.
-const TOOL_GROUPS: [(&str, &[(&str, &str, &str)]); 5] = [
+/// Runtime name, title, one-line summary.
+type ToolEntry = (&'static str, &'static str, &'static str);
+
+const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
     (
         "Files and shell",
         &[
