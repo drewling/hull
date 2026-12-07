@@ -733,7 +733,20 @@ fn file_content(
     }
     let language = (text.len() <= crate::components::MAX_CODE_BLOCK_HIGHLIGHT_BYTES)
         .then(|| {
-            let name = match extension.as_str() {
+            // Extensionless files such as Makefile or .zshrc go by their name.
+            let file_name = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default()
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+            let key = if extension.is_empty() {
+                file_name.as_str()
+            } else {
+                extension.as_str()
+            };
+            let name = match key {
+                "zshrc" | "zprofile" | "zshenv" | "bashrc" | "bash_profile" | "profile" => "sh",
                 "h" => "c",
                 "hpp" | "cc" | "hh" => "cpp",
                 "jsx" | "mjs" | "cjs" => "javascript",

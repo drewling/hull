@@ -29,7 +29,8 @@ impl Runtime {
         let directory = self.host_mcp_directory()?;
         let registry = self
             .blocking_call(move || read_registry(&directory))
-            .await?;
+            .await
+            .map(crate::project_mcp_config::with_builtin_mcp_servers)?;
         let host = self
             .inner
             .host_mcp
@@ -157,7 +158,9 @@ impl Runtime {
         expected_revision: String,
     ) -> Result<(), RuntimeError> {
         self.update_host_mcp(move |registry| {
-            let original = matching_server(registry, &name, &expected_revision)?.clone();
+            // A built-in server has no `mcp.json` entry until its switch writes one.
+            let listed = crate::project_mcp_config::with_builtin_mcp_servers(registry.clone());
+            let original = matching_server(&listed, &name, &expected_revision)?.clone();
             let mut replacement = original.clone();
             replacement
                 .as_object_mut()
@@ -166,10 +169,8 @@ impl Runtime {
             if enabled && !validate_host_mcp_import(&name, &replacement) {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
-            Ok(HostMcpChanges::from([(
-                name,
-                (Some(original), Some(replacement)),
-            )]))
+            let saved = registry.get(&name).cloned();
+            Ok(HostMcpChanges::from([(name, (saved, Some(replacement)))]))
         })
         .await
     }

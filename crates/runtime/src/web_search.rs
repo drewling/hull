@@ -64,6 +64,17 @@ impl WebSearchProvider {
         }
     }
 
+    /// The provider's name as shown to the user.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Firecrawl => "Firecrawl",
+            Self::Exa => "Exa",
+            Self::Parallel => "Parallel",
+            Self::Tavily => "Tavily",
+        }
+    }
+
     fn endpoint(self) -> &'static str {
         match self {
             Self::Firecrawl => "https://api.firecrawl.dev/v2/search",

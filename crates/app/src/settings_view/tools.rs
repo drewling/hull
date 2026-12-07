@@ -142,7 +142,7 @@ impl SettingsView {
                                 .message(format!(
                                     "Couldn’t {} the {} key.",
                                     if save { "save" } else { "remove" },
-                                    provider.label()
+                                    provider.name()
                                 ))
                                 .with_dismiss("dismiss-web-search-error"),
                             cx,
@@ -195,7 +195,7 @@ impl SettingsView {
                             .w(px(72.0))
                             .flex_shrink_0()
                             .text_size(px(BODY_SIZE))
-                            .child(label),
+                            .child(row.provider.name()),
                     )
                     .child(
                         div()
@@ -381,6 +381,7 @@ impl SettingsView {
             "mcp_servers",
             "web_search",
             "web_fetch",
+            "code_mode",
             "todo",
         ];
         let team_order = [

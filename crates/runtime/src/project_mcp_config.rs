@@ -44,13 +44,20 @@ struct ProjectMcpServer {
 const CUA_DRIVER: &str = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
 const CUA_BROWSER_TOOLS: [&str; 3] = ["browser_*", "get_browser_state", "page"];
 
-/// The host MCP servers from `mcp.json`, plus the built-in `computer-use` and `browser-use`
-/// servers when Cua Driver is installed. A `mcp.json` entry with the same name replaces a
-/// built-in, so `{"enabled": false}` turns one off.
+/// The host MCP servers from `mcp.json`.
 pub(crate) fn host_mcp_servers(
     data_dir: &Path,
 ) -> std::io::Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>)> {
-    let mut servers = crate::host_mcp_registry::read_host_mcp_registry(data_dir)?;
+    let servers = crate::host_mcp_registry::read_host_mcp_registry(data_dir)?;
+    Ok(load_host_mcp_servers(with_builtin_mcp_servers(servers)))
+}
+
+/// Adds the built-in `computer-use` and `browser-use` servers when Cua Driver is installed.
+/// An `mcp.json` entry with the same name replaces a built-in, so turning one off in
+/// Settings writes that entry with `"enabled": false`.
+pub(crate) fn with_builtin_mcp_servers(
+    mut servers: BTreeMap<String, serde_json::Value>,
+) -> BTreeMap<String, serde_json::Value> {
     // ponytail: the driver reaches its daemon through a socket under this cache folder, which
     // its first run creates. Without it `cua-driver mcp` waits 10 s per server and stalls
     // startup, so the built-ins appear once the user has run Cua Driver (its installer does).
@@ -76,7 +83,7 @@ pub(crate) fn host_mcp_servers(
             });
         }
     }
-    Ok(load_host_mcp_servers(servers))
+    servers
 }
 
 fn default_enabled() -> bool {

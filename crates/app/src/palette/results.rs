@@ -782,16 +782,27 @@ pub(super) fn visible_results(
             PaletteCommandId::OpenSettings,
             PaletteCommandId::ToggleSidebar,
         ];
-        let defaults = priority
+        // The common actions lead; every other available action follows, so all are discoverable.
+        let mut defaults = priority
             .iter()
             .filter_map(|id| {
                 items.iter().find(|item| {
                     item.id == PaletteResultId::Command(*id) && item.availability.is_available()
                 })
             })
-            .take(5)
             .cloned()
             .collect::<Vec<_>>();
+        if !defaults.is_empty() {
+            defaults.extend(
+                items
+                    .iter()
+                    .filter(|item| {
+                        matches!(item.id, PaletteResultId::Command(id) if !priority.contains(&id))
+                            && item.availability.is_available()
+                    })
+                    .cloned(),
+            );
+        }
         if defaults.is_empty() {
             let mut results = items
                 .iter()
