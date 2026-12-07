@@ -248,7 +248,6 @@ impl SeatView {
             initial_history_pending: self.transcript.read(cx).is_initial_hull_history_pending(),
             routine_selected: self.schedule_selected,
             show_open_folder,
-            ordinary_welcome: welcome && !show_open_folder,
             glow: self.transcript.read(cx).composer_glow(),
             attachment_name: attachment
                 .as_ref()

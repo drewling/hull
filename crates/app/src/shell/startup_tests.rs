@@ -2,10 +2,7 @@ use super::AppShell;
 
 mod tests;
 use gpui::{AppContext as _, Modifiers};
-use std::{
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-};
+use std::{os::unix::fs::PermissionsExt, path::Path};
 
 pub(super) fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
     let shell = root.join("login-shell");
@@ -45,29 +42,6 @@ pub(super) fn mount_shell_with_toasts(
     });
     let shell = slot.borrow().clone().expect("mounted shell");
     (shell, window)
-}
-
-fn seed_scratch_projects(root: &Path, count: usize) -> Vec<(hull_core::ProjectId, PathBuf)> {
-    let executor = tokio::runtime::Runtime::new().unwrap();
-    let runtime = executor
-        .block_on(hull_runtime::Runtime::open_local(root))
-        .unwrap();
-    (0..count)
-        .map(|index| {
-            let project_root = root.join(format!("fixture-{index:02}"));
-            std::fs::create_dir_all(&project_root).unwrap();
-            let project = hull_core::ProjectId::new();
-            let result = executor
-                .block_on(runtime.create_project(
-                    project,
-                    format!("Fixture project {index:02}"),
-                    project_root.clone(),
-                ))
-                .unwrap();
-            assert_eq!(result, hull_core::ProjectCreationOutcome::Created(project));
-            (project, project_root)
-        })
-        .collect()
 }
 
 fn failed_login_launch(
@@ -619,10 +593,6 @@ async fn startup_retry_keeps_visible_focus_when_host_mismatch_is_immediate(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "GPUI animation uses wall-clock time"
-)]
 async fn retained_startup_retry_does_not_retry_a_replacement_failure(
     cx: &mut gpui::TestAppContext,
 ) {

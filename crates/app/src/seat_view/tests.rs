@@ -110,10 +110,10 @@ impl Render for SeatViewFocusHarness {
 }
 
 /// A seat view inside a `Root`, the host of the toast layer that carries composer messages.
-pub(super) fn add_rooted_seat<'a>(
-    test_cx: &'a mut gpui::TestAppContext,
+pub(super) fn add_rooted_seat(
+    test_cx: &mut gpui::TestAppContext,
     build: impl FnOnce(&mut Window, &mut gpui::App) -> Entity<SeatView>,
-) -> (Entity<SeatView>, &'a mut gpui::VisualTestContext) {
+) -> (Entity<SeatView>, &mut gpui::VisualTestContext) {
     let (root, window) = test_cx.add_window_view(move |window, cx| {
         let view = build(window, cx);
         let harness = cx.new(|_| SeatViewFocusHarness { view });
