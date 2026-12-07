@@ -8,7 +8,7 @@ const WARNING_PREFIX: &str = "Hull instruction warning: ";
 
 pub(super) fn truncation_warning(layer: &PromptContextLayer) -> String {
     let label = match layer.kind {
-        PromptLayerKind::Seat => "seat instructions",
+        PromptLayerKind::Seat | PromptLayerKind::SeatRole => "seat instructions",
         PromptLayerKind::GlobalInstructions => "global instructions",
         PromptLayerKind::ProjectInstructions => "project instructions",
         PromptLayerKind::Base => "base instructions",
@@ -42,13 +42,9 @@ pub(crate) async fn prepare_generation_instructions(
             .prompt_instruction_messages(scope.project(), activation.context.owner, true)
             .await?
     } else {
-        let data_dir = runtime
-            .inner
-            .hook_config_paths
-            .as_ref()
-            .map(|paths| paths.user_data_dir.as_path())
-            .or_else(|| runtime.inner.artifact_root.parent());
-        let instructions = super::load_prompt_instructions(None, None, data_dir, None).await?;
+        let data_dir = runtime.global_instructions_dir();
+        let instructions =
+            super::load_prompt_instructions(None, None, data_dir.as_deref(), None).await?;
         let warnings = instructions
             .layers
             .iter()

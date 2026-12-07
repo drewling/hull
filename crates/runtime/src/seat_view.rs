@@ -66,6 +66,24 @@ impl Runtime {
             .await
     }
 
+    /// Sets a seat's persistent role prompt, or clears it with `None` so the seat inherits only
+    /// Hull and project instructions. Takes effect on the seat's next run.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::Store`] for a blank or oversized prompt, a missing seat or a
+    /// persistence failure.
+    pub async fn set_seat_role_prompt(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        role_prompt: Option<String>,
+    ) -> Result<(), RuntimeError> {
+        self.store_change(Some(project), None, move |store| {
+            store.set_seat_role_prompt(project, seat, role_prompt)
+        })
+        .await
+    }
+
     /// Reads a seat's explicit unattended turn limit. `None` means unattended work is unlimited.
     ///
     /// # Errors
