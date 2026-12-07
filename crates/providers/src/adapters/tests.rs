@@ -199,6 +199,10 @@ fn tool_result_screenshots_reach_the_model() {
     let call = ToolCall::new(call_id, "screenshot", json!({}))
         .expect("valid tool call")
         .with_provider_call_id(ProviderCallId::new("call_1").expect("nonempty provider ID"));
+    let second_call_id = ToolCallId::new();
+    let second_call = ToolCall::new(second_call_id, "read", json!({}))
+        .expect("valid tool call")
+        .with_provider_call_id(ProviderCallId::new("call_2").expect("nonempty provider ID"));
     let bytes = b"image bytes".to_vec();
     let artifact = hull_core::ArtifactRef {
         path: hull_core::ProjectRelativePath::new("images/shot.png").unwrap(),
@@ -218,18 +222,34 @@ fn tool_result_screenshots_reach_the_model() {
             ],
         },
     );
+    let second_result = ToolResult::new(
+        second_call_id,
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "read".to_owned(),
+            }],
+        },
+    );
     let input = request(
         "http://127.0.0.1:1".to_owned(),
         vec![
             Message::new(
                 MessageId::new(),
                 Role::Assistant,
-                vec![ContentBlock::ToolCall(call)],
+                vec![
+                    ContentBlock::ToolCall(call),
+                    ContentBlock::ToolCall(second_call),
+                ],
             ),
             Message::new(
                 MessageId::new(),
                 Role::Tool,
                 vec![ContentBlock::ToolResult(result)],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(second_result)],
             ),
         ],
         Vec::new(),
@@ -244,9 +264,11 @@ fn tool_result_screenshots_reach_the_model() {
     let chat = super::chat_completions::request_body(&input).unwrap();
     assert_eq!(chat["messages"][1]["role"], "tool");
     assert_eq!(chat["messages"][1]["content"], "captured");
-    assert_eq!(chat["messages"][2]["role"], "user");
+    assert_eq!(chat["messages"][2]["role"], "tool");
+    assert_eq!(chat["messages"][2]["content"], "read");
+    assert_eq!(chat["messages"][3]["role"], "user");
     assert_eq!(
-        chat["messages"][2]["content"][0]["image_url"]["url"],
+        chat["messages"][3]["content"][0]["image_url"]["url"],
         "data:image/png;base64,aW1hZ2UgYnl0ZXM="
     );
 }

@@ -208,12 +208,15 @@ impl Provider for ChatCompletionsAdapter {
 pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
     let mut provider_ids = BTreeMap::new();
     let mut messages = Vec::new();
+    let mut tool_images = Vec::new();
     for message in request.messages() {
+        if message.role() != Role::Tool && !tool_images.is_empty() {
+            messages.push(json!({"role": "user", "content": std::mem::take(&mut tool_images)}));
+        }
         let mut text = Vec::new();
         let mut content = Vec::new();
         let mut has_media = false;
         let mut tool_calls = Vec::new();
-        let mut tool_images = Vec::new();
         for block in message.content() {
             match block {
                 ContentBlock::Text { text: part } => {
@@ -279,9 +282,6 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                 }
             }
         }
-        if !tool_images.is_empty() {
-            messages.push(json!({"role": "user", "content": tool_images}));
-        }
         let role = match message.role() {
             Role::System => "system",
             Role::HookNote => return Err(ProviderError::InvalidRequest),
@@ -298,6 +298,9 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
             wire["tool_calls"] = Value::Array(tool_calls);
         }
         messages.push(wire);
+    }
+    if !tool_images.is_empty() {
+        messages.push(json!({"role": "user", "content": tool_images}));
     }
     let mut body = json!({
         "model": request.route().model,

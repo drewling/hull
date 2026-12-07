@@ -17,6 +17,7 @@ pub(super) struct WebSearchRow {
     provider: WebSearchProvider,
     input: gpui::Entity<InputState>,
     saved: bool,
+    unavailable: bool,
     saving: bool,
 }
 
@@ -43,6 +44,7 @@ pub(super) fn web_search_rows(
                 provider,
                 input,
                 saved: false,
+                unavailable: false,
                 saving: false,
             }
         })
@@ -77,11 +79,11 @@ impl SettingsView {
                 .await;
             this.update(cx, |view, cx| {
                 for (row, saved) in view.web_search_keys.iter_mut().zip(saved) {
-                    row.saved = match saved {
-                        Ok(saved) => saved,
+                    (row.saved, row.unavailable) = match saved {
+                        Ok(saved) => (saved, false),
                         Err(error) => {
                             tracing::warn!(%error, provider = row.provider.label(), "could not read web search credential");
-                            false
+                            (false, true)
                         }
                     };
                 }
@@ -128,6 +130,7 @@ impl SettingsView {
                     row.saving = false;
                     if result.is_ok() {
                         row.saved = save;
+                        row.unavailable = false;
                     }
                 }
                 cx.notify();
@@ -209,7 +212,13 @@ impl SettingsView {
                             .flex_shrink_0()
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
-                            .child(if row.saved { "Key saved" } else { "No key" }),
+                            .child(if row.unavailable {
+                                "Key unavailable"
+                            } else if row.saved {
+                                "Key saved"
+                            } else {
+                                "No saved key"
+                            }),
                     )
                     .child(div().flex_1().min_w_0().child(
                         crate::components::text_input_state(
