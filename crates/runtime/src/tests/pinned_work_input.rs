@@ -35,7 +35,7 @@ async fn concurrent_work_input_writes_preserve_the_existing_pinned_artifact() {
         pending.id,
         Role::User,
         vec![ContentBlock::Text {
-            text: "Message from Hull:\n\noriginal".into(),
+            text: "Message from Hull (send_message to \"Hull\" to reach it):\n\noriginal".into(),
         }],
     );
     let pin = runtime

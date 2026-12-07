@@ -171,7 +171,10 @@ fn sender_label(
         |row| row.get(0),
     )?;
     if is_hull_lead {
-        return Ok(("Hull".to_owned(), "Hull".to_owned()));
+        return Ok((
+            "Hull (send_message to \"Hull\" to reach it)".to_owned(),
+            "Hull".to_owned(),
+        ));
     }
     let sender: Option<(String, Option<String>, Option<String>)> = connection.query_row(
         "SELECT seats.name, projects.id, projects.name FROM seats LEFT JOIN projects ON projects.id=seats.project_id WHERE seats.id=?1",
@@ -335,6 +338,23 @@ impl Store {
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?)
+        })
+    }
+
+    /// Reads the project a seat belongs to; None when the seat is gone or is the Hull lead.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or the stored ID is malformed.
+    pub fn seat_project(&self, seat: SeatId) -> Result<Option<ProjectId>, StoreError> {
+        self.with_connection(|connection| {
+            let project: Option<Option<String>> = connection
+                .query_row(
+                    "SELECT project_id FROM seats WHERE id = ?1",
+                    [seat.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            project.flatten().as_deref().map(parse_id).transpose()
         })
     }
 

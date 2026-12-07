@@ -864,11 +864,22 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
 
     lead_provider.requests(|requests| {
         let guidance = format!("{:?}", requests[0].messages);
-        assert!(guidance.contains("If Hull delegated the work, send the actual result back to hull before calling project.complete_work"));
+        assert!(guidance.contains("goes back to whoever sent you the message automatically"));
         let first = user_texts(&requests[0].messages);
-        assert_eq!(first.iter().filter(|text| text.contains("Plant tomatoes")).count(), 1);
+        assert_eq!(
+            first
+                .iter()
+                .filter(|text| text.contains("Plant tomatoes"))
+                .count(),
+            1
+        );
         assert!(first.iter().any(|text| text.contains("Hull")));
-        assert!(requests[0].messages.iter().any(|message| message.sender_label() == Some("Hull")));
+        assert!(
+            requests[0]
+                .messages
+                .iter()
+                .any(|message| message.sender_label() == Some("Hull"))
+        );
         assert!(
             requests[0]
                 .tools
@@ -931,6 +942,47 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         )
         .unwrap();
     assert_eq!(host_usage, 4, "each Hull lead response records usage");
+}
+
+#[tokio::test]
+async fn a_lead_that_only_answers_in_text_still_reaches_hull() {
+    let root = tempfile::tempdir().unwrap();
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to": "Garden lead", "text": "How many beds?"}),
+        ),
+        text_turn("Asked the Garden lead"),
+        text_turn("The Garden lead says there are 2 beds"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![text_turn("There are 2 beds.")]));
+    let garden = garden_with_providers(root.path(), hull_provider.clone(), lead_provider).await;
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
+    tell_hull(&garden.runtime, "How many beds are in the garden?").await;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut hull_runs = 0;
+        while hull_runs < 2 {
+            if admitted.recv().await.unwrap().owner == garden.runtime.hull_seat_id() {
+                hull_runs += 1;
+            }
+        }
+    })
+    .await
+    .expect("the lead's final answer starts a Hull run");
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    hull_provider.requests(|requests| {
+        assert_eq!(
+            requests.len(),
+            3,
+            "Hull does not answer the reply back to the lead"
+        );
+        let reply = user_texts(std::slice::from_ref(requests[2].messages.last().unwrap()));
+        assert!(
+            reply[0].contains("Reply to your message") && reply[0].contains("There are 2 beds."),
+            "{reply:?}"
+        );
+    });
 }
 
 #[expect(
