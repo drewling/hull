@@ -170,7 +170,7 @@ pub(super) fn render_message_content(
                 } else {
                     gpui_kit::base::text::TextView::markdown(
                         format!("transcript-markdown-{key_suffix}-{text_index}"),
-                        text,
+                        crate::transcript::links::linkify_paths(&text).into_owned(),
                     )
                 };
                 let weak = context.weak.clone();

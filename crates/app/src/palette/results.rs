@@ -23,6 +23,17 @@ pub enum PaletteCommandId {
     OpenInbox,
     OpenSettings,
     OpenShortcuts,
+    OpenProviders,
+    OpenVoiceSettings,
+    OpenSkills,
+    OpenMcp,
+    OpenTools,
+    OpenAppearance,
+    OpenAwayBriefing,
+    FindInChat,
+    ToggleAway,
+    BrowseProjectFiles,
+    Dictate,
     OpenRoutines,
     OpenUserModel,
     NewWork,
@@ -80,6 +91,9 @@ pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &Key
             PaletteCommandId::OpenInbox => Some(ActionId::OpenInbox),
             PaletteCommandId::OpenSettings => Some(ActionId::OpenSettings),
             PaletteCommandId::NewWork => Some(ActionId::NewWork),
+            PaletteCommandId::OpenAwayBriefing => Some(ActionId::OpenAwayBriefing),
+            PaletteCommandId::FindInChat => Some(ActionId::FindInChat),
+            PaletteCommandId::Dictate => Some(ActionId::Dictate),
             _ => None,
         };
         if let Some(action) = action {
@@ -306,7 +320,7 @@ fn action_results(runtime_unavailable: &Availability, no_project: bool) -> Vec<P
             if no_project {
                 NO_PROJECT_REASON.to_owned()
             } else {
-                "Stop project work after confirmation".to_owned()
+                "Stop the open seat's current run".to_owned()
             },
             &["cancel", "terminate"],
             None,
@@ -390,6 +404,24 @@ fn palette_navigation_actions(no_project: bool) -> Vec<PaletteResult> {
             },
         ),
         PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::ToggleAway),
+            "Navigation",
+            "Toggle Away".to_owned(),
+            "Turn Away mode on or off".to_owned(),
+            &["away", "present", "back", "afk", "triage"],
+            None,
+            Availability::Available,
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::OpenAwayBriefing),
+            "Navigation",
+            "Open Away briefing".to_owned(),
+            "See what happened while you were away".to_owned(),
+            &["away", "briefing", "summary", "catch up"],
+            keymap::chord(ActionId::OpenAwayBriefing).map(str::to_owned),
+            Availability::Available,
+        ),
+        PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenUserModel),
             "Navigation",
             "What Hull has learned".to_owned(),
@@ -460,6 +492,41 @@ fn palette_project_actions(
             Availability::Available,
         ),
         PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::FindInChat),
+            "Actions",
+            "Find in chat".to_owned(),
+            "Search the open conversation".to_owned(),
+            &["search", "transcript", "find"],
+            keymap::chord(ActionId::FindInChat).map(str::to_owned),
+            if no_project {
+                Availability::Unavailable(NO_PROJECT_REASON.to_owned())
+            } else {
+                Availability::Available
+            },
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::BrowseProjectFiles),
+            "Actions",
+            "Browse project files".to_owned(),
+            "Open the file tree for the open chat".to_owned(),
+            &["files", "tree", "folder", "viewer"],
+            None,
+            if no_project {
+                Availability::Unavailable(NO_PROJECT_REASON.to_owned())
+            } else {
+                Availability::Available
+            },
+        ),
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::Dictate),
+            "Actions",
+            "Dictate".to_owned(),
+            "Start or stop voice input in the open chat".to_owned(),
+            &["voice", "speech", "microphone", "talk"],
+            keymap::chord(ActionId::Dictate).map(str::to_owned),
+            Availability::Available,
+        ),
+        PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat),
             "Actions",
             "Open seat".to_owned(),
@@ -488,8 +555,19 @@ fn palette_project_actions(
     ]
 }
 
-fn settings_palette_actions() -> [PaletteResult; 2] {
-    [
+fn settings_palette_actions() -> Vec<PaletteResult> {
+    let page = |command, label: &str, detail: &str, keywords: &[&str]| {
+        PaletteResult::new(
+            PaletteResultId::Command(command),
+            "Navigation",
+            label.to_owned(),
+            detail.to_owned(),
+            keywords,
+            None,
+            Availability::Available,
+        )
+    };
+    vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenSettings),
             "Navigation",
@@ -499,14 +577,54 @@ fn settings_palette_actions() -> [PaletteResult; 2] {
             keymap::chord(ActionId::OpenSettings).map(str::to_owned),
             Availability::Available,
         ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::OpenShortcuts),
-            "Navigation",
-            "Open shortcuts".to_owned(),
-            "View and change keyboard shortcuts".to_owned(),
+        page(
+            PaletteCommandId::OpenShortcuts,
+            "Open shortcuts",
+            "View and change keyboard shortcuts",
             &["shortcuts", "keymap", "settings"],
-            None,
-            Availability::Available,
+        ),
+        page(
+            PaletteCommandId::OpenProviders,
+            "Settings: Providers",
+            "Connect providers and choose models",
+            &[
+                "settings",
+                "providers",
+                "models",
+                "api key",
+                "login",
+                "account",
+            ],
+        ),
+        page(
+            PaletteCommandId::OpenVoiceSettings,
+            "Settings: Voice",
+            "Dictation and voice model",
+            &["settings", "voice", "dictation", "microphone", "speech"],
+        ),
+        page(
+            PaletteCommandId::OpenSkills,
+            "Settings: Skills",
+            "Browse and manage skills",
+            &["settings", "skills", "commands"],
+        ),
+        page(
+            PaletteCommandId::OpenMcp,
+            "Settings: MCP",
+            "Manage MCP servers",
+            &["settings", "mcp", "servers", "connectors"],
+        ),
+        page(
+            PaletteCommandId::OpenTools,
+            "Settings: Tools",
+            "Choose which tools agents can use",
+            &["settings", "tools", "permissions"],
+        ),
+        page(
+            PaletteCommandId::OpenAppearance,
+            "Settings: Appearance",
+            "Theme and display options",
+            &["settings", "appearance", "theme", "dark", "light"],
         ),
     ]
 }

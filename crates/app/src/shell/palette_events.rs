@@ -214,15 +214,76 @@ impl AppShell {
                 self.close_palette(window, cx);
                 self.open_settings(window, cx);
             }
-            PaletteResultId::Command(PaletteCommandId::OpenShortcuts) => {
+            PaletteResultId::Command(
+                command @ (PaletteCommandId::OpenShortcuts
+                | PaletteCommandId::OpenProviders
+                | PaletteCommandId::OpenVoiceSettings
+                | PaletteCommandId::OpenSkills
+                | PaletteCommandId::OpenMcp
+                | PaletteCommandId::OpenTools
+                | PaletteCommandId::OpenAppearance),
+            ) => {
+                use crate::settings_view::SettingsPage;
+                let page = match command {
+                    PaletteCommandId::OpenShortcuts => SettingsPage::Shortcuts,
+                    PaletteCommandId::OpenProviders => SettingsPage::Providers,
+                    PaletteCommandId::OpenVoiceSettings => SettingsPage::Voice,
+                    PaletteCommandId::OpenSkills => SettingsPage::Skills,
+                    PaletteCommandId::OpenMcp => SettingsPage::Mcp,
+                    PaletteCommandId::OpenTools => SettingsPage::Tools,
+                    _ => SettingsPage::Appearance,
+                };
                 self.close_palette(window, cx);
                 self.open_settings(window, cx);
                 if let Some(settings) = self.settings_view.clone() {
                     settings.update(cx, |settings, cx| {
-                        settings.select_page(crate::settings_view::SettingsPage::Shortcuts, cx);
+                        settings.select_page(page, cx);
                         settings.focus_page_entry(window, cx);
                     });
                 }
+            }
+            PaletteResultId::Command(PaletteCommandId::OpenAwayBriefing) => {
+                self.close_palette(window, cx);
+                self.open_away_briefing(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::ToggleAway) => {
+                self.close_palette(window, cx);
+                self.away.update(cx, |away, cx| {
+                    let is_away = away.is_away();
+                    away.request_mode(!is_away, cx);
+                });
+            }
+            PaletteResultId::Command(
+                command @ (PaletteCommandId::FindInChat
+                | PaletteCommandId::StopWork
+                | PaletteCommandId::BrowseProjectFiles
+                | PaletteCommandId::Dictate),
+            ) => {
+                let Some(view) = self.active_seat_view(cx).cloned() else {
+                    if let Some(palette) = &self.palette {
+                        palette.update(cx, |palette, cx| {
+                            palette.set_notice("Open a chat first".to_owned(), cx);
+                        });
+                    }
+                    return;
+                };
+                if command == PaletteCommandId::StopWork
+                    && !view.update(cx, |view, cx| view.stop_active_run(cx))
+                {
+                    if let Some(palette) = &self.palette {
+                        palette.update(cx, |palette, cx| {
+                            palette.set_notice("Nothing is running in this chat".to_owned(), cx);
+                        });
+                    }
+                    return;
+                }
+                self.close_palette(window, cx);
+                view.update(cx, |view, cx| match command {
+                    PaletteCommandId::FindInChat => view.open_find(window, cx),
+                    PaletteCommandId::BrowseProjectFiles => view.open_project_files(window, cx),
+                    PaletteCommandId::Dictate => view.toggle_dictation(window, cx),
+                    _ => {}
+                });
             }
             PaletteResultId::Command(PaletteCommandId::NewWork) => {
                 self.close_palette(window, cx);
@@ -231,13 +292,6 @@ impl AppShell {
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
                 self.select_next_seat_needing_you(keyboard_navigation, window, cx);
                 self.close_palette(window, cx);
-            }
-            PaletteResultId::Command(_) => {
-                if let Some(palette) = &self.palette {
-                    palette.update(cx, |palette, cx| {
-                        palette.set_notice("This action is not available yet.".to_owned(), cx);
-                    });
-                }
             }
         }
     }

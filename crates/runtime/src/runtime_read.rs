@@ -16,7 +16,9 @@ impl Runtime {
         project: Option<ProjectId>,
         path: std::path::PathBuf,
     ) -> Result<std::path::PathBuf, RuntimeError> {
-        if path.is_absolute() {
+        if let (Ok(rest), Some(home)) = (path.strip_prefix("~"), std::env::home_dir()) {
+            Ok(home.join(rest))
+        } else if path.is_absolute() {
             Ok(path)
         } else {
             let project = project.ok_or_else(|| {

@@ -5,17 +5,86 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hull_core::{ProviderCallId, ToolCall, ToolCallId, ToolOutcome};
+use hull_core::{ProviderCallId, ToolCall, ToolCallId, ToolOutcome, ToolSchema};
 use rquickjs::{CatchResultExt, Context, Function, Promise, Runtime as JsRuntime};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use super::{NativeSearchContext, ToolExecutionContext, tool_error, tool_success};
+use super::{
+    NativeSearchContext, ToolExecutionContext, schema as tool_schema, tool_error, tool_success,
+};
 
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_SCRIPT_BYTES: usize = 64 * 1024;
 const MAX_CALLS: usize = 32;
 const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments), which returns the tool result object. Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. Calls use the same authorization and hooks as direct calls. Ask, complete and answer decisions must be called directly.";
+
+/// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
+/// one-line signature here.
+pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
+    let mut description = DESCRIPTION.to_owned();
+    if !code_only.is_empty() {
+        description.push_str("\nMCP tools, callable only from here:");
+        for tool in code_only {
+            let summary = tool.schema["description"].as_str().unwrap_or_default();
+            let summary = summary.split(". ").next().unwrap_or_default();
+            let summary: String = summary.chars().take(160).collect();
+            description.push_str(&format!(
+                "\n- tools[\"{}\"]({}) {summary}",
+                tool.name,
+                type_of(&tool.schema)
+            ));
+        }
+    }
+    tool_schema(
+        "code_mode",
+        serde_json::json!({
+            "type": "object",
+            "description": description,
+            "properties": {"code": {"type": "string"}},
+            "required": ["code"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+/// A compact TypeScript-like type for a JSON Schema, enough to call the tool correctly.
+fn type_of(schema: &Value) -> String {
+    if let Some(values) = schema["enum"].as_array() {
+        return values
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("|");
+    }
+    match schema["type"].as_str() {
+        Some("array") => format!("{}[]", type_of(&schema["items"])),
+        Some("integer") => "number".into(),
+        Some(name @ ("string" | "number" | "boolean" | "null")) => name.into(),
+        _ => match schema["properties"].as_object() {
+            Some(properties) => {
+                let required = schema["required"].as_array();
+                let fields = properties
+                    .iter()
+                    .map(|(name, field)| {
+                        let optional = required
+                            .is_none_or(|required| !required.iter().any(|item| item == name));
+                        format!(
+                            "{name}{}: {}",
+                            if optional { "?" } else { "" },
+                            type_of(field)
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                format!("{{{}}}", fields.join(", "))
+            }
+            None => "object".into(),
+        },
+    }
+}
 
 pub(crate) struct CodeModeContext {
     pub(crate) available_tools: Vec<String>,
@@ -269,4 +338,29 @@ globalThis.tools = new Proxy(Object.create(null), {{
         }
         Ok(output)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn code_only_tools_get_callable_signatures() {
+        let tool = super::tool_schema(
+            "click",
+            serde_json::json!({
+                "type": "object",
+                "description": "Click an element. Extra detail.",
+                "properties": {
+                    "element": {"type": "integer"},
+                    "button": {"enum": ["left", "right"]},
+                    "keys": {"type": "array", "items": {"type": "string"}}
+                },
+                "required": ["element"]
+            }),
+        );
+        let schema = super::schema(&[tool]);
+        let description = schema.schema["description"].as_str().unwrap();
+        assert!(description.ends_with(
+            r#"- tools["click"]({element: number, button?: "left"|"right", keys?: string[]}) Click an element"#
+        ));
+    }
 }

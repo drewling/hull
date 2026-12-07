@@ -250,6 +250,22 @@ impl SeatView {
         }
     }
 
+    /// Stops the seat's current run; false when nothing is running.
+    pub(crate) fn stop_active_run(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(run) = self.active_run() else {
+            return false;
+        };
+        self.stop_run(self.target, run, cx);
+        true
+    }
+
+    pub(crate) fn toggle_dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_composer(window, cx);
+        if let Some(dictation) = self.dictation(cx) {
+            dictation.update(cx, |dictation, cx| dictation.toggle(cx));
+        }
+    }
+
     fn stop_run(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
         if self.target != target {
             return;
@@ -958,6 +974,11 @@ impl SeatView {
             self.away = away;
             cx.notify();
         }
+    }
+
+    pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.transcript
+            .update(cx, |transcript, cx| transcript.open_find(window, cx));
     }
 
     pub(crate) fn has_unread(&self) -> bool {

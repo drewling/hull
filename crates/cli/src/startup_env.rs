@@ -6,7 +6,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const ALLOWED_CREDENTIALS: [&str; 3] = ["OPENROUTER_API_KEY", "EXA_API_KEY", "TAVILY_API_KEY"];
+const ALLOWED_CREDENTIALS: [&str; 5] = [
+    "OPENROUTER_API_KEY",
+    "FIRECRAWL_API_KEY",
+    "EXA_API_KEY",
+    "PARALLEL_API_KEY",
+    "TAVILY_API_KEY",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartupEnvError {

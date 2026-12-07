@@ -100,7 +100,7 @@ async fn hull_and_project_seats_share_one_host_mcp_session() {
     provider.requests(|requests| {
         let [hull, hull_result, first, first_result, second, second_result] = requests else { panic!("expected three complete calls") };
         for request in [hull, first, second] {
-            assert!(tool_names(request).contains(&"echo"));
+            assert!(offers_in_code_mode(request, "echo"));
         }
         for request in [hull_result, first_result, second_result] {
             assert!(request.messages.iter().flat_map(Message::content).any(|block| matches!(block,

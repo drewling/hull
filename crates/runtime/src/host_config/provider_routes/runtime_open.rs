@@ -44,13 +44,12 @@ pub async fn open_project_free_host_runtime(
             eprintln!("hull: opening host store");
             let store = Store::open(store_path).map_err(OpenHostRuntimeError::from_store_open)?;
             eprintln!("hull: reading host MCP registry");
-            let registry = crate::host_mcp_registry::read_host_mcp_registry(&config_data_dir)
-                .map_err(|error| {
+            let mcp =
+                crate::project_mcp_config::host_mcp_servers(&config_data_dir).map_err(|error| {
                     OpenHostRuntimeError::McpConfig(
                         crate::project_mcp_config::HostMcpConfigError::Read(error),
                     )
                 })?;
-            let mcp = crate::project_mcp_config::load_host_mcp_servers(registry);
             Ok::<_, OpenHostRuntimeError>((store, routes, config_unavailable, mcp))
         })
         .await
@@ -183,15 +182,11 @@ pub async fn open_host_runtime(
         );
         let mcp_data_dir = runtime_data_dir.clone();
         let loaded = tokio::task::spawn_blocking(move || {
-            let registry = crate::host_mcp_registry::read_host_mcp_registry(&mcp_data_dir)
-                .map_err(|error| {
-                    OpenHostRuntimeError::McpConfig(
-                        crate::project_mcp_config::HostMcpConfigError::Read(error),
-                    )
-                })?;
-            Ok::<_, OpenHostRuntimeError>(crate::project_mcp_config::load_host_mcp_servers(
-                registry,
-            ))
+            crate::project_mcp_config::host_mcp_servers(&mcp_data_dir).map_err(|error| {
+                OpenHostRuntimeError::McpConfig(
+                    crate::project_mcp_config::HostMcpConfigError::Read(error),
+                )
+            })
         })
         .await
         .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;

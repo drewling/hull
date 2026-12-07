@@ -82,17 +82,17 @@ impl Runtime {
         {
             let project = context.project();
             let mut pre_dispatch_error = pre_dispatch_error.take();
-            let mut tool_schemas = match setup::prepare_tool_schemas(
+            let (mut tool_schemas, mut code_tools) = match setup::prepare_tool_schemas(
                 self,
                 project,
                 pre_dispatch_error.is_none(),
             )
             .await
             {
-                Ok(schemas) => schemas,
+                Ok(prepared) => prepared,
                 Err(error) => {
                     pre_dispatch_error.get_or_insert(error);
-                    Vec::new()
+                    (Vec::new(), Vec::new())
                 }
             };
             let context::RouteContext {
@@ -510,6 +510,7 @@ impl Runtime {
                             provider_adapter: &provider.adapter,
                             route: &route,
                             request_tool_names: &request_tool_names,
+                            code_tools: &code_tools,
                             cancellation: &cancellation,
                         },
                         tool_turn::ToolTurnState {
@@ -530,7 +531,8 @@ impl Runtime {
                         break 'generation_turns;
                     }
                     if refresh_tools {
-                        tool_schemas = setup::prepare_tool_schemas(self, project, true).await?;
+                        (tool_schemas, code_tools) =
+                            setup::prepare_tool_schemas(self, project, true).await?;
                     }
                 }
                 Ok(())

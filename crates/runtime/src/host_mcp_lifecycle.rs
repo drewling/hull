@@ -42,9 +42,8 @@ impl Runtime {
         let auth_directory = auth_directory(&data_dir);
         let (registrations, mut failures) = self
             .blocking_call(move || {
-                let registry = crate::host_mcp_registry::read_host_mcp_registry(&data_dir)
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                Ok(crate::project_mcp_config::load_host_mcp_servers(registry))
+                crate::project_mcp_config::host_mcp_servers(&data_dir)
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)
             })
             .await?;
         let (old_tools, old_sessions) = {

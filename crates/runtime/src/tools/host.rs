@@ -20,16 +20,7 @@ struct ProjectEntry {
 
 pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
     vec![
-        schema(
-            "code_mode",
-            serde_json::json!({
-                "type": "object",
-                "description": "Run JavaScript to call available tools by name as tools[\"tool.name\"](arguments). Use text(value) to return selected results. Calls use the same authorization and hooks as direct calls. Ask, complete and answer decisions must be called directly.",
-                "properties": {"code": {"type": "string"}},
-                "required": ["code"],
-                "additionalProperties": false
-            }),
-        ),
+        super::code_mode::schema(&[]),
         schema(
             "list_projects",
             serde_json::json!({

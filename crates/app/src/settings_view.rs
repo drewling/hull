@@ -117,6 +117,8 @@ pub(crate) struct SettingsView {
     builtin_tools: Option<Vec<String>>,
     builtin_tools_failed: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     builtin_tools_task: Option<gpui::Task<()>>,
+    web_search_keys: Vec<tools::WebSearchRow>,
+    web_search_task: Option<gpui::Task<()>>,
     #[cfg(feature = "voice")]
     voice_install: Option<gpui::Entity<voice_install::VoiceInstall>>,
     scroll: gpui::ScrollHandle,
@@ -204,6 +206,8 @@ impl SettingsView {
             builtin_tools: None,
             builtin_tools_failed: None,
             builtin_tools_task: None,
+            web_search_keys: tools::web_search_rows(window, cx),
+            web_search_task: None,
             #[cfg(feature = "voice")]
             voice_install: None,
             scroll,
@@ -244,6 +248,7 @@ impl SettingsView {
             self.builtin_tools_failed = None;
         }
         self.runtime_data = data.clone();
+        self.refresh_web_search_status(cx);
         if self.builtin_tools_failed.is_none() {
             self.load_builtin_tools(cx);
         }

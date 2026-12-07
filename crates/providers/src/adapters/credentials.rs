@@ -21,7 +21,9 @@ impl Secret {
         Self(value.into())
     }
 
-    pub(crate) fn expose(&self) -> &str {
+    /// The raw value, for sending to the service the credential belongs to.
+    #[must_use]
+    pub fn expose(&self) -> &str {
         &self.0
     }
 }

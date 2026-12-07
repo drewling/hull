@@ -1,12 +1,53 @@
 use gpui::{
     Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, prelude::*, px,
 };
-use gpui_component::Disableable as _;
+use gpui_component::{
+    Disableable as _,
+    input::{Input, InputContentType, InputEvent, InputState},
+};
+use hull_runtime::WebSearchProvider;
 use std::{cell::Cell, rc::Rc};
 
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 struct ToolsCatalogToast;
+struct WebSearchToast;
+
+pub(super) struct WebSearchRow {
+    provider: WebSearchProvider,
+    input: gpui::Entity<InputState>,
+    saved: bool,
+    saving: bool,
+}
+
+pub(super) fn web_search_rows(
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> Vec<WebSearchRow> {
+    WebSearchProvider::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, provider)| {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Paste API key")
+                    .masked(true)
+            });
+            cx.subscribe_in(&input, window, move |view, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    view.save_web_search_key(index, true, window, cx);
+                }
+            })
+            .detach();
+            WebSearchRow {
+                provider,
+                input,
+                saved: false,
+                saving: false,
+            }
+        })
+        .collect()
+}
 
 use super::SettingsView;
 use crate::components::settings_section;
@@ -21,6 +62,189 @@ const FILES_COLUMN_WIDTH: f32 = 240.0;
 const CONTENT_WIDTH: f32 = 496.0;
 
 impl SettingsView {
+    pub(super) fn refresh_web_search_status(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.runtime_data.as_ref().and_then(|data| data.data_dir()) else {
+            self.web_search_task = None;
+            return;
+        };
+        let dir = dir.to_path_buf();
+        self.web_search_task = Some(cx.spawn(async move |this, cx| {
+            let saved = cx
+                .background_spawn(async move {
+                    WebSearchProvider::ALL
+                        .map(|provider| hull_runtime::web_search_key_available(&dir, provider))
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                for (row, saved) in view.web_search_keys.iter_mut().zip(saved) {
+                    row.saved = saved;
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Saves the pasted key (`save`) or removes the saved one, off the main thread.
+    fn save_web_search_key(
+        &mut self,
+        index: usize,
+        save: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dir) = self
+            .runtime_data
+            .as_ref()
+            .and_then(|data| data.data_dir())
+            .map(std::path::Path::to_path_buf)
+        else {
+            return;
+        };
+        let Some(row) = self.web_search_keys.get_mut(index) else {
+            return;
+        };
+        let key = row.input.read(cx).value().trim().to_owned();
+        if row.saving || (save && key.is_empty()) {
+            return;
+        }
+        row.saving = true;
+        let (provider, input) = (row.provider, row.input.clone());
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    hull_runtime::save_web_search_key(&dir, provider, save.then_some(key.as_str()))
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                if let Some(row) = view.web_search_keys.get_mut(index) {
+                    row.saving = false;
+                    if result.is_ok() {
+                        row.saved = save;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+            window_handle
+                .update(cx, |_, window, cx| match &result {
+                    Ok(()) => {
+                        if save {
+                            input.update(cx, |input, cx| input.set_value("", window, cx));
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "web search key not saved");
+                        window.push_toast(
+                            Notice::error()
+                                .id::<WebSearchToast>()
+                                .message(format!(
+                                    "Couldn’t {} the {} key.",
+                                    if save { "save" } else { "remove" },
+                                    provider.label()
+                                ))
+                                .with_dismiss("dismiss-web-search-error"),
+                            cx,
+                        );
+                    }
+                })
+                .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn render_web_search(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .child(
+                        div()
+                            .text_size(px(HEADING_SIZE))
+                            .line_height(px(LINE_HEIGHT))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Web search"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
+                            .text_color(theme.text_muted)
+                            .child("Uses the model’s own search first, then any key you add, then Firecrawl’s free keyless tier."),
+                    ),
+            )
+            .children(self.web_search_keys.iter().enumerate().map(|(index, row)| {
+                let label = row.provider.label();
+                let busy = row.saving || self.runtime_data.is_none();
+                div()
+                    .w_full()
+                    .max_w(px(CONTENT_WIDTH))
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .child(
+                        div()
+                            .w(px(72.0))
+                            .flex_shrink_0()
+                            .text_size(px(BODY_SIZE))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .w(px(56.0))
+                            .flex_shrink_0()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(if row.saved { "Key saved" } else { "No key" }),
+                    )
+                    .child(div().flex_1().min_w_0().child(
+                        crate::components::text_input_state(
+                            Input::new(&row.input)
+                                .w_full()
+                                .aria_label(format!("{label} API key"))
+                                .content_type(InputContentType::Password),
+                            busy,
+                            false,
+                            cx,
+                        ),
+                    ))
+                    .child(
+                        crate::components::action_button(
+                            gpui::SharedString::from(format!("save-web-search-{label}")),
+                            crate::components::ActionVariant::Default,
+                            crate::components::ActionSize::Default,
+                        )
+                        .label("Save")
+                        .disabled(busy)
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.save_web_search_key(index, true, window, cx);
+                        })),
+                    )
+                    .when(row.saved, |line| {
+                        line.child(
+                            crate::components::action_button(
+                                gpui::SharedString::from(format!("remove-web-search-{label}")),
+                                crate::components::ActionVariant::Quiet,
+                                crate::components::ActionSize::Default,
+                            )
+                            .label("Remove")
+                            .disabled(busy)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.save_web_search_key(index, false, window, cx);
+                            })),
+                        )
+                    })
+            }))
+    }
+
     pub(super) fn load_builtin_tools(&mut self, cx: &mut Context<Self>) {
         if self.builtin_tools_task.is_some() {
             return;
@@ -281,6 +505,12 @@ impl SettingsView {
                         .child(column("Hull and projects", COLUMN_WIDTH, team)),
                 )
             });
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::LG))
+            .child(content)
+            .child(self.render_web_search(cx));
         settings_section("Tools", "Explore Hull’s built-in tools.", None, content, cx)
             .relative()
             .left(px(
@@ -352,5 +582,51 @@ mod tests {
                 assert!(view.builtin_tools_failed.is_none());
             });
         });
+    }
+
+    #[gpui::test]
+    async fn saving_and_removing_a_web_search_key_updates_its_status(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(crate::theme::init_test_app);
+        let (root, runtime, executor, data) =
+            crate::runtime_data::test_support::routed_question_runtime_fixture();
+        let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+            runtime.clone(),
+            executor.handle().clone(),
+            data.project(),
+            "Test project",
+            root.path().to_path_buf(),
+        );
+        let (settings, window) = test_cx.add_window_view(|window, cx| {
+            let mut view = SettingsView::new(window, cx);
+            view.page = SettingsPage::Tools;
+            view.set_runtime_state(Some(data.host_data()), false, cx);
+            view
+        });
+        window.update(|window, cx| {
+            settings.update(cx, |view, cx| {
+                view.web_search_keys[0]
+                    .input
+                    .update(cx, |input, cx| input.set_value("secret-key", window, cx));
+                view.save_web_search_key(0, true, window, cx);
+            });
+        });
+        window
+            .condition(&settings, |view, _| view.web_search_keys[0].saved)
+            .await;
+        assert!(hull_runtime::web_search_key_available(
+            root.path(),
+            WebSearchProvider::Firecrawl
+        ));
+        window.update(|window, cx| {
+            settings.update(cx, |view, cx| {
+                view.save_web_search_key(0, false, window, cx)
+            });
+        });
+        window
+            .condition(&settings, |view, _| !view.web_search_keys[0].saved)
+            .await;
     }
 }

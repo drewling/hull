@@ -35,6 +35,48 @@ struct ProjectMcpServer {
     cwd: Option<String>,
     #[serde(default = "default_enabled")]
     enabled: bool,
+    /// Tool name patterns to offer: `name`, `prefix*`, or `!pattern` to leave out.
+    #[serde(default)]
+    tools: Vec<String>,
+}
+
+/// Cua Driver's install location; its macOS permissions belong to this app bundle.
+const CUA_DRIVER: &str = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
+const CUA_BROWSER_TOOLS: [&str; 3] = ["browser_*", "get_browser_state", "page"];
+
+/// The host MCP servers from `mcp.json`, plus the built-in `computer-use` and `browser-use`
+/// servers when Cua Driver is installed. A `mcp.json` entry with the same name replaces a
+/// built-in, so `{"enabled": false}` turns one off.
+pub(crate) fn host_mcp_servers(
+    data_dir: &Path,
+) -> std::io::Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>)> {
+    let mut servers = crate::host_mcp_registry::read_host_mcp_registry(data_dir)?;
+    // ponytail: the driver reaches its daemon through a socket under this cache folder, which
+    // its first run creates. Without it `cua-driver mcp` waits 10 s per server and stalls
+    // startup, so the built-ins appear once the user has run Cua Driver (its installer does).
+    if let Some(home) = std::env::home_dir()
+        && Path::new(CUA_DRIVER).is_file()
+        && home.join("Library/Caches/cua-driver").is_dir()
+    {
+        for (name, tools) in [
+            (
+                "computer-use",
+                CUA_BROWSER_TOOLS.map(|tool| format!("!{tool}")),
+            ),
+            ("browser-use", CUA_BROWSER_TOOLS.map(str::to_owned)),
+        ] {
+            servers.entry(name.to_owned()).or_insert_with(|| {
+                serde_json::json!({
+                    "command": CUA_DRIVER,
+                    "args": ["mcp"],
+                    "cwd": home,
+                    "env": {"CUA_DRIVER_RS_TELEMETRY_ENABLED": "0"},
+                    "tools": tools,
+                })
+            });
+        }
+    }
+    Ok(load_host_mcp_servers(servers))
 }
 
 fn default_enabled() -> bool {
@@ -82,7 +124,7 @@ pub(crate) fn load_host_mcp_servers(
                     "http" if server.cwd.is_none() => parse_http_server(&name, &server, revision)?,
                     _ => return Err(HostMcpConfigError::Invalid),
                 };
-                Ok(Some(registration))
+                Ok(Some(registration.with_tools(server.tools)))
             });
         match parsed {
             Ok(Some(registration)) => registrations.push(registration),

@@ -376,12 +376,20 @@ impl McpSession {
         let mut schemas = tools
             .into_iter()
             .map(|tool| {
-                let schema = serde_json::to_value(tool.input_schema).map_err(|source| {
+                let mut schema = serde_json::to_value(tool.input_schema).map_err(|source| {
                     McpError::caused(
                         McpError::Discovery("MCP tool schema serialization failed".into()),
                         source,
                     )
                 })?;
+                // Hull tool descriptions travel inside the schema, as for built-in tools.
+                if let (Some(object), Some(description)) =
+                    (schema.as_object_mut(), tool.description.as_deref())
+                {
+                    object
+                        .entry("description")
+                        .or_insert_with(|| description.into());
+                }
                 let bytes = serde_json::to_vec(&schema).map_err(|source| {
                     McpError::caused(
                         McpError::Discovery("MCP tool schema serialization failed".into()),

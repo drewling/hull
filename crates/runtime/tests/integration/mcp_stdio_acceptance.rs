@@ -98,7 +98,6 @@ const TOOL_TEXT: &str = "fixture round trip";
 
 struct NextRequestObservation {
     saw_tool_schema: bool,
-    schema_pattern: Option<String>,
     saw_correlated_success: bool,
     saw_denied_result: bool,
 }
@@ -128,12 +127,14 @@ fn idle_mcp_provider() -> Arc<ScriptedProvider> {
     ]))
 }
 
-fn tool_names(request: &RecordedRequest) -> Vec<&str> {
-    request
-        .tools
-        .iter()
-        .map(|schema| schema.name.as_str())
-        .collect()
+/// MCP tools are offered as signatures in the `code_mode` description, not as direct tools.
+fn offers_in_code_mode(request: &RecordedRequest, tool: &str) -> bool {
+    request.tools.iter().any(|schema| {
+        schema.name == "code_mode"
+            && schema.schema["description"]
+                .as_str()
+                .is_some_and(|text| text.contains(&format!("tools[\"{tool}\"]")))
+    })
 }
 
 fn observe_second_request(provider: &ScriptedProvider) -> NextRequestObservation {
@@ -154,13 +155,7 @@ fn observe_second_request(provider: &ScriptedProvider) -> NextRequestObservation
             })
             .collect::<Vec<_>>();
         NextRequestObservation {
-            saw_tool_schema: tool_names(request).contains(&"echo"),
-            schema_pattern: request
-                .tools
-                .iter()
-                .find(|schema| schema.name == "echo")
-                .and_then(|schema| schema.schema["properties"]["text"]["pattern"].as_str())
-                .map(str::to_owned),
+            saw_tool_schema: offers_in_code_mode(request, "echo"),
             saw_correlated_success: calls.iter().any(|call| {
                 call.provider_call_id()
                     .is_some_and(|id| id.as_str() == PROVIDER_CALL_ID)
@@ -385,11 +380,6 @@ async fn exercise_successful_transport(
         observed.saw_tool_schema,
         "discovered MCP schema should be offered to provider"
     );
-    assert_eq!(
-        observed.schema_pattern.as_deref(),
-        Some("^fixture.*$"),
-        "MCP schemas should retain keywords beyond the host-tool subset"
-    );
     assert!(
         observed.saw_correlated_success,
         "next request must contain the correlated successful ToolResult"
@@ -503,7 +493,7 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
     assert_eq!(provider.request_count(), 2);
     assert!(observe_second_request(&provider).saw_denied_result);
     assert!(
-        provider.requests(|requests| !tool_names(&requests[0]).contains(&"echo")),
+        provider.requests(|requests| !offers_in_code_mode(&requests[0], "echo")),
         "foreign-project tool schema must not be sent to the provider"
     );
     assert_eq!(
