@@ -183,3 +183,27 @@ async fn dropping_save_observer_does_not_abandon_registered_child() {
     .unwrap();
     assert!(exit.exists());
 }
+
+#[tokio::test]
+async fn a_server_that_never_answers_does_not_block_saving_it() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+    let mut edit = stdio_edit(root.path(), "sleep");
+    edit.args = McpFieldChange::Replace(vec!["600".into()]);
+    tokio::time::timeout(
+        Duration::from_secs(45),
+        runtime.save_host_mcp_server(None, "silent".into(), edit, None),
+    )
+    .await
+    .expect("saving a silent server waited for it forever")
+    .unwrap();
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    let [silent] = rows.as_slice() else {
+        panic!("expected saved server")
+    };
+    assert_eq!(silent.status, HostMcpRecordedStatus::Skipped);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
