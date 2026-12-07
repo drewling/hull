@@ -70,6 +70,10 @@ Hull is an alpha macOS app. [GOAL.md](GOAL.md) lists what it does and the open w
 
 ## Quick start
 
+Download the latest `Hull-*-macos-arm64.zip` from [Releases](https://github.com/tayoonabule/hull/releases), unzip it and open Hull. The app is signed and needs nothing else installed.
+
+### Build from source
+
 You need macOS and [rustup](https://rustup.rs). The toolchain (Rust 1.100.0) is pinned in `rust-toolchain.toml` and installs itself on first build.
 
 ```sh
