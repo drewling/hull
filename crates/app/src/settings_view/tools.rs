@@ -115,7 +115,7 @@ const TOOL_GROUPS: [(&str, &[(&str, &str, &str)]); 5] = [
             (
                 "web_search",
                 "Web search",
-                "Search the web using the providers below.",
+                "Search the web with the model’s own search or your keys.",
             ),
             ("web_fetch", "Fetch page", "Read a web page as text."),
         ],
@@ -294,7 +294,7 @@ fn tool_group(title: &'static str, rows: Vec<(String, &'static str)>, cx: &gpui:
                 .pb(px(spacing::XXS))
                 .text_size(px(META_SIZE))
                 .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.text_muted)
                 .child(title),
         )
@@ -328,7 +328,7 @@ fn settings_row(title: impl IntoElement, meta: impl IntoElement, cx: &gpui::App)
                     div()
                         .text_size(px(BODY_SIZE))
                         .line_height(px(BODY_LINE_HEIGHT))
-                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(title),
                 )
@@ -454,7 +454,7 @@ impl SettingsView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(spacing::XXS))
+                    .gap(px(spacing::XS))
                     .child(crate::components::section_heading("Web search keys", None, cx))
                     .child(
                         div()
@@ -666,11 +666,30 @@ impl SettingsView {
             .map(|name| (name.clone(), "Built-in tool."))
             .collect::<Vec<_>>();
         groups.push(("Other", other));
-        let content = div()
+        let theme = cx.hull_theme();
+        let builtin = div()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(spacing::LG))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .child(crate::components::section_heading(
+                        "Built-in tools",
+                        None,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
+                            .text_color(theme.text_muted)
+                            .child("Every seat can use these. Add more with MCP servers."),
+                    ),
+            )
             .when_some(
                 self.builtin_tools_failed
                     .as_ref()
@@ -714,11 +733,17 @@ impl SettingsView {
                     .into_iter()
                     .filter(|(_, rows)| !rows.is_empty())
                     .map(|(title, rows)| tool_group(title, rows, cx)),
-            )
-            .child(self.render_web_search(cx));
+            );
+        let content = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::LG))
+            .child(self.render_web_search(cx))
+            .child(builtin);
         settings_section(
             "Tools",
-            "Built-in tools every seat can use. Add more with MCP servers.",
+            "Web search keys and the built-in tools every seat can use.",
             None,
             content,
             cx,
