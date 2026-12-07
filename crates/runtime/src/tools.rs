@@ -16,6 +16,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 mod away_decision;
+mod chat_history;
 pub(crate) mod code_mode;
 pub(crate) mod host;
 mod mcp;

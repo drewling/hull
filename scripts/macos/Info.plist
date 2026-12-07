@@ -8,6 +8,10 @@
 	<string>Hull</string>
 	<key>CFBundleExecutable</key>
 	<string>hull-app</string>
+	<key>CFBundleIconFile</key>
+	<string>Hull</string>
+	<key>CFBundleIconName</key>
+	<string>Hull</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.hull.desktop.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>

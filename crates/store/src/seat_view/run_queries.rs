@@ -18,7 +18,8 @@ use task_result_pages::{
 };
 
 impl Store {
-    /// Returns every run for a seat with its pinned task-input artifact, oldest first.
+    /// Returns every run after the seat's last clear with its pinned task-input artifact, oldest
+    /// first. Cleared runs stay stored.
     ///
     /// The run list and input references come from one SQLite snapshot. Runtime verifies and
     /// decodes the artifact bytes outside the Store boundary.
@@ -36,10 +37,15 @@ impl Store {
             validate_seat_scope(&transaction, project, seat)?;
             let mut statement = transaction.prepare(
                 "SELECT r.id,r.task_id,wi.execution_input_json,r.state
-                   FROM runs r
+                   FROM runs r JOIN seats s ON s.id=r.seat_id
                    LEFT JOIN tasks wi
                      ON wi.id=r.task_id AND wi.project_id=r.project_id
                   WHERE r.project_id IS ?1 AND r.seat_id=?2
+                    -- Positive markers are transcript cutoffs. Negative markers are run
+                    -- boundaries, so a clear also excludes completed runs with no transcript.
+                    AND NOT EXISTS(SELECT 1 FROM transcripts t
+                                    WHERE t.run_id=r.id AND t.id<s.context_start_id)
+                    AND (s.context_start_id >= 0 OR r.rowid >= -s.context_start_id)
                   ORDER BY r.rowid",
             )?;
             let rows = statement.query_map(

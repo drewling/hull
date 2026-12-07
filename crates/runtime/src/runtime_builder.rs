@@ -411,7 +411,11 @@ impl Runtime {
             if name.trim().is_empty()
                 || matches!(
                     name.as_str(),
-                    "list_projects" | "answer_decision" | "github_skill_install" | "mcp_servers"
+                    "list_projects"
+                        | "search_chat_history"
+                        | "answer_decision"
+                        | "github_skill_install"
+                        | "mcp_servers"
                 )
                 || matches!(
                     name.as_str(),

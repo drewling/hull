@@ -39,6 +39,20 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
                 "additionalProperties": false
             }),
         ),
+        schema(
+            "search_chat_history",
+            serde_json::json!({
+                "type": "object",
+                "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call scans up to 64 history records. Pass next_cursor as cursor to continue, even after an empty page. Long text is trimmed around the match.",
+                "properties": {
+                    "query": {"type": "string", "minLength": 1},
+                    "seat_id": {"type": "string"},
+                    "cursor": {"type": "string", "minLength": 1}
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            }),
+        ),
         super::away_decision::schema(),
         super::project::seat_listing_schema(),
         super::ToolRegistration::project_shell(ProjectId::new())
@@ -216,6 +230,9 @@ async fn execute(
     match call.name() {
         "code_mode" => super::code_mode::execute(context, call, cancellation, native_search).await,
         "list_projects" => list_projects(runtime, (context.run.run, context.run.owner)).await,
+        "search_chat_history" => {
+            super::chat_history::search(runtime, context.run.project(), call).await
+        }
         "answer_decision" => super::away_decision::answer(runtime, &context, call).await,
         "project.create_pod"
         | "project.create_seat"

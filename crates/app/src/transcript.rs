@@ -594,6 +594,26 @@ impl TranscriptView {
             return;
         }
 
+        if self.target != target {
+            self.initial_history = InitialHistory::Pending;
+        }
+        self.data = data;
+        self.target = target;
+        self.seat_name = seat_name;
+        self.run = run;
+        self.history_lookup_allowed = selection_matches;
+        self.error =
+            (!selection_matches).then_some("Selected seat data does not match this transcript.");
+        self.reset_history(cx);
+    }
+
+    /// Drops what is shown and reloads, so a cleared chat starts empty.
+    pub(crate) fn clear_history(&mut self, cx: &mut Context<Self>) {
+        self.run = None;
+        self.reset_history(cx);
+    }
+
+    fn reset_history(&mut self, cx: &mut Context<Self>) {
         self.scroll_motion.cancel();
         self.load_task = None;
         self.copied_target = None;
@@ -602,15 +622,7 @@ impl TranscriptView {
         self.expanded_message_details.clear();
         self.expanded_tool_calls.clear();
         self.question_answers.clear();
-        self.data = data;
-        if self.target != target {
-            self.initial_history = InitialHistory::Pending;
-        }
-        self.target = target;
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
-        self.seat_name = seat_name;
-        self.run = run;
-        self.history_lookup_allowed = selection_matches;
         self.run_descriptors.clear();
         self.live_failure = None;
         self.loaded_runs.clear();
@@ -626,8 +638,6 @@ impl TranscriptView {
         self.history_reload_pending = false;
         self.list.reset(0);
         self.list.set_follow_mode(FollowMode::Tail);
-        self.error =
-            (!selection_matches).then_some("Selected seat data does not match this transcript.");
         self.error_owner = std::sync::Arc::new(());
         self.failed_page = None;
         self.provisional_text.clear();

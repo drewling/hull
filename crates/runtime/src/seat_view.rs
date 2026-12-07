@@ -79,16 +79,17 @@ impl Runtime {
     }
 
     /// Persists a seat's current transcript position as the beginning of fresh provider context.
+    /// `None` selects the project-free Hull lead.
     ///
     /// # Errors
     /// Returns an error when the seat cannot accept user operations or persisted state is invalid.
     pub async fn clear_transcript_context(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_change(Some(project), None, move |store| {
+        self.store_change(project, None, move |store| {
             store.clear_transcript_context(project, seat)
         })
         .await

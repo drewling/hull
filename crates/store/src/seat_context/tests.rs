@@ -242,7 +242,104 @@ fn clearing_or_compacting_waits_for_an_active_run() {
     assert!(matches!(
         fixture
             .store
-            .clear_transcript_context(fixture.project, fixture.seat),
+            .clear_transcript_context(Some(fixture.project), fixture.seat),
         Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
+}
+
+#[test]
+fn positive_context_marker_still_hides_earlier_transcripts() {
+    let fixture = source_fixture(true);
+    let connection =
+        rusqlite::Connection::open(fixture._directory.path().join("store.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE seats SET context_start_id=?1 WHERE id=?2",
+            params![i64::MAX, fixture.seat.to_string()],
+        )
+        .unwrap();
+
+    assert!(
+        fixture
+            .store
+            .seat_transcript_run_sources(Some(fixture.project), fixture.seat)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        fixture
+            .store
+            .completed_chat_history(fixture.project, fixture.seat)
+            .unwrap()
+            .iter()
+            .all(|(input, transcripts)| input.is_none() && transcripts.is_empty())
+    );
+}
+
+#[test]
+fn clearing_the_hull_chat_hides_earlier_runs_and_keeps_them_stored() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(&crate::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Before the clear".to_owned(),
+        }],
+    );
+    store
+        .append_transcript(run, AttemptId::FIRST, &message)
+        .unwrap();
+    store
+        .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
+        .unwrap();
+    let empty_run = RunId::new();
+    store
+        .begin_run(&crate::NewRun {
+            id: empty_run,
+            target: hull_core::RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    store
+        .finish_run(empty_run, RunState::Completed, SeatId::HULL_LEAD, None)
+        .unwrap();
+    assert_eq!(
+        store
+            .seat_transcript_run_sources(None, SeatId::HULL_LEAD)
+            .unwrap()
+            .len(),
+        2
+    );
+
+    store
+        .clear_transcript_context(None, SeatId::HULL_LEAD)
+        .unwrap();
+
+    assert!(
+        store
+            .seat_transcript_run_sources(None, SeatId::HULL_LEAD)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .host_chat_history()
+            .unwrap()
+            .iter()
+            .all(|(_, transcripts)| transcripts.is_empty())
+    );
+    assert!(store.run_record(None, run).unwrap().is_some());
 }

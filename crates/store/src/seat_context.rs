@@ -16,25 +16,27 @@ const MAX_CHAT_HISTORY_PROJECTION_MESSAGES: i64 = 1_024;
 pub type ChatHistory = (Option<ArtifactRef>, Vec<TranscriptRecord>);
 
 impl Store {
-    /// Moves the seat's context start past every message written so far, so history loads only
-    /// what comes next.
+    /// Moves the seat's context start past every run written so far, so history loads only what
+    /// comes next. Positive markers remain transcript cutoffs. Negative markers encode the
+    /// first visible run row ID, which also clears completed runs without transcript rows.
+    /// `None` selects the project-free Hull lead.
     ///
     /// # Errors
     /// Returns `InvalidTransition` when the seat has an active run.
     pub fn clear_transcript_context(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_project_seat(&transaction, project, seat)?;
+            crate::seat_view::validate_seat_scope(&transaction, project, seat)?;
             if seat_has_active_run(&transaction, project, seat)? {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             transaction.execute(
-                "UPDATE seats SET context_start_id=(SELECT COALESCE(MAX(id),0)+1 FROM transcripts)
+                "UPDATE seats SET context_start_id=-(SELECT COALESCE(MAX(rowid),0)+1 FROM runs)
                   WHERE id=?1",
                 [seat.to_string()],
             )?;
@@ -96,24 +98,35 @@ impl Store {
     /// Returns a Store error for malformed persisted data.
     pub fn host_chat_history(&self) -> Result<Vec<ChatHistory>, StoreError> {
         let rows = self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             let seat: String = transaction.query_row(
                 "SELECT id FROM seats WHERE project_id IS NULL AND role='lead'",
-                [], |row| row.get(0),
+                [],
+                |row| row.get(0),
             )?;
             let seat = parse_id::<SeatId>(&seat)?;
             let start = context_start(&transaction, seat)?;
             let runs = {
                 let mut statement = transaction.prepare(
-                    "SELECT id FROM runs WHERE project_id IS NULL AND seat_id=?1 AND state='completed' ORDER BY rowid",
+                    "SELECT id FROM runs
+                      WHERE project_id IS NULL AND seat_id=?1 AND state='completed'
+                        AND (?2 >= 0 OR rowid >= -?2)
+                      ORDER BY rowid",
                 )?;
-                let rows = statement.query_map([seat.to_string()], |row| row.get::<_, String>(0))?;
+                let rows = statement.query_map(params![seat.to_string(), start], |row| {
+                    row.get::<_, String>(0)
+                })?;
                 rows.collect::<Result<Vec<_>, _>>()?
             };
-            let rows = runs.into_iter().map(|run| {
-                let transcripts = crate::transcript::capture_transcripts(&transaction, &run, start)?;
-                Ok((run, transcripts))
-            }).collect::<Result<Vec<_>, StoreError>>()?;
+            let rows = runs
+                .into_iter()
+                .map(|run| {
+                    let transcripts =
+                        crate::transcript::capture_transcripts(&transaction, &run, start.max(0))?;
+                    Ok((run, transcripts))
+                })
+                .collect::<Result<Vec<_>, StoreError>>()?;
             transaction.commit()?;
             Ok(rows)
         })?;
@@ -142,7 +155,7 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_seat(&transaction, project, seat)?;
-            if seat_has_active_run(&transaction, project, seat)? {
+            if seat_has_active_run(&transaction, Some(project), seat)? {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             transaction
@@ -172,7 +185,20 @@ impl Store {
     ) -> Result<Vec<TranscriptRecord>, StoreError> {
         self.with_connection(|connection| {
             let start = context_start(connection, seat)?;
-            crate::transcript::load_transcripts(connection, run, start)
+            if start < 0 {
+                let first_visible_run = start.checked_neg().ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?;
+                let visible: bool = connection.query_row(
+                    "SELECT rowid >= ?1 FROM runs WHERE id=?2",
+                    params![first_visible_run, run.to_string()],
+                    |row| row.get(0),
+                )?;
+                if !visible {
+                    return Ok(Vec::new());
+                }
+            }
+            crate::transcript::load_transcripts(connection, run, start.max(0))
         })
     }
 }
@@ -187,13 +213,13 @@ fn context_start(connection: &rusqlite::Connection, seat: SeatId) -> Result<i64,
 
 fn seat_has_active_run(
     transaction: &Transaction<'_>,
-    project: ProjectId,
+    project: Option<ProjectId>,
     seat: SeatId,
 ) -> Result<bool, StoreError> {
     transaction
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND seat_id=?2 AND state='running')",
-            params![project.to_string(), seat.to_string()],
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id IS ?1 AND seat_id=?2 AND state='running')",
+            params![project.map(|project| project.to_string()), seat.to_string()],
             |row| row.get(0),
         )
         .map_err(StoreError::from)
@@ -207,6 +233,7 @@ fn capture_chat_history(
     seat: SeatId,
 ) -> Result<Vec<RawChatHistory>, StoreError> {
     let start = context_start(transaction, seat)?;
+    let transcript_start = start.max(0);
     let mut statement = transaction.prepare(
         "SELECT r.id,t.id,t.execution_input_json,
                 EXISTS(SELECT 1 FROM transcripts prior WHERE prior.run_id=r.id AND prior.id<?3)
@@ -214,6 +241,7 @@ fn capture_chat_history(
            JOIN tasks t ON t.id=r.task_id
           WHERE t.project_id=r.project_id
             AND r.project_id=?1 AND r.seat_id=?2 AND r.state='completed'
+            AND (?3 >= 0 OR r.rowid >= -?3)
           ORDER BY r.rowid",
     )?;
     let rows = statement.query_map(
@@ -234,7 +262,7 @@ fn capture_chat_history(
               WHERE run_id=?1 AND id>=?2 ORDER BY sequence",
         )?;
         let transcripts = transcript_statement
-            .query_map(params![run, start], |row| {
+            .query_map(params![run, transcript_start], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -249,14 +277,16 @@ fn capture_chat_history_projection(
     seat: SeatId,
 ) -> Result<Option<(MessageId, MessageId, Vec<ChatHistory>)>, StoreError> {
     let start = context_start(transaction, seat)?;
+    let transcript_start = start.max(0);
     let run: Option<String> = transaction
         .query_row(
             "SELECT r.id FROM runs r
               JOIN tasks t ON t.id=r.task_id
               WHERE t.project_id=r.project_id
                 AND r.project_id=?1 AND r.seat_id=?2 AND r.state='completed'
+                AND (?3 >= 0 OR r.rowid >= -?3)
               ORDER BY r.rowid DESC LIMIT 1",
-            params![project.to_string(), seat.to_string()],
+            params![project.to_string(), seat.to_string(), start],
             |row| row.get(0),
         )
         .optional()?;
@@ -267,7 +297,7 @@ fn capture_chat_history_projection(
         .query_row(
             "SELECT sequence FROM transcripts
               WHERE run_id=?1 AND id>=?2 ORDER BY sequence DESC LIMIT 1",
-            params![run, start],
+            params![run, transcript_start],
             |row| row.get(0),
         )
         .optional()?;
@@ -275,11 +305,11 @@ fn capture_chat_history_projection(
         return Ok(None);
     };
     let Some((target_sequence, summary_id, covered_up_to)) =
-        find_chat_history_projection_target(transaction, &run, start, last_sequence)?
+        find_chat_history_projection_target(transaction, &run, transcript_start, last_sequence)?
     else {
         return Ok(None);
     };
-    let raw = capture_chat_history_suffix(transaction, &run, start, target_sequence)?;
+    let raw = capture_chat_history_suffix(transaction, &run, transcript_start, target_sequence)?;
     let records = decode_chat_history_transcripts(parse_id(&run)?, raw)?;
     Ok(Some((summary_id, covered_up_to, vec![(None, records)])))
 }
