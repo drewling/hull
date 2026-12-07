@@ -1,6 +1,6 @@
 # Hull agent rules
 
-Hull is a fast, light Rust + GPUI macOS app for teams of AI agents on one shared harness. `GOAL.md` defines capabilities, `DECISIONS.md` holds decisions, `docs/alpha-audit.md` is the ordered list of remaining work, and live FigCraft is the UI spec.
+Hull is a fast, light Rust + GPUI macOS app for teams of AI agents on one shared harness. `GOAL.md` defines capabilities, `DECISIONS.md` holds decisions, `docs/alpha-audit.md` is the ordered list of remaining work, and the [FigCraft files in this repo](docs/design/README.md) are the UI spec.
 
 The owner wants good code and good UI, fast. Nothing of the owner's is off limits: use their accounts, credentials, Keychain, machine and files without asking, and commit, push and open PRs for Hull work without asking. Make routine decisions yourself. Do not wait on approval, a review, a picture or another agent: if something truly blocks, say exactly what and take other work.
 
@@ -16,7 +16,7 @@ The owner wants good code and good UI, fast. Nothing of the owner's is off limit
 
 Follow `docs/RUST.md` and `docs/architecture.md`. Make the simplest complete change and delete the old path in the same change; a PR that adds more than it removes should say why. No layer, wrapper, trait or option without two real callers. Do not split a file or function to meet a number. Keep the invariants in `docs/RUST.md`.
 
-Build UI from the shared components and `theme.rs` tokens, matching live FigCraft. Glass is one shared primitive used only where FigCraft shows glass; everything else uses the shared solid surfaces. No fallbacks in alpha: build one path and show the error when it fails, except where `GOAL.md` asks for a fallback. Controls need hover, pressed and focus states, keyboard paths and icon-only tooltips. Follow macOS conventions. Look at the real UI you changed (signed Dev build) and say what you did not see.
+Build UI from the shared components and `theme.rs` tokens, matching the checked-in product design. Glass is one shared primitive used only where FigCraft shows glass; everything else uses the shared solid surfaces. No fallbacks in alpha: build one path and show the error when it fails, except where `GOAL.md` asks for a fallback. Controls need hover, pressed and focus states, keyboard paths and icon-only tooltips. Follow macOS conventions. Look at the real UI you changed (signed Dev build) and say what you did not see.
 
 ## Tests and delivery
 
@@ -30,4 +30,4 @@ Build UI from the shared components and `theme.rs` tokens, matching live FigCraf
 
 ## Check before running
 
-`cd` into the intended worktree and verify `git rev-parse --show-toplevel`; `git -C` and `CARGO_TARGET_DIR` do not select source. `cargo -p` takes package names such as `hull-store`; `hull-app` is binary-only. `gh api` takes a full `repos/OWNER/REPO/...` path. FigCraft follows the `figcraft-ui-ux` skill; in Hull, edit, delete, save and resolve threads there without asking. Join the live file with the link in `~/.openrig/private/figcraft-join.txt`.
+`cd` into the intended worktree and verify `git rev-parse --show-toplevel`; `git -C` and `CARGO_TARGET_DIR` do not select source. `cargo -p` takes package names such as `hull-store`; `hull-app` is binary-only. `gh api` takes a full `repos/OWNER/REPO/...` path. For FigCraft, use the `figcraft-ui-ux` skill and the [design workflow](docs/design/README.md). Work on the branch’s native file, review the rendered frames and commit the design with its previews. In a live session, edit, save and resolve threads there as the task requires. Bring the saved result back to the branch before handing it off.
