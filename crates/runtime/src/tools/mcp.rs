@@ -80,6 +80,10 @@ impl McpServerRegistration {
 /// Failure reason of an HTTP server that answered 401 and can be fixed by signing in.
 pub(crate) const SIGN_IN_NEEDED: &str = "Sign in needed";
 
+/// How long one server gets to start, initialize and list its tools, so a server that never
+/// answers cannot hold up every MCP change and listing.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// A configured server that could not be used. Reasons never include credentials.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct McpServerFailure {
@@ -109,13 +113,18 @@ pub(crate) async fn connect_mcp_servers(
         let server = registration.key.server().to_owned();
         let project = registration.key.project();
         let result = if seen.insert(registration.key.clone()) {
-            connect_one(
-                registration,
-                shell_environment,
-                auth_directory,
-                cancellation.clone(),
+            // ponytail: a timeout drops the session unclosed; RMCP kills a dropped stdio child.
+            tokio::time::timeout(
+                CONNECT_TIMEOUT,
+                connect_one(
+                    registration,
+                    shell_environment,
+                    auth_directory,
+                    cancellation.clone(),
+                ),
             )
             .await
+            .unwrap_or(Err("MCP server did not answer in time."))
         } else {
             Err("MCP server could not connect.")
         };
