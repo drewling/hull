@@ -269,7 +269,9 @@ impl RoutinesView {
                 let cancel_view = weak.clone();
                 let cancel_intent = rendered_intent.clone();
                 let cancel_owner = rendered_owner.clone();
-                let footer = view.render_editor_footer(&rendered_intent, &rendered_owner, cx);
+                let save = view.editor_save_action(&rendered_intent, &rendered_owner, cx);
+                let footer =
+                    view.render_editor_footer(&rendered_intent, &rendered_owner, &save, cx);
                 let failure = view
                     .save_failure
                     .clone()
@@ -308,7 +310,7 @@ impl RoutinesView {
                     .keyboard(true)
                     .overlay_closable(false)
                     .close_button(false)
-                    .on_ok(|_, _, _| false)
+                    .on_ok(save.confirm())
                     .on_cancel(move |_, window, app| {
                         drop(cancel_view.update(app, |view, cx| {
                             if !view.editor_dialog.as_ref().is_some_and(|(owner, intent)| {

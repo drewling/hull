@@ -1,11 +1,12 @@
 use crate::theme::ActiveHullTheme as _;
-use gpui::{FontWeight, IntoElement, div, prelude::*, px};
+use gpui::{App, ClickEvent, ElementId, FontWeight, IntoElement, Window, div, prelude::*, px};
 use gpui_component::{
     Disableable, ElementExt as _, FocusableExt as _, Sizable, StyledExt as _,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
 };
+use std::rc::Rc;
 
 /// Shared maximum width for chat-aligned surfaces.
 pub(crate) const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
@@ -35,6 +36,42 @@ pub(crate) fn dialog_footer(cx: &gpui::App) -> gpui_component::dialog::DialogFoo
                 .h(px(1.))
                 .bg(cx.hull_theme().border),
         )
+}
+
+/// A form dialog's default action. Return and the primary button run the same closure under the
+/// same enabled state, so the two cannot drift apart. The closure closes the dialog itself.
+#[derive(Clone)]
+pub(crate) struct DefaultAction {
+    enabled: bool,
+    run: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+impl DefaultAction {
+    pub(crate) fn new(enabled: bool, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self {
+            enabled,
+            run: Rc::new(run),
+        }
+    }
+
+    /// The primary button, disabled exactly when Return does nothing.
+    pub(crate) fn button(&self, id: impl Into<ElementId>) -> Button {
+        let run = self.run.clone();
+        action_button(id, ActionVariant::Primary, ActionSize::Default)
+            .disabled(!self.enabled)
+            .on_click(move |_, window, app| run(window, app))
+    }
+
+    /// The dialog's `on_ok` handler. It never closes the dialog itself.
+    pub(crate) fn confirm(&self) -> impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static {
+        let (enabled, run) = (self.enabled, self.run.clone());
+        move |_, window, app| {
+            if enabled {
+                run(window, app);
+            }
+            false
+        }
+    }
 }
 
 pub(crate) fn dialog_close_action(

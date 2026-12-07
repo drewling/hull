@@ -78,6 +78,7 @@ impl RoutinesView {
         &self,
         intent: &Rc<()>,
         owner: &FocusHandle,
+        save: &crate::components::DefaultAction,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let key_intent = intent.clone();
@@ -100,7 +101,7 @@ impl RoutinesView {
                 }),
             )
             .w_full()
-            .child(self.render_editor_actions(intent, owner, cx).w_full())
+            .child(self.render_editor_actions(intent, owner, save, cx).w_full())
     }
 
     pub(crate) fn set_delete_visible(
@@ -715,16 +716,45 @@ impl RoutinesView {
             })
     }
 
-    pub(in crate::routines_view) fn render_editor_actions(
+    /// Return and the Save button run the same save under the same gating.
+    pub(in crate::routines_view) fn editor_save_action(
         &self,
         intent: &Rc<()>,
         owner: &FocusHandle,
         cx: &mut Context<Self>,
+    ) -> crate::components::DefaultAction {
+        let (save_intent, save_owner) = (intent.clone(), owner.clone());
+        let weak = cx.weak_entity();
+        let enabled = !(self.editor_save_blocked()
+            || parse_clock(&self.time_input.read(cx).value()).is_none()
+            || self.selected_target.is_none()
+            || self.edit_base_state == super::EditBaseState::Stale);
+        crate::components::DefaultAction::new(enabled, move |window, app| {
+            weak.update(app, |this, cx| {
+                if this
+                    .editor_dialog
+                    .as_ref()
+                    .is_some_and(|(current_owner, current)| {
+                        current_owner.as_ref() == Some(&save_owner)
+                            && Rc::ptr_eq(current, &save_intent)
+                    })
+                {
+                    this.begin_save(window, cx);
+                }
+            })
+            .ok();
+        })
+    }
+
+    pub(in crate::routines_view) fn render_editor_actions(
+        &self,
+        intent: &Rc<()>,
+        owner: &FocusHandle,
+        save: &crate::components::DefaultAction,
+        cx: &mut Context<Self>,
     ) -> gpui_component::dialog::DialogFooter {
         let cancel_intent = intent.clone();
-        let save_intent = intent.clone();
         let cancel_owner = owner.clone();
-        let save_owner = owner.clone();
         crate::components::dialog_footer(cx)
             .child(
                 action_button(
@@ -748,34 +778,12 @@ impl RoutinesView {
                 })),
             )
             .child(
-                action_button(
-                    "routine-editor-save",
-                    ActionVariant::Primary,
-                    ActionSize::Default,
-                )
-                .label(if self.mutation_busy {
-                    "Saving…"
-                } else {
-                    "Save"
-                })
-                .disabled(
-                    self.editor_save_blocked()
-                        || parse_clock(&self.time_input.read(cx).value()).is_none()
-                        || self.selected_target.is_none()
-                        || self.edit_base_state == super::EditBaseState::Stale,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if this
-                        .editor_dialog
-                        .as_ref()
-                        .is_some_and(|(current_owner, current)| {
-                            current_owner.as_ref() == Some(&save_owner)
-                                && Rc::ptr_eq(current, &save_intent)
-                        })
-                    {
-                        this.begin_save(window, cx);
-                    }
-                })),
+                save.button("routine-editor-save")
+                    .label(if self.mutation_busy {
+                        "Saving…"
+                    } else {
+                        "Save"
+                    }),
             )
     }
 }
