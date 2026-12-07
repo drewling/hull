@@ -13,11 +13,27 @@ The initial source inspection used main at
 
 | Check | Initial result |
 | --- | --- |
-| Native Windows build | Not run: the authoring turn had GitHub access but no Windows executor |
-| First failing crate and compiler diagnostic | Not measured |
-| CLI build or execution | Not run |
-| Desktop window, input, resize, close and relaunch | Not observed |
-| Repository checks (`scripts/pre-push`, Rust suite) | Not run: no attached execution environment |
+| Native Windows build | Failed, exit 101, 2026-12-07 18:57:51–19:01:28 UTC |
+| First reported failing crate | `hull-store`, 85 compiler errors |
+| First diagnostic family | E0433: Unix-only imports unavailable on Windows; unresolved file descriptors and Unix filesystem operations |
+| CLI build or execution | No measured CLI receipt supplied |
+| Desktop window, input, resize, close and relaunch | Not run: the build produced no app |
+| Repository checks (`scripts/pre-push`, Rust suite) | Not run in the authoring turn |
+
+Rook executed `cargo build --locked -p hull-app --no-default-features` at exact
+draft commit `01e31f1411bd3ba1f3a83010065e8b9233f66978` with isolated scratch paths.
+Kit relayed the measured receipt: native Windows x64, NT build 26200, MSVC,
+Windows SDK 10.0.26100.0, and the pinned Rust 1.100.0 toolchain. This is a sanitized
+receipt summary; a full compiler log is not included here.
+
+The reported source locations include `cursor_signing.rs:11`,
+`persistence.rs:10`, `portable_instruction_update.rs:11` and
+`project_paths.rs:3` in `crates/store/src`. The failures include
+`std::os::unix`, `std::os::fd`, `openat` and Unix flags. The next bounded
+implementation step is to isolate these Unix paths and explicitly reject optional
+operations that have no equivalently safe Windows implementation. The patch must
+be rebuilt at its own exact commit; the measured failure above applies only to
+the draft baseline commit.
 
 The source contains Windows portability work to investigate, not measured
 compiler output:
