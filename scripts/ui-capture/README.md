@@ -115,6 +115,8 @@ For effort-save recovery, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` and use `eff
 
 For model search, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` and use `providers-catalog-search.scn` at 1280×800: it opens the composer model picker and filters the loopback catalog to `mini` without selecting a model. Set `HULL_CAPTURE_MODEL_RESPONSE=500` and use `providers-catalog-error.scn` for the failure and Retry; the scenario does not activate Retry. Both use only scratch data and the loopback provider.
 
+For a long catalog, set `HULL_CAPTURE_CONFIGURED_MODEL=ready HULL_CAPTURE_MODEL_RESPONSE=large` and use `model-picker-large.scn` at 1280×800: the loopback provider lists 502 models; the scene opens the picker, steps down the list and searches without selecting a model.
+
 For an Inbox read failure, set `HULL_CAPTURE_INBOX_READ_ERROR=1` and use `inbox-read-error.scn` at 760×480. The runner preserves one seeded user-held decision's original route in its scratch data, then substitutes an invalid route shape. The scenario waits for Retry but does not activate it; a successful capture must still be inspected to distinguish the Inbox error from another notice.
 
 For an Answered detail read error, set `HULL_CAPTURE_INBOX_ANSWER_ERROR=1` with `inbox-answered-read-error.scn`. The seed creates one synthetic answered decision through the Store and corrupts its answer record in the private scratch database. The scenario does not submit an answer or activate Retry.

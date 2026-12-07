@@ -3,8 +3,8 @@
 use crate::components::MenuStyle as _;
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, ICON_SIZE, LABEL_SIZE, spacing};
 use gpui::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
-    ScrollHandle, Window, div, prelude::*, px,
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    ListAlignment, ListState, Render, Window, div, list, prelude::*, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
@@ -17,18 +17,36 @@ pub(super) const MODEL_MENU_MAX_WIDTH: f32 = 280.0;
 const MODEL_HEADING_INSET: f32 = 10.0;
 const MODEL_HEADING_HEIGHT: f32 = 30.0;
 const MODEL_ICON_SIZE: f32 = 16.0;
+/// The list never grows past this, so the menu keeps one size while models load.
+const MODEL_RESULTS_MAX_HEIGHT: f32 = 340.0;
 // Model labels align with the provider headings: heading icon, gap and inset.
 const MODEL_LABEL_INDENT: f32 = 24.0;
 
+/// One scrollable entry: the empty-search message, or a model row with the heading it opens.
+#[derive(Clone, PartialEq)]
+enum Item {
+    NoMatches,
+    Row {
+        index: usize,
+        heading: Option<String>,
+    },
+}
+
 pub(crate) struct ModelMenu {
     choices: Vec<ModelPickerChoice>,
+    /// Lowercase search text and duplicate-label flag per choice, built once per `choices`.
+    keys: Vec<String>,
+    duplicate: Vec<bool>,
+    /// The lowercase search box text the items were filtered with.
+    query: String,
+    items: Vec<Item>,
     handler: Option<ModelChoiceListener>,
     search: Entity<InputState>,
     menu_focus: FocusHandle,
     return_focus: Option<FocusHandle>,
     /// Index of the highlighted choice; `choices.len()` means none.
     selected: usize,
-    scroll: ScrollHandle,
+    list: ListState,
 }
 
 impl ModelMenu {
@@ -42,27 +60,35 @@ impl ModelMenu {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models…"));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                this.select_visible(cx);
-                this.reveal_selected(cx);
+                this.refilter(cx);
+                this.select_visible();
+                this.reveal_selected();
                 cx.notify();
             }
         })
         .detach();
         let mut menu = Self {
             selected: choices.len(),
+            keys: Vec::new(),
+            duplicate: Vec::new(),
+            query: String::new(),
+            items: Vec::new(),
             choices,
             handler,
             search,
             menu_focus: cx.focus_handle().tab_stop(false),
             return_focus,
-            scroll: ScrollHandle::new(),
+            list: ListState::new(0, ListAlignment::Top, px(CONTROL_HEIGHT * 4.)),
         };
+        menu.index_choices();
+        menu.refilter(cx);
         menu.selected = menu.default_selection(None);
-        menu.reveal_selected(cx);
+        menu.reveal_selected();
         // The list is laid out one frame later, so reveal the saved model again then.
         cx.on_next_frame(window, |menu, _, cx| {
-            if menu.scroll.offset().y == px(0.) {
-                menu.reveal_selected(cx);
+            let top = menu.list.logical_scroll_top();
+            if top.item_ix == 0 && top.offset_in_item == px(0.) {
+                menu.reveal_selected();
                 cx.notify();
             }
         });
@@ -91,10 +117,14 @@ impl ModelMenu {
             .filter(|choice| enabled(choice))
             .and_then(|choice| choice.target.clone());
         self.choices = choices;
-        self.selected = self.default_selection(kept.as_ref());
-        self.select_visible(cx);
         if changed {
-            self.reveal_selected(cx);
+            self.index_choices();
+            self.refilter(cx);
+        }
+        self.selected = self.default_selection(kept.as_ref());
+        self.select_visible();
+        if changed {
+            self.reveal_selected();
         }
         cx.notify();
     }
@@ -115,17 +145,76 @@ impl ModelMenu {
         .unwrap_or(self.choices.len())
     }
 
-    fn visible(choice: &ModelPickerChoice, query: &str) -> bool {
-        let matches = |text: &str| text.to_lowercase().contains(query);
-        query.is_empty()
-            || !choice.is_model()
-            || matches(&choice.label)
-            || choice.heading.as_deref().is_some_and(matches)
-            || choice.route_label.as_deref().is_some_and(matches)
+    /// Builds the search keys and duplicate-name flags once for the current choices.
+    fn index_choices(&mut self) {
+        let mut names: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for choice in self.choices.iter().filter(|choice| choice.is_model()) {
+            *names.entry(&choice.label).or_default() += 1;
+        }
+        self.duplicate = self
+            .choices
+            .iter()
+            .map(|choice| choice.is_model() && names[choice.label.as_str()] > 1)
+            .collect();
+        self.keys = self
+            .choices
+            .iter()
+            .map(|choice| {
+                format!(
+                    "{}\n{}\n{}",
+                    choice.label,
+                    choice.heading.as_deref().unwrap_or_default(),
+                    choice.route_label.as_deref().unwrap_or_default()
+                )
+                .to_lowercase()
+            })
+            .collect();
     }
 
-    fn query(&self, cx: &App) -> String {
-        self.search.read(cx).value().to_lowercase()
+    fn visible(&self, index: usize) -> bool {
+        self.query.is_empty()
+            || !self.choices[index].is_model()
+            || self.keys[index].contains(&self.query)
+    }
+
+    /// Re-reads the search box and rebuilds the scrollable entries when they changed.
+    fn refilter(&mut self, cx: &App) {
+        self.query = self.search.read(cx).value().to_lowercase();
+        let footer = self.footer();
+        let mut pending_heading = None;
+        let mut items = Vec::new();
+        for (index, choice) in self.choices.iter().enumerate() {
+            if choice.heading.is_some() {
+                pending_heading = choice.heading.clone();
+            }
+            if self.visible(index) && Some(index) != footer {
+                items.push(Item::Row {
+                    index,
+                    heading: pending_heading.take(),
+                });
+            }
+        }
+        if self.shows_no_matches() {
+            items.insert(0, Item::NoMatches);
+        }
+        if items != self.items {
+            self.list
+                .reset_with_uniform_height(items.len(), px(CONTROL_HEIGHT));
+            self.items = items;
+        }
+    }
+
+    /// Every entry has a fixed height, so the list's size is known without measuring it.
+    fn content_height(&self) -> f32 {
+        self.items
+            .iter()
+            .map(|item| match item {
+                Item::NoMatches => CONTROL_HEIGHT * 2.,
+                Item::Row { heading, .. } => {
+                    CONTROL_HEIGHT + heading.as_ref().map_or(0., |_| MODEL_HEADING_HEIGHT)
+                }
+            })
+            .sum()
     }
 
     fn has_models(&self) -> bool {
@@ -139,58 +228,48 @@ impl ModelMenu {
             .then_some(last)
     }
 
-    fn shows_no_matches(&self, query: &str) -> bool {
+    fn shows_no_matches(&self) -> bool {
         self.has_models()
-            && !query.is_empty()
-            && !self
-                .choices
-                .iter()
-                .any(|choice| choice.is_model() && Self::visible(choice, query))
+            && !self.query.is_empty()
+            && !(0..self.choices.len())
+                .any(|index| self.choices[index].is_model() && self.visible(index))
     }
 
     /// While searching, only a visible model may take the highlight on its own.
-    fn select_visible(&mut self, cx: &App) {
-        let query = self.query(cx);
-        let searching = self.has_models() && !query.is_empty();
-        let fits = |choice: &ModelPickerChoice| {
-            enabled(choice) && Self::visible(choice, &query) && (!searching || choice.is_model())
+    fn select_visible(&mut self) {
+        let searching = self.has_models() && !self.query.is_empty();
+        let fits = |index: usize| {
+            enabled(&self.choices[index])
+                && self.visible(index)
+                && (!searching || self.choices[index].is_model())
         };
-        if !self.choices.get(self.selected).is_some_and(fits) {
-            self.selected = self
-                .choices
-                .iter()
-                .position(fits)
+        if self.selected >= self.choices.len() || !fits(self.selected) {
+            self.selected = (0..self.choices.len())
+                .find(|&index| fits(index))
                 .unwrap_or(self.choices.len());
         }
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let query = self.query(cx);
         let indices: Vec<_> = (0..self.choices.len())
-            .filter(|&i| enabled(&self.choices[i]) && Self::visible(&self.choices[i], &query))
+            .filter(|&i| enabled(&self.choices[i]) && self.visible(i))
             .collect();
         let current = indices.iter().position(|index| *index == self.selected);
         if let Some(next) = crate::list_nav::step_wrapping(current, indices.len(), forward) {
             self.selected = indices[next];
-            self.reveal_selected(cx);
+            self.reveal_selected();
             cx.notify();
         }
     }
 
-    fn reveal_selected(&self, cx: &App) {
-        if self.footer() == Some(self.selected) {
-            return;
+    fn reveal_selected(&self) {
+        if let Some(position) = self
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Row { index, .. } if *index == self.selected))
+        {
+            self.list.scroll_to_reveal_item(position);
         }
-        let query = self.query(cx);
-        let footer = self.footer();
-        let scrolled: Vec<_> = (0..self.choices.len())
-            .filter(|&i| Some(i) != footer && Self::visible(&self.choices[i], &query))
-            .collect();
-        let Some(row) = scrolled.iter().position(|&i| i == self.selected) else {
-            return;
-        };
-        self.scroll
-            .scroll_to_item(usize::from(self.shows_no_matches(&query)) + row);
     }
 
     fn dismiss_to_return_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -229,23 +308,17 @@ impl ModelMenu {
     }
 
     /// Shows the safe provider-and-ordinal label when another model has the same name.
-    fn route_suffix(&self, choice: &ModelPickerChoice) -> Option<String> {
-        let duplicate = choice.is_model()
-            && self
-                .choices
-                .iter()
-                .filter(|other| other.is_model() && other.label == choice.label)
-                .count()
-                > 1;
-        choice
+    fn route_suffix(&self, index: usize) -> Option<String> {
+        self.choices[index]
             .route_label
             .as_deref()
-            .filter(|_| duplicate)
+            .filter(|_| self.duplicate[index])
             .map(|route| format!(" · {route}"))
     }
 
-    fn accessible_label(&self, choice: &ModelPickerChoice) -> String {
-        match self.route_suffix(choice) {
+    fn accessible_label(&self, index: usize) -> String {
+        let choice = &self.choices[index];
+        match self.route_suffix(index) {
             Some(route) => format!("{}, {}", choice.label, route.trim_start_matches(" · ")),
             None => choice.label.clone(),
         }
@@ -256,7 +329,7 @@ impl ModelMenu {
         let theme = cx.hull_theme();
         let model = choice.is_model();
         let highlighted = self.selected == index;
-        let label = self.accessible_label(choice);
+        let label = self.accessible_label(index);
         let tooltip = label.clone();
         let target = choice.target.clone();
         let content = crate::components::composer_menu_row(highlighted && keyboard, cx)
@@ -285,7 +358,7 @@ impl ModelMenu {
                     .child(choice.label.clone())
                     .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
             )
-            .when_some(self.route_suffix(choice), |row, suffix| {
+            .when_some(self.route_suffix(index), |row, suffix| {
                 row.child(div().flex_none().text_color(theme.text_muted).child(suffix))
             })
             .when(model && choice.selected, |row| {
@@ -319,9 +392,10 @@ impl ModelMenu {
         .disabled(!enabled(choice))
         .on_click(cx.listener(move |this, _, window, cx| {
             // Activate the row as currently displayed, never a stale index.
-            let query = this.query(cx);
-            if let Some(index) = this.choices.iter().position(|choice| {
-                enabled(choice) && choice.target == target && Self::visible(choice, &query)
+            this.refilter(cx);
+            if let Some(index) = (0..this.choices.len()).find(|&index| {
+                let choice = &this.choices[index];
+                enabled(choice) && choice.target == target && this.visible(index)
             }) {
                 this.activate(index, window, cx);
             }
@@ -399,26 +473,17 @@ impl Render for ModelMenu {
             "Search models. {}",
             self.choices.get(self.selected).map_or_else(
                 || "No model highlighted".to_owned(),
-                |choice| format!("Highlighted: {}", self.accessible_label(choice))
+                |_| format!("Highlighted: {}", self.accessible_label(self.selected))
             )
         );
         let keyboard = window.last_input_was_keyboard();
         let searchable = self.has_models();
-        let query = self.query(cx);
         let footer = self.footer();
-        let mut pending_heading = None;
-        let rows: Vec<_> = (0..self.choices.len())
-            .filter_map(|index| {
-                let choice = &self.choices[index];
-                if choice.heading.is_some() {
-                    pending_heading = choice.heading.clone();
-                }
-                (Self::visible(choice, &query) && Some(index) != footer)
-                    .then(|| (index, pending_heading.take()))
-            })
-            .collect();
-        let no_matches = self.shows_no_matches(&query);
         let theme = cx.hull_theme();
+        let results_height = self
+            .content_height()
+            .min(MODEL_RESULTS_MAX_HEIGHT)
+            .min(f32::from(window.viewport_size().height) / 2.);
         crate::components::composer_menu_shell("model-menu", window, cx)
             .when(!searchable, |menu| {
                 menu.track_focus(&self.menu_focus).focusable()
@@ -467,19 +532,16 @@ impl Render for ModelMenu {
                     .flex()
                     .flex_col()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .when(no_matches, |list| list.child(self.no_matches(cx)))
-                    .children(rows.into_iter().map(|(index, heading)| {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_shrink_0()
-                            .when_some(heading, |group, heading| {
-                                group.child(provider_heading(heading, cx))
-                            })
-                            .child(self.row(index, keyboard, cx))
-                    })),
+                    .h(px(results_height))
+                    .child(
+                        list(
+                            self.list.clone(),
+                            cx.processor(move |this, ix: usize, _, cx| {
+                                this.item(ix, keyboard, cx).into_any_element()
+                            }),
+                        )
+                        .size_full(),
+                    ),
             )
             .when_some(footer, |menu, index| {
                 menu.child(
@@ -501,6 +563,21 @@ impl Render for ModelMenu {
 }
 
 impl ModelMenu {
+    fn item(&self, ix: usize, keyboard: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (index, heading) = match &self.items[ix] {
+            Item::NoMatches => return self.no_matches(cx).into_any_element(),
+            Item::Row { index, heading } => (*index, heading.clone()),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .when_some(heading, |group, heading| {
+                group.child(provider_heading(heading, cx))
+            })
+            .child(self.row(index, keyboard, cx))
+            .into_any_element()
+    }
+
     /// Says what was searched for and offers the one way out.
     fn no_matches(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let message = format!("No models match “{}”", self.search.read(cx).value());

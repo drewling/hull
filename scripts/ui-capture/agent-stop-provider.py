@@ -9,7 +9,7 @@ mode = sys.argv[2] if len(sys.argv) > 2 else "stop"
 if mode not in ("stop", "catalog", "duplicate", "mixed"):
     raise SystemExit("unknown capture provider mode")
 response = sys.argv[3] if len(sys.argv) > 3 else "success"
-if response not in ("success", "500", "401", "malformed", "slow", "slow-refresh") or (mode != "catalog" and response != "success"):
+if response not in ("success", "500", "401", "malformed", "slow", "slow-refresh", "large") or (mode != "catalog" and response != "success"):
     raise SystemExit("unknown capture model response")
 MODEL = "fixture-agent-stop" if mode == "stop" else "gpt-5.1"
 
@@ -41,8 +41,11 @@ class Provider(BaseHTTPRequestHandler):
         if response in ("500", "401"):
             self.send_error(int(response))
             return
+        models = [{"id": MODEL}, {"id": "gpt-5-mini"}]
+        if response == "large":
+            models += [{"id": f"gpt-scratch-{i:03}"} for i in range(500)]
         payload = b"{invalid json" if response == "malformed" else json.dumps(
-            {"data": [{"id": MODEL}]} if mode == "stop" else {"data": [{"id": MODEL}, {"id": "gpt-5-mini"}]}
+            {"data": [{"id": MODEL}]} if mode == "stop" else {"data": models}
         ).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
