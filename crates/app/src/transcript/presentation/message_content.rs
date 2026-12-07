@@ -173,11 +173,17 @@ pub(super) fn render_message_content(
                         text,
                     )
                 };
-                message_content = message_content.child(div().w_full().child(assistant_text(
-                    rendered,
-                    context.weak,
-                    context.cx,
-                )));
+                let weak = context.weak.clone();
+                let rendered = rendered
+                    .image_source(crate::transcript::links::suppress_image)
+                    .on_link_click(move |url, _, window, cx| {
+                        crate::transcript::links::open_link(&weak, url, None, window, cx);
+                    })
+                    .selectable(true)
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .text_color(context.cx.hull_theme().text)
+                    .into_any_element();
+                message_content = message_content.child(div().w_full().child(rendered));
                 text_index += 1;
             }
             TranscriptSegment::Text(text) if !text.is_empty() => {
@@ -471,29 +477,7 @@ fn code_copy_accessibility_label(role: &str, code_index: usize) -> String {
     format!("Copy code block {} from {role}", code_index + 1)
 }
 
-/// Assistant prose as Markdown, the same while it streams and once it lands.
-fn assistant_text(
-    view: gpui_kit::base::text::TextView,
-    weak: &gpui::WeakEntity<TranscriptView>,
-    cx: &gpui::App,
-) -> gpui::AnyElement {
-    let weak = weak.clone();
-    view.image_source(crate::transcript::links::suppress_image)
-        .on_link_click(move |url, _, window, cx| {
-            crate::transcript::links::open_link(&weak, url, None, window, cx);
-        })
-        .selectable(true)
-        .text_size(px(crate::theme::BODY_SIZE))
-        .text_color(cx.hull_theme().text)
-        .into_any_element()
-}
-
-pub(super) fn render_provisional(
-    text: &str,
-    sender: &str,
-    weak: &gpui::WeakEntity<TranscriptView>,
-    cx: &gpui::App,
-) -> impl IntoElement {
+pub(super) fn render_provisional(text: &str, sender: &str, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
     let label = format!("{sender} responding");
     let status = format!("{sender} · responding");
@@ -515,14 +499,13 @@ pub(super) fn render_provisional(
                 .text_color(theme.transcript_agent)
                 .child(status),
         )
-        .child(div().w_full().child(assistant_text(
-            gpui_kit::base::text::TextView::markdown(
-                "transcript-provisional-markdown",
-                text.to_owned(),
-            ),
-            weak,
-            cx,
-        )))
+        .child(
+            div()
+                .w_full()
+                .text_size(px(crate::theme::BODY_SIZE))
+                .text_color(theme.text)
+                .child(text.to_owned()),
+        )
         .test_support()
 }
 

@@ -27,8 +27,7 @@ gpui_kit::assets::icon_assets!(
         Settings2,
         CornerDownLeft,
         Box,
-        Server,
-        Eraser
+        Server
     ]
 );
 

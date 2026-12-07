@@ -165,13 +165,6 @@ impl TranscriptView {
         .text_size(px(META_SIZE))
         .font_weight(gpui::FontWeight::MEDIUM)
         .shadow(vec![crate::theme::follow_latest_shadow()])
-        // Tinted native glass like toasts and the composer; the shared Default tone is a flat fill.
-        .underlay(crate::composer_pill::control_glass::underlay(
-            "transcript-follow-latest-glass".into(),
-            1000.,
-            theme.bg.into(),
-            1.,
-        ))
         .on_click(cx.listener(move |this, event, window, cx| {
             if this.target == target
                 && this.run == run

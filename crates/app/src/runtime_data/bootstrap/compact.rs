@@ -7,19 +7,21 @@ use hull_runtime::{
 };
 use tokio_util::sync::CancellationToken;
 
-impl super::RuntimeHostData {
-    /// Starts the seat's chat fresh: new provider context, older runs hidden, nothing deleted.
-    /// `None` selects the Hull lead.
-    pub(crate) async fn clear_chat(
+impl RuntimeProjectData {
+    pub(super) async fn clear_seat_transcript_context(
         &self,
-        project: Option<hull_core::ProjectId>,
-        seat: hull_core::SeatId,
+        seat: RuntimeSeatView,
     ) -> Result<(), String> {
+        if seat.project != self.project {
+            return Err("Select a seat in this project before clearing context.".to_owned());
+        }
+        let project = self.project;
+        let seat_id = seat.seat;
         let runtime = self.runtime.clone();
         self.tracker
             .drain_operation(&self.executor, async move {
                 runtime
-                    .clear_transcript_context(project, seat)
+                    .clear_transcript_context(project, seat_id)
                     .await
                     .map_err(|error| match error {
                         RuntimeError::ContextClearWhileRunActive => error.to_string(),
@@ -34,9 +36,7 @@ impl super::RuntimeHostData {
                 _ => "Hull stopped before returning the clear result.".to_owned(),
             })?
     }
-}
 
-impl RuntimeProjectData {
     pub(super) async fn compact_seat_context(
         &self,
         seat: RuntimeSeatView,

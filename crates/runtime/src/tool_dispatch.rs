@@ -226,7 +226,6 @@ impl Runtime {
         if matches!(
             call.name(),
             "list_projects"
-                | "search_chat_history"
                 | "answer_decision"
                 | "project.list_dir"
                 | "project.create_pod"

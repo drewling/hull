@@ -48,38 +48,22 @@ impl SeatView {
         .icon(IconName::Ellipsis)
         .tooltip("Seat actions")
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            menu.min_w(px(SEAT_ACTIONS_MENU_WIDTH))
-                .item(
-                    PopupMenuItem::new("Clear chat")
-                        .icon(gpui_kit::assets::IconName::Eraser)
-                        .on_click({
-                            let seat = seat.clone();
-                            move |_, _, cx| {
-                                let Some(seat) = seat.upgrade() else { return };
-                                seat.update(cx, |seat, cx| {
-                                    if seat.active && seat.target == target {
-                                        seat.clear_chat(cx);
-                                    }
-                                });
+            menu.min_w(px(SEAT_ACTIONS_MENU_WIDTH)).item(
+                PopupMenuItem::new("Copy seat ID")
+                    .icon(IconName::Copy)
+                    .on_click({
+                        let seat = seat.clone();
+                        move |_, _, cx| {
+                            let Some(seat) = seat.upgrade() else { return };
+                            let seat = seat.read(cx);
+                            if seat.active && seat.target == target {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    target.seat.to_string(),
+                                ));
                             }
-                        }),
-                )
-                .item(
-                    PopupMenuItem::new("Copy seat ID")
-                        .icon(IconName::Copy)
-                        .on_click({
-                            let seat = seat.clone();
-                            move |_, _, cx| {
-                                let Some(seat) = seat.upgrade() else { return };
-                                let seat = seat.read(cx);
-                                if seat.active && seat.target == target {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        target.seat.to_string(),
-                                    ));
-                                }
-                            }
-                        }),
-                )
+                        }
+                    }),
+            )
         });
         crate::theme::focus_ring(div().child(overflow), &self.overflow_focus, window, cx)
     }
@@ -90,20 +74,8 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let Some(seat) = self.seat() else {
-            // The Hull chat has no header bar; its actions float top right where seats keep theirs.
-            let hull_actions = (self.target.project.is_none()).then(|| {
-                gpui::deferred(
-                    div()
-                        .absolute()
-                        .top(px(spacing::XS))
-                        .right(px(spacing::MD))
-                        .child(self.render_seat_overflow(window, cx)),
-                )
-            });
             return div()
                 .w_full()
-                .relative()
-                .children(hull_actions)
                 .when(self.away, |view| {
                     view.child(
                         div()
