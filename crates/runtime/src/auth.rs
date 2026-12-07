@@ -22,6 +22,9 @@ use std::{
 };
 use thiserror::Error;
 
+/// Whether this platform enables protected provider credentials and sign-in.
+pub use hull_providers::adapters::credential_storage_supported;
+
 const AUTH_FILE: &str = "provider-auth.json";
 const AUTH_FILE_VERSION: u32 = 1;
 mod metadata;
@@ -85,6 +88,7 @@ pub enum OAuthCredentialObservationState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CredentialLookupUnavailable {
+    UnsupportedPlatform,
     CredentialStateUnavailable,
 }
 
@@ -108,6 +112,8 @@ pub struct OAuthProfileCredentialObservation {
 
 #[derive(Debug, Error)]
 pub enum AuthError {
+    #[error("provider credentials and sign-in are unavailable on this platform")]
+    UnsupportedPlatform,
     #[error("unsupported provider '{0}'; choose 'openai' or 'anthropic'")]
     UnsupportedProvider(String),
     #[error("provider authentication failed; try again")]
@@ -254,6 +260,9 @@ fn complete_failure(error: &OAuthError) -> AuthError {
 }
 
 fn provider_auth_failure(stage: &'static str, _error: &OAuthError) -> AuthError {
+    if matches!(_error, OAuthError::UnsupportedPlatform) {
+        return AuthError::UnsupportedPlatform;
+    }
     log_auth_failure(stage, "other");
     AuthError::Provider
 }
@@ -268,6 +277,9 @@ pub async fn login(
     provider: AuthProvider,
     route_profile: &str,
 ) -> Result<(), AuthError> {
+    if !credential_storage_supported() {
+        return Err(AuthError::UnsupportedPlatform);
+    }
     let receipt = &begin_auth_receipt(data_dir, route_profile)?;
     let existing = credential_for_async(data_dir, provider, route_profile)
         .await
@@ -368,6 +380,16 @@ pub async fn observe_oauth_profile_credentials(
         Ok(route_profile) => route_profile.to_owned(),
         Err(_) => "<invalid-route>".to_owned(),
     };
+    if !credential_storage_supported() {
+        return OAuthProfileCredentialObservation {
+            route_id: safe_route_id,
+            provider,
+            observed_at_unix_seconds,
+            state: OAuthCredentialObservationState::LookupUnavailable {
+                reason: CredentialLookupUnavailable::UnsupportedPlatform,
+            },
+        };
+    }
     let state = match credential_for_async(data_dir, provider, route_profile).await {
         Ok(None) => OAuthCredentialObservationState::NoSavedSession,
         Err(error) => classify_auth_error(&error),
@@ -434,6 +456,9 @@ pub async fn logout(
     provider: AuthProvider,
     route_profile: &str,
 ) -> Result<(), AuthError> {
+    if !credential_storage_supported() {
+        return Err(AuthError::UnsupportedPlatform);
+    }
     let data_dir = data_dir.to_owned();
     let route_profile = route_profile.to_owned();
     let sign_out_data_dir = data_dir.clone();
@@ -536,3 +561,41 @@ pub(crate) fn launch_browser(url: &str) -> Result<bool, std::io::Error> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, not(unix)))]
+mod unsupported_platform_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unsupported_auth_does_not_start_sign_in_or_change_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        let metadata = directory.path().join(AUTH_FILE);
+        std::fs::write(&metadata, b"synthetic invalid metadata").unwrap();
+        let route = format!("unsupported-auth-{}", hull_core::RunId::new());
+        for provider in [AuthProvider::OpenAi, AuthProvider::Anthropic] {
+            assert!(matches!(
+                login(directory.path(), provider, &route).await,
+                Err(AuthError::UnsupportedPlatform)
+            ));
+            assert!(matches!(
+                logout(directory.path(), provider, &route).await,
+                Err(AuthError::UnsupportedPlatform)
+            ));
+            let observation =
+                observe_oauth_profile_credentials(directory.path(), provider, &route)
+                    .await;
+            assert!(matches!(
+                observation.state,
+                OAuthCredentialObservationState::LookupUnavailable {
+                    reason: CredentialLookupUnavailable::UnsupportedPlatform
+                }
+            ));
+        }
+        assert_eq!(
+            std::fs::read(&metadata).unwrap(),
+            b"synthetic invalid metadata"
+        );
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+        assert!(!waiting_sign_ins().contains_key(&route));
+    }
+}

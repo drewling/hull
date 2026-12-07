@@ -6,7 +6,10 @@
 
 use super::oauth_common::OAuthError;
 use serde::{Serialize, de::DeserializeOwned};
+#[cfg(unix)]
 use serde_json::{Map, Value};
+use std::path::Path;
+#[cfg(unix)]
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write as _},
@@ -14,19 +17,24 @@ use std::{
         fs::{DirBuilderExt as _, OpenOptionsExt as _},
         io::AsRawFd as _,
     },
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
+#[cfg(unix)]
 const FILE_NAME: &str = "credentials.json";
+#[cfg(unix)]
 const LOCK_NAME: &str = "credentials.lock";
 
 /// One namespace of the credential file. Each account holds one JSON value.
 #[derive(Clone)]
 pub(super) struct CredentialFile {
+    #[cfg(unix)]
     directory: PathBuf,
+    #[cfg(unix)]
     namespace: &'static str,
 }
 
+#[cfg(unix)]
 impl CredentialFile {
     pub(super) fn new(data_dir: &Path, namespace: &'static str) -> Self {
         Self {
@@ -124,10 +132,13 @@ impl CredentialFile {
 
 /// The held credential lock. Reads and writes through it never wait on the lock again.
 pub(super) struct CredentialLock {
+    #[cfg(unix)]
     file: CredentialFile,
+    #[cfg(unix)]
     _guard: File,
 }
 
+#[cfg(unix)]
 impl CredentialLock {
     pub(super) fn save<T: Serialize>(&self, account: &str, record: &T) -> Result<(), OAuthError> {
         let key = self.file.key(account)?;
@@ -143,6 +154,7 @@ impl CredentialLock {
     }
 }
 
+#[cfg(unix)]
 fn flock_exclusive(file: &File) -> io::Result<()> {
     loop {
         // SAFETY: the descriptor is valid while `file` lives; flock keeps no pointer. The lock
@@ -157,7 +169,7 @@ fn flock_exclusive(file: &File) -> io::Result<()> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::CredentialFile;
     use std::os::unix::fs::PermissionsExt as _;
@@ -219,5 +231,119 @@ mod tests {
                 Some(index)
             );
         }
+    }
+}
+
+/// Whether the existing protected provider-credential backend is available on this platform.
+#[must_use]
+pub const fn credential_storage_supported() -> bool {
+    cfg!(unix)
+}
+
+#[cfg(not(unix))]
+impl CredentialFile {
+    pub(super) fn new(_data_dir: &Path, _namespace: &'static str) -> Self {
+        Self {}
+    }
+
+    pub(super) fn load<T: DeserializeOwned>(&self, _account: &str) -> Result<Option<T>, OAuthError> {
+        Err(OAuthError::UnsupportedPlatform)
+    }
+
+    pub(super) async fn lock(&self) -> Result<CredentialLock, OAuthError> {
+        Err(OAuthError::UnsupportedPlatform)
+    }
+
+    pub(super) fn save<T: Serialize>(&self, _account: &str, _record: &T) -> Result<(), OAuthError> {
+        Err(OAuthError::UnsupportedPlatform)
+    }
+
+    pub(super) fn remove(&self, _account: &str) -> Result<(), OAuthError> {
+        Err(OAuthError::UnsupportedPlatform)
+    }
+}
+
+#[cfg(not(unix))]
+impl CredentialLock {
+    pub(super) fn save<T: Serialize>(&self, _account: &str, _record: &T) -> Result<(), OAuthError> {
+        Err(OAuthError::UnsupportedPlatform)
+    }
+
+    pub(super) fn remove(&self, _account: &str) -> Result<(), OAuthError> {
+        Err(OAuthError::UnsupportedPlatform)
+    }
+}
+
+#[cfg(all(test, not(unix)))]
+mod unsupported_tests {
+    use super::*;
+
+    struct MustNotSerialize;
+
+    impl Serialize for MustNotSerialize {
+        fn serialize<S>(&self, _serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: serde::Serializer,
+        {
+            panic!("an unsupported credential backend must not serialize secrets")
+        }
+    }
+
+    #[tokio::test]
+    async fn unsupported_backend_leaves_synthetic_credentials_and_directories_untouched() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("credentials.json");
+        std::fs::write(&path, b"synthetic invalid credential file").unwrap();
+        let file = CredentialFile::new(directory.path(), "keys");
+        assert!(matches!(
+            file.load::<String>("synthetic"),
+            Err(OAuthError::UnsupportedPlatform)
+        ));
+        assert!(matches!(
+            file.save("synthetic", &MustNotSerialize),
+            Err(OAuthError::UnsupportedPlatform)
+        ));
+        assert!(matches!(
+            file.remove("synthetic"),
+            Err(OAuthError::UnsupportedPlatform)
+        ));
+        assert!(matches!(file.lock().await, Err(OAuthError::UnsupportedPlatform)));
+
+        let lock = CredentialLock {};
+        assert!(matches!(
+            lock.save("synthetic", &MustNotSerialize),
+            Err(OAuthError::UnsupportedPlatform)
+        ));
+        assert!(matches!(
+            lock.remove("synthetic"),
+            Err(OAuthError::UnsupportedPlatform)
+        ));
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"synthetic invalid credential file"
+        );
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+
+        let openai = super::super::OpenAiSiwcSessionManager::new(directory.path()).unwrap();
+        assert!(matches!(
+            openai.begin_sign_in(None).await,
+            Err(OAuthError::UnsupportedPlatform)
+        ));
+        let anthropic =
+            super::super::AnthropicOAuthSessionManager::new(directory.path()).unwrap();
+        assert!(matches!(
+            anthropic
+                .begin_sign_in(crate::CredentialRef::from("synthetic-reference"))
+                .await,
+            Err(OAuthError::UnsupportedPlatform)
+        ));
+
+        let absent = directory.path().join("absent");
+        let file = CredentialFile::new(&absent, "keys");
+        assert!(matches!(
+            file.save("synthetic", &MustNotSerialize),
+            Err(OAuthError::UnsupportedPlatform)
+        ));
+        assert!(!absent.exists());
     }
 }

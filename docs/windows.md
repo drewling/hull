@@ -72,6 +72,30 @@ write implementation or an in-memory signing-key fallback. Unix HMAC format,
 private key checks, descriptor-relative identity checks and atomic writes are
 unchanged. Native rebuild and behavior tests for this patch remain pending.
 
+## Next source patch: unauthenticated provider capability
+
+Kit's incremental native build of store patch
+`6ef811433269943508a6ca22985f6647617ca6f6` moved past the original Store diagnostics.
+The next reported blocker was `hull-providers`: eight diagnostics from the Unix
+credential backend, beginning with E0433 in `credential_file.rs:13`, then POSIX
+locks, flags and modes. Remaining jobs were winding down when Kit reported this;
+no final exit status was supplied and no app had been produced.
+
+The provider prototype patch leaves the existing protected Unix backend intact.
+On unsupported platforms it rejects credential reads, writes, removals and locks,
+including environment-based and preview credential resolution. It does not read
+existing credential files, create a plaintext substitute or use an ephemeral
+signing/authentication fallback. OAuth begin/completion and Runtime sign-in decline before opening a browser,
+binding a callback port or changing metadata. Manager construction itself stays
+available so an unavailable saved route does not prevent local Runtime startup.
+Status reports a distinct unsupported-platform reason.
+
+The Providers page explains the limitation and omits sign-in / add-provider
+controls. The native desktop milestone remains unauthenticated. These code paths,
+the new behavior tests and the displayed UI still need verification at the exact
+provider-patch commit; clearing an earlier crate's diagnostics is not a successful
+desktop build.
+
 ## Prepare an isolated run
 
 Use a native Windows x64 PowerShell session in a separate feature-branch checkout

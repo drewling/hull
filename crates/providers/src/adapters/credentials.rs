@@ -1,6 +1,9 @@
 use std::{borrow::Cow, env, error::Error as StdError, fmt, path::Path, sync::Arc};
 
-use super::{credential_file::CredentialFile, oauth_common::OAuthError};
+use super::{
+    credential_file::{CredentialFile, credential_storage_supported},
+    oauth_common::OAuthError,
+};
 use crate::{CredentialRef, FailureKind, ProviderError};
 
 /// Resolves a local credential reference without exposing the underlying value in diagnostics.
@@ -113,6 +116,9 @@ impl EnvCredentialSource {
 
 impl CredentialSource for EnvCredentialSource {
     fn resolve(&self, _reference: &crate::CredentialRef) -> Result<Secret, AuthError> {
+        if !credential_storage_supported() {
+            return Err(AuthError::with_source(OAuthError::UnsupportedPlatform));
+        }
         let value = env::var(&*self.variable).map_err(AuthError::with_source)?;
         if value.trim().is_empty() {
             return Err(AuthError::unavailable());
@@ -141,6 +147,9 @@ impl DraftCredentialSource {
 
 impl CredentialSource for DraftCredentialSource {
     fn resolve(&self, _reference: &CredentialRef) -> Result<Secret, AuthError> {
+        if !credential_storage_supported() {
+            return Err(AuthError::with_source(OAuthError::UnsupportedPlatform));
+        }
         Ok(Secret::new(self.secret.expose().to_owned()))
     }
 }
@@ -174,6 +183,9 @@ impl CredentialFileStore {
     /// # Errors
     /// Returns a redacted error if the secret is empty or the file cannot be written.
     pub fn set(&self, reference: &CredentialRef, secret: &Secret) -> Result<(), OAuthError> {
+        if !credential_storage_supported() {
+            return Err(OAuthError::UnsupportedPlatform);
+        }
         if secret.expose().trim().is_empty() {
             return Err(OAuthError::Other);
         }
@@ -213,7 +225,7 @@ impl fmt::Debug for CredentialFileStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -235,5 +247,50 @@ mod tests {
         store.clear(&reference).unwrap();
         assert!(!store.contains(&reference).unwrap());
         assert!(store.resolve(&reference).is_err());
+    }
+}
+
+#[cfg(all(test, not(unix)))]
+mod unsupported_tests {
+    use super::*;
+
+    #[test]
+    fn provider_credential_facades_reject_the_unsupported_platform() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("credentials.json");
+        std::fs::write(&path, b"synthetic preserved credential bytes").unwrap();
+        let store = CredentialFileStore::new(directory.path());
+        let reference = CredentialRef::from("synthetic-reference");
+        assert!(matches!(
+            store.set(&reference, &Secret::new("")),
+            Err(OAuthError::UnsupportedPlatform)
+        ));
+        assert!(matches!(
+            store.contains(&reference),
+            Err(OAuthError::UnsupportedPlatform)
+        ));
+        assert!(matches!(
+            store.clear(&reference),
+            Err(OAuthError::UnsupportedPlatform)
+        ));
+
+        let environment = EnvCredentialSource::named("HULL_SYNTHETIC_UNUSED_CREDENTIAL");
+        let preview = DraftCredentialSource::new(Arc::new(Secret::new("synthetic-preview")));
+        for source in [&store as &dyn CredentialSource, &environment, &preview] {
+            let error = match source.resolve(&reference) {
+                Err(error) => error,
+                Ok(_) => panic!("provider credentials must remain unavailable"),
+            };
+            assert!(matches!(
+                error.source().and_then(|source| source.downcast_ref::<OAuthError>()),
+                Some(OAuthError::UnsupportedPlatform)
+            ));
+            assert!(!format!("{error:?}").contains("synthetic-preview"));
+        }
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"synthetic preserved credential bytes"
+        );
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 }

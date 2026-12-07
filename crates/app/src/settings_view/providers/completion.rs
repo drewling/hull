@@ -22,6 +22,9 @@ const SIGN_IN_EXCHANGE_REFUSED: &str =
 
 pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion {
     let message = match error {
+        ProviderConnectionError::Authentication(AuthError::UnsupportedPlatform) => {
+            "Provider credentials and sign-in are unavailable in this Windows prototype."
+        }
         ProviderConnectionError::Authentication(AuthError::SignInDenied) => SIGN_IN_DENIED,
         ProviderConnectionError::Authentication(AuthError::SignInStateMismatch) => {
             SIGN_IN_STATE_MISMATCH
@@ -71,7 +74,9 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             is_error: true,
             retry_sign_in: !matches!(
                 error,
-                ProviderConnectionError::Authentication(AuthError::Provider)
+                ProviderConnectionError::Authentication(
+                    AuthError::Provider | AuthError::UnsupportedPlatform
+                )
             ),
         }),
         return_to_context: false,
@@ -281,6 +286,21 @@ pub(super) fn retry_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsupported_sign_in_has_explicit_feedback_without_a_retry() {
+        let outcome = sign_in_error_completion(&ProviderConnectionError::Authentication(
+            AuthError::UnsupportedPlatform,
+        ));
+        let feedback = outcome.feedback.unwrap();
+        assert_eq!(
+            feedback.message,
+            "Provider credentials and sign-in are unavailable in this Windows prototype."
+        );
+        assert!(feedback.is_error);
+        assert!(!feedback.retry_sign_in);
+        assert!(!outcome.return_to_context && !outcome.credentials_changed);
+    }
 
     #[test]
     fn only_a_completed_reconnect_releases_picker_credential_denials() {

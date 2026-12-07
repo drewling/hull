@@ -27,6 +27,7 @@ pub use anthropic_oauth::{
     AnthropicOAuthSessionManager, AnthropicOAuthSignInAttempt, PastedCodeSender,
 };
 pub use chat_completions::{ChatCompletionsAdapter, PRESETS, Preset};
+pub use credential_file::credential_storage_supported;
 pub use credentials::{
     AuthError, CredentialFileStore, CredentialSource, DraftCredentialSource, EnvCredentialSource,
     Secret,

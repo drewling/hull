@@ -531,6 +531,14 @@ fn profile_action_kind(
     feedback: Option<&ProfileFeedback>,
     dismissed: bool,
 ) -> ProfileActionKind {
+    if matches!(
+        status,
+        ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
+            reason: CredentialLookupUnavailable::UnsupportedPlatform
+        })
+    ) {
+        return ProfileActionKind::Disabled;
+    }
     if busy || matches!(status, ProfileStatus::Checking) {
         ProfileActionKind::Loading
     } else if matches!(
@@ -601,6 +609,9 @@ fn status_presentation(status: ProfileStatus) -> String {
         ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. }) => {
             "Connected. Access is checked when a request runs."
         }
+        ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
+            reason: CredentialLookupUnavailable::UnsupportedPlatform,
+        }) => "Provider credentials are unavailable on this platform.",
         ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
             reason: CredentialLookupUnavailable::CredentialStateUnavailable,
         }) => "Couldn't read the saved connection. Retry.",
@@ -738,4 +749,29 @@ fn render_provider_card(
             card.child(page.render(cx))
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod unsupported_platform_tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_provider_status_never_offers_retry_or_sign_in() {
+        let status =
+            ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
+                reason: CredentialLookupUnavailable::UnsupportedPlatform,
+            });
+        assert!(matches!(
+            profile_action_kind(status, false, None, false),
+            ProfileActionKind::Disabled
+        ));
+        assert!(matches!(
+            profile_action_kind(status, true, None, false),
+            ProfileActionKind::Disabled
+        ));
+        assert_eq!(
+            status_presentation(status),
+            "Provider credentials are unavailable on this platform."
+        );
+    }
 }

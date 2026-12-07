@@ -124,6 +124,18 @@ impl ProviderProfiles {
         data: Option<RuntimeHostData>,
         cx: &mut Context<SettingsView>,
     ) {
+        if !hull_runtime::auth::credential_storage_supported() {
+            self.data = data;
+            self.rows.clear();
+            self.active_actions.clear();
+            self.model_page = None;
+            self.model_drafts.clear();
+            self.load_error = None;
+            self.route_management.set_data(None, cx);
+            completion::schedule_toasts(cx);
+            cx.notify();
+            return;
+        }
         let same_host = self
             .data
             .as_ref()
@@ -533,6 +545,19 @@ impl ProviderProfiles {
         cx: &mut Context<SettingsView>,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
+        if !hull_runtime::auth::credential_storage_supported() {
+            return settings_section(
+                "Providers",
+                "Provider credentials are unavailable in this prototype.",
+                None,
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Windows support is limited to an unauthenticated local desktop window. Provider sign-in, credential lookup and saving are disabled."),
+                cx,
+            )
+            .into_any_element();
+        }
         let add_provider = route_management::render_add_dialog(&self.route_management, cx);
         let routes = self.route_management.routes().unwrap_or(&[]);
         let observe = |content: gpui::AnyElement| div().w_full().child(content);
