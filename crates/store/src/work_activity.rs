@@ -17,21 +17,25 @@ pub(super) fn append_work_activity(
     actor: Actor,
     activity: WorkActivity,
 ) -> Result<(), StoreError> {
-    let (kind, reason, truncated) = match activity {
-        WorkActivity::Blocked => {
+    let (kind, reason_column) = match activity {
+        WorkActivity::Blocked => ("work_blocked", Some("blocked_reason")),
+        WorkActivity::Unblocked => ("work_unblocked", None),
+        WorkActivity::Completed => ("work_completed", None),
+        WorkActivity::Cancelled => ("work_cancelled", Some("cancellation_reason")),
+    };
+    let (reason, truncated) = match reason_column {
+        Some(column) => {
             let reason: Option<String> = transaction.query_row(
-                "SELECT blocked_reason FROM tasks WHERE id=?1",
+                &format!("SELECT {column} FROM tasks WHERE id=?1"),
                 [task.to_string()],
                 |row| row.get(0),
             )?;
             let (preview, truncated) = crate::briefing::blocker_preview(reason.as_deref().ok_or(
                 StoreError::Persistence(crate::PersistenceError::MalformedRecord),
             )?);
-            ("work_blocked", Some(preview), truncated)
+            (Some(preview), truncated)
         }
-        WorkActivity::Unblocked => ("work_unblocked", None, false),
-        WorkActivity::Completed => ("work_completed", None, false),
-        WorkActivity::Cancelled => ("work_cancelled", None, false),
+        None => (None, false),
     };
     let seat = match actor {
         Actor::Seat(seat) => Some(seat.to_string()),

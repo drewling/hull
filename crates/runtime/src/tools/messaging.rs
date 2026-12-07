@@ -48,7 +48,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a message to another seat. When you receive delegated work from a seat, send the named sender a concise result or blocker once before ending or completing the work. Casual messages do not always need a reply. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
+            "description": "Send a message to another seat. When you finish a message without sending one, your final answer goes back to its sender automatically, so do not send that reply yourself. If you pass the work on, send the result to the original sender when it comes back. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
             "properties": {
                 "to": {"type": "string", "description": "A teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
@@ -199,9 +199,67 @@ pub(crate) async fn send_message(
     }
 }
 
+/// Starts an automatic reply, whose delivery never sends an automatic reply back.
+const REPLY: &str = "Reply to your message: ";
+
 /// Names the sender so the receiver can act on the message and reply with `send_message`.
 fn framed_text(sender: &str, text: &str) -> String {
     format!("Message from {sender}:\n\n{text}")
+}
+
+/// The run's final answer, or its completed work's result when it ended without one. None when
+/// the run already messaged someone itself or is waiting for the user's answer.
+fn final_answer(records: &[hull_core::TranscriptRecord]) -> Option<String> {
+    let mut calls = std::collections::HashMap::new();
+    let mut completed = None;
+    for block in records.iter().flat_map(|record| record.message.content()) {
+        match block {
+            ContentBlock::ToolCall(call) => {
+                calls.insert(call.id(), call);
+            }
+            ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Success { .. }) =>
+            {
+                match calls.get(&result.call_id()) {
+                    Some(call)
+                        if matches!(call.name(), "send_message" | "project.ask_user")
+                            // ponytail: code_mode records its inner calls only as script text.
+                            || (call.name() == "code_mode"
+                                && call.arguments().to_string().contains("send_message")) =>
+                    {
+                        return None;
+                    }
+                    Some(call) if call.name() == "project.complete_work" => {
+                        completed = call.arguments()["result"].as_str();
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(last) = records
+        .iter()
+        .rev()
+        .find(|record| record.message.role() == Role::Assistant)
+    else {
+        return completed.map(str::to_owned);
+    };
+    let text = last
+        .message
+        .content()
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    if text.trim().is_empty() {
+        completed.map(str::to_owned)
+    } else {
+        Some(text)
+    }
 }
 
 impl Runtime {
@@ -221,6 +279,8 @@ impl Runtime {
             content: (text, display_text),
             run,
         } = input;
+        // People already see the sender's label, so they read the message without its frame.
+        let display_text = Some(display_text.unwrap_or_else(|| text.clone()));
         let mut expected_name = None;
         let recipient = if let Some((project, seat)) = target {
             Some((Some(project), seat))
@@ -395,6 +455,10 @@ impl Runtime {
             }
             framed
         };
+        // Hull chat answers the user, and a reply is never answered automatically.
+        let answer_to = work
+            .filter(|_| !message.text.starts_with(REPLY))
+            .map(|(project, _)| project);
         let run = RunId::new();
         let execution = match work {
             Some((project, task)) => SeatMessageExecution {
@@ -414,7 +478,56 @@ impl Runtime {
             message: initial_message,
             execution,
         };
-        self.wait_for_handoff(input, message).await
+        self.wait_for_handoff(input, message).await?;
+        if let Some(project) = answer_to {
+            self.send_final_answer(run, project, seat, from_seat).await;
+        }
+        Ok(())
+    }
+
+    /// Sends a finished run's final answer to whoever sent the message that started it, so the
+    /// sender hears back even when the seat did not call `send_message`.
+    async fn send_final_answer(&self, run: RunId, project: ProjectId, seat: SeatId, to: SeatId) {
+        let answer = match self
+            .store_call(move |store| store.transcripts_for_run(run))
+            .await
+        {
+            Ok(records) => final_answer(&records),
+            Err(error) => {
+                tracing::warn!(%error, "final answer could not be read");
+                return;
+            }
+        };
+        let Some(answer) = answer else { return };
+        let target = if to == self.hull_seat_id() {
+            None
+        } else {
+            match self.store_call(move |store| store.seat_project(to)).await {
+                Ok(Some(sender_project)) => Some((sender_project, to)),
+                Ok(None) => {
+                    tracing::warn!(%to, "final answer has no recipient: the sender left its project");
+                    return;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "final answer recipient could not be read");
+                    return;
+                }
+            }
+        };
+        let sent = self
+            .send_seat_message(SendSeatMessageInput {
+                project: Some(project),
+                from_seat: seat,
+                to: "hull",
+                target,
+                name_project: None,
+                content: (format!("{REPLY}{answer}"), Some(answer)),
+                run: None,
+            })
+            .await;
+        if !matches!(sent, Ok(Some(_))) {
+            tracing::warn!(?sent, "final answer was not sent");
+        }
     }
 
     /// Who a message is from, in words the receiving seat can answer.

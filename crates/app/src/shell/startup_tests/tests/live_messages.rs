@@ -546,7 +546,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
         futures_util::future::Either::Left((Ok(()), _)) => server.join().unwrap(),
         _ => panic!("local provider did not finish"),
     }
-    let lead_text = "Message from Lead on Test project:\n\nSeat says the work is finished.";
+    let lead_text = "Seat says the work is finished.";
     let hull_text = "Hull received the seat report.";
     let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
