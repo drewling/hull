@@ -178,6 +178,34 @@ fn linkify_line(line: &str, output: &mut String) -> bool {
     changed
 }
 
+/// Byte ranges of file paths in plain text, such as a user's or seat's message, using the same
+/// detection as assistant Markdown. Surrounding quotes, brackets, backticks and punctuation
+/// stay outside the range.
+pub(crate) fn path_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut offset = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let start = offset;
+        offset += word.len();
+        let word = word.trim_end();
+        let leading = word.len()
+            - word
+                .trim_start_matches(['(', '"', '\'', '*', '_', '`'])
+                .len();
+        let core = word[leading..]
+            .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'', '*', '_', '`']);
+        if !core.is_empty()
+            && !["://", "[", "]", "<", ">", "|"]
+                .iter()
+                .any(|mark| core.contains(mark))
+            && looks_like_path(core)
+        {
+            ranges.push(start + leading..start + leading + core.len());
+        }
+    }
+    ranges
+}
+
 fn link_target(value: &str) -> Option<LinkTarget> {
     if without_control_and_bidi(value) != value {
         return None;
@@ -339,6 +367,16 @@ fn safe_external_file(path: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plain_messages_link_only_the_path() {
+        let text = "Check (src/main.rs:12), `~/notes.md` and github.com/x/y.rs, not Node.js.\nAlso /tmp/out.log";
+        let paths: Vec<_> = super::path_ranges(text)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(paths, ["src/main.rs:12", "~/notes.md", "/tmp/out.log"]);
+    }
+
     use super::{LinkTarget, link_target, suppress_image};
     use std::path::PathBuf;
 

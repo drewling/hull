@@ -187,16 +187,47 @@ pub(super) fn render_message_content(
                 text_index += 1;
             }
             TranscriptSegment::Text(text) if !text.is_empty() => {
+                // Plain text stays verbatim; only file mentions become links.
+                let links = crate::transcript::links::path_ranges(&text);
+                let paths: Vec<String> = links
+                    .iter()
+                    .map(|range| text[range.clone()].to_owned())
+                    .collect();
+                let link_style = gpui::HighlightStyle {
+                    color: Some(context.cx.hull_theme().accent.into()),
+                    ..Default::default()
+                };
+                let found = context.find.map_or_else(Vec::new, |find| {
+                    find.ranges((key, segment_index), context.cx)
+                });
+                // A find match wins over link colour where they overlap; the link still clicks.
+                let mut highlights: Vec<_> = links
+                    .iter()
+                    .filter(|link| {
+                        !found
+                            .iter()
+                            .any(|(hit, _)| hit.start < link.end && link.start < hit.end)
+                    })
+                    .map(|range| (range.clone(), link_style))
+                    .collect();
+                highlights.extend(found);
+                highlights.sort_by_key(|(range, _)| range.start);
+                let weak = context.weak.clone();
+                let rendered = gpui::InteractiveText::new(
+                    gpui::ElementId::Name(
+                        format!("transcript-text-{key_suffix}-{segment_index}").into(),
+                    ),
+                    gpui::StyledText::new(text).with_highlights(highlights),
+                )
+                .on_click(links, move |index, window, cx| {
+                    crate::transcript::links::open_link(&weak, &paths[index], None, window, cx);
+                });
                 message_content = message_content.child(
                     div()
                         .w_full()
                         .text_size(px(crate::theme::BODY_SIZE))
                         .text_color(context.cx.hull_theme().text)
-                        .child(gpui::StyledText::new(text).with_highlights(
-                            context.find.map_or_else(Vec::new, |find| {
-                                find.ranges((key, segment_index), context.cx)
-                            }),
-                        )),
+                        .child(rendered),
                 );
             }
             TranscriptSegment::Text(_) => {}
