@@ -12,4 +12,3 @@ The ordered list of what is left before alpha. `GOAL.md` defines the product, `D
 ## Remaining
 
 - **E1. Light-mode focus rings.** Compared on the signed Dev build in dark and light, but light-mode focus rings were not checked.
-- **#6369 hide the root row for empty project trees.** Its new test `seat_view::file_tree::tests::empty_project_root_stays_out_of_tree_navigation` is not deterministic (work on a Tokio thread during a GPUI test). Rebase, make it deterministic or delete it if it pins behaviour the PR removes on purpose, then squash-merge.
