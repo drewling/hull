@@ -5,7 +5,7 @@ The ordered list of what is left before alpha. `GOAL.md` defines the product, `D
 ## Rules
 
 1. Each task names the change and a done condition. Check current main first; delete what the change replaces, including tests that pin removed code.
-2. Remove a task from this file in the PR that lands it. Note anything you did not observe in the PR; it never blocks landing. The owner's real accounts are available for verification at any time.
+2. Remove a task from this file in the PR that lands it. Note anything you did not observe in the PR; it never blocks landing.
 3. UI follows live FigCraft through shared components and `theme.rs` tokens. Where the app and FigCraft disagree, FigCraft wins unless the task says otherwise.
 4. Every simplification task should land net-negative in production lines. The invariants every change must keep are in `docs/RUST.md`.
 
