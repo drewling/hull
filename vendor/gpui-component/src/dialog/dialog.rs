@@ -857,10 +857,18 @@ impl RenderOnce for Dialog {
                                     return on_close(event, window, cx);
                                 }
                                 let (event, on_close) = (event.clone(), on_close.clone());
+                                // A dialog opened during the exit (the same one reopened) owns the
+                                // state `on_close` clears, so the stale close is dropped.
+                                let opened = WindowState::read(window, cx).next_dialog_id;
                                 window
                                     .spawn(cx, async move |cx| {
                                         cx.background_executor().timer(exit_duration).await;
-                                        cx.update(|window, cx| on_close(&event, window, cx)).ok();
+                                        cx.update(|window, cx| {
+                                            if WindowState::read(window, cx).next_dialog_id == opened {
+                                                on_close(&event, window, cx);
+                                            }
+                                        })
+                                        .ok();
                                     })
                                     .detach();
                             })

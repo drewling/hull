@@ -300,4 +300,39 @@ mod tests {
         assert!(height(window).is_none(), "dialog is gone after its exit");
         assert!(!open.get(), "on_close ran once the exit finished");
     }
+    #[gpui::test]
+    fn reopening_during_the_exit_drops_the_stale_on_close(cx: &mut gpui::TestAppContext) {
+        use std::{cell::Cell, rc::Rc, time::Duration};
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(false);
+        });
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host);
+            gpui_component::Root::new(host, window, cx)
+        });
+        let closes = Rc::new(Cell::new(0));
+        let open = |window: &mut gpui::VisualTestContext, closes: &Rc<Cell<u32>>| {
+            let closes = closes.clone();
+            window.update(|window, cx| {
+                window.open_dialog(cx, move |dialog, _, _| {
+                    let closes = closes.clone();
+                    dialog
+                        .title("Draft")
+                        .on_close(move |_, _, _| closes.set(closes.get() + 1))
+                });
+            });
+        };
+        open(window, &closes);
+        window
+            .executor()
+            .advance_clock(*gpui_component::dialog::ANIMATION_DURATION);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.simulate_keystrokes("escape");
+        window.executor().advance_clock(Duration::from_millis(16));
+        open(window, &closes);
+        window.executor().advance_clock(Duration::from_millis(400));
+        window.run_until_parked();
+        assert_eq!(closes.get(), 0, "the reopened dialog keeps its state");
+    }
 }
