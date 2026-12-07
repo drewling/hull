@@ -28,6 +28,8 @@ pub(super) struct RouteManagement {
     loading: bool,
     load_task: Option<Task<()>>,
     flow: Option<AddFlow>,
+    /// What the dialog shows while it leaves after Add took the flow; cleared once it is gone.
+    leaving: Option<AddDialogDisplay>,
     dialog_scroll: gpui::ScrollHandle,
     model_scroll: gpui::ScrollHandle,
     preview_cancellation: Option<CancellationToken>,
@@ -138,6 +140,9 @@ impl RouteManagement {
 
     fn dialog_display(&self) -> AddDialogDisplay {
         let Some(flow) = &self.flow else {
+            if let Some(leaving) = &self.leaving {
+                return leaving.clone();
+            }
             return AddDialogDisplay {
                 provider: None,
                 server_url: None,
@@ -458,6 +463,7 @@ impl RouteManagement {
 
     fn start_add(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) -> bool {
         self.cancel_preview();
+        let display = self.dialog_display();
         let Some(mut flow) = self.flow.take() else {
             return false;
         };
@@ -470,6 +476,7 @@ impl RouteManagement {
             return false;
         };
         clear_inputs(&flow, window, cx);
+        self.leaving = Some(display);
         let draft = preview.handle;
         self.retry_add = Some((
             draft.clone(),
