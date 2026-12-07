@@ -335,4 +335,50 @@ mod tests {
         window.run_until_parked();
         assert_eq!(closes.get(), 0, "the reopened dialog keeps its state");
     }
+    #[gpui::test]
+    fn programmatic_close_keeps_content_until_the_state_is_cleared(cx: &mut gpui::TestAppContext) {
+        use gpui::ParentElement as _;
+        use gpui_component::WindowExt as _;
+        use std::{cell::Cell, rc::Rc, time::Duration};
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(false);
+        });
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host);
+            gpui_component::Root::new(host, window, cx)
+        });
+        let draft = Rc::new(Cell::new(true));
+        let state = draft.clone();
+        window.update(|window, cx| {
+            window.open_dialog(cx, move |dialog, _, _| {
+                if !state.get() {
+                    return dialog;
+                }
+                dialog.title("Draft").child(div().h(px(200.)))
+            });
+        });
+        let height = |window: &mut gpui::VisualTestContext| {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            window
+                .debug_bounds("dialog-0")
+                .map(|bounds| bounds.size.height)
+        };
+        window
+            .executor()
+            .advance_clock(*gpui_component::dialog::ANIMATION_DURATION);
+        let full = height(window).expect("dialog is painted");
+        let cleared = draft.clone();
+        window.update(|window, cx| window.close_dialog_then(cx, move |_, _| cleared.set(false)));
+        for _ in 0..8 {
+            window.executor().advance_clock(Duration::from_millis(16));
+            if let Some(now) = height(window) {
+                assert_eq!(now, full, "content stays while the dialog leaves");
+            }
+        }
+        window.executor().advance_clock(Duration::from_millis(100));
+        window.run_until_parked();
+        assert!(height(window).is_none(), "dialog is gone after its exit");
+        assert!(!draft.get(), "state was cleared after the exit");
+    }
 }

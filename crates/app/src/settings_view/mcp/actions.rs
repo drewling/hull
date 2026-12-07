@@ -192,8 +192,11 @@ impl McpSettingsView {
                         let refresh_failed = saved_refresh_failed(&result);
                         let unchanged = view.editor.as_ref().is_some_and(|editor| std::rc::Rc::ptr_eq(&editor.intent, &intent));
                         if unchanged {
-                            view.close_draft(cx);
-                            window.close_dialog(cx);
+                            // The dialog reads the draft while it leaves, so clear it after.
+                            let weak = cx.weak_entity();
+                            window.close_dialog_then(cx, move |_, cx| {
+                                weak.update(cx, |view, cx| view.close_draft(cx)).ok();
+                            });
                         } else {
                             view.set_error("The earlier draft was saved. Review your new draft before adding another server.");
                         }
