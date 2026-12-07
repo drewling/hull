@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/hero.webp" width="100%" alt="The Hull project home in light mode, with active work and seeded questions in the Inbox.">
+  <img src="assets/readme/inbox.webp" width="100%" alt="Hull’s Inbox with 11 team questions and “Wait for cost data” selected for Reviewer’s release question.">
 </p>
 
-<p align="center"><sub>Screenshots use seeded data from source da138e034, the source of prerelease dev-000354. They were captured with a development build, not the downloadable binary; they show app UI, not live model output or real project data.</sub></p>
+<p align="center"><sub>Captured in the signed macOS app at <a href="https://github.com/tayoonabule/hull/commit/6c85f8c62f74770cf5d35e89d45e4631761e6c79"><code>6c85f8c</code></a> using a sample release-review project.</sub></p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
@@ -34,17 +34,17 @@ Hull is for people who already hand real work to AI agents and want to run sever
 
 Every agent in a project is a seat. Open its chat to follow the conversation and status. After connecting a provider, use the composer to message the seat.
 
+<img src="assets/readme/hero.webp" width="100%" alt="The Release review project in dark mode, with five seats in the sidebar, four active tasks and two missions.">
+
 ### One inbox for every question
 
 When a seat needs you, the question lands in one inbox with who is asking and whether it blocks other work. Move with J and K and answer from the keyboard.
-
-<img src="assets/readme/inbox.webp" width="100%" alt="The Inbox with seeded example questions and the selected question's answer choices">
 
 ### Start work in a sentence
 
 Press ⌘N to open Hull chat, or the project's lead chat when a project is open. Describe the task and send it. In a project's lead chat the composer also offers Run now and Schedule. Small jobs need no mission.
 
-<img src="assets/readme/root-delegation.webp" width="100%" alt="Hull chat after delegating a release-notes check to Reviewer">
+<img src="assets/readme/root-delegation.webp" width="100%" alt="Hull delegates a release-notes check to Reviewer, who replies in the same conversation.">
 
 ### A model of how you decide
 
@@ -54,13 +54,13 @@ Hull learns from the choices you make and the times you correct it, and keeps a 
 
 Turn on Away so Hull can handle ordinary decisions. When you return, a briefing shows what happened and what still needs you.
 
-<img src="assets/readme/away.webp" width="100%" alt="The return briefing showing seeded questions waiting for a response">
+<img src="assets/readme/away.webp" width="100%" alt="The Away briefing lists questions waiting for a response, with the seat that asked each one.">
 
 ### Keyboard first
 
 Press ⌘K to find seats and app actions. In a project, it also finds prompt commands and skills. Choose an action to run it, or choose a command or skill to start work. See [Using Hull](docs/usage.md) for command and skill locations, hooks, MCP and the CLI.
 
-<img src="assets/readme/palette.webp" width="100%" alt="The command palette searching Settings, with actions to open settings or shortcuts">
+<img src="assets/readme/palette.webp" width="100%" alt="The dark command palette over the project home, showing Settings and shortcuts for the search “settings”.">
 
 The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI seat and saves the run and transcript. See the [CLI guide](docs/usage.md#the-hull-cli) for setup and commands.
 
