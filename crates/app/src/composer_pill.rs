@@ -79,7 +79,6 @@ pub(crate) struct ComposerPillFocusHandles {
     pub remove_attachment: FocusHandle,
     pub routine: FocusHandle,
     pub recovery_actions: Vec<FocusHandle>,
-    pub effort_recovery: Option<FocusHandle>,
 }
 
 /// Recovery actions are labels only: the composer emits the clicked index.
@@ -126,7 +125,6 @@ pub(crate) enum ComposerEvent {
     ModelChanged(ModelChoiceTarget),
     EffortChanged(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>),
     RecoveryAction(usize, Rc<()>),
-    RetryEffort(Rc<()>),
 }
 
 /// Fixed for the life of one composer.
@@ -143,7 +141,6 @@ pub(crate) struct ComposerConfig {
     pub show_schedule: bool,
     pub show_model_chip: bool,
     pub provider_sign_in: bool,
-    pub reserve_model_status_line: bool,
 }
 
 /// The composer card's treatment: only the Hull chat has the gradient outline and glow, which is soft at
@@ -171,13 +168,10 @@ pub(crate) struct ComposerStatus {
     pub attachment_name: Option<String>,
     pub attachment_identity: Option<std::sync::Arc<crate::runtime_data::PendingAttachment>>,
     pub attachment_busy: bool,
-    pub effort_recovery: Option<Rc<()>>,
     pub routine_selected: bool,
     pub model: String,
     pub model_provider: Option<&'static str>,
     pub model_chip_state: ModelChipState,
-    pub model_status_quiet: bool,
-    pub model_status: Option<String>,
     pub model_choices: Vec<ModelPickerChoice>,
     pub model_menu_open: bool,
     pub compact_model_menu: bool,
@@ -206,6 +200,9 @@ pub(crate) struct Composer {
     editor: Entity<TextareaState>,
     /// Dictates into `editor`. `None` where the composer has no mic, such as Hull chat.
     dictation: Option<Entity<Dictation>>,
+    /// The messages currently owed to the user: toasts, never rows inside the pill.
+    message_toasts: [Option<status::ComposerMessage>; 2],
+    toast_window: Option<gpui::AnyWindowHandle>,
     pub(crate) focus: ComposerPillFocusHandles,
 }
 
@@ -213,18 +210,11 @@ impl EventEmitter<ComposerEvent> for Composer {}
 
 #[derive(Debug, Eq, PartialEq)]
 struct ComposerPillPresentation {
-    lines: usize,
     send_disabled: bool,
     send_accessibility_label: String,
 }
 
 fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> ComposerPillPresentation {
-    // Fixed height: the editor scrolls instead of growing, so the composer never shifts layout.
-    let lines = if status.attachment_name.is_some() || status.glow == ComposerGlow::Plain {
-        2
-    } else {
-        MIN_LINES
-    };
     let ask_is_empty = ask.trim().is_empty() && status.attachment_name.is_none();
     let send_disabled = status.sending
         || voice_busy
@@ -245,7 +235,6 @@ fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> Compose
         "Send message".to_owned()
     };
     ComposerPillPresentation {
-        lines,
         send_disabled,
         send_accessibility_label,
     }
@@ -275,13 +264,14 @@ impl Composer {
             remove_attachment: cx.focus_handle(),
             routine: cx.focus_handle(),
             recovery_actions: Vec::new(),
-            effort_recovery: None,
         };
         Self {
             config,
             status: ComposerStatus::default(),
             editor,
             dictation,
+            message_toasts: [None, None],
+            toast_window: None,
             focus,
         }
     }
@@ -361,16 +351,6 @@ impl Composer {
             })
             .into_iter()
             .collect();
-        self.focus.effort_recovery = self.status.effort_recovery.as_ref().map(|identity| {
-            window
-                .use_keyed_state(
-                    format!("{prefix}.effort-recovery-{:p}", Rc::as_ptr(identity)),
-                    cx,
-                    |_, cx| cx.focus_handle(),
-                )
-                .read(cx)
-                .clone()
-        });
     }
 
     fn configure_send_accessibility_label(
@@ -398,6 +378,7 @@ impl Composer {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_recovery_focus(window, cx);
+        self.sync_message_toasts(window, cx);
         let editor = self.editor.read(cx);
         let ask = editor.value().to_string();
         let voice_busy = self.voice_state(cx).is_busy();
@@ -407,14 +388,9 @@ impl Render for Composer {
             presentation.send_disabled = status.stop_disabled;
         }
         self.configure_send_accessibility_label(&ask, &mut presentation);
-        let editor_height = px(LINE_HEIGHT * presentation.lines as f32
-            + if status.attachment_name.is_some() {
-                20.0
-            } else if status.glow == ComposerGlow::Plain && presentation.lines == 2 {
-                16.0
-            } else {
-                0.0
-            });
+        // Fixed height: the editor scrolls instead of growing, and an attachment chip sits inside it,
+        // so the composer never shifts layout.
+        let editor_height = px(LINE_HEIGHT * MIN_LINES as f32);
         let editor_height = if status.model_menu_open && status.compact_model_menu {
             editor_height.min(px(LINE_HEIGHT * 2.))
         } else {
@@ -429,19 +405,6 @@ impl Render for Composer {
         } else {
             self.focus_order(&presentation, cx)
         };
-        let mut status_messages = if status.initial_history_pending {
-            Vec::new()
-        } else {
-            self.status_messages(window, cx)
-        };
-        if self.status.error_action.is_some()
-            && let Some(error) = self.error_view(cx)
-        {
-            status_messages.push(error.into_any_element());
-        }
-        if !status.initial_history_pending {
-            status_messages.extend(self.inline_recoveries(window, cx));
-        }
         let attachment_tray = self.attachment_tray(window, cx);
         let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
         let motion = outline::motion(
@@ -455,14 +418,7 @@ impl Render for Composer {
             cx,
         );
         let pill = self
-            .surface(
-                editor_height,
-                motion,
-                voice_busy,
-                status_messages,
-                attachment_tray,
-                cx,
-            )
+            .surface(editor_height, motion, voice_busy, attachment_tray, cx)
             // Status above the editor keeps both the editor and toolbar fixed as it changes.
             .when(!status.initial_history_pending, |pill| pill.child(toolbar));
         let open_folder = (!status.initial_history_pending)

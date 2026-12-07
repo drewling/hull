@@ -914,7 +914,7 @@ async fn newer_model_choice_suppresses_in_flight_effort_failure(
 }
 
 #[gpui::test]
-async fn effort_save_failure_keeps_retry_after_toast_expiry(test_cx: &mut gpui::TestAppContext) {
+async fn effort_save_failure_toast_stays_until_retried(test_cx: &mut gpui::TestAppContext) {
     crate::theme::prepare_test_app_context(test_cx);
     let clock = test_cx.executor();
     let fixture = HullChatResponseFixture::new();
@@ -950,8 +950,10 @@ async fn effort_save_failure_keeps_retry_after_toast_expiry(test_cx: &mut gpui::
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            !items.iter().any(|item| item.label() == Some("Dismiss")),
-            "the informational toast expires without hiding recovery"
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t save reasoning effort.")),
+            "the failure stays up with its retry until it is used or dismissed"
         );
         assert_eq!(view.read(cx).editor.read(cx).value(), "retain draft");
         items

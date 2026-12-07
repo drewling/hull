@@ -213,7 +213,6 @@ impl SeatView {
             self.provider_recovery.is_some() && self.provider_feedback_visible(cx);
         let provider_recovery_primary = self.provider_recovery_blocks_send_now(cx);
         self.sync_send_blocked_placeholder(window, cx);
-        let effort_recovery = self.effort_recovery(cx);
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
         let error = self
             .failed_sent_drafts
@@ -256,7 +255,6 @@ impl SeatView {
                 .map(|attachment| attachment.display_name.clone()),
             attachment_identity: attachment.clone(),
             attachment_busy: self.attachment_task.is_some(),
-            effort_recovery,
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_provider: picker.and_then(crate::model_picker::ModelPicker::configured_provider),
             model_chip_state: if provider_recovery_primary && show_open_folder {
@@ -310,9 +308,6 @@ impl SeatView {
         match event {
             ComposerEvent::Send => self.send_message(cx),
             ComposerEvent::AttachFile => self.select_attachment(window, cx),
-            ComposerEvent::RetryEffort(identity) => {
-                self.retry_effort_save(identity, window, cx);
-            }
             ComposerEvent::RemoveAttachment(attachment) => {
                 self.remove_attachment(attachment, window, cx);
             }

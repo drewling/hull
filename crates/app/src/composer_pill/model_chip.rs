@@ -12,8 +12,6 @@ use super::{
 };
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing};
 
-const CHIP_STABLE_WIDTH: f32 = CHIP_LABEL_MAX_WIDTH + ICON_SIZE_SM + spacing::ICON_GAP * 2.0;
-
 pub(super) fn picker_trigger(id: String, variant: ActionVariant) -> Button {
     use crate::components::{ActionSize, action_button};
     action_button(id, variant, ActionSize::Small)
@@ -80,9 +78,6 @@ fn model_trigger(
         })
         .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
         .max_w(px(CHIP_MAX_WIDTH))
-        .when(composer.config.reserve_model_status_line, |this| {
-            this.w(px(CHIP_STABLE_WIDTH))
-        })
         .min_w_0()
         .flex_shrink_1()
         .text_color(if no_model || configured || unavailable {
@@ -105,7 +100,6 @@ fn inactive_model_chip(
     id: String,
     label: &str,
     state: ModelChipState,
-    stable_width: bool,
     quiet: bool,
     cx: &gpui::App,
 ) -> AnyElement {
@@ -136,7 +130,6 @@ fn inactive_model_chip(
         .role(gpui::Role::Status)
         .h(px(CONTROL_HEIGHT_SM))
         .max_w(px(CHIP_MAX_WIDTH))
-        .when(stable_width, |this| this.w(px(CHIP_STABLE_WIDTH)))
         .min_w_0()
         .flex_shrink_1()
         .flex()
@@ -255,54 +248,28 @@ impl Composer {
     pub(super) fn model_chip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("{}.model", self.config.id_prefix);
         let presentation = self.model_chip_presentation();
-        let quiet = self.status.model_status_quiet
-            || self.unavailable_picker_policy() == UnavailablePickerPolicy::KeepPicker;
+        let quiet = self.unavailable_picker_policy() == UnavailablePickerPolicy::KeepPicker;
         // Opening the picker starts a reload, but that must not replace the open popover.
         let refreshing_open_menu =
             self.status.model_menu_open && self.status.model_chip_state == ModelChipState::Loading;
         let inactive = !presentation.can_open && !refreshing_open_menu;
-        let show_sign_in = self.status.model_chip_state == ModelChipState::Unavailable
-            && self.config.reserve_model_status_line
-            && !quiet;
-        let chip = if inactive {
-            let chip = inactive_model_chip(
-                id,
-                &presentation.label,
-                self.status.model_chip_state,
-                self.config.reserve_model_status_line,
-                quiet,
-                cx,
-            );
-            if show_sign_in {
-                div()
-                    .min_w_0()
-                    .flex_shrink_1()
-                    .child(crate::theme::focus_ring(
-                        chip,
-                        &self.focus.model,
-                        window,
-                        cx,
-                    ))
-                    .into_any_element()
-            } else {
-                chip
-            }
-        } else {
-            self.active_model_chip(
+        if !inactive {
+            return self.active_model_chip(
                 &id,
                 &presentation.label,
                 presentation.can_open,
                 quiet,
                 window,
                 cx,
-            )
-        };
-        let sign_in = show_sign_in
-            .then(|| self.provider_settings_control(window, cx))
-            .flatten();
-        if !inactive && sign_in.is_none() {
-            return chip;
+            );
         }
+        let chip = inactive_model_chip(
+            id,
+            &presentation.label,
+            self.status.model_chip_state,
+            quiet,
+            cx,
+        );
         div()
             .flex()
             .items_center()
@@ -310,7 +277,6 @@ impl Composer {
             .min_w_0()
             .flex_shrink_0()
             .child(chip)
-            .children(sign_in)
             .into_any_element()
     }
 
@@ -464,47 +430,6 @@ impl Composer {
                 ),
             ))
             .into_any_element()
-    }
-
-    pub(super) fn provider_settings_control(
-        &self,
-        window: &Window,
-        cx: &gpui::App,
-    ) -> Option<AnyElement> {
-        if !self.config.provider_sign_in {
-            return None;
-        }
-        let handler: super::Listener = Rc::new(|_, window, cx| {
-            window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
-        });
-        let key_handler = handler.clone();
-        let focus = &self.focus.provider_settings;
-        let button_id = format!("{}.provider-sign-in", self.config.id_prefix);
-        use crate::components::{ActionSize, ActionVariant, action_button};
-        let button = action_button(
-            button_id.clone(),
-            ActionVariant::Primary,
-            ActionSize::Default,
-        )
-        .accessibility_id(button_id)
-        .debug_selector(|| "model-sign-in-button".to_owned())
-        .accessibility_label("Connect")
-        .label("Connect")
-        .text_size(px(crate::theme::BODY_SIZE))
-        .tab_stop(false)
-        .on_click(move |event, window, cx| handler(event, window, cx));
-        Some(
-            crate::theme::focus_ring(button, focus, window, cx)
-                .flex_shrink_0()
-                .on_key_down(move |event, window, cx| {
-                    if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        key_handler(&gpui::ClickEvent::default(), window, cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                })
-                .into_any_element(),
-        )
     }
 
     fn model_chip_focus_actions(&self) -> ModelChipFocusActions {

@@ -69,11 +69,9 @@ async fn queued_followup_does_not_hide_first_run_failure(test_cx: &mut gpui::Tes
         project: None,
         seat: data.hull_seat_id(),
     };
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
-        SeatViewFocusHarness { view }
+    let (view, window) = super::add_rooted_seat(test_cx, |window, cx| {
+        SeatView::new(data.clone(), target, None, window, cx).unwrap()
     });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
     window
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
@@ -114,6 +112,7 @@ async fn queued_followup_does_not_hide_first_run_failure(test_cx: &mut gpui::Tes
         })
         .await;
     server.join().unwrap();
+    super::settle_toasts(window);
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
