@@ -905,7 +905,17 @@ impl RenderOnce for Button {
         .tab_index(self.tab_index)
         .tab_stop(self.tab_stop)
         .when(has_underlay, |root| root.group("button-underlay"))
-        .when_some(self.underlay, |root, underlay| root.child(underlay))
+        .when_some(self.underlay, |root, underlay| {
+            // A disabled button dims its fill with its label; a full-strength fill under the pale
+            // disabled label hides it.
+            root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .when(disabled, |layer| layer.opacity(0.2))
+                    .child(underlay),
+            )
+        })
         .when(has_underlay && interactive && !selected, |root| {
             let hover = style.hovered(self.outline, cx).bg.opacity(0.2);
             let active = style.active(self.outline, cx).bg.opacity(0.35);
