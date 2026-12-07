@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hull: run a team of AI agents on your Mac</title>
+  <meta name="description" content="Hull is a fast, native Mac app for running a team of AI agents. Talk to one lead, watch every seat work and answer the team's questions in one inbox.">
+  <meta property="og:title" content="Hull: run a team of AI agents on your Mac">
+  <meta property="og:description" content="Talk to one lead. Watch every seat work. Answer the team's questions in one inbox.">
+  <meta property="og:image" content="img/inbox.webp">
+  <meta name="theme-color" content="#fafaf9">
+  <link rel="icon" href="img/about.png">
+  <link rel="preload" href="fonts/instrument-serif-italic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <canvas class="flow" aria-hidden="true"></canvas>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="bar">
+    <div class="nav wrap">
+    <a class="brand" href="./" aria-label="Hull home"><img src="img/about.png" alt="" width="24" height="24">Hull</a>
+    <nav aria-label="Main">
+      <a class="link" href="https://github.com/tayoonabule/hull">GitHub</a>
+      <a class="link" href="https://github.com/tayoonabule/hull/blob/main/docs/usage.md">Docs</a>
+      <a class="btn btn-primary btn-sm" href="https://github.com/tayoonabule/hull/releases">Download</a>
+    </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap intro">
+      <img class="app-icon" src="img/about.png" alt="" width="72" height="72">
+      <p class="badge glass">Alpha · macOS on Apple silicon</p>
+      <h1>Run a team of AI agents <br class="wide"><em>on your Mac.</em></h1>
+      <p class="lede">Talk to one lead. Watch every seat work. <br class="wide">Answer the team’s questions in one inbox.</p>
+      <div class="ctas">
+        <a class="btn btn-primary" href="https://github.com/tayoonabule/hull/releases">Download for Mac</a>
+        <a class="btn btn-secondary" href="https://github.com/tayoonabule/hull">View on GitHub</a>
+      </div>
+      <p class="meta">Free and open source · <span class="nowrap">Apache-2.0</span> · Native Rust, built on GPUI</p>
+    </section>
+
+    <figure class="hero-shot">
+      <div class="tilt">
+      <img class="shot" src="img/inbox.webp" width="2560" height="1600" alt="Hull’s Inbox with 11 questions from the team, and a reviewer’s question about whether to merge now or wait for cost data open on the right.">
+      </div>
+      <div class="cards" aria-hidden="true">
+        <div class="card glass c1"><p class="card-meta"><span class="seat" style="--tone:#7044a5"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/></svg></span>Reviewer asks · blocks release</p><p>Merge now, or wait for cost data?</p></div>
+        <div class="card glass c2"><p class="card-meta"><span class="seat" style="--tone:#7044a5"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4M12 14l3-3"/><circle cx="12" cy="14" r="8"/></svg></span>Builder · finished</p><p>Release notes checked against the changelog</p></div>
+        <div class="card glass c3"><p class="card-meta"><span class="seat" style="--tone:#52525b"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></span>While you were away</p><p>3 questions answered, 2 still need you</p></div>
+      </div>
+    </figure>
+
+    <section class="features wrap" aria-label="Features">
+      <article class="feature reveal">
+        <div class="copy">
+          <h2>Seats you can watch</h2>
+          <p>Every agent in a project is a seat. Open one to follow its work as it happens, and message it mid-run. Your note reaches its next turn.</p>
+        </div>
+        <img class="shot" src="img/hero.webp" width="2560" height="1600" loading="lazy" alt="A project in dark mode with five seats in the sidebar and four tasks in Active work.">
+      </article>
+      <article class="feature flip reveal">
+        <div class="copy">
+          <h2>Start work in a sentence</h2>
+          <p>Press <kbd>⌘N</kbd>, describe the task and send. The lead hands it to the right seat and reports back in the same conversation.</p>
+        </div>
+        <img class="shot" src="img/root-delegation.webp" width="2560" height="1600" loading="lazy" alt="Hull hands a release-notes check to the Reviewer seat, who replies in the same conversation.">
+      </article>
+      <article class="feature reveal">
+        <div class="copy">
+          <h2>Step away. Get a briefing.</h2>
+          <p>Turn on Away and Hull answers ordinary questions for you, with its reasons logged. When you’re back, a briefing shows what happened and what still waits.</p>
+        </div>
+        <img class="shot" src="img/away.webp" width="2560" height="1600" loading="lazy" alt="The Away briefing lists the questions waiting for you and the seat that asked each one.">
+      </article>
+    </section>
+
+    <section class="details" aria-labelledby="details-title">
+      <div class="band reveal">
+      <h2 id="details-title">Everything else a team needs</h2>
+      <ul>
+        <li><h3>Keyboard first</h3><p><kbd>⌘K</kbd> finds seats, actions, commands and skills. <kbd>J</kbd> and <kbd>K</kbd> move through the inbox.</p></li>
+        <li><h3>Your models, per seat</h3><p>Pick a provider and model for each seat. Hull falls back on rate limits and shows cost per seat.</p></li>
+        <li><h3>Learns how you decide</h3><p>A short profile of your priorities and taste, rewritten from your answers. Read it and correct any line.</p></li>
+        <li><h3>Routines</h3><p>Recurring and one-off tasks run in the right project and seat, and report to your inbox.</p></li>
+        <li><h3>MCP, skills and hooks</h3><p>Bring the servers, skills and hooks you already use. One server serves every seat.</p></li>
+        <li><h3><code>hull -p</code></h3><p>The CLI shares the app’s harness and data. Script a seat from the terminal or CI.</p></li>
+      </ul>
+      </div>
+    </section>
+
+    <section class="closing wrap reveal">
+      <img class="app-icon" src="img/about.png" alt="" width="56" height="56" loading="lazy">
+      <h2>Fast, light and <em>native.</em></h2>
+      <p class="lede">Hull is alpha. It runs on macOS with Apple silicon, and the code is on GitHub.</p>
+      <div class="ctas">
+        <a class="btn btn-primary" href="https://github.com/tayoonabule/hull/releases">Download for Mac</a>
+        <a class="btn btn-secondary" href="https://github.com/tayoonabule/hull">View on GitHub</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer wrap">
+    <span>© 2026 Hull</span>
+    <nav aria-label="Footer">
+      <a href="https://github.com/tayoonabule/hull">GitHub</a>
+      <a href="https://github.com/tayoonabule/hull/releases">Releases</a>
+      <a href="https://github.com/tayoonabule/hull/blob/main/LICENSE">License</a>
+    </nav>
+  </footer>
+  <script>
+    // ponytail: ~20 lines, no library. Reveals on enter; scroll-linked tilt on the hero shot.
+    const root = document.documentElement;
+    root.classList.add("js");
+    const bar = document.querySelector(".bar");
+    const glass = () => bar.classList.toggle("scrolled", scrollY > 8);
+    addEventListener("scroll", glass, { passive: true }); glass();
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const io = new IntersectionObserver((es) => es.forEach((e) => {
+        if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+      }), { rootMargin: "0px 0px -12% 0px" });
+      document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+      const shot = document.querySelector(".hero-shot");
+      const cards = shot.querySelectorAll(".card");
+      let ticking = false;
+      const tilt = () => {
+        const r = shot.getBoundingClientRect();
+        const p = Math.min(1, Math.max(0, 1 - (r.top - innerHeight * 0.25) / (innerHeight * 0.6)));
+        shot.style.setProperty("--p", p.toFixed(3));
+        cards.forEach((c, i) => c.classList.toggle("in", p > 0.3 + i * 0.22));
+        ticking = false;
+      };
+      addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(tilt); } }, { passive: true });
+      tilt();
+    } else {
+      document.querySelectorAll(".reveal, .card").forEach((el) => el.classList.add("in"));
+    }
+  </script>
+  <script>
+    // Hero colour field: domain-warped noise in a fragment shader. Pauses off screen; one still frame with reduced motion.
+    (() => {
+      const c = document.querySelector(".flow"), gl = c.getContext("webgl", { alpha: false, antialias: false });
+      if (!gl) return;
+      const fs = `precision mediump float;
+uniform vec2 r; uniform float t;
+float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
+  return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+float fbm(vec2 p){ float v = 0., a = .5; for (int k = 0; k < 3; k++) { v += a*n(p); p = p*2.03 + 7.1; a *= .5; } return v; }
+void main(){
+  vec2 uv = gl_FragCoord.xy / r; uv.y = 1. - uv.y;
+  vec2 p = uv * vec2(r.x / r.y, 1.) * 1.3;
+  float a = fbm(p + vec2(t*.07, -t*.05));
+  float b = fbm(p + 2.2*a + vec2(-t*.05, t*.07) + 4.);
+  float d = fbm(p + 1.8*b + vec2(t*.03, t*.05) + 9.);
+  vec3 bg = vec3(.980, .980, .976);
+  vec3 col = bg;
+  col = mix(col, vec3(.62, .85, 1.), smoothstep(.34, .74, b));
+  col = mix(col, vec3(.68, .72, 1.), smoothstep(.42, .80, d) * .95);
+  col = mix(col, vec3(1., .80, .72), smoothstep(.48, .80, a) * .9);
+  float m = smoothstep(1.05, .15, length((uv - vec2(.5, .36)) * vec2(1.05, 1.45)));
+  gl_FragColor = vec4(mix(bg, col, m), 1.);
+}`;
+      const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+      const pr = gl.createProgram();
+      gl.attachShader(pr, sh(gl.VERTEX_SHADER, "attribute vec2 v;void main(){gl_Position=vec4(v,0,1);}"));
+      gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(pr); gl.useProgram(pr);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      const ur = gl.getUniformLocation(pr, "r"), ut = gl.getUniformLocation(pr, "t");
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      let on = true, raf = 0, t0 = performance.now();
+      const size = () => { const s = 0.5; c.width = c.clientWidth * s; c.height = c.clientHeight * s; gl.viewport(0, 0, c.width, c.height); };
+      const draw = (now) => {
+        gl.uniform2f(ur, c.width, c.height); gl.uniform1f(ut, 8 + (now - t0) / 1000);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (on && !still) raf = requestAnimationFrame(draw);
+      };
+      size(); addEventListener("resize", () => { size(); if (still) draw(t0); });
+      new IntersectionObserver(([e]) => { on = e.isIntersecting; cancelAnimationFrame(raf); if (on) raf = requestAnimationFrame(draw); }).observe(c);
+      draw(t0);
+      c.classList.add("ready");
+    })();
+  </script>
+</body>
+</html>
