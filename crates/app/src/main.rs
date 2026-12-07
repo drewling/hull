@@ -109,6 +109,14 @@ fn init_startup_diagnostics() {
 
 fn main() {
     let launch_started_at = std::time::Instant::now();
+    // Agents keep working while Hull is hidden or covered. Without this activity App Nap
+    // throttles Hull and the tool processes it runs, so MCP calls stall past their deadlines.
+    // ponytail: held for the app's lifetime; scope it to active runs if idle energy matters.
+    let _no_app_nap = objc2_foundation::NSProcessInfo::processInfo()
+        .beginActivityWithOptions_reason(
+            objc2_foundation::NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+            objc2_foundation::ns_string!("Agents run in the background"),
+        );
     init_startup_diagnostics();
     let mut launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,

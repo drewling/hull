@@ -3657,6 +3657,7 @@ dependencies = [
  "jiff 0.2.38",
  "libc",
  "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "percent-encoding",
  "raw-window-handle",
  "rusqlite",
