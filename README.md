@@ -66,7 +66,7 @@ The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI se
 
 ## Where it is today
 
-Hull is an alpha macOS app. [GOAL.md](GOAL.md) lists what it does and the open work is in GitHub issues.
+Hull is an alpha macOS app. [GOAL.md](GOAL.md) describes the app. The [Hull roadmap](https://github.com/orgs/drewling/projects/3/views/1) shows what’s in progress and what’s next.
 
 ## Quick start
 
