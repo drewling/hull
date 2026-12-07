@@ -83,7 +83,8 @@ fn looks_like_path(word: &str) -> bool {
         return false;
     }
     match extension {
-        Some(_) if path.contains('/') => true,
+        // A dotted first segment is a schemeless URL such as github.com/org/repo.
+        Some(_) if path.contains('/') => !path.split('/').next().unwrap_or("").contains('.'),
         // Product names such as Node.js read like files; real file names rarely start uppercase.
         Some((stem, extension)) => {
             FILE_EXTENSIONS.contains(&extension.as_str())
@@ -97,13 +98,41 @@ fn looks_like_path(word: &str) -> bool {
 /// file viewer. Existing links, URLs and fenced code are left alone; an inline code span that
 /// holds exactly one path becomes a link around the code.
 pub(crate) fn linkify_paths(text: &str) -> Cow<'_, str> {
-    let parts: Vec<&str> = text.split('`').collect();
     let mut output = String::with_capacity(text.len());
     let mut changed = false;
+    let mut fence: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        let marker = line.trim_start();
+        let marker = ["```", "~~~"]
+            .into_iter()
+            .find(|mark| marker.starts_with(mark));
+        match (fence, marker) {
+            (None, Some(mark)) => fence = Some(mark),
+            (Some(open), Some(mark)) if open == mark => fence = None,
+            _ => {}
+        }
+        if fence.is_some() || marker.is_some() {
+            output.push_str(line);
+            continue;
+        }
+        changed |= linkify_line(line, &mut output);
+    }
+    if changed {
+        Cow::Owned(output)
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+fn linkify_line(line: &str, output: &mut String) -> bool {
+    let parts: Vec<&str> = line.split('`').collect();
+    let mut changed = false;
+    // Words inside `[link text]` stay as they are.
+    let mut bracket_depth = 0_i32;
     for (index, part) in parts.iter().enumerate() {
         if index % 2 == 1 {
             let closed = index + 1 < parts.len();
-            if closed && looks_like_path(part.trim()) {
+            if closed && bracket_depth == 0 && looks_like_path(part.trim()) {
                 output.push_str(&format!("[`{part}`](<{}>)", part.trim()));
                 changed = true;
             } else {
@@ -125,10 +154,13 @@ pub(crate) fn linkify_paths(text: &str) -> Cow<'_, str> {
             let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
             let (word, tail) = rest.split_at(end);
             rest = tail;
+            let inside_link_text = bracket_depth > 0;
+            bracket_depth += word.matches('[').count() as i32 - word.matches(']').count() as i32;
             let leading = word.len() - word.trim_start_matches(['(', '"', '\'', '*', '_']).len();
             let core = word[leading..]
                 .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'', '*', '_']);
-            if core.is_empty()
+            if inside_link_text
+                || core.is_empty()
                 || ["](", "://", "[", "]", "<", ">", "|"]
                     .iter()
                     .any(|mark| word.contains(mark))
@@ -143,11 +175,7 @@ pub(crate) fn linkify_paths(text: &str) -> Cow<'_, str> {
             output.push_str(&word[leading + core.len()..]);
         }
     }
-    if changed {
-        Cow::Owned(output)
-    } else {
-        Cow::Borrowed(text)
-    }
+    changed
 }
 
 fn link_target(value: &str) -> Option<LinkTarget> {
@@ -428,6 +456,10 @@ mod tests {
                 "Open [~/notes.md](<~/notes.md>) and **[README.md](<README.md>)**",
             ),
             ("(/tmp/out.log)", "([/tmp/out.log](</tmp/out.log>))"),
+            (
+                "```sh\nls a.rs\n```\nthen b.rs",
+                "```sh\nls a.rs\n```\nthen [b.rs](<b.rs>)",
+            ),
         ] {
             assert_eq!(linkify_paths(input), expected);
         }
@@ -435,6 +467,8 @@ mod tests {
             "and/or e.g. 1/2 v1.2 Node.js example.com",
             "[a.rs](a.rs) https://x.dev/a.rs <b.rs>",
             "`let x = 1;` `ls src/a.rs` and an unclosed `src/a.rs",
+            "```\nsrc/main.rs\n```\n~~~\ncat `pwd`/src/a.rs\n~~~\n",
+            "[open the main.rs file](https://x.dev) github.com/drewling/hull",
         ] {
             assert_eq!(linkify_paths(unchanged), unchanged);
         }
