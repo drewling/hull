@@ -82,6 +82,8 @@ cd hull
 cargo run --release -p hull-app
 ```
 
+Windows bring-up is experimental. See the [native Windows build baseline](docs/windows.md) for reproducible diagnostics and the minimal desktop acceptance criteria.
+
 Optional for contributors: `scripts/setup-dev` writes a shared target directory and sccache to `~/.cargo/config.toml` if you have none.
 
 Hull stores its data in `~/Library/Application Support/Hull`. To try it without touching that, use a scratch folder:

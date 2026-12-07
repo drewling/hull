@@ -1,0 +1,180 @@
+# Native Windows build baseline
+
+This is an experimental bring-up procedure, not a claim of Windows support.
+The first product milestone is a native Windows x64 desktop window with voice
+disabled. The CLI is only a diagnostic for separating shared Runtime failures from
+desktop failures. Voice, installers, releases and full platform parity are outside
+this milestone.
+
+## Current evidence
+
+The initial source inspection used main at
+`04864018599b5a1b4288aa11d2664743f14605b7` on 2026-12-07.
+
+| Check | Initial result |
+| --- | --- |
+| Native Windows build | Not run: the authoring turn had GitHub access but no Windows executor |
+| First failing crate and compiler diagnostic | Not measured |
+| CLI build or execution | Not run |
+| Desktop window, input, resize, close and relaunch | Not observed |
+| Repository checks (`scripts/pre-push`, Rust suite) | Not run: no attached execution environment |
+
+The source contains Windows portability work to investigate, not measured
+compiler output:
+
+- [Shell output](../crates/runtime/src/shell.rs) imports Unix `FileExt` and calls
+  `read_exact_at` / `write_all_at`.
+- [Login-shell capture](../crates/runtime/src/shell_environment.rs) uses Unix
+  permissions and `/usr/bin/env`.
+- [Process launching](../crates/runtime/src/bounded_process.rs) uses Unix process
+  groups and has Unix-only termination helpers.
+- [Project paths](../crates/store/src/project_paths.rs) and
+  [instruction writes](../crates/store/src/portable_instruction_update.rs) use
+  Unix identity and descriptor-relative filesystem operations.
+
+These are independent of the optional app voice feature. Neither disabling voice
+nor building the CLI establishes that the shared Runtime is portable. Capture the
+native result before choosing the first implementation change; dependency,
+toolchain or linker failures may occur before any of these source files compile.
+
+## Prepare an isolated run
+
+Use a native Windows x64 PowerShell session in a separate feature-branch checkout
+of `drewling/hull`. Leave other worktrees, running apps and the existing Hull data
+directory alone. Read [CONTRIBUTING.md](../CONTRIBUTING.md) and
+[AGENTS.md](../AGENTS.md) first.
+
+Use existing Git, rustup, the installed MSVC host toolchain pinned in
+[rust-toolchain.toml](../rust-toolchain.toml), and existing C++ build tools / Windows
+SDK. Record their versions. If a prerequisite is missing, stop and record that
+environment blocker before installing anything. These instructions do not install
+tools, change execution policy, configure credentials or modify machine settings.
+
+Start at the intended checkout root and verify it:
+
+```powershell
+git rev-parse --show-toplevel
+git branch --show-current
+git rev-parse HEAD
+git status --short
+rustup toolchain list
+```
+
+For this baseline, confirm that
+`1.100.0-x86_64-pc-windows-msvc` is already installed. Stop if it is absent.
+Use the x64 developer shell supplied by the existing C++ build-tools installation
+when its environment is needed; do not assume a missing linker is a Hull defect.
+
+## Collect the app build
+
+The following runs the documented entry point with a private temporary Cargo
+target. It restores the two process environment overrides afterward. It does not
+dump the environment, Git remotes or credentials. Logs remain local; review paths,
+URLs and diagnostic text before copying excerpts into a PR.
+
+```powershell
+$baselineRoot = Join-Path ([IO.Path]::GetTempPath()) ("hull-windows-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $baselineRoot -ErrorAction Stop | Out-Null
+$previousTarget = $env:CARGO_TARGET_DIR
+$previousToolchain = $env:RUSTUP_TOOLCHAIN
+
+try {
+    $env:CARGO_TARGET_DIR = Join-Path $baselineRoot "target"
+    $env:RUSTUP_TOOLCHAIN = "1.100.0-x86_64-pc-windows-msvc"
+    $sourceCommit = (git rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0) { throw "Run from the intended Hull checkout." }
+
+    @(
+        "observed_utc=$([DateTime]::UtcNow.ToString('o'))"
+        "source_commit=$sourceCommit"
+        "os=$([Environment]::OSVersion.VersionString)"
+        "process_architecture=$env:PROCESSOR_ARCHITECTURE"
+        "native_architecture_hint=$env:PROCESSOR_ARCHITEW6432"
+        "target_directory=$env:CARGO_TARGET_DIR"
+    ) | Set-Content -Path (Join-Path $baselineRoot "host.txt") -Encoding UTF8
+    rustc --version --verbose 2>&1 | Tee-Object -FilePath (Join-Path $baselineRoot "rustc.txt")
+    if ($LASTEXITCODE -ne 0) { throw "The installed Rust toolchain is unavailable." }
+    cargo --version 2>&1 | Tee-Object -FilePath (Join-Path $baselineRoot "cargo.txt")
+    if ($LASTEXITCODE -ne 0) { throw "Cargo is unavailable." }
+
+    $started = [DateTime]::UtcNow
+    cargo build --locked -p hull-app --no-default-features 2>&1 |
+        Tee-Object -FilePath (Join-Path $baselineRoot "app-build.log")
+    $appExitCode = $LASTEXITCODE
+    @(
+        "started_utc=$($started.ToString('o'))"
+        "finished_utc=$([DateTime]::UtcNow.ToString('o'))"
+        "command=cargo build --locked -p hull-app --no-default-features"
+        "exit_code=$appExitCode"
+    ) | Set-Content -Path (Join-Path $baselineRoot "app-result.txt") -Encoding UTF8
+    Write-Host "Local receipt: $baselineRoot"
+} finally {
+    $env:CARGO_TARGET_DIR = $previousTarget
+    $env:RUSTUP_TOOLCHAIN = $previousToolchain
+}
+```
+
+Observe the build in the foreground with an agreed time budget. If interrupted,
+record the interruption and any still-running owned compiler/linker children;
+do not label it a completed compiler failure or start a competing build.
+
+Record the first **reported** failing crate, error code, source location and
+minimal diagnostic excerpt from `app-build.log`. A dependency download, missing
+SDK, linker or toolchain failure is an environment result until investigated.
+Parallel compilation can report more than one failing crate; retain all relevant
+diagnostics rather than claiming one is necessarily the only blocker.
+
+## Optional bounded CLI diagnostic
+
+Skip this if the app already reports a shared crate failure such as
+`hull-runtime`, `hull-store` or `hull-mcp`: another build does not add evidence
+about that same failure.
+
+If the app fails in a desktop-specific dependency or app source, a single
+`cargo build --locked -p hull-cli` attempt can show whether the shared stack
+also fails. Use the same installed toolchain and temporary target by setting and
+restoring the process overrides as above. Capture a separate `cli-build.log`,
+start/end UTC and exit code. Bound this diagnostic to the remaining agreed budget,
+at most ten minutes; interrupt and report an incomplete result if it overruns.
+
+Do not run a prompt, sign in to a provider, install a voice model or open an
+existing app data directory for this diagnostic. A successful CLI build is not
+desktop acceptance.
+
+## Desktop acceptance after the build passes
+
+Use the `hull-app.exe` produced by the no-default-features build, not a previously
+installed executable. Launch it with a new scratch data directory:
+
+```powershell
+$app = Join-Path $baselineRoot "target\debug\hull-app.exe"
+$scratchData = Join-Path $baselineRoot "data"
+& $app --data-dir $scratchData
+```
+
+Record the exact source commit and executable path, then observe:
+
+1. A native desktop window opens and reaches a usable shell.
+2. Keyboard/text input and pointer interaction work without a provider request.
+3. Resizing redraws the window without a crash or stuck frame.
+4. Closing exits the app; relaunching with the same scratch data works.
+5. Logs and a real screenshot support the observations. Voice remains disabled.
+
+Keep failed or unobserved steps explicit. No installer, release artefact or
+platform-parity claim follows from this smoke test.
+
+## Delivery record
+
+Update the initial result table with the measured Windows result and include:
+
+- UTC bounds, exact commit, clean/dirty checkout status and native OS architecture.
+- Rust host/toolchain, C++ tools and SDK versions, and command/exit status.
+- First reported failing crate(s), exact diagnostics and relevant source links.
+- CLI reason/result if attempted, or why it was skipped.
+- GUI steps actually observed and any outstanding prerequisite or validation gap.
+
+Keep the PR narrow. Preserve filesystem identity checks, atomic writes, child
+cleanup and cancellation semantics when later porting the reported blockers.
+The existing self-hosted Mac workflows and release path are unchanged by this
+baseline. Follow the contributor checks when an execution environment is
+available and report every check that could not run.
