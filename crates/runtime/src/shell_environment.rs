@@ -1,6 +1,7 @@
 //! Captured login-shell environment shared by user process launches.
 
 use crate::RuntimeError;
+#[cfg(unix)]
 use crate::bounded_process::{
     ProcessScope, kill_group_best_effort, process_group_exists, read_limited,
     spawn_sanitized_process, terminate_process_group,
@@ -8,8 +9,10 @@ use crate::bounded_process::{
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
-    process::Stdio,
 };
+#[cfg(unix)]
+use std::process::Stdio;
+#[cfg(unix)]
 use tokio::process::Command as TokioCommand;
 use tokio_util::sync::CancellationToken;
 
@@ -41,6 +44,7 @@ impl ShellEnvironment {
 ///
 /// # Errors
 /// Returns an error if the shell is invalid, fails, exceeds the documented limits or is cancelled.
+#[cfg(unix)]
 pub async fn capture_login_shell_environment(
     shell: &Path,
     inherited: Vec<(OsString, OsString)>,
@@ -62,6 +66,7 @@ pub async fn capture_login_shell_environment(
     }
 }
 
+#[cfg(unix)]
 async fn capture_login_shell_environment_inner(
     shell: &Path,
     inherited: Vec<(OsString, OsString)>,
@@ -90,12 +95,14 @@ async fn capture_login_shell_environment_inner(
     shell_environment(crate::project_shell_environment(entries))
 }
 
+#[cfg(unix)]
 struct StartupProcessGuard {
     process_group: u32,
     reader: tokio::task::AbortHandle,
     armed: bool,
 }
 
+#[cfg(unix)]
 impl Drop for StartupProcessGuard {
     fn drop(&mut self) {
         if self.armed {
@@ -105,6 +112,7 @@ impl Drop for StartupProcessGuard {
     }
 }
 
+#[cfg(unix)]
 fn shell_environment(values: Vec<(OsString, OsString)>) -> Result<ShellEnvironment, RuntimeError> {
     let user_root = values
         .iter()
@@ -116,6 +124,7 @@ fn shell_environment(values: Vec<(OsString, OsString)>) -> Result<ShellEnvironme
     Ok(ShellEnvironment { values, user_root })
 }
 
+#[cfg(unix)]
 async fn capture_login_output(
     shell: PathBuf,
     script: String,
@@ -189,6 +198,7 @@ async fn capture_login_output(
     Ok(output.0)
 }
 
+#[cfg(unix)]
 fn parse_login_output(
     output: &[u8],
     start: &[u8],
@@ -232,4 +242,40 @@ fn parse_login_output(
         ));
     }
     Err(invalid())
+}
+
+#[cfg(not(unix))]
+pub async fn capture_login_shell_environment(
+    _shell: &Path,
+    _inherited: Vec<(OsString, OsString)>,
+    cancellation: CancellationToken,
+) -> Result<ShellEnvironment, RuntimeError> {
+    if cancellation.is_cancelled() {
+        return Err(RuntimeError::LoginShellEnvironment("cancelled"));
+    }
+    Err(RuntimeError::UnsupportedPlatform(
+        "login-shell environment capture",
+    ))
+}
+
+#[cfg(all(test, not(unix)))]
+mod unsupported_platform_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unsupported_login_capture_does_not_run_a_shell_or_fake_an_environment() {
+        let root = tempfile::tempdir().unwrap();
+        let shell = root.path().join("HULL_WINDOWS_SHELL_MUST_NOT_RUN");
+        assert!(matches!(
+            capture_login_shell_environment(&shell, Vec::new(), CancellationToken::new()).await,
+            Err(RuntimeError::UnsupportedPlatform("login-shell environment capture"))
+        ));
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        assert!(matches!(
+            capture_login_shell_environment(&shell, Vec::new(), cancelled).await,
+            Err(RuntimeError::LoginShellEnvironment("cancelled"))
+        ));
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
 }

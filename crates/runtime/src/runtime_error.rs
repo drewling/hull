@@ -153,6 +153,8 @@ impl RuntimeError {
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum RuntimeError {
+    #[error("{0} is not supported on this platform")]
+    UnsupportedPlatform(&'static str),
     #[error(transparent)]
     Store(RuntimeStoreFailure),
     #[error("provider operation failed: {0}")]

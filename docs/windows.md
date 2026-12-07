@@ -114,6 +114,38 @@ MCP connectivity and authentication are outside the local desktop milestone.
 Native compilation, the added synthetic-token / no-transport tests and the
 desktop UI still require verification at the exact MCP patch commit.
 
+## Separate Runtime guard and source audit
+
+A separate commit gates the existing bounded-process implementation and login-shell
+capture to Unix. On Windows, bounded execution retains the input-limit,
+pre-cancellation and project-authority checks, then reports
+`unsupported_platform` before a spawn. The low-level spawn seam returns a typed
+unsupported result. Login-shell capture returns `RuntimeError::UnsupportedPlatform`
+(or the existing cancellation error), without manufacturing a captured environment.
+
+No Windows process-group probe, kill or cleanup-success substitute is added.
+The Unix process, pipe-drain, cancellation and descendant-cleanup bodies stay intact.
+The new Windows behavior tests have not run; this is not a claim that Runtime
+or the app now compiles.
+
+Source audit at `70b414a120f827dd96db4b4ba4ff5888f241a6f3` identifies remaining work:
+
+| Location | Remaining platform boundary |
+| --- | --- |
+| `crates/runtime/src/shell.rs:4,228,463` | Unix positional file I/O in the shell-task log registry |
+| `crates/runtime/src/project_root.rs:9,116` | Pinned directory descriptors, file identity and no-follow traversal |
+| `crates/runtime/src/project_file_write.rs:9,167` | Descriptor-relative atomic replacements and identity verification |
+| `crates/runtime/src/project_definition.rs:338,375` | Unix-only root/read definitions called by portable-import code |
+| `crates/app/src/runtime_data/bootstrap/runtime_host.rs:281` | Startup currently requires successful login-shell capture |
+| `crates/cli/src/runtime_setup.rs:69` | CLI startup requires `SHELL` and captured environment |
+| `crates/app/src/runtime_data/bootstrap/runtime_host.rs:360` | Default data path still uses macOS HOME/Library; continue using explicit scratch data |
+
+The Runtime guard does not resolve the startup dependency or these project-file
+capability boundaries. They need separately scoped changes and a native compiler
+result. In particular, do not replace directory handles with unchecked path strings,
+return fake identity/cleanup success, or enable subprocesses merely to reach the
+desktop milestone.
+
 ## Prepare an isolated run
 
 Use a native Windows x64 PowerShell session in a separate feature-branch checkout

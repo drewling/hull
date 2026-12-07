@@ -1,7 +1,13 @@
-use hull_core::{ContentBlock, ProjectId, RunContext, ToolOutcome};
-use std::{ffi::OsString, path::PathBuf, process::Stdio, sync::Arc};
+#[cfg(unix)]
+use hull_core::ContentBlock;
+use hull_core::{ProjectId, RunContext, ToolOutcome};
+use std::{ffi::OsString, path::PathBuf, sync::Arc};
+#[cfg(unix)]
+use std::process::Stdio;
+#[cfg(unix)]
+use tokio::io::AsyncWriteExt;
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt},
     process::Command as TokioCommand,
 };
 use tokio_util::sync::CancellationToken;
@@ -50,14 +56,19 @@ pub(super) enum ProcessScope<'a> {
         authority: ProcessAuthority,
         context: &'a RunContext,
     },
+    #[cfg(unix)]
     StartupEnvironment,
 }
 
 pub(super) enum ProcessSpawnError {
     Unauthorized,
+    #[cfg(unix)]
     Failed,
+    #[cfg(not(unix))]
+    UnsupportedPlatform,
 }
 
+#[cfg(unix)]
 pub(super) fn spawn_sanitized_process(
     mut command: TokioCommand,
     environment: Vec<(OsString, OsString)>,
@@ -74,12 +85,14 @@ pub(super) fn spawn_sanitized_process(
     command.spawn().map_err(|_| ProcessSpawnError::Failed)
 }
 
+#[cfg(unix)]
 enum ProcessWait {
     Exited(std::io::Result<std::process::ExitStatus>),
     Cancelled,
     TimedOut,
 }
 
+#[cfg(unix)]
 #[expect(
     clippy::too_many_lines,
     reason = "Process creation, cancellation, timeouts, output capture, and descendant cleanup share one bounded safety path."
@@ -667,4 +680,130 @@ pub(super) fn process_group_exists(process_group: u32) -> bool {
         return true;
     }
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+pub(super) fn spawn_sanitized_process(
+    _command: TokioCommand,
+    _environment: Vec<(OsString, OsString)>,
+    scope: ProcessScope<'_>,
+) -> Result<tokio::process::Child, ProcessSpawnError> {
+    match scope {
+        ProcessScope::Run { authority, context } if !authority.permits(context) => {
+            Err(ProcessSpawnError::Unauthorized)
+        }
+        _ => Err(ProcessSpawnError::UnsupportedPlatform),
+    }
+}
+
+#[cfg(not(unix))]
+pub(super) async fn run_bounded_process_with_output(
+    config: ProcessRunConfig,
+    context: &RunContext,
+    cancellation: CancellationToken,
+    _task_output: Option<shell::ShellTaskOutput>,
+) -> ToolOutcome {
+    if config
+        .stdin_data
+        .as_ref()
+        .is_some_and(|input| input.len() > config.max_input_bytes)
+    {
+        return ToolOutcome::Error {
+            code: "process_input_limit".into(),
+            message: "process input exceeds the configured limit".into(),
+        };
+    }
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    if !config.authority.permits(context) {
+        return ToolOutcome::Denied {
+            reason: "process execution is not authorized for this project".into(),
+        };
+    }
+    ToolOutcome::Error {
+        code: "unsupported_platform".into(),
+        message: "shell and hook process execution are unavailable on this platform".into(),
+    }
+}
+
+#[cfg(all(test, not(unix)))]
+mod unsupported_platform_tests {
+    use super::*;
+    use hull_core::{RunId, RunTarget, SeatId, TaskId};
+
+    #[tokio::test]
+    async fn unsupported_processes_preserve_scope_and_cancellation_without_starting() {
+        let project = ProjectId::new();
+        let context = RunContext {
+            run: RunId::new(),
+            owner: SeatId::new(),
+            target: RunTarget::Project {
+                project,
+                task: TaskId::new(),
+            },
+        };
+        let root = tempfile::tempdir().unwrap();
+        let config = |authority| ProcessRunConfig {
+            authority,
+            root: root.path().to_owned(),
+            executable: PathBuf::from("HULL_WINDOWS_PROCESS_MUST_NOT_RUN"),
+            fixed_args: Vec::new().into(),
+            stdin_data: None,
+            timeout: None,
+            environment: Vec::new(),
+            max_input_bytes: 0,
+            max_output_bytes: 0,
+            capture_error_output: false,
+        };
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        assert!(matches!(
+            run_bounded_process_with_output(
+                config(ProcessAuthority::Project(project)),
+                &context,
+                cancelled,
+                None,
+            )
+            .await,
+            ToolOutcome::Cancelled
+        ));
+        assert!(matches!(
+            run_bounded_process_with_output(
+                config(ProcessAuthority::Project(ProjectId::new())),
+                &context,
+                CancellationToken::new(),
+                None,
+            )
+            .await,
+            ToolOutcome::Denied { .. }
+        ));
+        assert!(matches!(
+            run_bounded_process_with_output(
+                config(ProcessAuthority::Project(project)),
+                &context,
+                CancellationToken::new(),
+                None,
+            )
+            .await,
+            ToolOutcome::Error { code, .. } if code == "unsupported_platform"
+        ));
+        for (authority, unauthorized) in [
+            (ProcessAuthority::Project(project), false),
+            (ProcessAuthority::Project(ProjectId::new()), true),
+            (ProcessAuthority::HostHook, true),
+        ] {
+            let result = spawn_sanitized_process(
+                TokioCommand::new("HULL_WINDOWS_PROCESS_MUST_NOT_RUN"),
+                Vec::new(),
+                ProcessScope::Run { authority, context: &context },
+            );
+            assert!(matches!(
+                (result, unauthorized),
+                (Err(ProcessSpawnError::Unauthorized), true)
+                    | (Err(ProcessSpawnError::UnsupportedPlatform), false)
+            ));
+        }
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
 }
