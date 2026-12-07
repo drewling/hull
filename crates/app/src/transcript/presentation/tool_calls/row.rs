@@ -183,6 +183,12 @@ pub(super) fn render_tool_call_row(
 
 pub(super) fn tool_call_status_icon(result: &ToolResult) -> gpui_kit::assets::IconName {
     match result.outcome() {
+        hull_core::ToolOutcome::Success { content }
+            if super::research_result_from_content(content)
+                .is_some_and(|research| research.summary.ends_with("unavailable")) =>
+        {
+            gpui_kit::assets::IconName::TriangleAlert
+        }
         hull_core::ToolOutcome::Success { .. } => gpui_kit::assets::IconName::Check,
         hull_core::ToolOutcome::Denied { .. } => gpui_kit::assets::IconName::X,
         hull_core::ToolOutcome::Cancelled => gpui_kit::assets::IconName::CircleX,

@@ -74,8 +74,17 @@ fn render_tool_call_card(
     } else {
         tool_name
     };
+    let research = match result.map(ToolResult::outcome) {
+        Some(hull_core::ToolOutcome::Success { content }) => research_result_from_content(content),
+        _ => None,
+    };
+    let unavailable = research
+        .as_ref()
+        .is_some_and(|research| research.summary.ends_with("unavailable"));
     let name = if let Some(details) = &file_details {
         details.title.clone()
+    } else if let Some(research) = &research {
+        research.summary.clone()
     } else if let Some(summary) = row::skill_call_title(call, result) {
         summary
     } else if let Some(host) = host_name {
@@ -84,6 +93,7 @@ fn render_tool_call_card(
         display_tool_name
     };
     let collapsed_success = !expanded
+        && !unavailable
         && matches!(
             result.map(ToolResult::outcome),
             Some(hull_core::ToolOutcome::Success { .. })
@@ -384,21 +394,17 @@ fn send_message_summary(
             }
         })
         .map(|value| clean_tool_text(value, 48))?;
-    let state = match (failure, queued_recipient, sent_recipient) {
-        (Some(reason), _, _) => Some(format!("Couldn't send: {reason}")),
-        (_, Some(_), _) => Some("Queued".to_owned()),
-        (_, _, Some(_)) => Some("Sent".to_owned()),
-        _ => None,
-    };
+    let state = failure.map(|reason| format!("Couldn't send: {reason}"));
+    let sent = queued_recipient.is_some() || sent_recipient.is_some();
     let excerpt = arguments
         .get("text")
         .and_then(serde_json::Value::as_str)
         .map(|value| clean_tool_text(value, 60))
         .map(|excerpt| format!("\"{excerpt}\""));
-    let title = match state.as_deref() {
-        Some("Queued") => format!("Queued (as last recorded) · {recipient}"),
-        Some("Sent") => format!("Sent (as last recorded) · {recipient}"),
-        _ => format!("Message to {recipient}"),
+    let title = if sent && state.is_none() {
+        format!("Sent to {recipient}")
+    } else {
+        format!("Message to {recipient}")
     };
     let preview = [state, excerpt]
         .into_iter()
