@@ -231,7 +231,14 @@ fn render_submit_action(
             })
             .unwrap_or(false);
         if should_close {
-            gpui_component::WindowExt::close_dialog(window, app);
+            let weak = weak.clone();
+            gpui_component::WindowExt::close_dialog_then(window, app, move |_, app| {
+                weak.update(app, |view, cx| {
+                    view.provider_profiles.route_management.leaving = None;
+                    cx.notify();
+                })
+                .ok();
+            });
         }
     })
 }

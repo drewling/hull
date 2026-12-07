@@ -86,8 +86,15 @@ async fn adding_a_basic_server_preserves_existing_configuration(cx: &mut gpui::T
     click(window, "Confirm add server");
     window
         .real_condition(&view, "server saved", |view, _| {
-            view.editor.is_none() && !view.busy
+            !view.busy && view.task.is_none()
         })
+        .await;
+    // The draft is cleared once the dialog has finished leaving.
+    window
+        .executor()
+        .advance_clock(*gpui_component::dialog::ANIMATION_DURATION);
+    window
+        .real_condition(&view, "draft cleared", |view, _| view.editor.is_none())
         .await;
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.path().join("mcp.json")).unwrap()).unwrap();
