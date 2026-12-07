@@ -208,7 +208,7 @@ impl SettingsView {
                     )
                     .child(
                         div()
-                            .w(px(56.0))
+                            .w(px(96.0))
                             .flex_shrink_0()
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)

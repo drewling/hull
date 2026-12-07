@@ -362,22 +362,24 @@ impl McpSettingsView {
                     }
                 }),
             )
-            .child(
-                action_button(
-                    format!("mcp-remove-{index}"),
-                    ActionVariant::Default,
-                    ActionSize::Small,
+            .when(!server.built_in, |row| {
+                row.child(
+                    action_button(
+                        format!("mcp-remove-{index}"),
+                        ActionVariant::Default,
+                        ActionSize::Small,
+                    )
+                    .label("Remove")
+                    .flex_shrink_0()
+                    .accessibility_label(format!("Remove {name}"))
+                    .disabled(self.busy || self.restart_required)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if !remove_context.is_cancelled() {
+                            view.confirm_remove(remove.clone(), window, cx);
+                        }
+                    })),
                 )
-                .label("Remove")
-                .flex_shrink_0()
-                .accessibility_label(format!("Remove {name}"))
-                .disabled(self.busy || self.restart_required)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if !remove_context.is_cancelled() {
-                        view.confirm_remove(remove.clone(), window, cx);
-                    }
-                })),
-            )
+            })
             .into_any_element()
     }
 }

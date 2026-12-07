@@ -214,25 +214,7 @@ impl AppShell {
                 self.close_palette(window, cx);
                 self.open_settings(window, cx);
             }
-            PaletteResultId::Command(
-                command @ (PaletteCommandId::OpenShortcuts
-                | PaletteCommandId::OpenProviders
-                | PaletteCommandId::OpenVoiceSettings
-                | PaletteCommandId::OpenSkills
-                | PaletteCommandId::OpenMcp
-                | PaletteCommandId::OpenTools
-                | PaletteCommandId::OpenAppearance),
-            ) => {
-                use crate::settings_view::SettingsPage;
-                let page = match command {
-                    PaletteCommandId::OpenShortcuts => SettingsPage::Shortcuts,
-                    PaletteCommandId::OpenProviders => SettingsPage::Providers,
-                    PaletteCommandId::OpenVoiceSettings => SettingsPage::Voice,
-                    PaletteCommandId::OpenSkills => SettingsPage::Skills,
-                    PaletteCommandId::OpenMcp => SettingsPage::Mcp,
-                    PaletteCommandId::OpenTools => SettingsPage::Tools,
-                    _ => SettingsPage::Appearance,
-                };
+            PaletteResultId::Command(PaletteCommandId::OpenSettingsPage(page)) => {
                 self.close_palette(window, cx);
                 self.open_settings(window, cx);
                 if let Some(settings) = self.settings_view.clone() {

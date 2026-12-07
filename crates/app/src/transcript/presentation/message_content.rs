@@ -89,7 +89,7 @@ pub(in crate::transcript) fn transcript_segments(text: &str) -> Vec<TranscriptSe
     segments
 }
 
-fn opening_fence(line: &str) -> Option<(u8, usize, Option<String>)> {
+pub(crate) fn opening_fence(line: &str) -> Option<(u8, usize, Option<String>)> {
     let line = line.trim_end_matches('\n').trim_end_matches('\r');
     let indentation = line.bytes().take_while(|byte| *byte == b' ').count();
     if indentation > 3 {
@@ -118,7 +118,7 @@ fn opening_fence(line: &str) -> Option<(u8, usize, Option<String>)> {
     Some((marker, fence_length, language))
 }
 
-fn closing_fence(line: &str, marker: u8, opening_length: usize) -> bool {
+pub(crate) fn closing_fence(line: &str, marker: u8, opening_length: usize) -> bool {
     let line = line.trim_end_matches('\n').trim_end_matches('\r');
     let indentation = line.bytes().take_while(|byte| *byte == b' ').count();
     if indentation > 3 {

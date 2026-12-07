@@ -100,19 +100,21 @@ fn looks_like_path(word: &str) -> bool {
 pub(crate) fn linkify_paths(text: &str) -> Cow<'_, str> {
     let mut output = String::with_capacity(text.len());
     let mut changed = false;
-    let mut fence: Option<&str> = None;
+    let mut fence: Option<(u8, usize)> = None;
     for line in text.split_inclusive('\n') {
-        let marker = line.trim_start();
-        let marker = ["```", "~~~"]
-            .into_iter()
-            .find(|mark| marker.starts_with(mark));
-        match (fence, marker) {
-            (None, Some(mark)) => fence = Some(mark),
-            (Some(open), Some(mark)) if open == mark => fence = None,
-            _ => {}
-        }
-        if fence.is_some() || marker.is_some() {
+        if let Some((marker, length)) = fence {
             output.push_str(line);
+            if crate::transcript::presentation::message_content::closing_fence(line, marker, length)
+            {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some((marker, length, _)) =
+            crate::transcript::presentation::message_content::opening_fence(line)
+        {
+            output.push_str(line);
+            fence = Some((marker, length));
             continue;
         }
         changed |= linkify_line(line, &mut output);
@@ -125,26 +127,73 @@ pub(crate) fn linkify_paths(text: &str) -> Cow<'_, str> {
 }
 
 fn linkify_line(line: &str, output: &mut String) -> bool {
-    let parts: Vec<&str> = line.split('`').collect();
+    let mut plain = String::new();
     let mut changed = false;
+    let mut remaining = line;
+    while let Some(start) = remaining.find('`') {
+        plain.push_str(&remaining[..start]);
+        let ticks = remaining[start..]
+            .bytes()
+            .take_while(|byte| *byte == b'`')
+            .count();
+        let delimiter = &remaining[start..start + ticks];
+        let after = &remaining[start + ticks..];
+        let Some(end) = closing_inline_code(after, delimiter) else {
+            plain.push_str(&remaining[start..]);
+            remaining = "";
+            break;
+        };
+        changed |= linkify_plain(&plain, output);
+        plain.clear();
+        let code = &after[..end];
+        if ticks == 1
+            && !code.contains('`')
+            && bracket_depth(&line[..start]) == 0
+            && looks_like_path(code.trim())
+        {
+            output.push_str(&format!(
+                "[{delimiter}{code}{delimiter}](<{}>)",
+                code.trim()
+            ));
+            changed = true;
+        } else {
+            output.push_str(delimiter);
+            output.push_str(code);
+            output.push_str(delimiter);
+        }
+        remaining = &after[end + ticks..];
+    }
+    plain.push_str(remaining);
+    changed | linkify_plain(&plain, output)
+}
+
+fn closing_inline_code(text: &str, delimiter: &str) -> Option<usize> {
+    let mut offset = 0;
+    while let Some(found) = text[offset..].find(delimiter) {
+        let index = offset + found;
+        let after = &text[index + delimiter.len()..];
+        if !after.starts_with('`') {
+            return Some(index);
+        }
+        offset = index + delimiter.len();
+    }
+    None
+}
+
+fn bracket_depth(text: &str) -> i32 {
+    text.bytes().fold(0, |depth, byte| match byte {
+        b'[' => depth + 1,
+        b']' => depth - 1,
+        _ => depth,
+    })
+}
+
+fn linkify_plain(line: &str, output: &mut String) -> bool {
     // Words inside `[link text]` stay as they are.
     let mut bracket_depth = 0_i32;
-    for (index, part) in parts.iter().enumerate() {
-        if index % 2 == 1 {
-            let closed = index + 1 < parts.len();
-            if closed && bracket_depth == 0 && looks_like_path(part.trim()) {
-                output.push_str(&format!("[`{part}`](<{}>)", part.trim()));
-                changed = true;
-            } else {
-                output.push('`');
-                output.push_str(part);
-                if closed {
-                    output.push('`');
-                }
-            }
-            continue;
-        }
-        let mut rest = *part;
+    let mut changed = false;
+    let mut rest = line;
+    while !rest.is_empty() {
         while !rest.is_empty() {
             let start = rest
                 .find(|c: char| !c.is_whitespace())
@@ -498,6 +547,10 @@ mod tests {
                 "```sh\nls a.rs\n```\nthen b.rs",
                 "```sh\nls a.rs\n```\nthen [b.rs](<b.rs>)",
             ),
+            (
+                "````\nsrc/main.rs\n````\nthen b.rs",
+                "````\nsrc/main.rs\n````\nthen [b.rs](<b.rs>)",
+            ),
         ] {
             assert_eq!(linkify_paths(input), expected);
         }
@@ -505,6 +558,9 @@ mod tests {
             "and/or e.g. 1/2 v1.2 Node.js example.com",
             "[a.rs](a.rs) https://x.dev/a.rs <b.rs>",
             "`let x = 1;` `ls src/a.rs` and an unclosed `src/a.rs",
+            "``src/main.rs`` and ```src/lib.rs```",
+            "[see `src/main.rs`](https://example.com)",
+            "````\nsrc/main.rs\n```\nstill code\n````",
             "```\nsrc/main.rs\n```\n~~~\ncat `pwd`/src/a.rs\n~~~\n",
             "[open the main.rs file](https://x.dev) github.com/drewling/hull",
         ] {

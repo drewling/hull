@@ -27,10 +27,10 @@ impl Runtime {
             .await
             .map_err(|_| RuntimeError::ShuttingDown)?;
         let directory = self.host_mcp_directory()?;
-        let registry = self
+        let saved_registry = self
             .blocking_call(move || read_registry(&directory))
-            .await
-            .map(crate::project_mcp_config::with_builtin_mcp_servers)?;
+            .await?;
+        let registry = crate::project_mcp_config::with_builtin_mcp_servers(saved_registry.clone());
         let host = self
             .inner
             .host_mcp
@@ -64,7 +64,12 @@ impl Runtime {
                 } else {
                     HostMcpRecordedStatus::NotObserved
                 };
-                summarize(name, &server, status)
+                summarize(
+                    name.clone(),
+                    &server,
+                    status,
+                    is_builtin(&name, &saved_registry),
+                )
             })
             .collect()
     }
@@ -278,6 +283,7 @@ fn summarize(
     name: String,
     server: &Value,
     status: HostMcpRecordedStatus,
+    built_in: bool,
 ) -> Result<HostMcpSummary, RuntimeError> {
     let present = |field| server.get(field).is_some_and(|value| !value.is_null());
     let transport = match server.get("type") {
@@ -290,6 +296,7 @@ fn summarize(
         name,
         transport,
         enabled: server_enabled(server),
+        built_in,
         status,
         revision: revision(server)?,
         fields: HostMcpFieldPresence {
@@ -301,6 +308,13 @@ fn summarize(
             headers: present("headers"),
         },
     })
+}
+
+fn is_builtin(name: &str, saved: &Registry) -> bool {
+    matches!(name, "computer-use" | "browser-use")
+        && saved
+            .get(name)
+            .is_none_or(|server| server.get("command").is_none() && server.get("url").is_none())
 }
 
 fn edited_server(
