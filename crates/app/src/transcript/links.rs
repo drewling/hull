@@ -129,6 +129,7 @@ pub(crate) fn linkify_paths(text: &str) -> Cow<'_, str> {
 fn linkify_line(line: &str, output: &mut String) -> bool {
     let mut plain = String::new();
     let mut changed = false;
+    let mut bracket_depth = 0_i32;
     let mut remaining = line;
     while let Some(start) = remaining.find('`') {
         plain.push_str(&remaining[..start]);
@@ -143,14 +144,10 @@ fn linkify_line(line: &str, output: &mut String) -> bool {
             remaining = "";
             break;
         };
-        changed |= linkify_plain(&plain, output);
+        changed |= linkify_plain(&plain, output, &mut bracket_depth);
         plain.clear();
         let code = &after[..end];
-        if ticks == 1
-            && !code.contains('`')
-            && bracket_depth(&line[..start]) == 0
-            && looks_like_path(code.trim())
-        {
+        if ticks == 1 && !code.contains('`') && bracket_depth == 0 && looks_like_path(code.trim()) {
             output.push_str(&format!(
                 "[{delimiter}{code}{delimiter}](<{}>)",
                 code.trim()
@@ -164,7 +161,7 @@ fn linkify_line(line: &str, output: &mut String) -> bool {
         remaining = &after[end + ticks..];
     }
     plain.push_str(remaining);
-    changed | linkify_plain(&plain, output)
+    changed | linkify_plain(&plain, output, &mut bracket_depth)
 }
 
 fn closing_inline_code(text: &str, delimiter: &str) -> Option<usize> {
@@ -180,17 +177,8 @@ fn closing_inline_code(text: &str, delimiter: &str) -> Option<usize> {
     None
 }
 
-fn bracket_depth(text: &str) -> i32 {
-    text.bytes().fold(0, |depth, byte| match byte {
-        b'[' => depth + 1,
-        b']' => depth - 1,
-        _ => depth,
-    })
-}
-
-fn linkify_plain(line: &str, output: &mut String) -> bool {
+fn linkify_plain(line: &str, output: &mut String, bracket_depth: &mut i32) -> bool {
     // Words inside `[link text]` stay as they are.
-    let mut bracket_depth = 0_i32;
     let mut changed = false;
     let mut rest = line;
     while !rest.is_empty() {
@@ -203,8 +191,8 @@ fn linkify_plain(line: &str, output: &mut String) -> bool {
             let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
             let (word, tail) = rest.split_at(end);
             rest = tail;
-            let inside_link_text = bracket_depth > 0;
-            bracket_depth += word.matches('[').count() as i32 - word.matches(']').count() as i32;
+            let inside_link_text = *bracket_depth > 0;
+            *bracket_depth += word.matches('[').count() as i32 - word.matches(']').count() as i32;
             let leading = word.len() - word.trim_start_matches(['(', '"', '\'', '*', '_']).len();
             let core = word[leading..]
                 .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'', '*', '_']);
@@ -551,6 +539,7 @@ mod tests {
                 "````\nsrc/main.rs\n````\nthen b.rs",
                 "````\nsrc/main.rs\n````\nthen [b.rs](<b.rs>)",
             ),
+            ("é `a.rs` `b.rs`", "é [`a.rs`](<a.rs>) [`b.rs`](<b.rs>)"),
         ] {
             assert_eq!(linkify_paths(input), expected);
         }
@@ -560,6 +549,7 @@ mod tests {
             "`let x = 1;` `ls src/a.rs` and an unclosed `src/a.rs",
             "``src/main.rs`` and ```src/lib.rs```",
             "[see `src/main.rs`](https://example.com)",
+            "[see `src/main.rs` file.rs here](https://example.com)",
             "````\nsrc/main.rs\n```\nstill code\n````",
             "```\nsrc/main.rs\n```\n~~~\ncat `pwd`/src/a.rs\n~~~\n",
             "[open the main.rs file](https://x.dev) github.com/drewling/hull",

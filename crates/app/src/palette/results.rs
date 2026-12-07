@@ -131,12 +131,7 @@ pub fn app_palette_results(
     let selected_seat =
         selected_seat_id.and_then(|id| snapshot.seats.iter().find(|seat| seat.seat == id));
     let no_project = snapshot.project_name.is_none();
-    let runtime_unavailable = Availability::Unavailable(if no_project {
-        NO_PROJECT_REASON.to_owned()
-    } else {
-        "Connect Hull to use actions".to_owned()
-    });
-    let mut results = action_results(&runtime_unavailable, no_project);
+    let mut results = action_results(no_project);
     results.extend(project_actions());
     results.extend(navigation_actions(
         snapshot,
@@ -281,8 +276,7 @@ pub(crate) fn append_prompt_command_diagnostics(
     results.push(result);
 }
 
-fn action_results(runtime_unavailable: &Availability, no_project: bool) -> Vec<PaletteResult> {
-    let project_unavailable = || Availability::Unavailable(NO_PROJECT_REASON.to_owned());
+fn action_results(no_project: bool) -> Vec<PaletteResult> {
     vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::NewWork),
@@ -311,18 +305,10 @@ fn action_results(runtime_unavailable: &Availability, no_project: bool) -> Vec<P
             PaletteResultId::Command(PaletteCommandId::StopWork),
             "Actions",
             "Stop work…".to_owned(),
-            if no_project {
-                NO_PROJECT_REASON.to_owned()
-            } else {
-                "Stop the open seat's current run".to_owned()
-            },
+            "Stop the open chat's current run".to_owned(),
             &["cancel", "terminate"],
             None,
-            if no_project {
-                project_unavailable()
-            } else {
-                runtime_unavailable.clone()
-            },
+            Availability::Available,
         ),
     ]
 }
@@ -391,11 +377,7 @@ fn palette_navigation_actions(no_project: bool) -> Vec<PaletteResult> {
             },
             &["routines", "automations", "schedule"],
             None,
-            if no_project {
-                Availability::Unavailable(NO_PROJECT_REASON.to_owned())
-            } else {
-                Availability::Available
-            },
+            Availability::Available,
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ToggleAway),
@@ -470,11 +452,7 @@ fn palette_project_actions(
             },
             &["seats", "roster"],
             None,
-            if no_project {
-                Availability::Unavailable(NO_PROJECT_REASON.to_owned())
-            } else {
-                Availability::Available
-            },
+            Availability::Available,
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ToggleSidebar),
