@@ -434,6 +434,8 @@ impl McpSession {
     ///
     /// This hook is for local lifecycle observation only. It receives no call or argument data.
     ///
+    /// Images come back beside the result as `(media type, bytes)` for the caller to store.
+    ///
     /// # Errors
     /// Returns an error when validation fails before dispatch, or [`McpError::CallFailed`] when the
     /// transport outcome is unknown after dispatch.
@@ -442,7 +444,7 @@ impl McpSession {
         call: &McpCall,
         cancellation: &CancellationToken,
         on_dispatch: F,
-    ) -> Result<ToolResult, McpError>
+    ) -> Result<(ToolResult, Vec<(String, Vec<u8>)>), McpError>
     where
         F: FnOnce() -> G + Send,
         G: Send,
@@ -505,20 +507,24 @@ impl McpSession {
                 "server returned a non-final tool response".into(),
             ));
         };
-        let mut content = response
-            .content
-            .iter()
-            .map(|block| {
-                if let Some(text) = block.as_text() {
-                    text.text.clone()
-                } else if let Some(image) = block.as_image() {
-                    format!("[image: {}]", image.mime_type)
-                } else {
-                    serde_json::to_string(block)
-                        .unwrap_or_else(|_| "[unserializable MCP content]".into())
+        let mut images = Vec::new();
+        let mut content = Vec::new();
+        for block in &response.content {
+            if let Some(text) = block.as_text() {
+                content.push(text.text.clone());
+            } else if let Some(image) = block.as_image() {
+                use base64::Engine as _;
+                match base64::engine::general_purpose::STANDARD.decode(&image.data) {
+                    Ok(bytes) => images.push((image.mime_type.clone(), bytes)),
+                    Err(_) => content.push(format!("[invalid {} image]", image.mime_type)),
                 }
-            })
-            .collect::<Vec<_>>();
+            } else {
+                content.push(
+                    serde_json::to_string(block)
+                        .unwrap_or_else(|_| "[unserializable MCP content]".into()),
+                );
+            }
+        }
         // Structured results can hold handles (such as a capture id) the text leaves out; keep
         // them, minus strings the text already carries.
         if let Some(serde_json::Value::Object(mut fields)) = response.structured_content.clone() {
@@ -541,7 +547,7 @@ impl McpSession {
                     .collect(),
             }
         };
-        Ok(ToolResult::new(call.call.id(), outcome))
+        Ok((ToolResult::new(call.call.id(), outcome), images))
     }
 
     /// The one pre-dispatch check: cancelled, closed or past the deadline.

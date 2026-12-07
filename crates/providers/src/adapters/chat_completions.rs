@@ -5,8 +5,8 @@
 use super::{
     CredentialSource,
     shared::{
-        SseResponseStream, checked_response, send_cancellable, tool_result_text, wire_tool_name,
-        wire_tool_names,
+        SseResponseStream, checked_response, send_cancellable, tool_result_images,
+        tool_result_text, wire_tool_name, wire_tool_names,
     },
 };
 use crate::{
@@ -205,7 +205,7 @@ impl Provider for ChatCompletionsAdapter {
     }
 }
 
-fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
+pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
     let mut provider_ids = BTreeMap::new();
     let mut messages = Vec::new();
     for message in request.messages() {
@@ -213,6 +213,7 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
         let mut content = Vec::new();
         let mut has_media = false;
         let mut tool_calls = Vec::new();
+        let mut tool_images = Vec::new();
         for block in message.content() {
             match block {
                 ContentBlock::Text { text: part } => {
@@ -269,8 +270,17 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
                             .ok_or(ProviderError::InvalidRequest)?,
                         "content": tool_result_text(result.outcome()),
                     }));
+                    // Tool messages carry text only, so images follow in one user message.
+                    for artifact in tool_result_images(result.outcome()) {
+                        let (media_type, bytes) = request.image(artifact)?;
+                        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                        tool_images.push(json!({"type":"image_url", "image_url":{"url":format!("data:{media_type};base64,{data}")}}));
+                    }
                 }
             }
+        }
+        if !tool_images.is_empty() {
+            messages.push(json!({"role": "user", "content": tool_images}));
         }
         let role = match message.role() {
             Role::System => "system",

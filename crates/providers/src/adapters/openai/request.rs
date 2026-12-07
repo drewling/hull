@@ -2,7 +2,7 @@ use base64::Engine as _;
 
 use super::{
     BTreeMap, BTreeSet, ContentBlock, ProviderError, ProviderRequest, Role, Value, json,
-    tool_result_text, wire_tool_name, wire_tool_names,
+    tool_result_images, tool_result_text, wire_tool_name, wire_tool_names,
 };
 
 pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {
@@ -128,10 +128,23 @@ fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, Pr
                         .get(&result.call_id())
                         .cloned()
                         .ok_or(ProviderError::InvalidRequest)?;
+                    let mut output = vec![
+                        json!({"type": "input_text", "text": tool_result_text(result.outcome())}),
+                    ];
+                    for artifact in tool_result_images(result.outcome()) {
+                        let (media_type, bytes) = request.image(artifact)?;
+                        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                        output.push(json!({"type": "input_image", "image_url": format!("data:{media_type};base64,{data}")}));
+                    }
+                    let output = if output.len() == 1 {
+                        output[0]["text"].clone()
+                    } else {
+                        json!(output)
+                    };
                     input.push(json!({
                         "type": "function_call_output",
                         "call_id": call_id,
-                        "output": tool_result_text(result.outcome()),
+                        "output": output,
                     }));
                 }
             }

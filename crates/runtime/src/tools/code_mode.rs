@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hull_core::{ProviderCallId, ToolCall, ToolCallId, ToolOutcome, ToolSchema};
+use hull_core::{ContentBlock, ProviderCallId, ToolCall, ToolCallId, ToolOutcome, ToolSchema};
 use rquickjs::{CatchResultExt, Context, Function, Promise, Runtime as JsRuntime};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -18,7 +18,8 @@ const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_SCRIPT_BYTES: usize = 64 * 1024;
 const MAX_CALLS: usize = 32;
 const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(60);
+/// Longer than one MCP call (120 s), so a slow call reports its own result.
+const TIMEOUT: Duration = Duration::from_secs(180);
 
 const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments), which returns the tool result object. Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. Calls use the same authorization and hooks as direct calls. Ask, complete and answer decisions must be called directly.";
 
@@ -151,11 +152,15 @@ pub(super) async fn execute(
         result = tokio::time::timeout(TIMEOUT, worker) => result,
     };
     match result {
-        Ok(Ok((Ok(output), calls))) if !cancellation.is_cancelled() => {
-            tool_success(format!("{output}\nTool calls:\n{calls}"))
+        Ok(Ok((Ok(output), calls, image))) if !cancellation.is_cancelled() => {
+            let mut outcome = tool_success(format!("{output}\nTool calls:\n{calls}"));
+            if let (ToolOutcome::Success { content }, Some(image)) = (&mut outcome, image) {
+                content.push(image);
+            }
+            outcome
         }
         _ if cancellation.is_cancelled() => ToolOutcome::Cancelled,
-        Ok(Ok((Err(error), calls))) => {
+        Ok(Ok((Err(error), calls, _))) => {
             let detail: String = error.chars().take(512).collect();
             tool_error(
                 "code_mode_failed",
@@ -177,7 +182,7 @@ fn run_worker(
     input: (String, Vec<String>),
     cancellation: CancellationToken,
     native_search: Option<NativeSearchContext>,
-) -> (Result<String, String>, String) {
+) -> (Result<String, String>, String, Option<ContentBlock>) {
     let (code, mut names) = input;
     names.retain(|name| {
         !matches!(
@@ -190,6 +195,9 @@ fn run_worker(
     let count = AtomicUsize::new(0);
     let calls = Rc::new(RefCell::new(Vec::new()));
     let call_log = calls.clone();
+    // ponytail: only the latest nested image reaches the model; keep all if scripts need several.
+    let image = Rc::new(RefCell::new(None));
+    let latest_image = image.clone();
     let result = run(
         &code,
         &names,
@@ -222,12 +230,18 @@ fn run_worker(
                     None
                 },
             ));
-            let status = result.as_ref().map_or("unknown", |(_, status)| *status);
+            let status = result.as_ref().map_or("unknown", |(_, status, _)| *status);
             call_log.borrow_mut().push(format!("{name}: {status}"));
-            result.map(|(output, _)| output)
+            result.map(|(output, _, nested)| {
+                if nested.is_some() {
+                    *latest_image.borrow_mut() = nested;
+                }
+                output
+            })
         },
     );
-    (result, calls.borrow().join("\n"))
+    let image = image.take();
+    (result, calls.borrow().join("\n"), image)
 }
 
 async fn invoke(
@@ -236,7 +250,7 @@ async fn invoke(
     input: (String, String),
     cancellation: CancellationToken,
     native_search: Option<NativeSearchContext>,
-) -> Result<(String, &'static str), String> {
+) -> Result<(String, &'static str, Option<ContentBlock>), String> {
     let state = context.code_mode.take().ok_or("code mode unavailable")?;
     let arguments = serde_json::from_str(&input.1).map_err(|error| error.to_string())?;
     let call = ToolCall::new(ToolCallId::new(), input.0, arguments)
@@ -291,8 +305,15 @@ async fn invoke(
         ToolOutcome::Denied { .. } => "denied",
         ToolOutcome::Cancelled => "cancelled",
     };
+    let image = match outcome {
+        ToolOutcome::Success { content } => content
+            .iter()
+            .rfind(|block| matches!(block, ContentBlock::Image { .. }))
+            .cloned(),
+        _ => None,
+    };
     serde_json::to_string(outcome)
-        .map(|output| (output, status))
+        .map(|output| (output, status, image))
         .map_err(|error| error.to_string())
 }
 

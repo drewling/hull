@@ -1,6 +1,6 @@
 use super::{
     AuthError, CredentialSource, OpenAiSiwcSessionManager, Secret,
-    shared::{tool_result_text, wire_tool_name, wire_tool_names},
+    shared::{tool_result_images, tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
     FailureKind, Provider, ProviderError, ProviderFuture, ProviderId, ProviderRequest,

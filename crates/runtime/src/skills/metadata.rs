@@ -72,22 +72,44 @@ pub(super) fn read_frontmatter(
         return Err(MetadataReadError::MissingFrontmatter);
     };
     let definition_hash = ContentHash::sha256(content.as_bytes());
-    let frontmatter =
-        serde_yaml_ng::from_str(yaml).map_err(|error| MetadataReadError::Invalid {
-            name: recover_name(yaml),
+    let frontmatter = match serde_yaml_ng::from_str(yaml) {
+        Ok(frontmatter) => frontmatter,
+        // Claude Code reads unquoted values such as `description: Modes: (1) ...`, so do the same.
+        Err(error) => plain_frontmatter(yaml).ok_or_else(|| MetadataReadError::Invalid {
+            name: plain_value(yaml, "name")
+                .filter(|name| valid_name(name))
+                .map(str::to_owned),
             line: error
                 .location()
                 .map(|location| location.line().saturating_add(1)),
-        })?;
+        })?,
+    };
     Ok((frontmatter, definition_hash))
 }
 
-fn recover_name(yaml: &str) -> Option<String> {
-    let name = yaml.lines().find_map(|line| {
-        let (key, value) = line.split_once(':')?;
-        (key.trim() == "name").then(|| value.trim().trim_matches(['"', '\'']))
-    })?;
-    valid_name(name).then(|| name.to_owned())
+fn plain_value<'a>(yaml: &'a str, key: &str) -> Option<&'a str> {
+    yaml.lines().find_map(|line| {
+        let (candidate, value) = line.split_once(':')?;
+        let value = value.trim();
+        let unquoted = ['"', '\'']
+            .into_iter()
+            .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote));
+        (candidate == key).then(|| unquoted.unwrap_or(value))
+    })
+}
+
+/// Reads one-line `key: value` frontmatter that strict YAML rejects.
+fn plain_frontmatter(yaml: &str) -> Option<Frontmatter> {
+    let description = plain_value(yaml, "description")?;
+    // A flow list or map that fails to parse is broken, not plain text.
+    if description.starts_with(['[', '{']) {
+        return None;
+    }
+    Some(Frontmatter {
+        name: Some(plain_value(yaml, "name")?.to_owned()),
+        description: Some(description.to_owned()),
+        disable_model_invocation: plain_value(yaml, "disable-model-invocation") == Some("true"),
+    })
 }
 
 pub(super) fn read_skill_body(
@@ -170,4 +192,24 @@ pub(super) fn valid_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
         && !name.starts_with('-')
         && !name.ends_with('-')
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unquoted_colon_in_description_still_loads() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let path = directory.path().join("SKILL.md");
+        std::fs::write(
+            &path,
+            "---\nname: rory\ndescription: Four modes: (1) reframe \"this\"\n---\nbody",
+        )
+        .unwrap();
+        let (frontmatter, _) = super::read_frontmatter(&path).unwrap();
+        assert_eq!(frontmatter.name.as_deref(), Some("rory"));
+        assert_eq!(
+            frontmatter.description.as_deref(),
+            Some("Four modes: (1) reframe \"this\"")
+        );
+    }
 }

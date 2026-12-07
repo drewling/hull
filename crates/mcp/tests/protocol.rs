@@ -145,10 +145,15 @@ async fn stdio_connects_and_invokes_one_tool() {
     assert!(matches!(error, hull_mcp::McpError::Caused { context, .. }
         if matches!(*context, hull_mcp::McpError::DeadlineBeforeDispatch)));
     assert_eq!(log_lines(&call_log), 0);
-    let result = session
+    let (result, images) = session
         .invoke_with_dispatch_hook(&call, &CancellationToken::new(), || ())
         .await
         .unwrap();
+    // Images come back as bytes for the runtime to store.
+    assert_eq!(
+        images,
+        vec![("image/png".to_string(), b"\x89PNG\r\n".to_vec())]
+    );
     // Structured fields reach the model once; the echoed text is not repeated.
     assert_eq!(
         result.outcome(),

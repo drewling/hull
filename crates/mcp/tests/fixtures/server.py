@@ -67,7 +67,9 @@ def dispatch(message):
         if text == "rendezvous":
             RENDEZVOUS.wait(timeout=10)
         return {"jsonrpc": "2.0", "id": request_id, "result": {
-            "content": [{"type": "text", "text": text}], "isError": False,
+            "content": [{"type": "text", "text": text},
+                        {"type": "image", "data": "iVBORw0K", "mimeType": "image/png"}],
+            "isError": False,
             "structuredContent": {"echo": text, "capture_id": "capture-1"}
         }}
     if request_id is None:

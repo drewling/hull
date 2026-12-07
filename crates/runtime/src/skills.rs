@@ -230,7 +230,7 @@ impl SkillRegistry {
     fn from_candidates(
         candidates: Vec<Candidate>,
         disabled: &[SkillDefinitionIdentity],
-        mut diagnostics: Vec<SkillDiagnostic>,
+        diagnostics: Vec<SkillDiagnostic>,
         invalid_definition_names: Vec<String>,
     ) -> Self {
         let definitions = candidates
@@ -251,16 +251,8 @@ impl SkillRegistry {
         for candidate in candidates {
             let name = candidate.metadata.name.clone();
             if let Some(existing) = chosen.get_mut(&name) {
-                existing
-                    .shadowed_sources
-                    .push(candidate.metadata.source.clone());
-                diagnostics.push(SkillDiagnostic {
-                    source: candidate.metadata.source,
-                    message: format!(
-                        "duplicate skill `{name}` is shadowed by a higher-priority source"
-                    ),
-                    kind: SkillDiagnosticKind::Definition,
-                });
+                // The same skill installed in two places is normal, not an error.
+                existing.shadowed_sources.push(candidate.metadata.source);
             } else {
                 chosen.insert(name, candidate.metadata);
             }
