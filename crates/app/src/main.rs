@@ -82,9 +82,15 @@ fn init_diagnostics() {
 
 extern "C" fn report_sigterm(_: libc::c_int) {
     const MESSAGE: &[u8] = b"hull: received SIGTERM\n";
-    // SAFETY: write and _exit are async-signal-safe and the message is static.
+    // SAFETY: write, getpgrp, getpid, kill and _exit are async-signal-safe and the message is
+    // static.
     unsafe {
         libc::write(libc::STDERR_FILENO, MESSAGE.as_ptr().cast(), MESSAGE.len());
+        // MCP servers share a launched Hull's process group. A server stuck in a call ignores
+        // the closed pipe, so end the whole group, Hull included, rather than orphan it.
+        if libc::getpgrp() == libc::getpid() {
+            libc::kill(0, libc::SIGKILL);
+        }
         libc::_exit(128 + libc::SIGTERM);
     }
 }
