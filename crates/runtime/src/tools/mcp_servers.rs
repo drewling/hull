@@ -1,0 +1,208 @@
+//! Agent access to the host MCP registry that Settings manages.
+
+use super::{invalid_tool_arguments, schema as tool_schema, tool_error, tool_success};
+use crate::{
+    HostMcpEdit, HostMcpRecordedStatus, HostMcpSummary, HostMcpTransport, McpFieldChange, Runtime,
+    RuntimeError,
+};
+use hull_core::{ToolCall, ToolOutcome, ToolSchema};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+pub(crate) const TOOL_NAME: &str = "mcp_servers";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    List,
+    Add,
+    SetEnabled,
+    Remove,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Arguments {
+    action: Action,
+    name: Option<String>,
+    transport: Option<String>,
+    command: Option<String>,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+    cwd: Option<String>,
+    url: Option<String>,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+    enabled: Option<bool>,
+    revision: Option<String>,
+}
+
+pub(crate) fn schema() -> ToolSchema {
+    let text =
+        |description: &str| serde_json::json!({"type": "string", "description": description});
+    let map = |description: &str| serde_json::json!({"type": "object", "description": description});
+    tool_schema(
+        TOOL_NAME,
+        serde_json::json!({
+            "type": "object",
+            "description": "List and manage the MCP servers Hull shares with every agent (the same list as Settings > MCP). `list` returns each server's name, transport, enabled flag, connection status and revision; configured values are never shown. `add` saves a new stdio server (command, args, env, optional cwd) or HTTP server (url, headers) and connects it; its tools then become available to every agent through code_mode. `set_enabled` and `remove` need the revision from the latest `list`. Tool arguments are kept in the transcript: stdio servers already inherit the user's login-shell environment, so do not copy secrets into env; ${VAR} references are not expanded and are rejected. An HTTP server whose status is needs_sign_in must be signed in from Settings > MCP.",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "add", "set_enabled", "remove"]},
+                "name": text("Server name. Required except for list."),
+                "transport": {"type": "string", "enum": ["stdio", "http"], "description": "Required for add."},
+                "command": text("stdio: program to run."),
+                "args": {"type": "array", "items": {"type": "string"}, "description": "stdio: program arguments."},
+                "env": map("stdio: environment variables, string values."),
+                "cwd": text("stdio: absolute working directory. Defaults to Hull's data folder."),
+                "url": text("http: server URL."),
+                "headers": map("http: request headers, string values."),
+                "enabled": {"type": "boolean", "description": "add: defaults to true. Required for set_enabled."},
+                "revision": text("set_enabled and remove: revision from the latest list.")
+            },
+            "required": ["action"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) async fn execute(runtime: &Runtime, call: &ToolCall) -> ToolOutcome {
+    let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
+        return invalid_tool_arguments();
+    };
+    let result = match arguments.action {
+        Action::List => return list(runtime, None).await,
+        Action::Add => add(runtime, arguments).await,
+        Action::SetEnabled => match (arguments.name, arguments.enabled, arguments.revision) {
+            (Some(name), Some(enabled), Some(revision)) => runtime
+                .set_host_mcp_enabled(name.clone(), enabled, revision)
+                .await
+                .map(|()| Some(name)),
+            _ => return invalid_tool_arguments(),
+        },
+        Action::Remove => match (arguments.name, arguments.revision) {
+            (Some(name), Some(revision)) => runtime
+                .remove_host_mcp_server(name, revision)
+                .await
+                .map(|()| None),
+            _ => return invalid_tool_arguments(),
+        },
+    };
+    match result {
+        Ok(Some(name)) => list(runtime, Some(&name)).await,
+        Ok(None) => tool_success("Removed.".into()),
+        Err(error) => failure(&error),
+    }
+}
+
+async fn add(runtime: &Runtime, arguments: Arguments) -> Result<Option<String>, RuntimeError> {
+    let (Some(name), Some(transport)) = (arguments.name, arguments.transport) else {
+        return Err(RuntimeError::InvalidToolRegistration);
+    };
+    let (transport, cwd) = match (transport.as_str(), arguments.cwd) {
+        ("stdio", Some(cwd)) => (HostMcpTransport::Stdio, Some(cwd)),
+        ("stdio", None) => (
+            HostMcpTransport::Stdio,
+            Some(
+                runtime
+                    .host_mcp_directory()?
+                    .to_str()
+                    .ok_or(RuntimeError::InvalidToolRegistration)?
+                    .to_owned(),
+            ),
+        ),
+        ("http", cwd) => (HostMcpTransport::Http, cwd),
+        _ => return Err(RuntimeError::InvalidToolRegistration),
+    };
+    let set =
+        |value: Option<String>| value.map_or(McpFieldChange::Preserve, McpFieldChange::Replace);
+    let edit = HostMcpEdit {
+        transport,
+        command: set(arguments.command),
+        args: non_empty(arguments.args),
+        cwd: set(cwd),
+        endpoint: set(arguments.url),
+        env: non_empty(arguments.env),
+        headers: non_empty(arguments.headers),
+        enabled: arguments.enabled.unwrap_or(true),
+    };
+    runtime
+        .save_host_mcp_server(None, name.clone(), edit, None)
+        .await
+        .map(|()| Some(name))
+}
+
+fn non_empty<T: Default + PartialEq>(value: T) -> McpFieldChange<T> {
+    if value == T::default() {
+        McpFieldChange::Preserve
+    } else {
+        McpFieldChange::Replace(value)
+    }
+}
+
+async fn list(runtime: &Runtime, only: Option<&str>) -> ToolOutcome {
+    match runtime.host_mcp_servers().await {
+        Ok(servers) => {
+            let rows = servers
+                .iter()
+                .filter(|server| only.is_none_or(|name| server.name == name))
+                .map(summary_json)
+                .collect::<Vec<_>>();
+            tool_success(serde_json::Value::Array(rows).to_string())
+        }
+        Err(error) => failure(&error),
+    }
+}
+
+fn summary_json(server: &HostMcpSummary) -> serde_json::Value {
+    let fields = server.fields;
+    let configured = [
+        ("command", fields.command),
+        ("args", fields.args),
+        ("cwd", fields.cwd),
+        ("url", fields.endpoint),
+        ("env", fields.env),
+        ("headers", fields.headers),
+    ]
+    .into_iter()
+    .filter_map(|(field, present)| present.then_some(field))
+    .collect::<Vec<_>>();
+    serde_json::json!({
+        "name": server.name,
+        "transport": match server.transport {
+            HostMcpTransport::Stdio => "stdio",
+            HostMcpTransport::Http => "http",
+            HostMcpTransport::Unknown => "unknown",
+        },
+        "enabled": server.enabled,
+        "status": match server.status {
+            HostMcpRecordedStatus::NotObserved => "not_connected",
+            HostMcpRecordedStatus::Registered => "connected",
+            HostMcpRecordedStatus::Skipped => "failed",
+            HostMcpRecordedStatus::NeedsSignIn => "needs_sign_in",
+        },
+        "revision": server.revision,
+        "configured": configured,
+    })
+}
+
+fn failure(error: &RuntimeError) -> ToolOutcome {
+    match error {
+        RuntimeError::McpRegistryChanged => tool_error(
+            "mcp_registry_changed",
+            "A server with that name already exists, or it changed since it was listed. List the servers and use the current name and revision.",
+        ),
+        RuntimeError::InvalidToolRegistration => tool_error(
+            "invalid_mcp_server",
+            "The request or server settings are invalid. add needs a name and transport; stdio needs a command and an existing absolute cwd; http needs an http(s) url; the two cannot be mixed; ${VAR} references are not supported. Nothing was changed.",
+        ),
+        RuntimeError::McpSavedRefreshFailed | RuntimeError::McpRefreshUnavailable => {
+            tool_error("mcp_refresh_failed", error.to_string())
+        }
+        _ => tool_error(
+            "mcp_servers_failed",
+            "The MCP servers could not be read or changed.",
+        ),
+    }
+}
