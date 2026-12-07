@@ -54,14 +54,296 @@ pub(super) fn web_search_rows(
 use super::SettingsView;
 use crate::components::settings_section;
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, META_SIZE, SETTINGS_ROW_META_LINE_HEIGHT, spacing,
+    ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, SETTINGS_ROW_META_LINE_HEIGHT,
+    SETTINGS_ROW_TEXT_GAP, spacing,
 };
 
-const HEADING_SIZE: f32 = 16.0;
-const LINE_HEIGHT: f32 = 20.0;
-const COLUMN_WIDTH: f32 = 248.0;
-const FILES_COLUMN_WIDTH: f32 = 240.0;
-const CONTENT_WIDTH: f32 = 496.0;
+const ROW_MIN_HEIGHT: f32 = 52.0;
+const KEY_INPUT_WIDTH: f32 = 220.0;
+
+/// Built-in tools by group, in display order: runtime name, title, one-line summary.
+/// ponytail: a tool missing here still shows, under Other, by its runtime name.
+/// Runtime name, title, one-line summary.
+type ToolEntry = (&'static str, &'static str, &'static str);
+
+const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
+    (
+        "Files and shell",
+        &[
+            (
+                "project.read_file",
+                "Read file",
+                "Read a project file, or one page of a large one.",
+            ),
+            (
+                "project.write_file",
+                "Write file",
+                "Create a file or replace its contents.",
+            ),
+            (
+                "project.edit",
+                "Edit file",
+                "Replace exact text in a file it has read.",
+            ),
+            (
+                "project.apply_patch",
+                "Apply patch",
+                "Change several files in one patch.",
+            ),
+            (
+                "project.grep",
+                "Search file contents",
+                "Find text or patterns across project files.",
+            ),
+            (
+                "project.glob",
+                "Find files",
+                "List files whose paths match a pattern.",
+            ),
+            (
+                "project.list_dir",
+                "List folder",
+                "Show what a folder contains.",
+            ),
+            (
+                "shell",
+                "Shell",
+                "Run a command in the seat’s working folder.",
+            ),
+        ],
+    ),
+    (
+        "Web",
+        &[
+            (
+                "web_search",
+                "Web search",
+                "Search the web with the model’s own search or your keys.",
+            ),
+            ("web_fetch", "Fetch page", "Read a web page as text."),
+        ],
+    ),
+    (
+        "Skills, MCP and memory",
+        &[
+            (
+                "skill",
+                "Use skill",
+                "Load a skill’s instructions when a task calls for it.",
+            ),
+            (
+                "github_skill_install",
+                "Install skill from GitHub",
+                "Add a skill from a GitHub repository. Turned on in Skills.",
+            ),
+            (
+                "mcp_servers",
+                "Manage MCP servers",
+                "Add, change or remove the MCP servers every seat shares.",
+            ),
+            (
+                "code_mode",
+                "Code mode",
+                "Call and chain MCP tools from a short script.",
+            ),
+            (
+                "todo",
+                "To-do list",
+                "Keep a checklist for the current task.",
+            ),
+            (
+                "search_chat_history",
+                "Search chat history",
+                "Find past messages, including cleared history.",
+            ),
+        ],
+    ),
+    (
+        "Team",
+        &[
+            (
+                "send_message",
+                "Send message",
+                "Message another seat or a project lead.",
+            ),
+            (
+                "project.ask_user",
+                "Ask you",
+                "Ask you a question and wait for your answer.",
+            ),
+            (
+                "answer_decision",
+                "Answer for you",
+                "Make an ordinary decision for you while you’re Away.",
+            ),
+            (
+                "list_projects",
+                "List projects",
+                "See your projects and their leads.",
+            ),
+            (
+                "project.list_seats",
+                "List seats",
+                "See the seats in a project.",
+            ),
+            (
+                "project.create_seat",
+                "Add seat",
+                "Create a seat with a role and first instructions.",
+            ),
+            (
+                "project.rename_seat",
+                "Rename seat",
+                "Give a seat a new name.",
+            ),
+            (
+                "project.create_pod",
+                "Add pod",
+                "Create a pod to group seats.",
+            ),
+            ("project.rename_pod", "Rename pod", "Give a pod a new name."),
+            (
+                "project.set_seat_pod",
+                "Move seat",
+                "Put a seat in a pod or take it out.",
+            ),
+            (
+                "project.set_working_directory",
+                "Set working folder",
+                "Choose the project folder a seat works in.",
+            ),
+            (
+                "project.update_lead_seat_instructions",
+                "Update own instructions",
+                "Rewrite the seat’s standing instruction file.",
+            ),
+        ],
+    ),
+    (
+        "Work and routines",
+        &[
+            (
+                "project.list_active_work",
+                "Active work",
+                "See what each seat is working on.",
+            ),
+            (
+                "project.read_task_result",
+                "Read task result",
+                "Read the latest result of a task.",
+            ),
+            (
+                "project.read_work_outcome",
+                "Read work outcome",
+                "Read how a piece of work ended.",
+            ),
+            (
+                "project.create_mission",
+                "Start mission",
+                "Set a larger goal for the team.",
+            ),
+            (
+                "project.list_missions",
+                "List missions",
+                "See the project’s missions.",
+            ),
+            (
+                "project.create_slice",
+                "Assign slice",
+                "Hand part of a mission to a seat.",
+            ),
+            (
+                "project.create_routine",
+                "Add routine",
+                "Schedule one-off or repeating work for a seat.",
+            ),
+            (
+                "project.create_own_routine",
+                "Add own routine",
+                "Schedule one-off or repeating work for itself.",
+            ),
+            (
+                "project.list_own_routines",
+                "List own routines",
+                "See the routines it has scheduled.",
+            ),
+            (
+                "project.cancel_own_routine",
+                "Cancel own routine",
+                "Stop a routine it scheduled.",
+            ),
+            (
+                "project.complete_work",
+                "Complete work",
+                "Close a task with its result.",
+            ),
+            (
+                "project.cancel_work",
+                "Cancel work",
+                "Record a whole task as canceled, with a reason.",
+            ),
+        ],
+    ),
+];
+
+fn tool_group(title: &'static str, rows: Vec<(String, &'static str)>, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .pb(px(spacing::XXS))
+                .text_size(px(META_SIZE))
+                .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.text_muted)
+                .child(title),
+        )
+        .children(
+            rows.into_iter()
+                .map(|(title, summary)| settings_row(title, summary, cx)),
+        )
+}
+
+/// One settings list row: a title over a muted line, with optional trailing controls.
+fn settings_row(title: impl IntoElement, meta: impl IntoElement, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
+    div()
+        .w_full()
+        .min_w_0()
+        .min_h(px(ROW_MIN_HEIGHT))
+        .flex()
+        .items_center()
+        .gap(px(spacing::MD))
+        .py(px(spacing::XS))
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(SETTINGS_ROW_TEXT_GAP))
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .line_height(px(BODY_LINE_HEIGHT))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
+                        .text_color(theme.text_muted)
+                        .child(meta),
+                ),
+        )
+}
 
 impl SettingsView {
     pub(super) fn refresh_web_search_status(&mut self, cx: &mut Context<Self>) {
@@ -167,6 +449,7 @@ impl SettingsView {
     fn render_web_search(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         div()
+            .w_full()
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
@@ -175,89 +458,72 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XS))
-                    .child(
-                        div()
-                            .text_size(px(HEADING_SIZE))
-                            .line_height(px(LINE_HEIGHT))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Web search"),
-                    )
+                    .child(crate::components::section_heading("Web search keys", None, cx))
                     .child(
                         div()
                             .text_size(px(META_SIZE))
                             .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
-                            .child("Uses the model’s own search first, then any key you add, then Firecrawl’s free keyless tier."),
+                            .child("Hull tries the model’s own search first, then each provider with a key in this order, then Firecrawl’s free tier."),
                     ),
             )
-            .children(self.web_search_keys.iter().enumerate().map(|(index, row)| {
-                let label = row.provider.label();
-                let busy = row.saving || self.runtime_data.is_none();
-                div()
-                    .w_full()
-                    .max_w(px(CONTENT_WIDTH))
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::XS))
-                    .child(
-                        div()
-                            .w(px(72.0))
-                            .flex_shrink_0()
-                            .text_size(px(BODY_SIZE))
-                            .child(row.provider.name()),
-                    )
-                    .child(
-                        div()
-                            .w(px(96.0))
-                            .flex_shrink_0()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(if row.unavailable {
-                                "Key unavailable"
-                            } else if row.saved {
-                                "Key saved"
-                            } else {
-                                "No saved key"
-                            }),
-                    )
-                    .child(div().flex_1().min_w_0().child(
-                        crate::components::text_input_state(
-                            Input::new(&row.input)
-                                .w_full()
-                                .aria_label(format!("{label} API key"))
-                                .content_type(InputContentType::Password),
-                            busy,
-                            false,
-                            cx,
-                        ),
-                    ))
-                    .child(
-                        crate::components::action_button(
-                            gpui::SharedString::from(format!("save-web-search-{label}")),
-                            crate::components::ActionVariant::Default,
-                            crate::components::ActionSize::Default,
-                        )
-                        .label("Save")
-                        .disabled(busy)
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.save_web_search_key(index, true, window, cx);
-                        })),
-                    )
-                    .when(row.saved, |line| {
-                        line.child(
+            .child(div().w_full().flex().flex_col().children(
+                self.web_search_keys.iter().enumerate().map(|(index, row)| {
+                    let label = row.provider.label();
+                    let name = row.provider.name();
+                    let busy = row.saving || self.runtime_data.is_none();
+                    let status = if row.unavailable {
+                        "Couldn’t read the saved key"
+                    } else if row.saved {
+                        "Key saved"
+                    } else {
+                        "No key"
+                    };
+                    let row_element = settings_row(name, status, cx);
+                    if row.saved {
+                        return row_element.child(
                             crate::components::action_button(
                                 gpui::SharedString::from(format!("remove-web-search-{label}")),
-                                crate::components::ActionVariant::Quiet,
-                                crate::components::ActionSize::Default,
+                                crate::components::ActionVariant::Default,
+                                crate::components::ActionSize::Small,
                             )
                             .label("Remove")
+                            .flex_shrink_0()
+                            .accessibility_label(format!("Remove {name} key"))
                             .disabled(busy)
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 view.save_web_search_key(index, false, window, cx);
                             })),
+                        );
+                    }
+                    row_element
+                        .child(div().w(px(KEY_INPUT_WIDTH)).flex_shrink_0().child(
+                            crate::components::text_input_state(
+                                Input::new(&row.input)
+                                    .w_full()
+                                    .aria_label(format!("{name} API key"))
+                                    .content_type(InputContentType::Password),
+                                busy,
+                                false,
+                                cx,
+                            ),
+                        ))
+                        .child(
+                            crate::components::action_button(
+                                gpui::SharedString::from(format!("save-web-search-{label}")),
+                                crate::components::ActionVariant::Default,
+                                crate::components::ActionSize::Small,
+                            )
+                            .label("Save")
+                            .flex_shrink_0()
+                            .accessibility_label(format!("Save {name} key"))
+                            .disabled(busy)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.save_web_search_key(index, true, window, cx);
+                            })),
                         )
-                    })
-            }))
+                }),
+            ))
     }
 
     pub(super) fn load_builtin_tools(&mut self, cx: &mut Context<Self>) {
@@ -381,162 +647,119 @@ impl SettingsView {
     }
 
     pub(super) fn render_tools(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let theme = cx.hull_theme();
-        let files_order = [
-            "project.read_file",
-            "project.write_file",
-            "project.edit",
-            "project.apply_patch",
-            "project.grep",
-            "project.glob",
-            "project.list_dir",
-            "shell",
-            "skill",
-            "github_skill_install",
-            "mcp_servers",
-            "web_search",
-            "web_fetch",
-            "code_mode",
-            "todo",
-        ];
-        let team_order = [
-            "send_message",
-            "project.ask_user",
-            "answer_decision",
-            "list_projects",
-            "project.list_seats",
-            "project.list_active_work",
-            "project.read_task_result",
-            "project.read_work_outcome",
-            "project.create_seat",
-            "project.rename_seat",
-            "project.create_pod",
-            "project.rename_pod",
-            "project.set_seat_pod",
-            "project.set_working_directory",
-            "project.update_lead_seat_instructions",
-            "project.create_mission",
-            "project.list_missions",
-            "project.create_slice",
-            "project.create_routine",
-            "project.create_own_routine",
-            "project.list_own_routines",
-            "project.cancel_own_routine",
-            "project.complete_work",
-            "project.cancel_work",
-        ];
-        let (mut files, mut team): (Vec<_>, Vec<_>) = self
-            .builtin_tools
-            .as_deref()
-            .unwrap_or_default()
+        let names = self.builtin_tools.as_deref().unwrap_or_default();
+        let mut groups = TOOL_GROUPS
             .iter()
-            .partition(|name| files_order.contains(&name.as_str()));
-        files.sort_by_key(|name| files_order.iter().position(|item| *item == name.as_str()));
-        team.sort_by_key(|name| {
-            team_order
-                .iter()
-                .position(|item| *item == name.as_str())
-                .unwrap_or(usize::MAX)
-        });
-        let column = |title: &'static str, width: f32, names: Vec<&String>| {
-            crate::components::raised_surface(theme)
-                .w(px(width))
-                .flex_shrink_0()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XS))
-                .p(px(spacing::MD))
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .children(names.into_iter().map(|name| {
-                            div()
-                                .text_size(px(META_SIZE))
-                                .line_height(px(LINE_HEIGHT))
-                                .whitespace_nowrap()
-                                .text_color(theme.text)
-                                .child(name.clone())
-                        })),
-                )
-        };
-        let content = div()
+            .map(|(title, tools)| {
+                let rows = tools
+                    .iter()
+                    .filter(|(name, ..)| names.iter().any(|item| item == name))
+                    .map(|(_, title, summary)| ((*title).to_owned(), *summary))
+                    .collect::<Vec<_>>();
+                (*title, rows)
+            })
+            .collect::<Vec<_>>();
+        let other = names
+            .iter()
+            .filter(|name| {
+                !TOOL_GROUPS
+                    .iter()
+                    .any(|(_, tools)| tools.iter().any(|(known, ..)| known == name))
+            })
+            .map(|name| (name.clone(), "Built-in tool."))
+            .collect::<Vec<_>>();
+        groups.push(("Other", other));
+        let theme = cx.hull_theme();
+        let builtin = div()
+            .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::SM))
+            .gap(px(spacing::LG))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XS))
-                    .child(
-                        div()
-                            .text_size(px(HEADING_SIZE))
-                            .line_height(px(LINE_HEIGHT))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Built-in tools"),
-                    )
+                    .child(crate::components::section_heading(
+                        "Built-in tools",
+                        None,
+                        cx,
+                    ))
                     .child(
                         div()
                             .text_size(px(META_SIZE))
                             .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
-                            .child(
-                                "Tools available to Hull and seats. Manage MCP servers in MCP settings.",
-                            ),
+                            .child("Every seat can use these. Add more with MCP servers."),
                     ),
             )
-            .when_some(self.builtin_tools_failed.as_ref().filter(|failure| {
-                failure.get() && self.builtin_tools.is_none()
-            }).cloned(), |content, failure| {
-                let checking = self.builtin_tools_task.is_some();
-                content.child(crate::components::action_button(
-                    "retry-builtin-tools",
-                    crate::components::ActionVariant::Default,
-                    crate::components::ActionSize::Default,
-                )
-                .self_start()
-                .label(if checking { "Checking…" } else { "Retry loading tools" })
-                .disabled(checking)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.retry_builtin_tools(&failure, window, cx);
-                })))
-            })
-            .when(self.builtin_tools.is_some(), |content| {
-                content.child(
-                    div()
-                        .w_full()
-                        .max_w(px(CONTENT_WIDTH))
-                        .flex()
-                        .items_start()
-                        .gap(px(spacing::XS))
-                        .child(column("Files, shell and web", FILES_COLUMN_WIDTH, files))
-                        .child(column("Hull and projects", COLUMN_WIDTH, team)),
-                )
-            });
+            .when_some(
+                self.builtin_tools_failed
+                    .as_ref()
+                    .filter(|failure| failure.get() && self.builtin_tools.is_none())
+                    .cloned(),
+                |content, failure| {
+                    let checking = self.builtin_tools_task.is_some();
+                    content.child(
+                        crate::components::action_button(
+                            "retry-builtin-tools",
+                            crate::components::ActionVariant::Default,
+                            crate::components::ActionSize::Default,
+                        )
+                        .self_start()
+                        .label(if checking {
+                            "Checking…"
+                        } else {
+                            "Retry loading tools"
+                        })
+                        .disabled(checking)
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                view.retry_builtin_tools(&failure, window, cx);
+                            },
+                        )),
+                    )
+                },
+            )
+            .when(
+                self.builtin_tools.is_none() && self.builtin_tools_task.is_some(),
+                |content| {
+                    content.child(crate::components::loading_status(
+                        "builtin-tools-loading",
+                        "Reading built-in tools…",
+                        cx,
+                    ))
+                },
+            )
+            .children(
+                groups
+                    .into_iter()
+                    .filter(|(_, rows)| !rows.is_empty())
+                    .map(|(title, rows)| tool_group(title, rows, cx)),
+            );
         let content = div()
+            .w_full()
             .flex()
             .flex_col()
             .gap(px(spacing::LG))
-            .child(content)
-            .child(self.render_web_search(cx));
-        settings_section("Tools", "Explore Hull’s built-in tools.", None, content, cx)
-            .relative()
-            .left(px(
-                if window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT) {
-                    spacing::XS
-                } else {
-                    0.0
-                },
-            ))
-            .into_any_element()
+            .child(self.render_web_search(cx))
+            .child(builtin);
+        settings_section(
+            "Tools",
+            "Web search keys and the built-in tools every seat can use.",
+            None,
+            content,
+            cx,
+        )
+        .relative()
+        .left(px(
+            if window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT) {
+                spacing::XS
+            } else {
+                0.0
+            },
+        ))
+        .into_any_element()
     }
 }
 
