@@ -131,7 +131,13 @@ pub fn app_palette_results(
     let selected_seat =
         selected_seat_id.and_then(|id| snapshot.seats.iter().find(|seat| seat.seat == id));
     let no_project = snapshot.project_name.is_none();
-    let mut results = action_results(no_project);
+    let runtime_availability =
+        if snapshot.availability == crate::view_model::RosterAvailability::Unavailable {
+            Availability::Unavailable("Connect Hull to use actions".to_owned())
+        } else {
+            Availability::Available
+        };
+    let mut results = action_results(&runtime_availability, no_project);
     results.extend(project_actions());
     results.extend(navigation_actions(
         snapshot,
@@ -276,7 +282,7 @@ pub(crate) fn append_prompt_command_diagnostics(
     results.push(result);
 }
 
-fn action_results(no_project: bool) -> Vec<PaletteResult> {
+fn action_results(runtime_availability: &Availability, no_project: bool) -> Vec<PaletteResult> {
     vec![
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::NewWork),
@@ -290,7 +296,7 @@ fn action_results(no_project: bool) -> Vec<PaletteResult> {
             .to_owned(),
             &["new", "work", "task", "composer", "lead"],
             keymap::chord(ActionId::NewWork).map(str::to_owned),
-            Availability::Available,
+            runtime_availability.clone(),
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenProjectSwitcher),
@@ -308,7 +314,7 @@ fn action_results(no_project: bool) -> Vec<PaletteResult> {
             "Stop the open chat's current run".to_owned(),
             &["cancel", "terminate"],
             None,
-            Availability::Available,
+            runtime_availability.clone(),
         ),
     ]
 }
@@ -452,7 +458,11 @@ fn palette_project_actions(
             },
             &["seats", "roster"],
             None,
-            Availability::Available,
+            if no_project {
+                Availability::Unavailable(NO_PROJECT_REASON.to_owned())
+            } else {
+                Availability::Available
+            },
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::ToggleSidebar),
@@ -470,11 +480,7 @@ fn palette_project_actions(
             "Search the open conversation".to_owned(),
             &["search", "transcript", "find"],
             keymap::chord(ActionId::FindInChat).map(str::to_owned),
-            if no_project {
-                Availability::Unavailable(NO_PROJECT_REASON.to_owned())
-            } else {
-                Availability::Available
-            },
+            Availability::Available,
         ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::BrowseProjectFiles),
@@ -831,7 +837,7 @@ pub(super) fn visible_results(
 
 fn is_no_project(items: &[PaletteResult]) -> bool {
     items.iter().any(|item| {
-        item.id == PaletteResultId::Command(PaletteCommandId::StopWork)
+        item.id == PaletteResultId::Command(PaletteCommandId::BrowseProjectFiles)
             && matches!(
                 &item.availability,
                 Availability::Unavailable(reason) if reason == NO_PROJECT_REASON
