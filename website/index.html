@@ -16,13 +16,15 @@
 <body>
   <canvas class="flow" aria-hidden="true"></canvas>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="nav wrap">
+  <header class="bar">
+    <div class="nav wrap">
     <a class="brand" href="./" aria-label="Hull home"><img src="img/about.png" alt="" width="24" height="24">Hull</a>
     <nav aria-label="Main">
       <a class="link" href="https://github.com/tayoonabule/hull">GitHub</a>
       <a class="link" href="https://github.com/tayoonabule/hull/blob/main/docs/usage.md">Docs</a>
       <a class="btn btn-primary btn-sm" href="https://github.com/tayoonabule/hull/releases">Download</a>
     </nav>
+    </div>
   </header>
 
   <main id="main">
@@ -110,6 +112,9 @@
     // ponytail: ~20 lines, no library. Reveals on enter; scroll-linked tilt on the hero shot.
     const root = document.documentElement;
     root.classList.add("js");
+    const bar = document.querySelector(".bar");
+    const glass = () => bar.classList.toggle("scrolled", scrollY > 8);
+    addEventListener("scroll", glass, { passive: true }); glass();
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
       const io = new IntersectionObserver((es) => es.forEach((e) => {
         if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
