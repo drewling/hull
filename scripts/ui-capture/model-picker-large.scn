@@ -1,0 +1,32 @@
+# Use 1280x800 with HULL_CAPTURE_CONFIGURED_MODEL=ready HULL_CAPTURE_MODEL_RESPONSE=large (502 models).
+# Opens the picker, scrolls the long list with the arrow keys, then filters to one model.
+sleep:1500
+tab
+tab
+enter
+sleep:1500
+shot large-open
+down
+down
+down
+down
+down
+down
+down
+down
+down
+down
+down
+down
+down
+down
+down
+down
+down
+down
+down
+down
+shot large-scrolled
+text:scratch_042
+sleep:800
+shot large-search
