@@ -76,8 +76,8 @@ git status --short
 rustup toolchain list
 ```
 
-For this baseline, confirm that
-`1.100.0-x86_64-pc-windows-msvc` is already installed. Stop if it is absent.
+For this baseline, read the pinned channel from `rust-toolchain.toml`, then confirm that its
+Windows x64 variant is already installed. Stop if it is absent.
 Use the x64 developer shell supplied by the existing C++ build-tools installation
 when its environment is needed; do not assume a missing linker is a Hull defect.
 
@@ -93,12 +93,16 @@ $baselineRoot = Join-Path ([IO.Path]::GetTempPath()) ("hull-windows-" + [Guid]::
 New-Item -ItemType Directory -Path $baselineRoot -ErrorAction Stop | Out-Null
 $previousTarget = $env:CARGO_TARGET_DIR
 $previousToolchain = $env:RUSTUP_TOOLCHAIN
+$toolchainChannel = (Select-String -Path rust-toolchain.toml -Pattern '^channel\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+if ([string]::IsNullOrWhiteSpace($toolchainChannel)) { throw "Could not read the pinned Rust channel." }
+$env:RUSTUP_TOOLCHAIN = "$toolchainChannel-x86_64-pc-windows-msvc"
 
 try {
     $env:CARGO_TARGET_DIR = Join-Path $baselineRoot "target"
-    $env:RUSTUP_TOOLCHAIN = "1.100.0-x86_64-pc-windows-msvc"
     $sourceCommit = (git rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Run from the intended Hull checkout." }
+    $dirtyPaths = git status --porcelain
+    if ($LASTEXITCODE -ne 0 -or $dirtyPaths) { throw "Use a clean checkout for exact-commit attribution." }
 
     @(
         "observed_utc=$([DateTime]::UtcNow.ToString('o'))"
@@ -160,11 +164,15 @@ desktop acceptance.
 ## Desktop acceptance after the build passes
 
 Use the `hull-app.exe` produced by the no-default-features build, not a previously
-installed executable. Launch it with a new scratch data directory:
+installed executable. Continue only when `app-result.txt` records exit code `0` and the
+executable exists. Launch it with a new scratch data directory:
 
 ```powershell
 $app = Join-Path $baselineRoot "target\debug\hull-app.exe"
 $scratchData = Join-Path $baselineRoot "data"
+if ((Get-Content (Join-Path $baselineRoot "app-result.txt") -Raw) -notmatch 'exit_code=0' -or !(Test-Path $app -PathType Leaf)) {
+    throw "The native app build did not produce a usable executable."
+}
 & $app --data-dir $scratchData
 ```
 
