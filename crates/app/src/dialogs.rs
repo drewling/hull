@@ -549,4 +549,62 @@ mod tests {
         window.run_until_parked();
         assert!(!shown.get(), "state is cleared after the exit");
     }
+    fn return_in_text_input_runs_default_action(
+        cx: &mut gpui::TestAppContext,
+        enabled: bool,
+    ) -> u32 {
+        use gpui::{Focusable as _, ParentElement as _};
+        use gpui_component::input::{Input, InputState};
+        use std::{cell::Cell, rc::Rc};
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(false);
+        });
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host);
+            gpui_component::Root::new(host, window, cx)
+        });
+        let input = window.update(|window, cx| cx.new(|cx| InputState::new(window, cx)));
+        let runs = Rc::new(Cell::new(0));
+        let count = runs.clone();
+        let field = input.clone();
+        window.update(|window, cx| {
+            window.open_dialog(cx, move |dialog, _, cx| {
+                let count = count.clone();
+                let action = crate::components::DefaultAction::new(enabled, move |_, _| {
+                    count.set(count.get() + 1);
+                });
+                dialog
+                    .title("Form")
+                    .child(Input::new(&field))
+                    .footer(
+                        crate::components::dialog_footer(cx)
+                            .child(action.button("save").label("Save")),
+                    )
+                    .on_ok(action.confirm())
+            });
+        });
+        window
+            .executor()
+            .advance_clock(*gpui_component::dialog::ANIMATION_DURATION);
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            input.read(cx).focus_handle(cx).focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        window.simulate_keystrokes("enter");
+        runs.get()
+    }
+
+    #[gpui::test]
+    fn return_in_a_text_input_runs_the_primary_action(cx: &mut gpui::TestAppContext) {
+        assert_eq!(return_in_text_input_runs_default_action(cx, true), 1);
+    }
+
+    #[gpui::test]
+    fn return_in_a_text_input_does_nothing_while_the_primary_action_is_disabled(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        assert_eq!(return_in_text_input_runs_default_action(cx, false), 0);
+    }
 }
