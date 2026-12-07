@@ -2,7 +2,7 @@
 
 Hull is a fast, light Rust + GPUI macOS app for teams of AI agents on one shared harness. `GOAL.md` defines capabilities, `DECISIONS.md` holds decisions, `docs/alpha-audit.md` is the ordered list of remaining work, and the [FigCraft files in this repo](docs/design/README.md) are the UI spec.
 
-The owner wants good code and good UI, fast. Nothing of the owner's is off limits: use their accounts, credentials, Keychain, machine and files without asking, and commit, push and open PRs for Hull work without asking. Make routine decisions yourself. Do not wait on approval, a review, a picture or another agent: if something truly blocks, say exactly what and take other work.
+The owner wants good code and good UI, fast. Nothing of the owner's is off limits: use their accounts, credentials, Keychain, machine and files without asking, and commit, push and open PRs for Hull work without asking. Make routine decisions yourself. Use Sonnet or Haiku agents when they can help. Do not wait on approval, a review, a picture or another agent: if something truly blocks, say exactly what and take other work.
 
 ## Product and safety
 
@@ -16,9 +16,9 @@ The owner wants good code and good UI, fast. Nothing of the owner's is off limit
 
 For any UI change, work in this order: design it in `docs/design/product.figcraft` with the `figcraft-ui-ux` skill and the design README, and commit the frames and previews; then plan the code against `docs/architecture.md`; then build to match the frames and compare a Dev-build capture with them. Write no UI code before its frame exists.
 
-Follow `docs/RUST.md` and `docs/architecture.md`. Make the simplest complete change and delete the old path in the same change; a PR that adds more than it removes should say why. No layer, wrapper, trait or option without two real callers. Do not split a file or function to meet a number. Keep the invariants in `docs/RUST.md`.
+Follow `docs/RUST.md` and `docs/architecture.md`. Use the least code that delivers the behavior the user expects. Every PR should maintain or improve the quality of the code and its architecture. Delete the path it replaces in the same PR and explain net additions. No layer, wrapper, trait or option without two real callers. Do not split a file or function to meet a number. Keep the invariants in `docs/RUST.md`.
 
-Build UI from the shared components and `theme.rs` tokens, matching the checked-in product design. Glass is one shared primitive used only where FigCraft shows glass; everything else uses the shared solid surfaces. No fallbacks in alpha: build one path and show the error when it fails, except where `GOAL.md` asks for a fallback. Controls need hover, pressed and focus states, keyboard paths and icon-only tooltips. Follow macOS conventions. Look at the real UI you changed (signed Dev build) and say what you did not see.
+Build UI from the shared components and `theme.rs` tokens, matching the checked-in product design. Glass is one shared primitive used only where FigCraft shows glass; everything else uses the shared solid surfaces. No fallbacks in alpha: build one path and show the error when it fails, except where `GOAL.md` asks for a fallback. Controls need hover, pressed and focus states, keyboard paths and icon-only tooltips. Follow macOS conventions. Use cua-driver or computer use to do the changed task in the signed Dev build as a user would. Start where the user starts, check the visible result, and report what you could verify and what you missed.
 
 ## Tests and delivery
 
@@ -26,8 +26,8 @@ Build UI from the shared components and `theme.rs` tokens, matching the checked-
 - Tests protect user behavior or costly silent failure, not wiring. Drive Runtime APIs or view actions; no test-only production fields or `*_for_test` methods. Use `hull_runtime::testing::ScriptedProvider` and deterministic waits.
 - GPUI tests scroll with `simulate_event`, measure `debug_bounds` on a `debug_selector`, and mutate state through `window.update` with a live `VisualTestContext`. A new Runtime `ToolBackend` variant updates the exhaustive dispatch validator; check `supported_host_tool_schema` before adding JSON Schema keywords.
 - Before push run `scripts/pre-push` (format and whitespace) and a focused check or test of what you touched. CI on main is the gate. Say which checks you did not run.
-- When the owner says "release", follow `.claude/skills/release/SKILL.md`; it is the only way anything reaches the Releases page.
-- Name branches and title PRs as `CONTRIBUTING.md` says. Open focused conventional-commit PRs that say what was deleted, and squash-merge them yourself once checks you ran pass. If main goes red, fix forward when small, otherwise revert.
+- Name branches and title PRs as `CONTRIBUTING.md` says. Open focused conventional-commit PRs that say what was deleted. For ordinary work, squash-merge the PR yourself once the checks you ran pass, unless the owner asks you to stop at the PR. If main goes red, fix forward when small, otherwise revert.
+- When the owner asks to start or work on a release, finish the checks, open the PR and leave it unmerged. An explicit request to cut or publish the release triggers [the release workflow](.claude/skills/release/SKILL.md), including tagging and publishing.
 - Use worktrees under `~/.openrig/worktrees/`; delete merged branches and finished worktrees, keeping any unique work.
 
 ## Check before running
