@@ -136,6 +136,14 @@ pub fn init(cx: &mut App) {
     inspector::init(cx);
     root::init(cx);
     gpui_base::init(cx);
+    // A dialog's Enter runs its default action, but a focused footer button is activated by its
+    // own Enter handling, so Enter on Cancel cancels and Enter on a Save that is not the default
+    // saves. Enter anywhere else, text inputs included, still runs the default action.
+    cx.bind_keys([gpui::KeyBinding::new(
+        "enter",
+        gpui::NoAction,
+        Some("DialogFooter > Button"),
+    )]);
     input::init(cx);
     diff::init(cx);
     date_picker::init(cx);

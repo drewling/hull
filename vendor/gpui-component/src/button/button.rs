@@ -712,6 +712,7 @@ impl RenderOnce for Button {
             .unwrap_or(rounding);
         let has_underlay = self.underlay.is_some();
         let root = base
+            .key_context("Button")
             .cursor_default()
             .flex()
             .flex_shrink_0()
