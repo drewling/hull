@@ -35,7 +35,7 @@ A seat includes the Hull lead and project leads.
 23. **Skill install tool:** shared by Hull and seats, off by default in Settings > Skills; installs only from a public GitHub source the user added and trusts. It pins the full commit, shows the destination before writes, never runs downloaded content, and leaves conflicts byte-for-byte unchanged without blind retry.
 24. **File viewer:** open supported file links in a read-only side panel with a project file tree, preserving drafts and path rules.
 
-Before an alpha prerelease, run one short real-model smoke test with the owner's authorized provider and scratch data.
+Before an alpha prerelease, run one short real-model smoke test with the owner's provider.
 
 ## Secrets and safety
 
