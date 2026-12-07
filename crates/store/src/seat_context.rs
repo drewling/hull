@@ -16,8 +16,10 @@ const MAX_CHAT_HISTORY_PROJECTION_MESSAGES: i64 = 1_024;
 pub type ChatHistory = (Option<ArtifactRef>, Vec<TranscriptRecord>);
 
 impl Store {
-    /// Moves the seat's context start past every message written so far, so history loads only
-    /// what comes next. `None` selects the project-free Hull lead.
+    /// Moves the seat's context start past every run written so far, so history loads only what
+    /// comes next. Positive markers remain legacy transcript cutoffs. Negative markers encode the
+    /// first visible run row ID, which also clears completed runs without transcript rows.
+    /// `None` selects the project-free Hull lead.
     ///
     /// # Errors
     /// Returns `InvalidTransition` when the seat has an active run.
@@ -184,9 +186,12 @@ impl Store {
         self.with_connection(|connection| {
             let start = context_start(connection, seat)?;
             if start < 0 {
+                let first_visible_run = start.checked_neg().ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?;
                 let visible: bool = connection.query_row(
                     "SELECT rowid >= ?1 FROM runs WHERE id=?2",
-                    params![-start, run.to_string()],
+                    params![first_visible_run, run.to_string()],
                     |row| row.get(0),
                 )?;
                 if !visible {

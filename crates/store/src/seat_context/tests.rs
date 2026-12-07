@@ -248,6 +248,35 @@ fn clearing_or_compacting_waits_for_an_active_run() {
 }
 
 #[test]
+fn legacy_positive_context_marker_still_hides_earlier_transcripts() {
+    let fixture = source_fixture(true);
+    let connection =
+        rusqlite::Connection::open(fixture._directory.path().join("store.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE seats SET context_start_id=?1 WHERE id=?2",
+            params![i64::MAX, fixture.seat.to_string()],
+        )
+        .unwrap();
+
+    assert!(
+        fixture
+            .store
+            .seat_transcript_run_sources(Some(fixture.project), fixture.seat)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        fixture
+            .store
+            .completed_chat_history(fixture.project, fixture.seat)
+            .unwrap()
+            .iter()
+            .all(|(input, transcripts)| input.is_none() && transcripts.is_empty())
+    );
+}
+
+#[test]
 fn clearing_the_hull_chat_hides_earlier_runs_and_keeps_them_stored() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
