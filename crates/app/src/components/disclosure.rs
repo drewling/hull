@@ -67,7 +67,7 @@ impl DisclosureReveal {
 }
 
 impl RenderOnce for DisclosureReveal {
-    fn render(self, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mounted = window.use_keyed_state((self.id.clone(), "mounted"), cx, |_, _| false);
         let target = if *mounted.read(cx) {
             1.0_f32

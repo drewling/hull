@@ -94,9 +94,8 @@ impl WindowDialogExt for Window {
 
 /// Records the dialog the root just opened and focused as the newest one.
 fn register_opened_dialog(window: &mut Window, alive: Weak<()>, cx: &mut App) -> FocusHandle {
-    let owner = window
-        .focused(cx)
-        .expect("the root focuses a newly opened dialog");
+    // The root focuses a newly opened dialog before this runs.
+    let owner = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
     let window_id = window.window_handle().window_id();
     let stack = cx
         .default_global::<OpenDialogs>()
@@ -111,7 +110,7 @@ fn register_opened_dialog(window: &mut Window, alive: Weak<()>, cx: &mut App) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AppContext as _, Context, IntoElement, Render, Styled as _, div};
+    use gpui::{AppContext as _, Context, IntoElement, Render, div};
 
     struct Host;
 

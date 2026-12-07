@@ -101,10 +101,6 @@ impl SeatTodoView {
         view
     }
 
-    pub(crate) fn minimum_chrome_height(&self) -> f32 {
-        WORK_PLAN_HEADER_HEIGHT + WORK_PLAN_LOADING_BODY_MIN_HEIGHT
-    }
-
     pub(crate) fn set_target(
         &mut self,
         data: &RuntimeProjectData,

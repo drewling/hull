@@ -56,7 +56,6 @@ type FullMessageCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(Clone)]
 pub(crate) struct ToastScope {
     focus: FocusHandle,
-    hitbox: Rc<RefCell<Option<gpui::Hitbox>>>,
     popover: Rc<RefCell<Option<gpui::WeakEntity<gpui_kit::base::PopoverState>>>>,
 }
 
@@ -64,7 +63,6 @@ impl ToastScope {
     pub(crate) fn new(cx: &mut App) -> Self {
         Self {
             focus: cx.focus_handle(),
-            hitbox: Rc::default(),
             popover: Rc::default(),
         }
     }
@@ -75,13 +73,6 @@ impl ToastScope {
 
     pub(crate) fn attach(&self, popover: gpui::WeakEntity<gpui_kit::base::PopoverState>) {
         *self.popover.borrow_mut() = Some(popover);
-    }
-
-    pub(crate) fn contains(&self, event: &gpui::MouseDownEvent, window: &Window) -> bool {
-        self.hitbox
-            .borrow()
-            .as_ref()
-            .is_some_and(|hitbox| hitbox.is_hovered_at(event.position, window))
     }
 }
 
@@ -415,20 +406,6 @@ impl Render for Notice {
                         .left_0()
                         .size_full(),
                     )
-                    .when_some(self.scope.clone(), |card, scope| {
-                        card.child(
-                            gpui::canvas(
-                                move |bounds, window, _| {
-                                    *scope.hitbox.borrow_mut() = Some(
-                                        window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-                                    );
-                                },
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .size_full(),
-                        )
-                    })
                     .with_animation(
                         ElementId::NamedInteger("toast-fade".into(), u64::from(closing)),
                         fade,

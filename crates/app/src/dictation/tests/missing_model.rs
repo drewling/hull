@@ -1,7 +1,7 @@
 use super::*;
 use crate::composer_pill::{Composer, ComposerConfig};
 use crate::keymap::OpenVoiceSettings;
-use gpui::{Focusable, KeyDownEvent, Keystroke, prelude::*};
+use gpui::{Focusable, KeyDownEvent, prelude::*};
 
 struct Harness {
     composer: Entity<Composer>,
