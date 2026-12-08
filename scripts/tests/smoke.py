@@ -35,7 +35,7 @@ if args[0] == "-p":
         route = config["routes"][0]
         auth = json.loads((data / "provider-auth.json").read_text())
         if (config["default_route"] != "cheap" or route["id"] != "cheap"
-                or route["effort"] != "low" or route["max_output_tokens"] != 64
+                or route["effort"] != "low" or route["max_output_tokens"] != 2048
                 or not auth["profiles"].get("cheap")
                 or str(data).startswith(str(Path(os.environ["HOME"])) )):
             sys.exit("real-smoke scratch route/auth limits were not applied")
@@ -59,6 +59,8 @@ if args[0] == "-p":
     Path(os.environ["HULL_DATA_DIR"], "provider-auth.json").write_text("changed")
     for key, token in tokens.items():
         if key in prompt:
+            if key == "echo tool":
+                Path(os.environ["MCP_CALL_LOG"]).write_text(token + "\\n")
             print(token)
             sys.exit(1 if os.environ.get("FAIL_MARKER") == key else 0)
     sys.exit(0)
