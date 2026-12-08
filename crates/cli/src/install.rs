@@ -1,0 +1,123 @@
+//! Installs the `hull` command from the app bundle onto the user's PATH.
+
+use super::CliError;
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    io::ErrorKind,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::process::Command;
+
+const LOGIN_PATH_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Where the command was installed and whether new terminals will find it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CliInstall {
+    pub path: PathBuf,
+    pub on_path: bool,
+}
+
+/// Links `~/.local/bin/hull` to the bundled command, replacing only an existing symlink.
+///
+/// `bundle_cli` is `<Hull.app>/Contents/MacOS/hull`. `on_path` reports whether `~/.local/bin` is
+/// on the PATH an interactive login shell builds.
+///
+/// # Errors
+/// Returns an error when the bundled command is missing, the folder cannot be created, or a
+/// regular file already occupies `~/.local/bin/hull`.
+pub async fn install_cli(bundle_cli: &Path) -> Result<CliInstall, CliError> {
+    let home = env::var_os("HOME").ok_or_else(|| CliError("HOME is not set".into()))?;
+    let bin_dir = PathBuf::from(home).join(".local/bin");
+    let source = bundle_cli.to_path_buf();
+    let target_dir = bin_dir.clone();
+    let path = tokio::task::spawn_blocking(move || link_cli(&source, &target_dir))
+        .await
+        .map_err(|_| CliError("install the hull command: blocking worker failed".into()))??;
+    let on_path = login_path()
+        .await
+        .is_some_and(|login_path| env::split_paths(&login_path).any(|entry| entry == bin_dir));
+    Ok(CliInstall { path, on_path })
+}
+
+fn link_cli(source: &Path, bin_dir: &Path) -> Result<PathBuf, CliError> {
+    if !source.is_file() {
+        return Err(CliError(
+            "the hull command is missing from the app bundle".into(),
+        ));
+    }
+    fs::create_dir_all(bin_dir)
+        .map_err(|error| CliError(format!("create {}: {error}", bin_dir.display())))?;
+    let target = bin_dir.join("hull");
+    match fs::symlink_metadata(&target) {
+        Ok(metadata) if metadata.is_symlink() => fs::remove_file(&target)
+            .map_err(|error| CliError(format!("replace {}: {error}", target.display())))?,
+        Ok(_) => {
+            return Err(CliError(format!(
+                "{} exists and is not a symlink; remove it to install the hull command",
+                target.display()
+            )));
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(CliError(format!("inspect {}: {error}", target.display()))),
+    }
+    symlink(source, &target)
+        .map_err(|error| CliError(format!("link {}: {error}", target.display())))?;
+    Ok(target)
+}
+
+// Interactive login, as a new terminal window starts, so PATH from .zshrc counts.
+async fn login_path() -> Option<OsString> {
+    const MARKER: &str = "HULL_LOGIN_PATH";
+    let shell = env::var_os("SHELL")?;
+    let output = tokio::time::timeout(
+        LOGIN_PATH_TIMEOUT,
+        Command::new(shell)
+            .args([
+                "-l",
+                "-i",
+                "-c",
+                &format!("printf '{MARKER}%s{MARKER}' \"$PATH\""),
+            ])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let (_, rest) = text.split_once(MARKER)?;
+    let (path, _) = rest.split_once(MARKER)?;
+    Some(OsString::from(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_replaces_a_symlink_and_never_a_regular_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first");
+        let second = directory.path().join("second");
+        fs::write(&first, "").unwrap();
+        fs::write(&second, "").unwrap();
+        let bin_dir = directory.path().join("home/.local/bin");
+
+        let target = link_cli(&first, &bin_dir).unwrap();
+        assert_eq!(target, bin_dir.join("hull"));
+        link_cli(&second, &bin_dir).unwrap();
+        assert_eq!(fs::read_link(&target).unwrap(), second);
+
+        fs::remove_file(&target).unwrap();
+        fs::write(&target, "mine").unwrap();
+        assert!(link_cli(&first, &bin_dir).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "mine");
+    }
+}

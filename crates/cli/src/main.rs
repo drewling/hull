@@ -41,7 +41,7 @@ fn main() -> ExitCode {
         _ => (false, false),
     };
     init_tracing(pipe_mode, verbose);
-    match tokio_main(request) {
+    match tokio_main(request, args.clone()) {
         Ok(()) => ExitCode::SUCCESS,
         Err((message, json_output)) => fail(&args, &message, json_output, 1),
     }
@@ -90,11 +90,11 @@ fn fail(args: &[String], message: &str, json_output: bool, exit_code: u8) -> Exi
 }
 
 #[tokio::main]
-async fn tokio_main(request: cli::CliRequest) -> Result<(), (String, bool)> {
-    Box::pin(run(request)).await
+async fn tokio_main(request: cli::CliRequest, args: Vec<String>) -> Result<(), (String, bool)> {
+    Box::pin(run(request, args)).await
 }
 
-async fn run(request: cli::CliRequest) -> Result<(), (String, bool)> {
+async fn run(request: cli::CliRequest, args: Vec<String>) -> Result<(), (String, bool)> {
     let json_output = request.json;
     let data_dir = env::var_os("HULL_DATA_DIR")
         .map(PathBuf::from)
@@ -113,6 +113,18 @@ async fn run(request: cli::CliRequest) -> Result<(), (String, bool)> {
     } = &request.command
     {
         return run_pipe(&data_dir, prompt.as_deref(), *output_format, *verbose).await;
+    }
+    if cli::is_remote_command(&request.command)
+        && let Some(value) = cli::execute_in_app(&data_dir, &args)
+            .await
+            .map_err(|error| (error.to_string(), json_output))?
+    {
+        println!(
+            "{}",
+            cli::render_output(&value, json_output)
+                .map_err(|error| (error.to_string(), json_output))?
+        );
+        return Ok(());
     }
     let artifact_root = data_dir.join("artifacts");
     let (runtime, project) = open_command_runtime(&data_dir, &request.command)
@@ -200,7 +212,6 @@ async fn open_command_runtime(
         {
             cli::open_help_runtime(data_dir).await
         }
-        CliCommand::WorkCreate { .. } => cli::open_runtime_for_work_create(data_dir).await,
         _ => cli::open_runtime(data_dir).await,
     }
 }

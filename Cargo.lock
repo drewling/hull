@@ -3651,6 +3651,7 @@ dependencies = [
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-platform",
+ "hull-cli",
  "hull-core",
  "hull-runtime",
  "hull-voice",
