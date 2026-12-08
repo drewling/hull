@@ -326,6 +326,23 @@ impl Runtime {
     }
 }
 
+pub(crate) fn complete_cached_models(
+    data_dir: &Path,
+    identity: &crate::host_config::CatalogIdentity,
+) -> Option<Vec<hull_providers::ProviderModel>> {
+    let path = cache_path(data_dir, &CatalogKey::Host(identity.clone()))?;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_CACHE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_CACHE_BYTES {
+        return None;
+    }
+    let cached = serde_json::from_slice::<CachedModels>(&bytes).ok()?;
+    cached.complete.then_some(cached.models)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
