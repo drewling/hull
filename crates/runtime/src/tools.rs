@@ -1421,9 +1421,13 @@ impl ToolRegistration {
                     "action": {
                         "type": "string",
                         "enum": ["run", "start", "read", "cancel"],
-                        "description": "run waits for completion and returns an output page; start returns a task_id immediately and may report queued. If has_more is true, use read with the task_id and after_offset set to next_offset. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends; storage errors mean output is incomplete and the command is not retried."
+                        "description": "run waits for completion and returns an output page; start returns a task_id immediately and may report queued. If has_more is true, use read with the task_id and after_offset set to next_offset. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends, unless the command was started with wake_on_exit; storage errors mean output is incomplete and the command is not retried."
                     },
                     "command": {"type": "string"},
+                    "wake_on_exit": {
+                        "type": "boolean",
+                        "description": "With start only: keep the command running after this run ends and, when it exits, deliver its task_id and exit status to you once as a new message, starting a turn if you are idle. Output stays readable with read for an hour. Stopping the command with cancel cancels the wake. Use it to end your turn instead of polling a long build."
+                    },
                     "timeout_seconds": {
                         "type": "integer",
                         "description": "Optional positive whole-command deadline in seconds. Omit to run until completion or cancellation. No Hull-defined upper cap; platform timer range applies."

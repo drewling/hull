@@ -12,7 +12,7 @@ fn start_task(
     run: RunId,
 ) -> ShellTaskHandle {
     let handle = tasks
-        .start(project, owner, run, tempfile::tempfile().unwrap())
+        .start(project, owner, run, tempfile::tempfile().unwrap(), false)
         .expect("register background task");
     let permit = tasks
         .active_slots
@@ -36,7 +36,7 @@ async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads(
         .collect::<Vec<_>>();
     assert_eq!(tasks.active_slots.available_permits(), 0);
     let queued = tasks
-        .start(project, owner, run, tempfile::tempfile().unwrap())
+        .start(project, owner, run, tempfile::tempfile().unwrap(), false)
         .expect("register task beyond active capacity");
     assert_eq!(
         tasks
@@ -94,7 +94,7 @@ async fn cancelled_queued_task_keeps_its_completion_record() {
         .map(|_| start_task(&tasks, project, owner, run))
         .collect::<Vec<_>>();
     let queued = tasks
-        .start(project, owner, run, tempfile::tempfile().unwrap())
+        .start(project, owner, run, tempfile::tempfile().unwrap(), false)
         .expect("register task beyond active capacity");
     let mut waiting = Box::pin(tasks.acquire_active_slot(&queued.cancellation));
     tokio::select! {
