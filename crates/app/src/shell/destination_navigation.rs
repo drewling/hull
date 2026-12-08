@@ -1,7 +1,7 @@
 use gpui::{AppContext, Context, Window};
 use hull_core::{ProjectId, Scope};
 
-use crate::{routines_view::RoutinesView, seat_view::SeatViewTarget};
+use crate::routines_view::RoutinesView;
 
 use super::AppShell;
 
