@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hull and Conductor: an honest comparison</title>
-  <meta name="description" content="Hull and Conductor both run several coding agents on a Mac. Here is what each does better, checked against Conductor's public docs.">
-  <meta property="og:title" content="Hull and Conductor: an honest comparison">
-  <meta property="og:description" content="Hull and Conductor both run several coding agents on a Mac. Here is what each does better, checked against Conductor's public docs.">
+  <title>Hull and Conductor</title>
+  <meta name="description" content="Hull and Conductor both run several coding agents on a Mac. Where each one fits, checked against Conductor's public docs.">
+  <meta property="og:title" content="Hull and Conductor">
+  <meta property="og:description" content="Hull and Conductor both run several coding agents on a Mac. Where each one fits, checked against Conductor's public docs.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://drewling.github.io/hull/compare/conductor.html">
   <meta property="og:image" content="https://drewling.github.io/hull/og.png">
@@ -32,42 +32,17 @@
   <main id="main" class="doc wrap">
     <p class="badge glass">Comparison</p>
     <h1>Hull and <em>Conductor</em></h1>
-    <p class="lede">Both run several AI agents at once on your Mac. They organise the work differently, and each is better at something.</p>
+    <p class="lede">Conductor and Hull both run several coding agents on your Mac. They suit different habits, so here is where we think each one fits.</p>
 
-    <h2>The short version</h2>
-    <p>Conductor gives every task its own Git worktree, branch and diff, and carries it through review, pull request and merge. Hull gives a project a team of seats with one lead, one inbox for their questions, and an Away mode that keeps work moving while you are gone. Pick Conductor to ship many branches in parallel. Pick Hull to run a standing team that asks you things.</p>
+    <p>Conductor is built for shipping branches. Every task gets its own Git worktree, branch and terminal, and the app walks it through the diff, checks, pull request and merge.<sup><a href="#s-worktrees">1</a></sup><sup><a href="#s-intro">2</a></sup> If you have ten small tickets and want ten PRs, that is the job it does well. It also runs more than Claude Code: Codex, Cursor, OpenCode, Muse Code and Antigravity,<sup><a href="#s-harnesses">3</a></sup> and it has a cloud mode, shared workspaces, an iOS app and an API.<sup><a href="#s-home">4</a></sup><sup><a href="#s-collab">5</a></sup> Hull has none of that.</p>
 
-    <h2>Where Conductor is stronger</h2>
-    <ul>
-      <li><strong>Isolation per task.</strong> Each Conductor workspace is a Git worktree with its own branch, terminal and running processes, so two agents do not edit the same files.<sup><a href="#s-worktrees">1</a></sup> Hull seats work in the project folder you opened and does not create a worktree for each task.</li>
-      <li><strong>Review to merge.</strong> Conductor includes a diff viewer, checks and pull request actions, and archives the workspace when you merge.<sup><a href="#s-intro">2</a></sup> Hull leaves diffs and review to your Git client or editor.<sup><a href="#s-hull-usage">7</a></sup></li>
-      <li><strong>More agent runtimes.</strong> Conductor runs Claude Code, Codex, Cursor, OpenCode, Muse Code and Antigravity, with managed executables for several of them.<sup><a href="#s-harnesses">3</a></sup></li>
-      <li><strong>Cloud and teammates.</strong> Conductor Cloud runs each agent in an isolated sandbox, and workspaces can be shared with teammates in real time.<sup><a href="#s-home">4</a></sup><sup><a href="#s-collab">5</a></sup> Hull runs on your Mac only.</li>
-      <li><strong>Reach.</strong> Conductor also has an iOS app and an API,<sup><a href="#s-home">4</a></sup> Hull has no phone app yet, and it is alpha.</li>
-    </ul>
+    <p>Hull is built around a team that stays put. You open a project and talk to a lead, and the lead adds seats and hands out work. When a seat needs a decision it lands in one inbox, so you answer from the keyboard instead of hopping between terminals. If you would rather not be there, turn on Away. Hull answers the routine questions, keeps its reasons, and gives you a briefing when you get back.</p>
 
-    <h2>Where Hull is stronger</h2>
-    <ul>
-      <li><strong>One inbox.</strong> Questions from every seat, with who asked and what they block, land in a single inbox you answer from the keyboard.</li>
-      <li><strong>Away mode.</strong> Turn it on and Hull answers ordinary questions for you, logging its reasons. A briefing on your return shows what happened and what still waits.</li>
-      <li><strong>An agent-run team.</strong> Talk to a lead, which creates seats and hands out work. The only team control you manage by hand is the provider and model for each seat.</li>
-      <li><strong>One harness, your models.</strong> Hull has its own agent loop, shared by the app, every seat and the <code>hull -p</code> command. It does not drive other vendors' agent programs, and it falls back across routes on rate limits.</li>
-      <li><strong>Open source and native.</strong> Hull is Apache-2.0 and written in Rust on GPUI.</li>
-    </ul>
+    <p>What you give up with Hull today: seats work in the folder you opened, with no worktree per task, so two seats can touch the same files. Review happens in your own Git client or editor.<sup><a href="#s-hull-usage">7</a></sup> Hull runs on your Mac only, on Apple silicon, and it is alpha. It has its own agent loop, the same one behind the app, every seat and <code>hull -p</code>, so it does not drive other vendors' agent programs.</p>
 
-    <h2>What they share</h2>
-    <p>Both are Mac apps that can run agents locally, use your own provider accounts or keys and do not resell model usage. Conductor says it is free to use and does not bill for model usage;<sup><a href="#s-harnesses">3</a></sup> Hull is free and open source. Conductor is available for macOS only today;<sup><a href="#s-install">6</a></sup> Hull is macOS on Apple silicon.</p>
+    <p>If you want many independent branches, review and merge in one place, the cloud, or a shared workspace with colleagues, use Conductor. If you want one project with a standing team, questions in one place, work that keeps going while you are away, or a seat you can script from the terminal or CI, use Hull. Both run agents locally on a Mac with your own accounts or keys, and neither resells model usage.<sup><a href="#s-harnesses">3</a></sup><sup><a href="#s-install">6</a></sup></p>
 
-    <h2>Choosing</h2>
-    <ul>
-      <li>You want many independent branches, each reviewed and merged on its own: <strong>Conductor</strong>.</li>
-      <li>You want the work in the cloud or shared with colleagues: <strong>Conductor</strong>.</li>
-      <li>You want a lead and a standing team that ask you questions and keep going while you are away: <strong>Hull</strong>.</li>
-      <li>You want to script a seat from the terminal or CI with the same harness as the app: <strong>Hull</strong>.</li>
-    </ul>
-
-    <p class="note">Checked on 8 December 2026. Statements about Conductor come from its public documentation and may be out of date; <a href="https://github.com/drewling/hull/issues">tell us</a> if one is wrong. Statements about Hull come from <a href="https://github.com/drewling/hull/blob/main/GOAL.md">GOAL.md</a> and the <a href="https://github.com/drewling/hull/blob/main/docs/usage.md">usage guide</a>.</p>
-
+    <p class="note">We read Conductor's docs on 8 December 2026. If we got something wrong, <a href="https://github.com/drewling/hull/issues">tell us</a>. What we say about Hull comes from <a href="https://github.com/drewling/hull/blob/main/GOAL.md">GOAL.md</a> and the <a href="https://github.com/drewling/hull/blob/main/docs/usage.md">usage guide</a>.</p>
     <h2>Sources</h2>
     <ol class="sources">
       <li id="s-worktrees"><a href="https://www.conductor.build/docs/concepts/git-worktrees">Conductor docs: Git worktrees</a></li>
