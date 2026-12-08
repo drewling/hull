@@ -1,0 +1,214 @@
+//! Routes CLI commands through the running Hull app over a Unix socket in the data directory.
+//!
+//! The client sends its argv and working directory as one JSON line. The app parses the same
+//! argv, runs the same `execute` path on its own Runtime and answers `{"ok": value}` or
+//! `{"error": message}`, so output is identical to a standalone run and the UI updates through
+//! normal Runtime events. With no reachable socket the CLI runs standalone.
+
+use super::{
+    CliCommand, CliError, ParseError, Runtime, execute_with_cancellation,
+    load_or_create_project_id, parse_args,
+};
+use hull_runtime::ProjectRuntimeContexts;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{UnixListener, UnixStream},
+};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+const MAX_REQUEST_BYTES: u64 = 1_048_576;
+
+#[derive(Serialize, Deserialize)]
+struct Request {
+    args: Vec<String>,
+    cwd: PathBuf,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Response {
+    ok: Option<Value>,
+    error: Option<String>,
+}
+
+fn socket_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("hull.sock")
+}
+
+/// Whether the running app can execute this command for the CLI.
+#[must_use]
+pub fn is_remote_command(command: &CliCommand) -> bool {
+    !matches!(
+        command,
+        CliCommand::Pipe { .. }
+            | CliCommand::Run { .. }
+            | CliCommand::VoiceInstall
+            | CliCommand::Auth(_)
+    )
+}
+
+/// Runs a command in the Hull app that owns `data_dir`. Returns `None` when no app is listening,
+/// so the caller can run standalone.
+///
+/// # Errors
+/// Returns the app's error, or a connection error after the app accepted the request.
+pub async fn execute_in_app(data_dir: &Path, args: &[String]) -> Result<Option<Value>, CliError> {
+    let stream = match UnixStream::connect(socket_path(data_dir)).await {
+        Ok(stream) => stream,
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(CliError(format!("connect to the Hull app: {error}"))),
+    };
+    let cwd = std::env::current_dir()
+        .map_err(|error| CliError(format!("read current directory: {error}")))?;
+    let mut request = serde_json::to_vec(&Request {
+        args: args.to_vec(),
+        cwd,
+    })
+    .map_err(|error| super::json_error(&error))?;
+    request.push(b'\n');
+    let (read, mut write) = stream.into_split();
+    let io_error = |error: std::io::Error| CliError(format!("talk to the Hull app: {error}"));
+    write.write_all(&request).await.map_err(io_error)?;
+    write.shutdown().await.map_err(io_error)?;
+    let mut line = String::new();
+    BufReader::new(read)
+        .read_line(&mut line)
+        .await
+        .map_err(io_error)?;
+    let response: Response = serde_json::from_str(&line)
+        .map_err(|_| CliError("the Hull app closed the connection without answering".into()))?;
+    match (response.ok, response.error) {
+        (Some(value), None) => Ok(Some(value)),
+        (_, error) => {
+            Err(CliError(error.unwrap_or_else(|| {
+                "the Hull app sent an empty answer".into()
+            })))
+        }
+    }
+}
+
+/// Serves CLI requests for the app that owns `data_dir` until `cancellation` fires.
+///
+/// The caller holds the Store lock, so a socket left by a crashed app is stale and replaced.
+/// The socket is private to the user and removed on shutdown.
+///
+/// # Errors
+/// Returns an error when the socket cannot be bound.
+pub async fn serve_cli(
+    runtime: Runtime,
+    contexts: Arc<ProjectRuntimeContexts>,
+    data_dir: PathBuf,
+    cancellation: CancellationToken,
+) -> std::io::Result<()> {
+    let path = socket_path(&data_dir);
+    match tokio::fs::remove_file(&path).await {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let listener = UnixListener::bind(&path)?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).await?;
+    }
+    let connections = TaskTracker::new();
+    loop {
+        tokio::select! {
+            () = cancellation.cancelled() => break,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => {
+                    let (runtime, contexts, data_dir, cancellation) =
+                        (runtime.clone(), contexts.clone(), data_dir.clone(), cancellation.clone());
+                    connections.spawn(async move {
+                        if let Err(error) = handle(stream, &runtime, &contexts, &data_dir, cancellation).await {
+                            tracing::warn!(%error, "CLI connection failed");
+                        }
+                    });
+                }
+                Err(error) => tracing::warn!(%error, "CLI socket accept failed"),
+            },
+        }
+    }
+    connections.close();
+    connections.wait().await;
+    tokio::fs::remove_file(&path).await
+}
+
+async fn handle(
+    stream: UnixStream,
+    runtime: &Runtime,
+    contexts: &ProjectRuntimeContexts,
+    data_dir: &Path,
+    cancellation: CancellationToken,
+) -> std::io::Result<()> {
+    let (read, mut write) = stream.into_split();
+    let mut line = String::new();
+    BufReader::new(read.take(MAX_REQUEST_BYTES))
+        .read_line(&mut line)
+        .await?;
+    let response = match respond(&line, runtime, contexts, data_dir, cancellation).await {
+        Ok(value) => json!({ "ok": value }),
+        Err(error) => json!({ "error": error.to_string() }),
+    };
+    write.write_all(response.to_string().as_bytes()).await?;
+    write.write_all(b"\n").await?;
+    write.shutdown().await
+}
+
+async fn respond(
+    line: &str,
+    runtime: &Runtime,
+    contexts: &ProjectRuntimeContexts,
+    data_dir: &Path,
+    cancellation: CancellationToken,
+) -> Result<Value, CliError> {
+    let request: Request =
+        serde_json::from_str(line).map_err(|_| CliError("invalid CLI request".into()))?;
+    let command = match parse_args(&request.args) {
+        Ok(parsed) => parsed.command,
+        Err(ParseError::Usage(message) | ParseError::Display(message)) => {
+            return Err(CliError(message));
+        }
+        Err(ParseError::Invalid(error)) => return Err(CliError(error.to_string())),
+    };
+    if !is_remote_command(&command) {
+        return Err(CliError(
+            "this command runs in the terminal, not the app".into(),
+        ));
+    }
+    let identity_dir = data_dir.to_path_buf();
+    let project = tokio::task::spawn_blocking(move || load_or_create_project_id(&identity_dir))
+        .await
+        .map_err(|_| CliError("read workspace identity: blocking worker failed".into()))??;
+    let project = runtime
+        .ensure_workspace_project(project, "My workspace", request.cwd)
+        .await?;
+    contexts.ensure(project).await.map_err(CliError)?;
+    if let Err(error) = runtime.ensure_default_project_lead(project).await {
+        tracing::warn!(%error, "lead team management is unavailable for a CLI request");
+    }
+    execute_with_cancellation(
+        runtime,
+        project,
+        &data_dir.join("artifacts"),
+        &command,
+        cancellation,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests;

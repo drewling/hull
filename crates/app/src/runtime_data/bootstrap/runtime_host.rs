@@ -143,12 +143,27 @@ impl RuntimeHost {
                     data.route_settings.default_route.clone(),
                     wake_stop_rx,
                 ));
+                let cli_stop = tokio_util::sync::CancellationToken::new();
+                let cli_server = tokio.spawn({
+                    let (runtime, contexts, root, stop) = (
+                        runtime.clone(),
+                        project_contexts.clone(),
+                        root.clone(),
+                        cli_stop.clone(),
+                    );
+                    async move {
+                        if let Err(error) = hull_cli::serve_cli(runtime, contexts, root, stop).await {
+                            tracing::error!(%error, "CLI socket stopped; the hull command runs standalone");
+                        }
+                    }
+                });
                 eprintln!("hull: publishing runtime host");
                 if ready_tx
                     .send(Ok((data, selected_project, data_reset)))
                     .is_err()
                 {
                     tokio.block_on(async {
+                        stop_cli_server(&cli_stop, cli_server).await;
                         tracker.close_and_drain().await;
                         if wake_stop_tx.send(()).is_err() {
                             tracing::debug!("Wake consumer already stopped");
@@ -161,7 +176,8 @@ impl RuntimeHost {
                     return;
                 }
                 tokio.block_on(async move {
-                    stop_host_and_drain(&tracker, stop_rx, wake_stop_tx, wake_consumer).await;
+                    stop_host_and_drain(&tracker, stop_rx, (&cli_stop, cli_server), wake_stop_tx, wake_consumer)
+                        .await;
                     project_contexts.shutdown().await;
                 });
             })
@@ -207,18 +223,33 @@ impl RuntimeHost {
 pub(super) async fn stop_host_and_drain(
     tracker: &ReadTracker,
     stop: oneshot::Receiver<()>,
+    (cli_stop, cli_server): (
+        &tokio_util::sync::CancellationToken,
+        tokio::task::JoinHandle<()>,
+    ),
     wake_stop: oneshot::Sender<()>,
     wake_consumer: tokio::task::JoinHandle<()>,
 ) {
     if stop.await.is_err() {
         tracing::debug!("Runtime shutdown sender was dropped");
     }
+    stop_cli_server(cli_stop, cli_server).await;
     tracker.close_and_drain().await;
     if wake_stop.send(()).is_err() {
         tracing::debug!("Wake consumer already stopped");
     }
     if wake_consumer.await.is_err() {
         tracing::error!("App wake consumer stopped unexpectedly");
+    }
+}
+
+async fn stop_cli_server(
+    stop: &tokio_util::sync::CancellationToken,
+    server: tokio::task::JoinHandle<()>,
+) {
+    stop.cancel();
+    if server.await.is_err() {
+        tracing::error!("CLI socket server stopped unexpectedly");
     }
 }
 

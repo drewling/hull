@@ -134,7 +134,11 @@ pub use init::is_init_request;
 mod inbox;
 mod runtime_setup;
 use runtime_setup::load_or_create_project_id;
-pub use runtime_setup::{default_data_dir, open_runtime, open_runtime_for_work_create};
+pub use runtime_setup::{default_data_dir, open_runtime};
+mod install;
+pub use install::{CliInstall, install_cli};
+mod remote;
+pub use remote::{execute_in_app, is_remote_command, serve_cli};
 #[cfg(test)]
 use std::fs;
 mod pipe;
