@@ -19,37 +19,22 @@ case "$TARGET" in
   *) TARGET="$ROOT/$TARGET" ;;
 esac
 MODE=${1:-}
-if [[ ($MODE == shot || $MODE == recording) && ${HULL_SIGNED_PUBLISH_LOCK_HELD:-} != 1 ]]; then
-  exec python3 - "$TARGET/signed.publish.lock" "$HERE/dev.sh" "$@" <<'PYTHON'
+if [[ $MODE =~ ^(build|shot|recording)$ && ${HULL_DEV_LOCK_HELD:-} != 1 ]]; then
+  exec python3 - "$TARGET" "$HERE/dev.sh" "$@" <<'PYTHON'
 import fcntl
 import os
+from pathlib import Path
 import sys
 
-lock_path = sys.argv[1]
-os.makedirs(os.path.dirname(lock_path), exist_ok=True)
-lock = open(lock_path, "a")
-fcntl.flock(lock.fileno(), fcntl.LOCK_SH)
+target = Path(sys.argv[1])
+target.mkdir(parents=True, exist_ok=True)
+building = sys.argv[3] == "build"
+if building:
+    (target / ".hull-dev-target").touch(exist_ok=True)
+lock = (target / ("build.lock" if building else "signed.publish.lock")).open("a")
+fcntl.flock(lock, fcntl.LOCK_EX if building else fcntl.LOCK_SH)
 os.set_inheritable(lock.fileno(), True)
-environment = os.environ.copy()
-environment["HULL_SIGNED_PUBLISH_LOCK_HELD"] = "1"
-os.execvpe("bash", ["bash", sys.argv[2], *sys.argv[3:]], environment)
-PYTHON
-fi
-if [[ $MODE == build && ${HULL_BUILD_LOCK_HELD:-} != 1 ]]; then
-  exec python3 - "$TARGET/build.lock" "$HERE/dev.sh" "$@" <<'PYTHON'
-import fcntl
-import os
-import sys
-
-lock_path = sys.argv[1]
-os.makedirs(os.path.dirname(lock_path), exist_ok=True)
-open(os.path.join(os.path.dirname(lock_path), ".hull-dev-target"), "a").close()
-lock = open(lock_path, "a")
-fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-os.set_inheritable(lock.fileno(), True)
-environment = os.environ.copy()
-environment["HULL_BUILD_LOCK_HELD"] = "1"
-os.execvpe("bash", ["bash", sys.argv[2], *sys.argv[3:]], environment)
+os.execvpe("bash", ["bash", *sys.argv[2:]], {**os.environ, "HULL_DEV_LOCK_HELD": "1"})
 PYTHON
 fi
 
@@ -108,18 +93,23 @@ run_capture_seed() {
 case "${1:-}" in
 build)
   cd "$ROOT"
+  source_sha=$(git rev-parse --short HEAD)
   scripts/prune-targets || true
   CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=4 \
     cargo build -j4 --release -p hull-cli -p hull-app \
       --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
-  generation=$(mktemp -d "$TARGET/.signed-candidate-$(git rev-parse --short HEAD).XXXXXX")
+  if [[ $(git rev-parse --short HEAD) != "$source_sha" ]]; then
+    echo "Checkout changed during the Dev build. Run dev.sh build again." >&2
+    exit 1
+  fi
+  generation=$(mktemp -d "$TARGET/.signed-candidate-$source_sha.XXXXXX")
   candidate=$generation
   trap 'rm -rf -- "$candidate"' EXIT
   cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$TARGET/debug/examples/capture_seed" "$generation/"
   "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull" "$generation/capture_seed"
   codesign --verify --strict "$generation/capture_seed"
-  git rev-parse --short HEAD >"$generation/hull-app.sha"
+  echo "$source_sha" >"$generation/hull-app.sha"
   promotion=$(python3 - "$generation" "$TARGET/signed" "$ROOT" "${HULL_DEV_MONOTONIC:-}" <<'PYTHON'
 import fcntl, os, shutil, subprocess, sys
 from pathlib import Path
@@ -185,6 +175,10 @@ shot|recording)
   elif (($#)); then
     echo "expected optional light|dark, WxH, then -- before app arguments" >&2
     exit 2
+  fi
+  if [[ -z ${HULL_DEV_TARGET:-} && $(cat "$STAMP" 2>/dev/null) != "$(git -C "$ROOT" rev-parse --short HEAD)" ]]; then
+    echo "Build this checkout with scripts/ui-capture/dev.sh build before capturing it." >&2
+    exit 1
   fi
   echo "binary $(cat "$STAMP" 2>/dev/null || echo unknown-sha) $(stat -f %Sm "$BIN")"
   if [[ $MODE == shot ]]; then

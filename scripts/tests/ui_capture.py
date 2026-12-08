@@ -358,6 +358,10 @@ mkdir -p "$CARGO_TARGET_DIR/release" "$CARGO_TARGET_DIR/debug/examples"
 printf fixture > "$CARGO_TARGET_DIR/release/hull-app"
 printf fixture > "$CARGO_TARGET_DIR/release/hull"
 printf fixture > "$CARGO_TARGET_DIR/debug/examples/capture_seed"
+if [ -f change-head-during-build ]; then
+    rm change-head-during-build
+    git commit --allow-empty --quiet -m "edit during build"
+fi
 """)
     cargo.chmod(0o700)
     codesign = fake_tools / "codesign"
@@ -448,9 +452,20 @@ os.execv({real_git!r}, [{real_git!r}, *arguments])
         ["git", "-C", str(sibling_checkout), "rev-parse", "--short", "HEAD"],
         check=True, capture_output=True, text=True,
     ).stdout.strip()
-    target = root / "sibling-branches"
-    build(source, target, {"HULL_DEV_MONOTONIC": ""})
-    build(sibling_checkout, target, {"HULL_DEV_MONOTONIC": ""})
+    target = root / ".hull-targets.noindex/dev-branch"
+    branch_env = {"HOME": str(root), "HULL_DEV_TARGET": "", "HULL_DEV_MONOTONIC": ""}
+    build(source, target, branch_env)
+    build(sibling_checkout, target, branch_env)
+    assert (target / "signed" / "hull-app.sha").read_text().strip() == sibling
+    wrong_branch = subprocess.run(
+        [str(build_script), "shot", str(root / "frames"), str(scenario)],
+        env={**os.environ, **branch_env}, capture_output=True, text=True,
+    )
+    assert wrong_branch.returncode != 0 and "Build this checkout" in wrong_branch.stderr
+    (sibling_checkout / "change-head-during-build").touch()
+    changed = build(sibling_checkout, target, branch_env, wait=False)
+    output, error = changed.communicate(timeout=30)
+    assert changed.returncode != 0 and "Checkout changed" in error, output + error
     assert (target / "signed" / "hull-app.sha").read_text().strip() == sibling
 
     target = root / "unknown-current-sha"
