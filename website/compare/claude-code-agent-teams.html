@@ -34,15 +34,16 @@
     <h1>Hull and <em>Claude Code agent teams</em></h1>
     <p class="lede">Claude Code agent teams and Hull both let one lead agent hand work to others. The difference is where the team lives.</p>
 
-    <p>Agent teams are a Claude Code feature. Teammates share a task list, claim work and message each other, and you can talk to any of them. The docs show them splitting an investigation so each chases a different hypothesis.<sup><a href="#s-teams">1</a></sup> They run in your terminal or in tmux or iTerm2 panes, so if you already live in Claude Code there is nothing to install. It comes from the Claude Code team, it is marked experimental and off by default, and it uses significantly more tokens than a single session.<sup><a href="#s-teams">1</a></sup></p>
+    <p>If you use Claude Code you may already know it has agent teams: one session acts as the lead, and teammates share a task list, pick up work and message each other.<sup><a href="#s-teams">1</a></sup> You can talk to any of them, and they can split a problem up, say by each chasing a different theory about a bug. They run in your terminal or in tmux or iTerm2 panes. It is a Claude Code feature, so there is nothing to install, but it is still experimental, it is off by default, and it burns a lot more tokens than a single session.<sup><a href="#s-teams">1</a></sup></p>
 
-    <p>Hull is a Mac app where the team is something you can look at. The seats are in the sidebar, their questions go to one inbox, and Away mode answers the routine ones while you are gone and briefs you when you return. You pick the provider and model for each seat. Any seat can add and brief other seats, whereas in a Claude Code team the lead is fixed and teammates cannot start their own.<sup><a href="#s-limits">2</a></sup></p>
+    <p>Hull comes at the same idea from the app side. The seats are in a sidebar, their questions go to one inbox, and Away mode answers the routine ones while you are gone and briefs you when you get back. Each seat gets its own provider and model. Any seat can add and brief other seats too, where a Claude Code team has one fixed lead and teammates cannot start their own.<sup><a href="#s-limits">2</a></sup></p>
 
-    <p>Restarts are where we noticed the biggest difference. Claude Code's own docs say <code>/resume</code> and <code>/rewind</code> do not restore in-process teammates.<sup><a href="#s-limits">2</a></sup> Hull saves its state to files and restores the screen as you left it, and a crash loses at most the turn that was running.</p>
+    <p>Restarts are the other big difference. In Claude Code, <code>/resume</code> and <code>/rewind</code> do not bring back in-process teammates.<sup><a href="#s-limits">2</a></sup> Hull saves its state to files and reopens the way you left it, and a crash costs you at most the turn that was running.</p>
 
-    <p>Hull is alpha and graphical only, so if you work in tmux all day, agent teams will fit better. If you want a window that shows the whole team and keeps going while you are away, try Hull. Using both is fine: Hull reads the <code>.claude</code> skills and settings hooks you already have.</p>
+    <p>Hull is alpha and it only comes as a Mac app, so if you live in tmux, agent teams will feel more natural. If you want a window where you can see the whole team and walk away from it, try Hull. You can use both. Hull reads the <code>.claude</code> skills and settings hooks you already have.</p>
 
-    <p class="note">We read the Claude Code docs on 8 December 2026. If we got something wrong, <a href="https://github.com/drewling/hull/issues">tell us</a>. What we say about Hull comes from <a href="https://github.com/drewling/hull/blob/main/GOAL.md">GOAL.md</a> and the <a href="https://github.com/drewling/hull/blob/main/docs/usage.md">usage guide</a>.</p>
+    <p class="note">We read up on Claude Code on 8 December 2026. If we got something wrong, <a href="https://github.com/drewling/hull/issues">tell us</a>. The Hull side comes from <a href="https://github.com/drewling/hull/blob/main/GOAL.md">GOAL.md</a> and the <a href="https://github.com/drewling/hull/blob/main/docs/usage.md">usage guide</a>.</p>
+
     <h2>Sources</h2>
     <ol class="sources">
       <li id="s-teams"><a href="https://code.claude.com/docs/en/agent-teams">Claude Code docs: Orchestrate teams of Claude Code sessions</a></li>
