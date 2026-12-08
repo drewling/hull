@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hull and Claude Code agent teams: an honest comparison</title>
+  <meta name="description" content="Claude Code agent teams and Hull both coordinate several agents. Here is what each does better, checked against the Claude Code docs.">
+  <meta property="og:title" content="Hull and Claude Code agent teams: an honest comparison">
+  <meta property="og:description" content="Claude Code agent teams and Hull both coordinate several agents. Here is what each does better, checked against the Claude Code docs.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://drewling.github.io/hull/compare/claude-code-agent-teams.html">
+  <meta property="og:image" content="https://drewling.github.io/hull/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#fafaf9">
+  <link rel="icon" href="../img/favicon.png">
+  <link rel="preload" href="../fonts/instrument-serif-italic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body class="page">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="bar scrolled">
+    <div class="nav wrap">
+    <a class="brand" href="../" aria-label="Hull home"><img src="../img/icon.webp" alt="" width="24" height="24">Hull</a>
+    <nav aria-label="Main">
+      <a class="link" href="https://github.com/drewling/hull">GitHub</a>
+      <a class="link" href="https://github.com/drewling/hull/blob/main/docs/usage.md">Docs</a>
+      <a class="btn btn-primary btn-sm" href="https://github.com/drewling/hull/releases">Download</a>
+    </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc wrap">
+    <p class="badge glass">Comparison</p>
+    <h1>Hull and <em>Claude Code agent teams</em></h1>
+    <p class="lede">Both let one lead coordinate several agents. Agent teams live inside a Claude Code session in your terminal. Hull is a Mac app built around the team.</p>
+
+    <h2>The short version</h2>
+    <p>If you already work in Claude Code, agent teams add parallel teammates without installing anything else. Hull is a separate app for people who want the team to be a place: seats you can watch, one inbox for what they ask, and a briefing when you come back.</p>
+
+    <h2>Where Claude Code agent teams are stronger</h2>
+    <ul>
+      <li><strong>Nothing new to adopt.</strong> Teams are part of Claude Code. Teammates share a task list, claim work and message each other directly, and you can message any teammate.<sup><a href="#s-teams">1</a></sup></li>
+      <li><strong>Teammates talk to each other.</strong> The docs describe teammates sharing findings and challenging each other, for example investigating competing hypotheses in parallel.<sup><a href="#s-teams">1</a></sup></li>
+      <li><strong>Terminal and split panes.</strong> Teammates can run in your terminal or in tmux or iTerm2 split panes.<sup><a href="#s-teams">1</a></sup> Hull is a graphical Mac app only.</li>
+      <li><strong>First-party.</strong> Agent teams come from the Claude Code team. Hull is an independent, alpha app.</li>
+    </ul>
+
+    <h2>Where Hull is stronger</h2>
+    <ul>
+      <li><strong>Stability across restarts.</strong> Claude Code documents that <code>/resume</code> and <code>/rewind</code> do not restore in-process teammates.<sup><a href="#s-limits">2</a></sup> Hull restores the last screen and state from files, and a crash loses at most the turn in flight.</li>
+      <li><strong>An inbox.</strong> Questions from every seat arrive in one inbox with who asked and what it blocks. In agent teams you answer in the lead or teammate sessions.</li>
+      <li><strong>Away mode.</strong> Hull can answer ordinary questions for you while you are gone, log its reasons and brief you on return.</li>
+      <li><strong>Model per seat.</strong> Choose a provider and model for each seat in the app, with fallback on rate limits and cost shown per seat.</li>
+      <li><strong>Team structure.</strong> A Claude Code session has exactly one team, the lead is fixed and teammates cannot start their own.<sup><a href="#s-limits">2</a></sup> In Hull every seat has the same team tools to add and brief other seats.</li>
+    </ul>
+
+    <h2>Things to know about agent teams today</h2>
+    <p>Claude Code marks agent teams experimental and off by default, and notes they use significantly more tokens than a single session. Hull is also alpha, so expect rough edges in both.<sup><a href="#s-teams">1</a></sup></p>
+
+    <h2>Choosing</h2>
+    <ul>
+      <li>You live in the terminal and want teammates that debate a problem: <strong>Claude Code agent teams</strong>.</li>
+      <li>You want a Mac app where the team stays visible and keeps going while you are away: <strong>Hull</strong>.</li>
+      <li>You use both: Hull reads the <code>.claude</code> skills and settings hooks you already have.</li>
+    </ul>
+
+    <p class="note">Checked on 8 December 2026. Statements about Claude Code come from its public documentation and may be out of date; <a href="https://github.com/drewling/hull/issues">tell us</a> if one is wrong. Statements about Hull come from <a href="https://github.com/drewling/hull/blob/main/GOAL.md">GOAL.md</a> and the <a href="https://github.com/drewling/hull/blob/main/docs/usage.md">usage guide</a>.</p>
+
+    <h2>Sources</h2>
+    <ol class="sources">
+      <li id="s-teams"><a href="https://code.claude.com/docs/en/agent-teams">Claude Code docs: Orchestrate teams of Claude Code sessions</a></li>
+      <li id="s-limits"><a href="https://code.claude.com/docs/en/agent-teams">The same page, Limitations section</a></li>
+    </ol>
+
+      <div class="ctas">
+        <a class="btn btn-primary" href="https://github.com/drewling/hull/releases">Download for Mac</a>
+        <a class="btn btn-secondary" href="https://github.com/drewling/hull">View on GitHub</a>
+      </div>
+  </main>
+
+  <footer class="footer wrap">
+    <span>© 2026 Hull</span>
+    <nav aria-label="Footer">
+      <a href="conductor.html">Hull and Conductor</a>
+      <a href="claude-code-agent-teams.html">Hull and Claude Code agent teams</a>
+      <a href="https://github.com/drewling/hull">GitHub</a>
+      <a href="https://github.com/drewling/hull/releases">Releases</a>
+    </nav>
+  </footer>
+</body>
+</html>
