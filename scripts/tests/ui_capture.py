@@ -354,10 +354,10 @@ with tempfile.TemporaryDirectory() as temporary:
     cargo = fake_tools / "cargo"
     cargo.write_text("""#!/bin/sh
 set -eu
-mkdir -p "$CARGO_TARGET_DIR/release" "$CARGO_TARGET_DIR/debug/examples"
+mkdir -p "$CARGO_TARGET_DIR/release" "$CARGO_TARGET_DIR/release/examples"
 printf fixture > "$CARGO_TARGET_DIR/release/hull-app"
 printf fixture > "$CARGO_TARGET_DIR/release/hull"
-printf fixture > "$CARGO_TARGET_DIR/debug/examples/capture_seed"
+printf fixture > "$CARGO_TARGET_DIR/release/examples/capture_seed"
 if [ -f change-head-during-build ]; then
     rm change-head-during-build
     git commit --allow-empty --quiet -m "edit during build"
