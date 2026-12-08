@@ -320,10 +320,11 @@ impl WebSearchTool {
         }
 
         let mut keyed = Vec::new();
+        let mut unkeyed = Vec::new();
         for provider in WebSearchProvider::ALL {
             match saved_key(&self.data_dir, provider) {
                 Ok(Some(key)) => keyed.push((provider, Some(key))),
-                Ok(None) => {}
+                Ok(None) => unkeyed.push(provider),
                 Err(error) => {
                     tracing::warn!(%error, provider = provider.label(), "could not read web search credential");
                     state.attempts.push(SearchAttempt {
@@ -373,6 +374,17 @@ impl WebSearchTool {
                 provider: label,
                 reason,
             });
+        }
+        if state.results.is_empty() {
+            // Firecrawl already ran keyless above; the other providers were skipped for lack of a key.
+            for provider in unkeyed {
+                if provider != WebSearchProvider::Firecrawl {
+                    state.attempts.push(SearchAttempt {
+                        provider: provider.label(),
+                        reason: "no_key",
+                    });
+                }
+            }
         }
         Ok(state.into_output(query, max_results))
     }

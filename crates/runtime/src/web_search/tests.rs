@@ -144,3 +144,86 @@ fn firecrawl_and_parallel_results_normalize_and_drop_non_web_urls() {
     );
     assert!(parse_results(WebSearchProvider::Exa, b"not json").is_none());
 }
+
+fn offline_tool(data_dir: &std::path::Path) -> WebSearchTool {
+    let schema = tool_schema();
+    WebSearchTool {
+        schema: ToolSchema {
+            name: "web_search".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(schema.to_string().as_bytes()),
+            schema,
+        },
+        // A dead local proxy makes every fallback request fail fast without touching the network.
+        client: reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all("http://127.0.0.1:9").unwrap())
+            .build(),
+        data_dir: data_dir.to_owned(),
+        cooldowns: Mutex::new(HashMap::new()),
+    }
+}
+
+fn unlisted_model_route() -> Route {
+    Route::new(
+        "test".into(),
+        "test".into(),
+        "https://example.invalid",
+        "model-absent-from-the-bundled-catalog",
+        None,
+    )
+}
+
+fn attempts(output: &super::SearchOutput) -> Vec<(&'static str, &'static str)> {
+    output
+        .attempts
+        .iter()
+        .map(|attempt| (attempt.provider, attempt.reason))
+        .collect()
+}
+
+#[tokio::test]
+async fn native_search_serves_a_model_absent_from_the_bundled_catalog() {
+    let scratch = tempfile::tempdir().unwrap();
+    let provider = Arc::new(
+        crate::testing::ScriptedProvider::new(Vec::new()).with_native_search(vec![
+            ProviderSearchResult {
+                title: "Native".into(),
+                url: "https://example.com/native".into(),
+                snippet: "found".into(),
+            },
+        ]),
+    );
+    let native = crate::NativeSearchContext::new(provider, unlisted_model_route()).unwrap();
+    let output = offline_tool(scratch.path())
+        .search_routes("query", 8, &CancellationToken::new(), Some(&native))
+        .await
+        .ok()
+        .unwrap();
+    assert_eq!(output.status, "success");
+    assert_eq!(output.results.len(), 1);
+    assert_eq!(output.results[0].provider, "scripted-native");
+    assert!(output.attempts.is_empty());
+}
+
+#[tokio::test]
+async fn failed_native_search_advances_to_the_next_route_and_reports_skips() {
+    let scratch = tempfile::tempdir().unwrap();
+    let provider = Arc::new(
+        crate::testing::ScriptedProvider::new(Vec::new())
+            .with_native_search_error(ProviderError::UnsupportedCapability),
+    );
+    let native = crate::NativeSearchContext::new(provider, unlisted_model_route()).unwrap();
+    let output = offline_tool(scratch.path())
+        .search_routes("query", 8, &CancellationToken::new(), Some(&native))
+        .await
+        .ok()
+        .unwrap();
+    assert_eq!(output.status, "unavailable");
+    let tried = attempts(&output);
+    assert_eq!(tried[0], ("scripted-native", "native_search_unsupported"));
+    assert!(tried.contains(&("firecrawl", "provider_unavailable")));
+    // Unconfigured keyed providers are reported as skipped, never as failed attempts.
+    if std::env::var_os("EXA_API_KEY").is_none() {
+        assert!(tried.contains(&("exa", "no_key")));
+    }
+}
