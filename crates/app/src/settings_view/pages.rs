@@ -22,6 +22,7 @@ pub(crate) enum SettingsPage {
     Providers,
     Appearance,
     Learned,
+    Instructions,
     Skills,
     Shortcuts,
     Voice,
@@ -30,9 +31,10 @@ pub(crate) enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub(super) const ALL: [Self; 8] = [
+    pub(super) const ALL: [Self; 9] = [
         Self::Providers,
         Self::Learned,
+        Self::Instructions,
         Self::Shortcuts,
         Self::Voice,
         Self::Skills,
@@ -46,6 +48,7 @@ impl SettingsPage {
             Self::Providers => "Providers",
             Self::Appearance => "Appearance",
             Self::Learned => "Learned",
+            Self::Instructions => "Instructions",
             Self::Skills => "Skills",
             Self::Shortcuts => "Shortcuts",
             Self::Voice => "Voice",
@@ -59,6 +62,7 @@ impl SettingsPage {
             Self::Providers => Icon::new(gpui_kit::assets::IconName::Plug),
             Self::Appearance => Icon::new(gpui_kit::assets::IconName::Moon),
             Self::Learned => Icon::new(gpui_kit::assets::IconName::Brain),
+            Self::Instructions => Icon::new(gpui_kit::assets::IconName::ScrollText),
             Self::Skills => Icon::new(gpui_kit::assets::IconName::Sparkles),
             Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),
             Self::Voice => Icon::new(IconName::Mic),
