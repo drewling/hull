@@ -19,6 +19,10 @@ BASELINE = ROOT / "scripts/measure-seats.baseline.json"
 OWNER = (Path.home() / "Library/Application Support/Hull").resolve()
 
 
+def command_output(*command):
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout.strip()
+
+
 def sample(pid):
     """Returns (rss MB, cpu seconds) or None once the process is gone."""
     out = subprocess.run(["ps", "-o", "rss=,time=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
@@ -58,10 +62,19 @@ def measure_runtime(binary, seats, idle, rounds, scratch):
         if (s := sample(proc.pid)) is not None:
             samples.append((time.monotonic(), *s))
         time.sleep(0.1)
-    if proc.returncode != 0 or "done" not in marks:
+    if proc.returncode != 0:
         sys.exit(f"measure_seats failed for {seats} seats")
+    missing = {"idle", "work", "done"}.difference(marks)
+    if missing:
+        sys.exit(f"measure_seats did not report {', '.join(sorted(missing))} for {seats} seats")
+    if not marks["idle"] < marks["work"] < marks["done"]:
+        sys.exit(f"measure_seats reported invalid phase order for {seats} seats")
     settle = (marks["work"] - marks["idle"]) * 0.3
-    return {"idle": window(samples, marks["idle"] + settle, marks["work"]), "work": window(samples, marks["work"], marks["done"])}
+    idle_window = window(samples, marks["idle"] + settle, marks["work"])
+    work_window = window(samples, marks["work"], marks["done"])
+    if idle_window is None or work_window is None:
+        sys.exit(f"measure_seats captured insufficient samples for {seats} seats")
+    return {"idle": idle_window, "work": work_window}
 
 
 def measure_app(app, seats, binary, settle, duration, scratch):
@@ -87,7 +100,10 @@ def measure_app(app, seats, binary, settle, duration, scratch):
                 sys.exit(f"hull-app exited while idle with {seats} seats")
             samples.append((time.monotonic(), *s))
             time.sleep(0.1)
-        return window(samples, start, time.monotonic())
+        result = window(samples, start, time.monotonic())
+        if result is None:
+            sys.exit(f"hull-app captured insufficient samples for {seats} seats")
+        return result
     finally:
         os.kill(pid, signal.SIGTERM)
 
@@ -104,7 +120,15 @@ def main():
     parser.add_argument("--write-baseline", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    counts = [int(n) for n in args.seats.split(",")]
+    if args.check and args.write_baseline:
+        parser.error("--check and --write-baseline cannot be used together")
+    try:
+        counts = [int(count) for count in args.seats.split(",")]
+    except ValueError:
+        parser.error("--seats needs comma-separated positive integers")
+    if not counts or any(count < 1 for count in counts) or len(set(counts)) != len(counts):
+        parser.error("--seats needs unique positive integers")
+    load_average_at_start = command_output("sysctl", "-n", "vm.loadavg").strip("{} ")
 
     env = {**os.environ, "CARGO_TARGET_DIR": str(TARGET)}
     subprocess.run(["cargo", "build", "--release", "-p", "hull-runtime", "--example", "measure_seats"], cwd=ROOT, env=env, check=True)
@@ -123,13 +147,10 @@ def main():
                 row["app_idle"] = measure_app(app, seats, binary, args.app_settle, args.app_seconds, scratch)
         rows[str(seats)] = row
 
-    def run(*cmd):
-        return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
-
     report = {
-        "machine": f"{run('sysctl', '-n', 'machdep.cpu.brand_string')}, {int(run('sysctl', '-n', 'hw.memsize')) // 2**30} GB, macOS {platform.mac_ver()[0]}",
-        "commit": run("git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"),
-        "load_average_at_start": run("sysctl", "-n", "vm.loadavg").strip("{} "),
+        "machine": f"{command_output('sysctl', '-n', 'machdep.cpu.brand_string')}, {int(command_output('sysctl', '-n', 'hw.memsize')) // 2**30} GB, macOS {platform.mac_ver()[0]}",
+        "commit": command_output("git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"),
+        "load_average_at_start": load_average_at_start,
         "idle_seconds": args.idle,
         "tool_calls_per_seat": args.rounds,
         "seats": rows,
@@ -148,16 +169,43 @@ def main():
             print(line)
 
     if args.write_baseline:
-        BASELINE.write_text(json.dumps({s: {"idle_mb": r["runtime"]["idle"]["rss_mb"], "work_peak_mb": r["runtime"]["work"]["peak_rss_mb"]} for s, r in rows.items()}, indent=2) + "\n")
+        try:
+            baseline = json.loads(BASELINE.read_text()) if BASELINE.exists() else {}
+        except json.JSONDecodeError as error:
+            sys.exit(f"could not read measurement baseline: {error}")
+        if not isinstance(baseline, dict):
+            sys.exit("measurement baseline must be an object")
+        baseline.update({
+            seats: {
+                "idle_mb": row["runtime"]["idle"]["rss_mb"],
+                "work_peak_mb": row["runtime"]["work"]["peak_rss_mb"],
+            }
+            for seats, row in rows.items()
+        })
+        BASELINE.write_text(json.dumps(baseline, indent=2) + "\n")
     if args.check:
-        base = json.loads(BASELINE.read_text())
+        try:
+            base = json.loads(BASELINE.read_text())
+        except (OSError, json.JSONDecodeError) as error:
+            sys.exit(f"could not read measurement baseline: {error}")
+        if not isinstance(base, dict):
+            sys.exit("measurement baseline must be an object")
         failed = False
         for seats, row in rows.items():
             i, w = row["runtime"]["idle"], row["runtime"]["work"]
             limits = base.get(seats)
-            if limits is None:
+            if not isinstance(limits, dict):
+                failed = True
+                print(f"FAIL {seats} seats: baseline is missing", file=sys.stderr)
                 continue
-            for name, value, limit in (("idle MB", i["rss_mb"], limits["idle_mb"] * 1.25), ("work peak MB", w["peak_rss_mb"], limits["work_peak_mb"] * 2), ("idle CPU%", i["cpu_percent"], 1.0)):
+            try:
+                idle_limit = float(limits["idle_mb"]) * 1.25
+                work_limit = float(limits["work_peak_mb"]) * 2
+            except (KeyError, TypeError, ValueError):
+                failed = True
+                print(f"FAIL {seats} seats: baseline is invalid", file=sys.stderr)
+                continue
+            for name, value, limit in (("idle MB", i["rss_mb"], idle_limit), ("work peak MB", w["peak_rss_mb"], work_limit), ("idle CPU%", i["cpu_percent"], 1.0)):
                 if value > limit:
                     failed = True
                     print(f"FAIL {seats} seats: {name} {value} > {round(limit, 2)}", file=sys.stderr)
