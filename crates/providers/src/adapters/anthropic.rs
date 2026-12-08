@@ -607,8 +607,10 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         body["output_config"] = json!({ "effort": effort.as_str() });
     }
     // Pin the stable prefix (tools, then system) independent of the moving tail breakpoint.
-    // Three breakpoints in total, within the API limit of four.
-    let pin = json!({ "type": "ephemeral" });
+    // Three breakpoints in total, within the API limit of four. The pins last an hour: every
+    // seat shares the tools, so a seat that waits past five minutes, or a new one, still reads
+    // them. A longer lifetime must come before the tail's five minutes, which it does.
+    let pin = json!({ "type": "ephemeral", "ttl": "1h" });
     if let Some(last) = system.last_mut() {
         last["cache_control"] = pin.clone();
         body["system"] = Value::Array(system);
