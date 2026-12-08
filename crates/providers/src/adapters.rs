@@ -31,6 +31,7 @@ pub use credentials::{
     AuthError, CredentialFileStore, CredentialSource, DraftCredentialSource, EnvCredentialSource,
     Secret,
 };
+pub use model_list::ordered_efforts;
 
 pub use oauth_common::{CredentialCommit, OAuthError};
 pub use openai::OpenAiAdapter;

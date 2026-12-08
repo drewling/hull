@@ -157,63 +157,6 @@ fn cache_path(data_dir: &Path, key: &CatalogKey) -> Option<PathBuf> {
 }
 
 impl Runtime {
-    /// Removes stale effective effort defaults using only complete recorded catalogs.
-    /// Raw configuration stays untouched; a later catalog refresh may restore a valid default.
-    pub(crate) async fn normalize_recorded_route_efforts(&self) -> Result<(), RuntimeError> {
-        let settings = self.route_registry_snapshot()?.host_settings;
-        let Some(settings) = settings else {
-            return Ok(());
-        };
-        let mut unsupported = Vec::new();
-        for summary in &settings.route_summaries {
-            let Some((_, defaults)) = settings
-                .request_defaults
-                .iter()
-                .find(|(id, _)| id == &summary.id)
-            else {
-                continue;
-            };
-            let Some(effort) = defaults.effort.as_ref() else {
-                continue;
-            };
-            let source = summary
-                .credential_route
-                .clone()
-                .unwrap_or_else(|| summary.id.clone());
-            let Some(cached) = self.cached_route_models(source).await? else {
-                continue;
-            };
-            let RouteModelDiscovery::Complete { models } = cached.outcome else {
-                continue;
-            };
-            if !models
-                .iter()
-                .find(|model| model.id == summary.model)
-                .is_some_and(|model| model.supported_efforts.contains(effort))
-            {
-                unsupported.push((summary.id.clone(), effort.clone()));
-            }
-        }
-        if unsupported.is_empty() {
-            return Ok(());
-        }
-        let mut registry = self
-            .inner
-            .route_registry
-            .write()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if let Some(settings) = registry.host_settings.as_mut() {
-            for (route, defaults) in &mut settings.request_defaults {
-                if unsupported.iter().any(|(stale_route, stale_effort)| {
-                    stale_route == route && defaults.effort.as_ref() == Some(stale_effort)
-                }) {
-                    defaults.effort = None;
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Reads a previously successful live catalog for this exact host route identity.
     /// The returned IDs are last recorded, not a current provider entitlement.
     ///
@@ -252,16 +195,9 @@ impl Runtime {
         }
         Ok(cached.map(|mut cached| {
             for model in &mut cached.models {
-                model.supported_efforts.retain(|effort| {
-                    !effort.trim().is_empty()
-                        && effort.len() <= 512
-                        && !effort.chars().any(|character| {
-                            character.is_control()
-                                || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-                        })
-                });
-                model.supported_efforts.sort();
-                model.supported_efforts.dedup();
+                model.supported_efforts = hull_providers::adapters::ordered_efforts(
+                    std::mem::take(&mut model.supported_efforts),
+                );
             }
             RouteModels {
                 outcome: RouteModelDiscovery::Complete {
@@ -336,7 +272,9 @@ impl Runtime {
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        self.normalize_recorded_route_efforts().await
+        self.refresh_host_provider_routes(data_dir)
+            .map(|_| ())
+            .map_err(|_| RuntimeError::StoreWorkerFailed)
     }
 }
 
