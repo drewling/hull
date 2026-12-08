@@ -141,8 +141,6 @@ impl TranscriptView {
         self.reveal_pending_prompt(cx);
     }
 
-    // ponytail: only loaded pages are searched; a handoff older than them leaves the view at
-    // the latest turn.
     pub(super) fn reveal_pending_prompt(&mut self, cx: &mut Context<Self>) {
         let Some(task) = self.pending_reveal else {
             return;
@@ -150,6 +148,7 @@ impl TranscriptView {
         let Some(index) = self.rows.iter().position(|row| {
             matches!(row.key(), TranscriptMessageKey::Prompt { task: prompt, .. } if prompt == task)
         }) else {
+            self.load_next_reveal_page(cx);
             return;
         };
         self.pending_reveal = None;

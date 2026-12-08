@@ -597,7 +597,7 @@ fn handoff_row_opens_its_recipient_at_the_handoff(cx: &mut gpui::TestAppContext)
     let call = ToolCall::new(
         id,
         "send_message",
-        serde_json::json!({"to": "Reviewer", "text": "Please review the release notes"}),
+        serde_json::json!({"to": "Reviewer", "project_id": project, "text": "Please review the release notes"}),
     )
     .unwrap();
     let messages = vec![
@@ -612,7 +612,7 @@ fn handoff_row_opens_its_recipient_at_the_handoff(cx: &mut gpui::TestAppContext)
             vec![ContentBlock::ToolResult(ToolResult::new(
                 id,
                 text_success(&format!(
-                    "Message accepted for delivery to Reviewer (seat {seat}, project {project}, task {task}). Do not resend while waiting for a reply."
+                    "Message accepted for delivery to Reviewer (seat {seat}, task {task}). Do not resend while waiting for a reply."
                 ))
                 .unwrap(),
             ))],

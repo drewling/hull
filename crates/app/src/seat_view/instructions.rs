@@ -187,7 +187,7 @@ pub(super) fn open(
             .child(save.button("save-seat-instructions").label("Save"));
         dialog
             .title(title.clone())
-            .gap(px(20.0))
+            .gap(px(crate::components::DIALOG_CONTENT_GAP))
             .width(px(crate::components::STANDARD_DIALOG_WIDTH))
             .overlay_closable(!busy)
             .keyboard(!busy)

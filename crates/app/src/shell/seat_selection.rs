@@ -198,7 +198,19 @@ impl AppShell {
             return;
         };
         let target = view.read(cx).target();
-        // Only the Hull lead hands off across projects, so a seat sender is in this project.
+        if let Some(project) = target.project
+            && self
+                .runtime_data
+                .as_ref()
+                .is_none_or(|data| data.project() != project)
+        {
+            if let Some(previous) = self.seat_view.replace(view.clone()) {
+                previous.update(cx, |view, cx| view.set_active(false, cx));
+            }
+            self.switch_project(project, self.project_name(project, cx), false, cx);
+            self.pending_inbox_seat = Some((project, target.seat));
+            return;
+        }
         let Some(index) = self
             .snapshot
             .seats

@@ -10,6 +10,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     cmp::Ordering,
+    ffi::CString,
     io::Write,
     path::{Path, PathBuf},
     time::Duration,
@@ -23,7 +24,6 @@ const ARCHIVE_BYTE_LIMIT: u64 = 512 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const STAGING_PREFIX: &str = ".Hull-update-";
-const BACKUP_SUFFIX: &str = ".previous";
 const TOOL_OUTPUT_LIMIT: usize = 300;
 
 /// What the UI should do about a failed update step.
@@ -524,21 +524,14 @@ fn running_bundle() -> Result<PathBuf, UpdateError> {
         .ok_or(UpdateError::NotInBundle)
 }
 
-fn backup_path(bundle: &Path) -> Result<PathBuf, UpdateError> {
-    let name = bundle.file_name().ok_or(UpdateError::NotInBundle)?;
-    let mut backup = name.to_os_string();
-    backup.push(BACKUP_SUFFIX);
-    Ok(bundle.with_file_name(backup))
-}
-
 /// The bundle that was replaced, to relaunch once the old process has exited.
 #[derive(Debug)]
 pub struct InstalledUpdate {
     bundle: PathBuf,
 }
 
-/// Replaces the running bundle with the staged one. The old bundle stays beside it until the
-/// next launch calls [`remove_update_leftovers`]. A failed swap restores the original.
+/// Atomically exchanges the running bundle with the verified staged bundle. The staging
+/// directory owns the previous bundle and removes it after the exchange succeeds.
 ///
 /// # Errors
 /// Returns an error if either rename fails; the original bundle is back in place.
@@ -550,16 +543,24 @@ pub fn install_update(staged: StagedUpdate) -> Result<InstalledUpdate, UpdateErr
 }
 
 fn swap_bundle(bundle: &Path, new_bundle: &Path) -> Result<(), UpdateError> {
-    let backup = backup_path(bundle)?;
-    if backup.exists() {
-        std::fs::remove_dir_all(&backup).map_err(io_error("remove", &backup))?;
+    use std::os::unix::ffi::OsStrExt as _;
+    let path = bundle.to_path_buf();
+    let bundle = CString::new(bundle.as_os_str().as_bytes())
+        .map_err(|_| UpdateError::Response("the running bundle path contains a NUL byte"))?;
+    let new_bundle = CString::new(new_bundle.as_os_str().as_bytes())
+        .map_err(|_| UpdateError::Response("the staged bundle path contains a NUL byte"))?;
+    // SAFETY: Both C strings are NUL-terminated paths and renamex_np does not retain them.
+    let result =
+        unsafe { libc::renamex_np(bundle.as_ptr(), new_bundle.as_ptr(), libc::RENAME_SWAP) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(UpdateError::Io {
+            action: "exchange",
+            path,
+            source: std::io::Error::last_os_error(),
+        })
     }
-    std::fs::rename(bundle, &backup).map_err(io_error("move aside", bundle))?;
-    if let Err(error) = std::fs::rename(new_bundle, bundle).map_err(io_error("install", bundle)) {
-        std::fs::rename(&backup, bundle).map_err(io_error("restore", bundle))?;
-        return Err(error);
-    }
-    Ok(())
 }
 
 /// Starts a detached helper that opens the new bundle once this process has exited, so the new
@@ -569,45 +570,22 @@ fn swap_bundle(bundle: &Path, new_bundle: &Path) -> Result<(), UpdateError> {
 /// Returns an error if the helper cannot be spawned.
 pub fn relaunch_after_exit(installed: &InstalledUpdate) -> Result<(), UpdateError> {
     use std::os::unix::process::CommandExt;
-    std::process::Command::new("/bin/sh")
+    let mut command = std::process::Command::new("/bin/sh");
+    command
         .arg("-c")
-        .arg(r#"while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$1""#)
+        .arg(r#"pid=$0; bundle=$1; cwd=$2; shift 2; while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done; cd "$cwd" || exit; exec "$bundle/Contents/MacOS/hull-app" "$@""#)
         .arg(std::process::id().to_string())
         .arg(&installed.bundle)
+        .arg(std::env::current_dir().map_err(io_error("read", Path::new("current directory")))?)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command.args(std::env::args_os().skip(1));
+    command
         .process_group(0)
         .spawn()
         .map(drop)
         .map_err(io_error("relaunch", &installed.bundle))
-}
-
-/// Deletes the previous bundle and abandoned staging folders next to the running bundle.
-/// Call once at launch; failures are logged because the next launch retries.
-pub fn remove_update_leftovers() {
-    let Ok(bundle) = running_bundle() else { return };
-    let (Some(parent), Ok(backup)) = (bundle.parent(), backup_path(&bundle)) else {
-        return;
-    };
-    if backup.exists()
-        && let Err(error) = std::fs::remove_dir_all(&backup)
-    {
-        tracing::warn!(path = %backup.display(), %error, "could not remove the previous Hull bundle");
-    }
-    let Ok(entries) = std::fs::read_dir(parent) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(STAGING_PREFIX)
-            && let Err(error) = std::fs::remove_dir_all(entry.path())
-        {
-            tracing::warn!(path = %entry.path().display(), %error, "could not remove an abandoned update folder");
-        }
-    }
 }
 
 #[cfg(test)]

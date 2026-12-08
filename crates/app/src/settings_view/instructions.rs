@@ -18,13 +18,12 @@ use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 const EDITOR_HEIGHT: f32 = 150.0;
 
 pub(super) struct InstructionsView {
+    window: gpui::AnyWindowHandle,
     data: Option<RuntimeHostData>,
     editor: Entity<TextareaState>,
     loaded: Option<HullInstructions>,
     error: Option<InstructionsError>,
     busy: bool,
-    /// The editor text must be replaced with the loaded text on the next render.
-    apply_loaded: bool,
     task: Option<Task<()>>,
     _editor_events: Subscription,
 }
@@ -46,12 +45,12 @@ impl InstructionsView {
             }
         });
         Self {
+            window: window.window_handle(),
             data: None,
             editor,
             loaded: None,
             error: None,
             busy: false,
-            apply_loaded: false,
             task: None,
             _editor_events: events,
         }
@@ -81,10 +80,14 @@ impl InstructionsView {
             return;
         };
         self.busy = true;
+        let handle = self.window;
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = data.hull_instructions().await;
-            this.update(cx, |this, cx| this.finish(result, true, cx))
-                .ok();
+            cx.update_window(handle, |_, window, cx| {
+                this.update(cx, |this, cx| this.finish(result, true, window, cx))
+                    .ok();
+            })
+            .ok();
         }));
         cx.notify();
     }
@@ -98,10 +101,14 @@ impl InstructionsView {
         let revision = loaded.revision.clone();
         self.busy = true;
         self.error = None;
+        let handle = self.window;
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = data.save_hull_instructions(text, revision).await;
-            this.update(cx, |this, cx| this.finish(result, blank, cx))
-                .ok();
+            cx.update_window(handle, |_, window, cx| {
+                this.update(cx, |this, cx| this.finish(result, blank, window, cx))
+                    .ok();
+            })
+            .ok();
         }));
         cx.notify();
     }
@@ -110,6 +117,7 @@ impl InstructionsView {
         &mut self,
         result: Result<HullInstructions, InstructionsError>,
         apply: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.busy = false;
@@ -117,7 +125,11 @@ impl InstructionsView {
         match result {
             Ok(instructions) => {
                 self.loaded = Some(instructions);
-                self.apply_loaded |= apply;
+                if apply {
+                    let text = self.saved_text().to_owned();
+                    self.editor
+                        .update(cx, |editor, cx| editor.set_value(text, window, cx));
+                }
             }
             Err(error) => self.error = Some(error),
         }
@@ -133,13 +145,7 @@ impl InstructionsView {
 }
 
 impl Render for InstructionsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.apply_loaded {
-            self.apply_loaded = false;
-            let text = self.saved_text().to_owned();
-            self.editor
-                .update(cx, |editor, cx| editor.set_value(text, window, cx));
-        }
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let ready = self.data.is_some() && self.loaded.is_some();
         let unchanged = self.editor.read(cx).value().as_ref() == self.saved_text();

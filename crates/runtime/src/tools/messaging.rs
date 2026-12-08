@@ -171,22 +171,21 @@ pub(crate) async fn send_message(
             } else {
                 to.to_owned()
             };
-            // The app reads these ids to open the recipient's conversation at this handoff.
-            let task = work.map_or_else(String::new, |(project, task)| {
-                format!(", project {project}, task {task}")
-            });
             let reply = if project.is_none() {
                 "The lead can reply in this chat. "
             } else {
                 ""
             };
-            ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: format!(
-                        "Message accepted for delivery to {recipient} (seat {seat}{task}). {reply}Do not resend while waiting for a reply."
-                    ),
-                }],
-            }
+            crate::tools::tool_success(
+                serde_json::json!({
+                    "recipient": recipient,
+                    "seat": seat,
+                    "project": work.map(|(project, _)| project),
+                    "task": work.map(|(_, task)| task),
+                    "message": format!("Message accepted for delivery. {reply}Do not resend while waiting for a reply."),
+                })
+                .to_string(),
+            )
         }
         Ok(None) => tool_error(
             "unknown_recipient",

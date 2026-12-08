@@ -232,10 +232,6 @@ fn main() {
             cx.set_global(QuitWarningState::default());
             let updater = cx.new(|_| updater::Updater::new(RELEASE_VERSION));
             cx.set_global(updater::UpdaterGlobal(updater));
-            if RELEASE_VERSION.is_some() {
-                cx.background_spawn(async { hull_runtime::update::remove_update_leftovers() })
-                    .detach();
-            }
             cx.set_global(voice_preferences::VoicePreferences::load(
                 launch.data_dir.as_deref(),
             ));
@@ -417,8 +413,11 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     .detach();
 }
 
+const ABOUT_WINDOW_SIZE: (f32, f32) = (440.0, 520.0);
+
 fn show_about(_: &ShowAbout, cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(440.), px(520.)), cx);
+    let about_size = size(px(ABOUT_WINDOW_SIZE.0), px(ABOUT_WINDOW_SIZE.1));
+    let bounds = Bounds::centered(None, about_size, cx);
     if let Err(error) = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -426,7 +425,7 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
                 title: Some("About Hull".into()),
                 ..Default::default()
             }),
-            window_min_size: Some(size(px(440.), px(520.))),
+            window_min_size: Some(about_size),
             ..Default::default()
         },
         |window, cx| {

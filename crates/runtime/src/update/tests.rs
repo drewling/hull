@@ -147,7 +147,7 @@ async fn unsigned_update_with_a_matching_checksum_is_rejected() {
 }
 
 #[test]
-fn swap_replaces_the_bundle_and_keeps_the_old_one_aside() {
+fn swap_exchanges_the_bundle_with_the_verified_update() {
     let dir = tempfile::tempdir().unwrap();
     let bundle = dir.path().join("Hull.app");
     let new_bundle = dir.path().join("new/Hull.app");
@@ -160,15 +160,14 @@ fn swap_replaces_the_bundle_and_keeps_the_old_one_aside() {
         std::fs::read_to_string(bundle.join("version")).unwrap(),
         "new"
     );
-    let backup = backup_path(&bundle).unwrap();
     assert_eq!(
-        std::fs::read_to_string(backup.join("version")).unwrap(),
+        std::fs::read_to_string(new_bundle.join("version")).unwrap(),
         "old"
     );
 }
 
 #[test]
-fn failed_swap_restores_the_original_bundle() {
+fn failed_swap_leaves_the_original_bundle_in_place() {
     let dir = tempfile::tempdir().unwrap();
     let bundle = dir.path().join("Hull.app");
     std::fs::create_dir_all(&bundle).unwrap();

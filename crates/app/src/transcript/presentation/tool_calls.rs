@@ -119,9 +119,9 @@ fn render_tool_call_card(
             Some(hull_core::ToolOutcome::Success { .. })
         );
     let open_recipient = message_success
-        .then(|| handoff_target(result))
+        .then(|| handoff_target(call, result))
         .flatten()
-        .zip(name.strip_prefix("Sent to "))
+        .zip(handoff_recipient(result))
         .map(|((project, seat, task), recipient)| {
             let weak = weak.clone();
             let label = format!("Open {recipient}");
@@ -419,6 +419,7 @@ pub(in crate::transcript) fn decode_provider_tool_name(name: &str) -> Option<Str
 
 /// The recipient a successful `send_message` names: its project, seat and the task it started.
 fn handoff_target(
+    call: &hull_core::ToolCall,
     result: Option<&ToolResult>,
 ) -> Option<(
     Option<hull_core::ProjectId>,
@@ -432,13 +433,31 @@ fn handoff_target(
         ContentBlock::Text { text } => Some(text.as_str()),
         _ => None,
     })?;
+    let uuid = |value: &str| uuid::Uuid::parse_str(value).ok();
+    if let Ok(receipt) = serde_json::from_str::<serde_json::Value>(text) {
+        let seat = receipt
+            .get("seat")
+            .and_then(serde_json::Value::as_str)
+            .and_then(uuid)
+            .map(hull_core::SeatId::from_uuid)?;
+        let project = receipt
+            .get("project")
+            .and_then(serde_json::Value::as_str)
+            .and_then(uuid)
+            .map(hull_core::ProjectId::from_uuid);
+        let task = receipt
+            .get("task")
+            .and_then(serde_json::Value::as_str)
+            .and_then(uuid)
+            .map(hull_core::TaskId::from_uuid);
+        return Some((project, seat, task));
+    }
     let ids = text
         .strip_prefix("Message accepted for delivery to ")?
         .rsplit_once(" (seat ")?
         .1
         .split_once(')')?
         .0;
-    let uuid = |value: &str| uuid::Uuid::parse_str(value).ok();
     let mut parts = ids.split(", ");
     let seat = hull_core::SeatId::from_uuid(uuid(parts.next()?)?);
     let (mut project, mut task) = (None, None);
@@ -449,7 +468,33 @@ fn handoff_target(
             task = Some(hull_core::TaskId::from_uuid(uuid(value)?));
         }
     }
+    if project.is_none() {
+        project = call
+            .arguments()
+            .get("project_id")
+            .and_then(serde_json::Value::as_str)
+            .and_then(uuid)
+            .map(hull_core::ProjectId::from_uuid);
+    }
     Some((project, seat, task))
+}
+
+fn handoff_recipient(result: Option<&ToolResult>) -> Option<String> {
+    let hull_core::ToolOutcome::Success { content } = result?.outcome() else {
+        return None;
+    };
+    let text = content.iter().find_map(|block| match block {
+        ContentBlock::Text { text } => Some(text.as_str()),
+        _ => None,
+    })?;
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|receipt| receipt.get("recipient")?.as_str().map(str::to_owned))
+        .or_else(|| {
+            text.strip_prefix("Message accepted for delivery to ")
+                .and_then(|message| message.rsplit_once(" (seat "))
+                .map(|(recipient, _)| recipient.to_owned())
+        })
 }
 
 fn send_message_summary(
@@ -458,6 +503,9 @@ fn send_message_summary(
     failure: Option<&str>,
 ) -> Option<(String, Option<String>)> {
     let message = success.and_then(serde_json::Value::as_str);
+    let receipt_recipient = success
+        .and_then(|value| value.get("recipient"))
+        .and_then(serde_json::Value::as_str);
     let queued_recipient = message
         .and_then(|message| message.strip_prefix("Message accepted for delivery to "))
         .and_then(|message| message.rsplit_once(" (seat "))
@@ -466,6 +514,7 @@ fn send_message_summary(
     let recipient = arguments
         .get("to")
         .and_then(serde_json::Value::as_str)
+        .or(receipt_recipient)
         .or(queued_recipient)
         .or_else(|| sent_recipient.map(|name| name.trim_end_matches('.')))
         .or_else(|| {
@@ -485,7 +534,8 @@ fn send_message_summary(
         })
         .map(|value| clean_tool_text(value, 48))?;
     let state = failure.map(|reason| format!("Couldn't send: {reason}"));
-    let sent = queued_recipient.is_some() || sent_recipient.is_some();
+    let sent =
+        receipt_recipient.is_some() || queued_recipient.is_some() || sent_recipient.is_some();
     let excerpt = arguments
         .get("text")
         .and_then(serde_json::Value::as_str)

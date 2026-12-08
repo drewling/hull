@@ -364,7 +364,7 @@ impl McpSettingsView {
                     .label("Sign in")
                     .flex_shrink_0()
                     .accessibility_label(format!("Sign in to {name}"))
-                    .disabled(self.busy || self.restart_required)
+                    .disabled(self.busy || self.restart_required || self.testing.is_some())
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if !sign_in_context.is_cancelled() {
                             view.sign_in(sign_in.clone(), cx);
@@ -392,7 +392,7 @@ impl McpSettingsView {
                 crate::components::toggle(
                     format!("mcp-enabled-{index}"),
                     server.enabled,
-                    self.busy || self.restart_required,
+                    self.busy || self.restart_required || self.testing.is_some(),
                     cx,
                 )
                 .accessibility_label(format!("Enable {name}"))
@@ -412,7 +412,7 @@ impl McpSettingsView {
                     .label("Remove")
                     .flex_shrink_0()
                     .accessibility_label(format!("Remove {name}"))
-                    .disabled(self.busy || self.restart_required)
+                    .disabled(self.busy || self.restart_required || self.testing.is_some())
                     .on_click(cx.listener(move |view, _, window, cx| {
                         if !remove_context.is_cancelled() {
                             view.confirm_remove(remove.clone(), window, cx);

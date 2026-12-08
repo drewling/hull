@@ -7,7 +7,10 @@ use std::time::Duration;
 use gpui::{
     App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, Task, WeakEntity,
 };
-use hull_runtime::update::{self, AvailableUpdate};
+use hull_runtime::{
+    ShutdownMode,
+    update::{self, AvailableUpdate},
+};
 
 use crate::{runtime_data::RuntimeHostData, shell::RuntimeHostGlobal};
 
@@ -185,6 +188,12 @@ async fn install_and_restart(
         .await
         .map_err(|error| error.to_string())?;
     update::relaunch_after_exit(&installed).map_err(|error| error.to_string())?;
+    let runtime = host.runtime.clone();
+    host.executor()
+        .spawn(async move { runtime.shutdown(ShutdownMode::Drain).await })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
     cx.update(|cx| cx.quit());
     Ok(())
 }

@@ -138,7 +138,10 @@ pub async fn serve_cli(
                         }
                     });
                 }
-                Err(error) => tracing::warn!(%error, "CLI socket accept failed"),
+                Err(error) => {
+                    tracing::warn!(%error, "CLI socket accept failed");
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
             },
         }
     }
@@ -156,9 +159,18 @@ async fn handle(
 ) -> std::io::Result<()> {
     let (read, mut write) = stream.into_split();
     let mut line = String::new();
-    BufReader::new(read.take(MAX_REQUEST_BYTES))
-        .read_line(&mut line)
-        .await?;
+    let mut reader = BufReader::new(read.take(MAX_REQUEST_BYTES));
+    tokio::select! {
+        () = cancellation.cancelled() => {
+            return Err(std::io::Error::new(
+                ErrorKind::ConnectionAborted,
+                "CLI server is shutting down",
+            ));
+        }
+        result = reader.read_line(&mut line) => {
+            let _ = result?;
+        }
+    }
     let response = match respond(&line, runtime, contexts, data_dir, cancellation).await {
         Ok(value) => json!({ "ok": value }),
         Err(error) => json!({ "error": error.to_string() }),

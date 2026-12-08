@@ -280,6 +280,79 @@ fn send_host_history_with_provider(
 }
 
 #[gpui::test]
+fn revealing_a_handoff_loads_its_older_run(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (_executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = mount_host_history(test_cx, host, target);
+    let (newer, older, task) = (RunId::new(), RunId::new(), TaskId::new());
+    let prompt = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Review the handoff".into(),
+        }],
+    );
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            view.history_load_state = TranscriptHistoryLoadState::Loaded;
+            view.run_descriptors = vec![
+                hull_runtime::SeatTranscriptRun {
+                    run: newer,
+                    state: None,
+                    task: None,
+                    user_messages: vec![],
+                },
+                hull_runtime::SeatTranscriptRun {
+                    run: older,
+                    state: None,
+                    task: Some(task),
+                    user_messages: vec![prompt.clone()],
+                },
+            ];
+            view.loaded_runs.clear();
+            view.rows.clear();
+            view.loaded_runs.push(super::super::LoadedTranscriptRun {
+                metadata: view.run_descriptors[0].clone(),
+                descriptor_index: 0,
+                next_cursor: None,
+                fragment_cursor: None,
+                fragment_assembly: None,
+                page_load_state: TranscriptPageLoadState::Loaded,
+            });
+            view.recalculate_loaded_run_count();
+            view.reveal_prompt(task, cx);
+            assert!(
+                view.loaded_runs
+                    .iter()
+                    .any(|loaded| loaded.metadata.run == older)
+            );
+            view.accept_content_page(
+                older,
+                None,
+                hull_core::TranscriptPage {
+                    project: None,
+                    run: older,
+                    high_water_sequence: None,
+                    blocks: vec![],
+                    fragment: None,
+                    next_cursor: None,
+                },
+                cx,
+            )
+            .unwrap();
+            view.reveal_pending_prompt(cx);
+            assert!(view.pending_reveal.is_none());
+        });
+    });
+}
+
+#[gpui::test]
 async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

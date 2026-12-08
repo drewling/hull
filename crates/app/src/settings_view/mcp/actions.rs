@@ -264,7 +264,7 @@ impl McpSettingsView {
     }
 
     pub(super) fn set_enabled(&mut self, item: HostMcpSummary, cx: &mut Context<Self>) {
-        if self.busy || self.restart_required || !self.current(&item) {
+        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
             return;
         }
         self.run_action(PendingAction::Enable(item), cx);
@@ -276,7 +276,7 @@ impl McpSettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy || self.restart_required || !self.current(&item) {
+        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
             return;
         }
         let context = self.context.clone();
@@ -319,6 +319,7 @@ impl McpSettingsView {
                                             || context.is_cancelled()
                                             || view.busy
                                             || view.restart_required
+                                            || view.testing.is_some()
                                             || !view.current(&item)
                                         {
                                             return false;
@@ -342,7 +343,7 @@ impl McpSettingsView {
         let Some(data) = self.data.clone() else {
             return;
         };
-        if self.busy || self.restart_required || !self.current(&item) {
+        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
             return;
         }
         self.busy = true;
@@ -413,7 +414,7 @@ impl McpSettingsView {
         let item = match &action {
             PendingAction::Enable(item) | PendingAction::Remove(item) => item.clone(),
         };
-        if self.busy || self.restart_required || !self.current(&item) {
+        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
             return;
         }
         self.busy = true;

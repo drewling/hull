@@ -67,8 +67,16 @@ async fn commands_run_in_the_open_app_and_fall_back_when_it_is_closed() {
         .unwrap_err();
     assert!(local.to_string().contains("terminal"));
 
+    let idle_client = tokio::net::UnixStream::connect(socket_path(&data_dir))
+        .await
+        .unwrap();
     stop.cancel();
-    server.await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    drop(idle_client);
     assert!(!socket_path(&data_dir).exists());
     assert_eq!(
         execute_in_app(&data_dir, &words(&["status"]))

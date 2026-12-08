@@ -508,10 +508,12 @@ impl TranscriptView {
                         if let Err(error) = this.accept_content_page(run, cursor, page, cx) {
                             this.fail_page_load(run, cursor, error);
                         }
-                        this.reveal_pending_prompt(cx);
                         if this.is_loading_older_run(run) {
                             this.older_run_load_state = OlderRunLoadState::Idle;
                             this.recalculate_loaded_run_count();
+                        }
+                        if this.error.is_none() {
+                            this.reveal_pending_prompt(cx);
                         }
                     }
                     Err(error) => this.fail_page_load(run, cursor, transcript_error_copy(&error)),
@@ -608,6 +610,22 @@ impl TranscriptView {
         let cursor = loaded.fragment_cursor.or(loaded.next_cursor);
         if cursor.is_some() {
             self.load_run_page(run, cursor, cx);
+        }
+    }
+
+    pub(super) fn load_next_reveal_page(&mut self, cx: &mut Context<Self>) {
+        let page = self.pageable_run().and_then(|loaded| {
+            loaded
+                .fragment_cursor
+                .or(loaded.next_cursor)
+                .map(|cursor| (loaded.metadata.run, cursor))
+        });
+        if let Some((run, cursor)) = page {
+            self.load_run_page(run, Some(cursor), cx);
+        } else if self.history_load_state == TranscriptHistoryLoadState::Loaded {
+            self.request_older_run(cx);
+        } else {
+            self.load_history(cx);
         }
     }
 

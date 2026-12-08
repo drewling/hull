@@ -79,7 +79,7 @@ pub(super) fn open_project_rename(
         );
         dialog
             .title("Rename project")
-            .gap(px(20.0))
+            .gap(px(crate::components::DIALOG_CONTENT_GAP))
             .width(px(crate::components::STANDARD_DIALOG_WIDTH))
             .keyboard(false)
             .overlay_closable(false)
