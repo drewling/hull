@@ -57,39 +57,79 @@ targets are not changed.
 
 ## Exact build and dependency check
 
-Use the already-installed pinned Rust 1.100.0 MSVC x64 host toolchain and existing
-Windows SDK, from the exact preview commit. Do not install system tools or change
-machine settings to hide a failure.
+Use the pinned Rust 1.100.0 toolchain, the MSVC x64 target and the existing Windows
+SDK from the exact preview commit. Record missing prerequisites as environment
+failures. Check current repository instructions and coordinate with the native
+build owner before starting; do not start another build while one is active.
 
 In a native Windows x64 PowerShell session, verify the worktree and host first:
 
 ```powershell
+if ($env:OS -ne "Windows_NT") { throw "Native Windows is required." }
 git rev-parse --show-toplevel
-git rev-parse HEAD
-git status --short
-rustc --version --verbose
-$profile = Join-Path $env:TEMP ("hull-desktop-preview-" + [Guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $profile -ErrorAction Stop | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Cannot identify the worktree." }
+$previewCommit = git rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw "Cannot identify the source revision." }
+$previewStatus = @(git status --porcelain)
+if ($LASTEXITCODE -ne 0 -or $previewStatus.Count -ne 0) { throw "Use a clean, owner-confirmed worktree." }
+$previewToolchain = "1.100.0-x86_64-pc-windows-msvc"
+rustup run $previewToolchain rustc --version --verbose
+if ($LASTEXITCODE -ne 0) { throw "The required installed compiler is unavailable." }
+$previewTarget = "x86_64-pc-windows-msvc"
+$previewScratchRoot = Join-Path $env:TEMP ("hull-desktop-preview-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $previewScratchRoot -ErrorAction Stop | Out-Null
 ```
 
-Use an isolated target and restore the process environment override afterward:
+Keep the repository's configured Cargo target directory. Do not assign
+`CARGO_TARGET_DIR`; use Cargo's metadata to locate its actual output directory.
+The scratch directory above holds evidence only. Use the same explicit target
+and feature selection for dependency inspection and compilation:
 
 ```powershell
-$previousTarget = $env:CARGO_TARGET_DIR
-try {
-    $env:CARGO_TARGET_DIR = Join-Path $profile "target"
-    cargo tree --locked -p hull-desktop-preview --target x86_64-pc-windows-msvc -e normal |
-        Tee-Object -FilePath (Join-Path $profile "dependencies.txt")
-    if ($LASTEXITCODE -ne 0) { throw "Preview dependency inspection failed." }
-    cargo build --locked -p hull-desktop-preview --no-default-features 2>&1 |
-        Tee-Object -FilePath (Join-Path $profile "build.log")
-    if ($LASTEXITCODE -ne 0) { throw "Preview build failed; keep the exact diagnostic." }
-    $preview = Join-Path $env:CARGO_TARGET_DIR "debug\hull-desktop-preview.exe"
-} finally {
-    $env:CARGO_TARGET_DIR = $previousTarget
+$previewMetadataLines = @(rustup run $previewToolchain cargo metadata --locked --no-deps --format-version 1 2> (Join-Path $previewScratchRoot "metadata.stderr.txt"))
+if ($LASTEXITCODE -ne 0) { throw "Cargo metadata failed; keep the exact diagnostic." }
+$previewMetadata = ($previewMetadataLines -join "`n") | ConvertFrom-Json -ErrorAction Stop
+if ([string]::IsNullOrWhiteSpace([string]$previewMetadata.target_directory)) {
+    throw "Cargo did not report its target directory."
 }
-& $preview --scratch-profile $profile
+$previewDependencies = @(rustup run $previewToolchain cargo tree --locked -p hull-desktop-preview --no-default-features --target $previewTarget -e normal --prefix none --format "{p}" 2> (Join-Path $previewScratchRoot "dependencies.stderr.txt"))
+$previewDependencyExit = $LASTEXITCODE
+$previewDependencies | Set-Content -LiteralPath (Join-Path $previewScratchRoot "dependencies.txt")
+if ($previewDependencyExit -ne 0) { throw "Preview dependency inspection failed." }
+if ($previewDependencies -match '^hull-(runtime|core|store|providers|mcp|voice) v') {
+    throw "The preview includes an unavailable service dependency; do not build or launch."
+}
+$previewBuildStarted = [DateTime]::UtcNow.ToString("o")
+rustup run $previewToolchain cargo build --locked -p hull-desktop-preview --no-default-features --target $previewTarget 2>&1 |
+    Tee-Object -FilePath (Join-Path $previewScratchRoot "build.log")
+$previewBuildExit = $LASTEXITCODE
+@{
+    sourceCommit = "$previewCommit"
+    target = $previewTarget
+    startedUtc = $previewBuildStarted
+    finishedUtc = [DateTime]::UtcNow.ToString("o")
+    exitCode = $previewBuildExit
+    os = [Environment]::OSVersion.VersionString
+    processArchitecture = $env:PROCESSOR_ARCHITECTURE
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $previewScratchRoot "build-result.json")
+if ($previewBuildExit -ne 0) { throw "Preview build failed; keep the exact diagnostic." }
+$previewExecutable = Join-Path ([string]$previewMetadata.target_directory) "$previewTarget\debug\hull-desktop-preview.exe"
+if (!(Test-Path -LiteralPath $previewExecutable -PathType Leaf)) {
+    throw "The successful build did not produce the expected preview executable."
+}
+Get-FileHash -LiteralPath $previewExecutable -Algorithm SHA256 |
+    Format-List | Out-File -LiteralPath (Join-Path $previewScratchRoot "executable-sha256.txt")
+& $previewExecutable --scratch-profile $previewScratchRoot
 ```
+
+The explicit target adds the target-triple directory to Cargo's output path,
+even when it matches the native host. Do not launch a previously built executable
+from a different directory. `cargo metadata --no-deps` discovers workspace and
+output paths; its success
+does not validate the full dependency graph or lockfile. Workspace-wide dependency
+resolution can still block the focused tree or build. Keep the same checkout,
+configuration and environment for all three commands. These commands have been
+source-reviewed but not executed in the documentation-authoring turn.
 
 The focused dependency tree must contain none of `hull-runtime`, `hull-core`,
 `hull-store`, `hull-providers`, `hull-mcp` or `hull-voice`. A Cargo.lock entry
