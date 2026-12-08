@@ -596,10 +596,7 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
             view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
         })
         .await;
-    for (id, expire) in [
-        ("runtime-bootstrap-retry", false),
-        ("runtime-bootstrap-content-retry", true),
-    ] {
+    for (id, expire) in [(Some("runtime-bootstrap-retry"), false), (None, true)] {
         if expire {
             window.run_until_parked();
             let dismiss = window.update(|window, cx| {
@@ -618,20 +615,33 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
                 assert!(!gpui_component::WindowExt::has_active_dialog(window, cx));
             });
         }
-        let id = gpui::ElementId::from(id);
+        // The toast's Retry, then the composer's "Retry starting Hull" card once the toast is gone.
+        let wanted = |item: &gpui_kit::base::test_support::ElementSnapshot| {
+            item.visible()
+                && match id {
+                    Some(id) => item.path().last() == Some(&gpui::ElementId::from(id)),
+                    None => item.label() == Some("Retry starting Hull"),
+                }
+        };
         let items = crate::notification_test_support::wait_for_rendered_view(
             window,
             std::time::Duration::from_secs(5),
-            |items| {
-                items
-                    .iter()
-                    .any(|item| item.visible() && item.path().last() == Some(&id))
-            },
+            |items| items.iter().any(&wanted),
         )
         .await;
+        if id.is_none() {
+            assert_eq!(
+                items
+                    .iter()
+                    .filter(|item| item.label() == Some("Retry starting Hull"))
+                    .count(),
+                1,
+                "startup recovery lives in the composer card only"
+            );
+        }
         let position = items
             .iter()
-            .find(|item| item.visible() && item.path().last() == Some(&id))
+            .find(|item| wanted(item))
             .unwrap()
             .bounds()
             .center();
@@ -674,6 +684,47 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
             );
         });
     }
+}
+
+#[gpui::test]
+async fn startup_failure_card_in_the_composer_retries_startup(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell = controlled_shell(root.path(), "exit 7");
+    let launch = failed_login_launch(test_cx, root.path(), &shell);
+    let (view, window) = mount_shell_with_toasts(test_cx, launch);
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    let failure = window.update(|_, cx| view.read(cx).runtime_startup_error.clone().unwrap());
+    let items = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Retry starting Hull"))
+        },
+    )
+    .await;
+    let card = items
+        .iter()
+        .find(|item| item.label() == Some("Retry starting Hull"))
+        .unwrap()
+        .bounds()
+        .center();
+    window.simulate_click(card, Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.runtime_bootstrap_task.is_none()
+                && view
+                    .runtime_startup_error
+                    .as_ref()
+                    .is_some_and(|current| !std::rc::Rc::ptr_eq(current, &failure))
+        })
+        .await;
 }
 
 #[gpui::test]

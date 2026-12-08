@@ -121,6 +121,7 @@ impl super::SeatView {
         Some(crate::composer_pill::ComposerRecoveryNotice {
             identity: self.provider_recovery_id.clone(),
             welcome: false,
+            card: Default::default(),
             message: feedback.message.clone(),
             action_label: feedback.action_label.clone(),
             actions: vec![feedback.action_label.clone()],

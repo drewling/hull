@@ -694,18 +694,10 @@ impl AppShell {
                 .flex()
                 .flex_col()
                 .child(content)
-                .when_some(
-                    self.runtime_startup_error
-                        .clone()
-                        .filter(|_| self.runtime_bootstrap_task.is_none()),
-                    |content, error| {
-                        content.child(self.render_runtime_startup_details(error, window, cx))
-                    },
-                )
                 .into_any_element();
         }
         if self.destination.is_inbox() {
-            return self.render_inbox_main_content(window, cx);
+            return self.render_inbox_main_content(cx);
         }
         if self.destination == AppDestination::AwayBriefing {
             return div()
@@ -772,15 +764,37 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        use crate::composer_pill::{Composer, ComposerGlow, ComposerStatus};
+        use crate::composer_pill::{
+            Composer, ComposerEvent, ComposerGlow, ComposerRecoveryNotice, ComposerStatus,
+        };
         use crate::seat_view::welcome::{welcome_column, welcome_scroll};
         let composer = self.startup_composer.get_or_insert_with(|| {
             let editor = cx.new(|cx| {
                 gpui_component::input::TextareaState::new(window, cx).placeholder("Message Hull…")
             });
-            cx.new(|cx| {
-                let mut composer =
-                    Composer::new(crate::seat_view::composer_config(false), editor, None, cx);
+            let composer = cx.new(|cx| {
+                Composer::new(crate::seat_view::composer_config(false), editor, None, cx)
+            });
+            cx.subscribe_in(&composer, window, |shell, _, event, window, cx| {
+                if let ComposerEvent::RecoveryAction(..) = event
+                    && let Some(failure) = shell.startup_composer_failure.clone()
+                {
+                    shell.retry_startup_failure(&failure, window, cx);
+                }
+            })
+            .detach();
+            composer
+        });
+        let failure = self
+            .runtime_startup_error
+            .clone()
+            .filter(|_| self.runtime_bootstrap_task.is_none());
+        if !same_startup_failure(failure.as_ref(), self.startup_composer_failure.as_ref())
+            || !self.startup_composer_synced
+        {
+            self.startup_composer_failure = failure.clone();
+            self.startup_composer_synced = true;
+            composer.update(cx, |composer, cx| {
                 composer.set_status(
                     ComposerStatus {
                         input_label: "Message Hull".into(),
@@ -789,16 +803,29 @@ impl AppShell {
                         editor_disabled: true,
                         host_unavailable: true,
                         send_disabled_reason: Some("Hull is not connected".into()),
+                        recovery_notice: failure.map(|_| ComposerRecoveryNotice {
+                            identity: Rc::new(()),
+                            message: "Hull couldn’t start.".to_owned(),
+                            card: (
+                                "Retry starting Hull".to_owned(),
+                                "Hull couldn’t start. Try again.".to_owned(),
+                            ),
+                            action_label: "Retry".to_owned(),
+                            actions: vec!["Retry starting Hull".to_owned()],
+                            busy: false,
+                            inline: true,
+                            welcome: true,
+                        }),
                         ..ComposerStatus::default()
                     },
                     cx,
                 );
-                composer
-            })
-        });
+            });
+        }
+        let composer = composer.clone();
         let compact_height = crate::toast_stack::compact_shelf_viewport_height(window, cx);
         let content = welcome_column(true, false, compact_height.is_some(), cx)
-            .child(composer.clone())
+            .child(composer)
             .when(self.runtime_bootstrap_task.is_some(), |column| {
                 column.child(
                     loading_state("Starting Hull…", cx)
@@ -818,11 +845,7 @@ impl AppShell {
         .into_any_element()
     }
 
-    fn render_inbox_main_content(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    fn render_inbox_main_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let failure = self
             .runtime_startup_error
             .clone()
@@ -835,9 +858,6 @@ impl AppShell {
                 .flex()
                 .flex_col()
                 .child(inbox.clone())
-                .when_some(failure, |content, error| {
-                    content.child(self.render_runtime_startup_details(error, window, cx))
-                })
                 .into_any_element();
         }
         div()
@@ -859,24 +879,39 @@ impl AppShell {
                         ))
                     })
                     .child(
-                        div().flex().child(
-                            crate::components::action_button(
-                                "inbox-runtime-open-settings",
-                                crate::components::ActionVariant::Default,
-                                crate::components::ActionSize::Small,
-                            )
-                            .label("Open Settings")
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.open_settings(window, cx);
-                                },
-                            )),
-                        ),
+                        div()
+                            .flex()
+                            .gap(px(spacing::XS))
+                            .when_some(failure.clone(), |row, failure| {
+                                row.child(
+                                    crate::components::action_button(
+                                        "inbox-runtime-retry",
+                                        crate::components::ActionVariant::Primary,
+                                        crate::components::ActionSize::Small,
+                                    )
+                                    .label("Retry starting Hull")
+                                    .on_click(cx.listener(
+                                        move |shell, _, window, cx| {
+                                            shell.retry_startup_failure(&failure, window, cx);
+                                        },
+                                    )),
+                                )
+                            })
+                            .child(
+                                crate::components::action_button(
+                                    "inbox-runtime-open-settings",
+                                    crate::components::ActionVariant::Default,
+                                    crate::components::ActionSize::Small,
+                                )
+                                .label("Open Settings")
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.open_settings(window, cx);
+                                    },
+                                )),
+                            ),
                     ),
             )
-            .when_some(failure, |content, error| {
-                content.child(self.render_runtime_startup_details(error, window, cx))
-            })
             .into_any_element()
     }
 
@@ -998,51 +1033,6 @@ impl AppShell {
             self.runtime_startup_toast_dismissed = None;
             self.retry_runtime_host(cx);
         }
-    }
-
-    fn render_runtime_startup_details(
-        &self,
-        error: Rc<str>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        use crate::toast_stack::ToastWindowExt as _;
-
-        let dismissed = self
-            .runtime_startup_toast_dismissed
-            .as_ref()
-            .is_some_and(|failure| Rc::ptr_eq(failure, &error));
-        let expired = self
-            .runtime_startup_toast_failure
-            .as_ref()
-            .is_some_and(|failure| Rc::ptr_eq(failure, &error))
-            && !window.has_toast::<RuntimeStartupToast>(cx);
-        div()
-            .px(px(spacing::LG))
-            .flex()
-            .items_center()
-            .gap(px(spacing::XS))
-            .flex_shrink_0()
-            .when(
-                (dismissed || expired) && !window.has_toast::<RuntimeStartupToast>(cx),
-                |content| {
-                    content.child(
-                        crate::components::action_button(
-                            "runtime-bootstrap-content-retry",
-                            crate::components::ActionVariant::Default,
-                            crate::components::ActionSize::Default,
-                        )
-                        .label("Retry starting Hull")
-                        .on_click(cx.listener({
-                            let failure = error.clone();
-                            move |shell, _, window, cx| {
-                                shell.retry_startup_failure(&failure, window, cx)
-                            }
-                        })),
-                    )
-                },
-            )
-            .into_any_element()
     }
 
     fn render_selected_seat_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
