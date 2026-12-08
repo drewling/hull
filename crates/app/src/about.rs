@@ -40,7 +40,7 @@ impl AboutWindow {
     }
 
     /// Links the `hull` command bundled next to this app into `~/.local/bin`.
-    fn install_cli(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn install_cli(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<crate::shell::RuntimeHostGlobal>() else {
             self.cli_install = Some(Err("Hull is still starting.".into()));
             cx.notify();
