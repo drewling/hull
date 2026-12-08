@@ -13,7 +13,7 @@ use std::{
 };
 use tokio::process::Command;
 
-const LOGIN_PATH_TIMEOUT: Duration = Duration::from_secs(3);
+const LOGIN_PATH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Where the command was installed and whether new terminals will find it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -24,8 +24,8 @@ pub struct CliInstall {
 
 /// Links `~/.local/bin/hull` to the bundled command, replacing only an existing symlink.
 ///
-/// `bundle_cli` is `<Hull.app>/Contents/MacOS/hull`. `on_path` reports whether `~/.local/bin` is
-/// on the PATH an interactive login shell builds.
+/// `bundle_cli` is `<Hull.app>/Contents/MacOS/hull`. `on_path` is false only when the PATH an
+/// interactive login shell builds lacks `~/.local/bin`.
 ///
 /// # Errors
 /// Returns an error when the bundled command is missing, the folder cannot be created, or a
@@ -38,9 +38,10 @@ pub async fn install_cli(bundle_cli: &Path) -> Result<CliInstall, CliError> {
     let path = tokio::task::spawn_blocking(move || link_cli(&source, &target_dir))
         .await
         .map_err(|_| CliError("install the hull command: blocking worker failed".into()))??;
+    // A probe that fails or times out says nothing about PATH, so it does not ask the user to fix it.
     let on_path = login_path()
         .await
-        .is_some_and(|login_path| env::split_paths(&login_path).any(|entry| entry == bin_dir));
+        .is_none_or(|login_path| env::split_paths(&login_path).any(|entry| entry == bin_dir));
     Ok(CliInstall { path, on_path })
 }
 

@@ -104,7 +104,11 @@ impl AboutWindow {
                     )
                     .child(
                         action_button("install-cli", ActionVariant::Default, ActionSize::Default)
-                            .label("Install hull command")
+                            .label(if self.cli_task.is_some() {
+                                "Installing…"
+                            } else {
+                                "Install hull command"
+                            })
                             .disabled(self.cli_task.is_some())
                             .on_click(cx.listener(|this, _, _, cx| this.install_cli(cx))),
                     ),
