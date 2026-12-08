@@ -1,16 +1,14 @@
 //! Stop team: cancels every run in the open project and drops the messages waiting for its seats.
 
 use super::{AppShell, Context, Window};
-use crate::toast_stack::ToastWindowExt as _;
 pub(crate) use crate::sidebar::StopTeamState;
+use crate::toast_stack::ToastWindowExt as _;
 use crate::view_model::{AppSeatStatus, app_seat_status_for_view};
 
 struct StopTeamToast;
 
 /// Tooltip for every Stop team control.
 pub(crate) const STOP_TEAM_TOOLTIP: &str = "Stop every seat and drop waiting messages";
-
-/// What a Stop team control shows for the open project.
 
 impl AppShell {
     pub(crate) fn stop_team_state(&self) -> StopTeamState {

@@ -38,9 +38,10 @@ impl Runtime {
                 models.extend(listed.into_iter().map(|model| model.id));
             }
             for model in models {
-                if !choices.iter().any(|choice| {
-                    choice.model == model && choice.source_route == source_route
-                }) {
+                if !choices
+                    .iter()
+                    .any(|choice| choice.model == model && choice.source_route == source_route)
+                {
                     choices.push(ModelChoice {
                         model,
                         source_route: source_route.clone(),
@@ -105,7 +106,10 @@ impl Runtime {
                 .iter()
                 .find(|route| route.id.as_str() == current.route_id)
         });
-        let choices = self.seat_model_choices(&registry).await.map_err(unavailable)?;
+        let choices = self
+            .seat_model_choices(&registry)
+            .await
+            .map_err(unavailable)?;
         let names = || {
             choices
                 .iter()
@@ -113,49 +117,52 @@ impl Runtime {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        let source = match (source.as_deref(), model.as_ref()) {
+            (None, None) => creator_summary.map(|route| {
+                route
+                    .credential_route
+                    .as_ref()
+                    .unwrap_or(&route.id)
+                    .as_str()
+            }),
+            (source, _) => source,
+        };
         let Some(model) = model.or_else(|| creator_summary.map(|route| route.model.clone())) else {
             return Err(tool_error(
                 "seat_model_required",
                 format!("choose a model for the new seat from: {}", names()),
             ));
         };
-        let route_choice = source.as_deref().and_then(|source| {
-            choices.iter().find(|choice| {
-                choice.model == model && choice.source_route.as_str() == source
-            })
-        });
-        let matching_choices = choices
-            .iter()
-            .filter(|choice| choice.model == model)
-            .collect::<Vec<_>>();
-        let Some(choice) = route_choice.or_else(|| matching_choices.first().copied()) else {
-            return Err(tool_error(
-                "unknown_seat_model",
-                format!(
-                    "model {model:?} is not available; choose one of: {}",
-                    names()
-                ),
-            ));
+        let mut matching = choices.iter().filter(|choice| choice.model == model);
+        let choice = if let Some(source) = source {
+            matching
+                .find(|choice| choice.source_route.as_str() == source)
+                .ok_or_else(|| {
+                    tool_error(
+                        "unknown_seat_model",
+                        format!("model {model:?} is not available from source {source:?}"),
+                    )
+                })?
+        } else {
+            let Some(first) = matching.next() else {
+                return Err(tool_error(
+                    "unknown_seat_model",
+                    format!(
+                        "model {model:?} is not available; choose one of: {}",
+                        names()
+                    ),
+                ));
+            };
+            if matching.next().is_some() {
+                return Err(tool_error(
+                    "ambiguous_seat_model",
+                    format!(
+                        "model {model:?} has several sources; choose a source from project.list_seats"
+                    ),
+                ));
+            }
+            first
         };
-        if source.is_some() && route_choice.is_none() {
-            return Err(tool_error(
-                "unknown_seat_model",
-                format!("model {model:?} is not available from source {:?}", source),
-            ));
-        }
-        if route_choice.is_none() && matching_choices.len() > 1 {
-            return Err(tool_error(
-                "ambiguous_seat_model",
-                format!(
-                    "model {model:?} has several credential routes; choose one route ID: {}",
-                    matching_choices
-                        .iter()
-                        .map(|choice| choice.source_route.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            ));
-        }
         if effort.is_some() && !choice.supports_effort {
             return Err(tool_error(
                 "invalid_seat_effort",

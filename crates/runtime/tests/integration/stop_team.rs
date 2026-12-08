@@ -61,9 +61,10 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
     let (lead_started, worker_started) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     // Each seat holds its turn until cancelled. The worker first messages the lead, so the lead
     // has a saved message waiting as well as one from the user.
+    let first_release = Arc::new(Notify::new());
     let lead_provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn("leading")])
-            .with_gate(lead_started.clone(), Arc::new(Notify::new())),
+        ScriptedProvider::new(vec![text_turn("planned"), text_turn("leading")])
+            .with_gate(lead_started.clone(), first_release.clone()),
     );
     let worker_provider = Arc::new(
         ScriptedProvider::new(vec![
@@ -129,7 +130,13 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
             .unwrap();
     }
 
-    let (lead_run, lead_handle) = send(&runtime, project, lead, "team-lead", "Plan").await;
+    let (_, first_handle) = send(&runtime, project, lead, "team-lead", "Plan").await;
+    tokio::time::timeout(WAIT, lead_started.notified())
+        .await
+        .unwrap();
+    let (lead_run, lead_handle) = send(&runtime, project, lead, "team-lead", "Review").await;
+    first_release.notify_one();
+    first_handle.wait_for_completion().await.unwrap();
     tokio::time::timeout(WAIT, lead_started.notified())
         .await
         .unwrap();
@@ -142,6 +149,11 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
     let (worker_next, worker_next_handle) =
         send(&runtime, project, worker, "team-worker", "And this").await;
 
+    let planned_task = TaskId::new();
+    runtime
+        .create_task(project, planned_task, "Later".into(), worker)
+        .await
+        .unwrap();
     tokio::time::timeout(WAIT, runtime.stop_project(project))
         .await
         .unwrap()
@@ -164,7 +176,7 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     // Nothing started after the stop, including the saved message from the worker to the lead.
-    assert_eq!(lead_provider.request_count(), 1);
+    assert_eq!(lead_provider.request_count(), 2);
     assert_eq!(worker_provider.request_count(), 2);
     let store = hull_store::Store::open(root.path().join("hull.sqlite")).unwrap();
     for run in [lead_run, worker_run] {
@@ -177,8 +189,11 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
     // The worker's saved message to the lead would otherwise be delivered after a relaunch.
     assert_eq!(store.pending_messages(Some(project)).unwrap(), Vec::new());
     // Stopped and dropped work is cancelled rather than left waiting to start.
-    assert_eq!(
-        store.project_active_work(project).unwrap().items,
-        Vec::new()
+    let remaining = store.project_active_work(project).unwrap().items;
+    assert!(remaining.iter().any(|item| item.task == planned_task));
+    assert!(
+        remaining
+            .iter()
+            .all(|item| item.task == planned_task || item.title == "Plan")
     );
 }

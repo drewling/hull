@@ -16,8 +16,8 @@ fn tool_errors(request: &hull_runtime::testing::RecordedRequest) -> Vec<Option<S
         .collect()
 }
 
-/// A project with a designated lead and a worker named Scout, on two routes: `strong` runs the
-/// `big` model at high effort and `cheap` runs `small` at low effort.
+/// A project with a designated lead and a worker named Scout, on three routes: `strong` runs the
+/// `big` model at high effort and two sources offer `small` at low effort.
 async fn team_fixture(
     root: &TempDir,
     provider: Arc<ScriptedProvider>,
@@ -33,7 +33,11 @@ async fn team_fixture(
         .unwrap();
     drop(store);
     let provider_id = ProviderId::from("primary");
-    let routes = [("strong", "big"), ("cheap", "small")];
+    let routes = [
+        ("strong", "big"),
+        ("cheap", "small"),
+        ("alternate", "small"),
+    ];
     let runtime = Runtime::open_with_providers(
         root.path(),
         routes
@@ -75,7 +79,7 @@ async fn team_fixture(
                     supports_effort: true,
                 })
                 .collect(),
-            request_defaults: [("strong", "high"), ("cheap", "low")]
+            request_defaults: [("strong", "high"), ("cheap", "low"), ("alternate", "low")]
                 .iter()
                 .map(|(id, effort)| {
                     (
@@ -157,7 +161,12 @@ async fn new_seats_start_on_the_chosen_or_the_creators_model() {
             (
                 "clerk",
                 "project.create_seat",
-                serde_json::json!({"name":"Clerk","instructions":"File","model":"small","effort":"low"}),
+                serde_json::json!({"name":"Clerk","instructions":"File","model":"small","source":"alternate","effort":"low"}),
+            ),
+            (
+                "ambiguous",
+                "project.create_seat",
+                serde_json::json!({"name":"Unrouted","instructions":"File","model":"small"}),
             ),
             (
                 "unknown",
@@ -178,13 +187,18 @@ async fn new_seats_start_on_the_chosen_or_the_creators_model() {
     provider.requests(|requests| {
         assert_eq!(
             tool_errors(&requests[1]),
-            vec![None, None, Some("unknown_seat_model".to_owned())]
+            vec![
+                None,
+                None,
+                Some("ambiguous_seat_model".to_owned()),
+                Some("unknown_seat_model".to_owned())
+            ]
         );
         let listed = format!("{:?}", requests[1].messages);
         assert!(listed.contains("big, small"), "{listed}");
     });
     let roster = runtime.project_roster(project, 500).await.unwrap();
-    for (name, route) in [("Writer", "strong"), ("Clerk", "cheap")] {
+    for (name, route) in [("Writer", "strong"), ("Clerk", "alternate")] {
         let seat = roster.seats.iter().find(|seat| seat.name == name).unwrap();
         let selection = runtime
             .seat_model_selection(project, seat.id)
@@ -196,6 +210,11 @@ async fn new_seats_start_on_the_chosen_or_the_creators_model() {
             "{name}"
         );
     }
-    assert!(!roster.seats.iter().any(|seat| seat.name == "Ghost"));
+    assert!(
+        !roster
+            .seats
+            .iter()
+            .any(|seat| matches!(seat.name.as_str(), "Ghost" | "Unrouted"))
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
