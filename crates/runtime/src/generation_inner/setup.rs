@@ -67,16 +67,18 @@ pub(super) async fn prepare_tool_schemas(
     let schemas = all_tool_schemas(runtime, project, dispatch_ready).await?;
     let mut mcp_names = std::collections::HashSet::new();
     // Keyed by text: servers run by one program share their guidance.
-    let mut instructions = std::collections::BTreeMap::<String, Vec<String>>::new();
+    // Sorted, because tool registrations come from hash maps and any order change rewrites the
+    // provider's cached prefix.
+    let mut instructions =
+        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
     let mut note = |tool: &crate::ToolRegistration| {
         if let crate::ToolBackend::Mcp { session, .. } = &tool.backend {
             mcp_names.insert(tool.schema().name.clone());
             if let Some(text) = session.instructions() {
-                let servers = instructions.entry(text.to_owned()).or_default();
-                let server = session.key().server().to_owned();
-                if !servers.contains(&server) {
-                    servers.push(server);
-                }
+                instructions
+                    .entry(text.to_owned())
+                    .or_default()
+                    .insert(session.key().server().to_owned());
             }
         }
     };
@@ -286,6 +288,63 @@ mod tests {
                     .any(|schema| schema.name == "github_skill_install")
             );
         }
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    /// Tool registrations live in hash maps. A process that lists shared-guidance servers in a
+    /// different order sends a different tool list, so the provider rewrites its cached prefix.
+    #[tokio::test]
+    async fn code_mode_lists_servers_in_a_fixed_order_so_the_cached_prefix_survives_restarts() {
+        let scratch = TempDir::new().unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../mcp/tests/fixtures/server.py");
+        let names = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"];
+        let servers = names
+            .iter()
+            .map(|name| {
+                crate::McpServerRegistration::host_stdio(
+                    name,
+                    hull_core::ContentHash::sha256(name.as_bytes()),
+                    hull_mcp::StdioServer {
+                        program: "python3".into(),
+                        arguments: vec![fixture.clone().into_os_string(), "stdio".into()],
+                        working_directory: scratch.path().to_path_buf(),
+                        environment: vec![("MCP_TOOL_NAME".into(), (*name).into())],
+                    },
+                )
+            })
+            .collect();
+        let environment = crate::capture_login_shell_environment(
+            std::path::Path::new("/bin/sh"),
+            vec![("HOME".into(), scratch.path().as_os_str().to_owned())],
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let runtime = Runtime::new_with_mcp_servers_and_hooks(
+            Store::open(scratch.path().join("hull.sqlite")).unwrap(),
+            scratch.path().join("artifacts"),
+            None,
+            Vec::<Route>::new(),
+            Vec::new(),
+            Vec::new(),
+            servers,
+            None,
+            Some(environment),
+        )
+        .await
+        .unwrap();
+
+        let (schemas, _) = prepare_tool_schemas(&runtime, None, false).await.unwrap();
+        let code_mode = schemas
+            .iter()
+            .find(|schema| schema.name == "code_mode")
+            .unwrap();
+        let description = code_mode.schema["description"].as_str().unwrap();
+        assert!(
+            description.contains(&format!("From MCP {}:", names.join(", "))),
+            "{description}"
+        );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }
