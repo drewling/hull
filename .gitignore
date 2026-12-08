@@ -6,9 +6,8 @@
 .env.*
 /.worktrees
 
-.agents/*
-!.agents/skills/
-!.agents/skills/**
+# Installed from skills-lock.json by scripts/setup-dev
+/.agents/
 .rig-handoffs/
 __pycache__/
 

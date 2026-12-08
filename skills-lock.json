@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "figcraft-ui-ux": {
+      "source": "drewling/dstack",
+      "sourceType": "github",
+      "skillPath": "skills/figcraft-ui-ux/SKILL.md",
+      "computedHash": "8e8f7fbb821802905de78d8febbaf1b41edd5213dc554e689704bfe8b90581d7"
+    }
+  }
+}
