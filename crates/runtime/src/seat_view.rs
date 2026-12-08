@@ -84,6 +84,19 @@ impl Runtime {
         .await
     }
 
+    /// Reads a seat's persistent role prompt. `None` means the seat has none.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::Store`] if the seat is missing or the read fails.
+    pub async fn seat_role_prompt(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<Option<String>, RuntimeError> {
+        self.store_call(move |store| store.seat_role_prompt(Some(project), seat))
+            .await
+    }
+
     /// Reads a seat's explicit unattended turn limit. `None` means unattended work is unlimited.
     ///
     /// # Errors

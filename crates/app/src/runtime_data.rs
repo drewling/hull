@@ -7,7 +7,7 @@ pub(crate) use bootstrap::{
 };
 pub(crate) use bootstrap::{
     PortableProjectFolderOutcome, ProjectCommandError, RunProvisionalEvent, RunProvisionalReceiver,
-    SeatMessageResult, StartedRun, routines, user_model,
+    SeatMessageResult, StartedRun, instructions, routines, user_model,
 };
 pub(crate) use bootstrap::{
     ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,

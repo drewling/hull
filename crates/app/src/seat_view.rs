@@ -10,6 +10,7 @@ pub(crate) use file_tree::file_tree_bindings;
 mod file_viewer;
 pub(crate) use command_suggestions::command_footer_bindings;
 mod header;
+mod instructions;
 mod presentation;
 mod provider_recovery;
 mod send;

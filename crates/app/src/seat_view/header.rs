@@ -65,6 +65,13 @@ impl SeatView {
     fn render_seat_overflow(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let target = self.target;
         let seat = cx.weak_entity();
+        // Only a project seat has a role prompt of its own.
+        let instructions = self.project_seat.as_ref().map(|(project, seat)| {
+            (
+                project.host_data(),
+                (project.project(), seat.seat, seat.display_name.clone()),
+            )
+        });
         let overflow = crate::components::action_button(
             "seat-overflow",
             crate::components::ActionVariant::QuietIcon,
@@ -77,38 +84,53 @@ impl SeatView {
         .icon(IconName::Ellipsis)
         .tooltip("Seat actions")
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            menu.min_w(px(SEAT_ACTIONS_MENU_WIDTH))
-                .item(
-                    PopupMenuItem::new("Clear chat")
-                        .icon(gpui_kit::assets::IconName::Eraser)
-                        .on_click({
-                            let seat = seat.clone();
-                            move |_, _, cx| {
-                                let Some(seat) = seat.upgrade() else { return };
-                                seat.update(cx, |seat, cx| {
-                                    if seat.active && seat.target == target {
-                                        seat.clear_chat(cx);
-                                    }
-                                });
-                            }
+            let menu = menu.min_w(px(SEAT_ACTIONS_MENU_WIDTH));
+            let menu = match instructions.clone() {
+                Some((data, (project, seat_id, name))) => menu.item(
+                    PopupMenuItem::new("Instructions…")
+                        .icon(gpui_kit::assets::IconName::ScrollText)
+                        .on_click(move |_, window, cx| {
+                            super::instructions::open(
+                                data.clone(),
+                                (project, seat_id, &name),
+                                window,
+                                cx,
+                            );
                         }),
-                )
-                .item(
-                    PopupMenuItem::new("Copy seat ID")
-                        .icon(IconName::Copy)
-                        .on_click({
-                            let seat = seat.clone();
-                            move |_, _, cx| {
-                                let Some(seat) = seat.upgrade() else { return };
-                                let seat = seat.read(cx);
+                ),
+                None => menu,
+            };
+            menu.item(
+                PopupMenuItem::new("Clear chat")
+                    .icon(gpui_kit::assets::IconName::Eraser)
+                    .on_click({
+                        let seat = seat.clone();
+                        move |_, _, cx| {
+                            let Some(seat) = seat.upgrade() else { return };
+                            seat.update(cx, |seat, cx| {
                                 if seat.active && seat.target == target {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        target.seat.to_string(),
-                                    ));
+                                    seat.clear_chat(cx);
                                 }
+                            });
+                        }
+                    }),
+            )
+            .item(
+                PopupMenuItem::new("Copy seat ID")
+                    .icon(IconName::Copy)
+                    .on_click({
+                        let seat = seat.clone();
+                        move |_, _, cx| {
+                            let Some(seat) = seat.upgrade() else { return };
+                            let seat = seat.read(cx);
+                            if seat.active && seat.target == target {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    target.seat.to_string(),
+                                ));
                             }
-                        }),
-                )
+                        }
+                    }),
+            )
         });
         crate::theme::focus_ring(div().child(overflow), &self.overflow_focus, window, cx)
     }

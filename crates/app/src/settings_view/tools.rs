@@ -286,7 +286,11 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
     ),
 ];
 
-fn tool_group(title: &'static str, rows: Vec<(String, &'static str)>, cx: &gpui::App) -> gpui::Div {
+pub(super) fn tool_group(
+    title: &'static str,
+    rows: Vec<(String, &'static str)>,
+    cx: &gpui::App,
+) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
         .w_full()
