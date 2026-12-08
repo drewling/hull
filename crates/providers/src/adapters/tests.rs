@@ -292,8 +292,8 @@ fn anthropic_pins_the_stable_prefix_within_the_breakpoint_limit() {
     );
 
     let body = super::anthropic::request_body(&input).unwrap();
-    let pinned = json!({"type": "ephemeral"});
-    assert_eq!(body["cache_control"], pinned);
+    let pinned = json!({"type": "ephemeral", "ttl": "1h"});
+    assert_eq!(body["cache_control"], json!({"type": "ephemeral"}));
     assert!(body["system"][0].get("cache_control").is_none());
     assert_eq!(body["system"][1]["cache_control"], pinned);
     assert!(body["tools"][0].get("cache_control").is_none());
