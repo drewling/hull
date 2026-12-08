@@ -207,6 +207,11 @@ pub(crate) fn entrance_blur(id: String, amount: f32) -> impl IntoElement {
                 Blur(NonNull::new(unsafe { hull_blur_create(view.as_ptr()) }))
             });
             if let Some(blur) = blur.read(cx).0 {
+                // The blur spreads past the surface, so its frame extends by the radius on
+                // every side; otherwise it stops at a hard edge.
+                let outset = gpui::px(ENTRANCE_BLUR_RADIUS);
+                let bounds = bounds.dilate(outset);
+                let corner = gpui_component::ActiveTheme::theme(&*cx).radius_lg + outset;
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
                 unsafe {
                     hull_blur_frame(
@@ -217,7 +222,7 @@ pub(crate) fn entrance_blur(id: String, amount: f32) -> impl IntoElement {
                         bounds.size.width.into(),
                         bounds.size.height.into(),
                         ENTRANCE_BLUR_RADIUS * amount.clamp(0., 1.),
-                        gpui_component::ActiveTheme::theme(&*cx).radius_lg.into(),
+                        corner.into(),
                     );
                 }
             }

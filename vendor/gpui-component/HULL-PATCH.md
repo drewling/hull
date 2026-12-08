@@ -40,3 +40,7 @@ Under Reduce Motion, `root.rs` crossfades dialogs over `duration_fast` with no t
 - `focus_style` (the ring every control draws) and the `Input` focused border apply only when
   `window.last_input_was_keyboard()`. A control focused by a click, or by a dialog opening after one,
   shows nothing until the next key press, as Hull's own `focus_ring_on` already does.
+
+## Dialog close action width
+
+`DialogClose` wraps its trigger in a `flex_none` div instead of `size_full`, so a lone Done or Cancel button keeps its size and sits at the footer's end edge.
