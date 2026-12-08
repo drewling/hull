@@ -5,6 +5,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Design | Review in GitHub |
 | --- | --- |
 | Product | [Inbox in light mode](previews/inbox-light.png) · [Dark mode](previews/inbox-dark.png) |
+| Project home > Stop team and pods | [Light mode](previews/stop-team-pods-light.png) · [Dark mode](previews/stop-team-pods-dark.png) |
 | Settings > Tools | [Light mode](previews/settings-tools-light.png) · [Dark mode](previews/settings-tools-dark.png) |
 | Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) |
 
@@ -51,6 +52,8 @@ Include before/after PNGs for the frames changed and name the page and frame in 
 ```sh
 "$fc" export docs/design/product.figcraft --node 9972914077872 --out docs/design/previews/inbox-light.png
 "$fc" export docs/design/product.figcraft --node 98784256750 --out docs/design/previews/inbox-dark.png
+"$fc" export docs/design/product.figcraft --node 9972914087508 --out docs/design/previews/stop-team-pods-light.png
+"$fc" export docs/design/product.figcraft --node 9972914087727 --out docs/design/previews/stop-team-pods-dark.png
 "$fc" export docs/design/product.figcraft --node 85899356349 --out docs/design/previews/settings-tools-light.png
 "$fc" export docs/design/product.figcraft --node 85899356584 --out docs/design/previews/settings-tools-dark.png
 "$fc" export docs/design/website.figcraft --node 12884901889 --out docs/design/previews/website-desktop.png
