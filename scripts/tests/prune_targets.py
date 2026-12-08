@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory() as root:
     assert not (oversized / "debug").exists(), "a kept target over the cap is wiped"
     assert (oversized / "signed" / "hull-app").exists(), "a wipe keeps the published signed app"
     assert busy.exists(), "a target with a running build is never wiped"
+    assert (busy / "debug" / "blob").exists(), "a busy target keeps its build output"
     assert linked_target.exists(), "a symlink target is never wiped"
     assert (external / "sentinel").exists(), "a profile symlink is never followed"
     assert main_dev.exists(), "main's dev app is never deleted as a stray"

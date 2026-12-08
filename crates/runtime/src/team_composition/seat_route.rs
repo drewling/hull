@@ -26,7 +26,7 @@ impl Runtime {
         };
         let mut choices: Vec<ModelChoice> = Vec::new();
         for route in &settings.route_summaries {
-            if !signed_in_and_resolvable(&registry, route) {
+            if !signed_in_and_resolvable(registry, route) {
                 continue;
             }
             let source_route = route.credential_route.clone().unwrap_or(route.id.clone());

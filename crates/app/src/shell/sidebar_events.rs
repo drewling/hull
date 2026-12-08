@@ -355,11 +355,7 @@ impl AppShell {
                 .is_some_and(|view| view.read(cx).has_unread()),
             away: self.away.read(cx).footer_state(),
             command_busy: self.project_command_task.is_some(),
-            stop_team: match self.stop_team_state() {
-                super::stop_team::StopTeamState::Hidden => None,
-                super::stop_team::StopTeamState::Ready(project) => Some((project, false)),
-                super::stop_team::StopTeamState::Stopping(project) => Some((project, true)),
-            },
+            stop_team: self.stop_team_state(),
             notice: self
                 .project_notice
                 .clone()

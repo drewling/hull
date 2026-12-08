@@ -306,10 +306,11 @@ impl Sidebar {
             open: self.menu_project == Some(id),
             selected,
             host: self.data.clone(),
-            stop_team: props
-                .stop_team
-                .filter(|(project, _)| *project == id)
-                .map(|(_, stopping)| stopping),
+            stop_team: match props.stop_team {
+                super::StopTeamState::Ready(project) if project == id => Some(false),
+                super::StopTeamState::Stopping(project) if project == id => Some(true),
+                _ => None,
+            },
         };
         let row = HullRow::new(format!("project-row-container-{id:?}"))
             .selected(selected)

@@ -83,6 +83,13 @@ pub(crate) enum Active {
     Settings,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StopTeamState {
+    Hidden,
+    Ready(ProjectId),
+    Stopping(ProjectId),
+}
+
 #[derive(Clone)]
 pub(crate) enum SeatList {
     Loading,
@@ -122,7 +129,7 @@ pub(crate) struct SidebarProps {
     pub away: AwayFooterState,
     pub command_busy: bool,
     /// The open project while a seat there is running; true once a stop is under way.
-    pub stop_team: Option<(ProjectId, bool)>,
+    pub stop_team: StopTeamState,
     pub notice: Option<String>,
     pub switcher_active: bool,
 }

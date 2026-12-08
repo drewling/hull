@@ -2,8 +2,8 @@
 
 use super::{AppShell, Context, Window};
 use crate::toast_stack::ToastWindowExt as _;
+pub(crate) use crate::sidebar::StopTeamState;
 use crate::view_model::{AppSeatStatus, app_seat_status_for_view};
-use hull_core::ProjectId;
 
 struct StopTeamToast;
 
@@ -11,13 +11,6 @@ struct StopTeamToast;
 pub(crate) const STOP_TEAM_TOOLTIP: &str = "Stop every seat and drop waiting messages";
 
 /// What a Stop team control shows for the open project.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum StopTeamState {
-    /// No seat in the open project is running, so no control shows.
-    Hidden,
-    Ready(ProjectId),
-    Stopping(ProjectId),
-}
 
 impl AppShell {
     pub(crate) fn stop_team_state(&self) -> StopTeamState {
