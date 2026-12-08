@@ -25,11 +25,29 @@ import fcntl
 import os
 import sys
 
-lock = open(sys.argv[1], "a")
+lock_path = sys.argv[1]
+os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+lock = open(lock_path, "a")
 fcntl.flock(lock.fileno(), fcntl.LOCK_SH)
 os.set_inheritable(lock.fileno(), True)
 environment = os.environ.copy()
 environment["HULL_SIGNED_PUBLISH_LOCK_HELD"] = "1"
+os.execvpe("bash", ["bash", sys.argv[2], *sys.argv[3:]], environment)
+PYTHON
+fi
+if [[ $MODE == build && ${HULL_BUILD_LOCK_HELD:-} != 1 ]]; then
+  exec python3 - "$TARGET/build.lock" "$HERE/dev.sh" "$@" <<'PYTHON'
+import fcntl
+import os
+import sys
+
+lock_path = sys.argv[1]
+os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+lock = open(lock_path, "a")
+fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+os.set_inheritable(lock.fileno(), True)
+environment = os.environ.copy()
+environment["HULL_BUILD_LOCK_HELD"] = "1"
 os.execvpe("bash", ["bash", sys.argv[2], *sys.argv[3:]], environment)
 PYTHON
 fi
@@ -101,14 +119,15 @@ build)
   "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull" "$generation/capture_seed"
   codesign --verify --strict "$generation/capture_seed"
   git rev-parse --short HEAD >"$generation/hull-app.sha"
-  promotion=$(python3 - "$generation" "$TARGET/signed" "$ROOT" <<'PYTHON'
+  promotion=$(python3 - "$generation" "$TARGET/signed" "$ROOT" "${HULL_DEV_MONOTONIC:-}" <<'PYTHON'
 import fcntl, os, shutil, subprocess, sys
 from pathlib import Path
-generation, link, root = map(Path, sys.argv[1:])
+generation, link, root = map(Path, sys.argv[1:4])
+monotonic = sys.argv[4] == "1"
 with link.with_name("signed.publish.lock").open("a") as lock:
     fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
     previous = link.parent / os.readlink(link) if link.is_symlink() else None
-    if previous is not None:
+    if previous is not None and monotonic:
         current_sha = (previous / "hull-app.sha").read_text().strip()
         candidate_sha = (generation / "hull-app.sha").read_text().strip()
         result = subprocess.run(

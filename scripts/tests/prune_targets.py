@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""prune-targets deletes stale stray targets and wipes oversized idle ones, never busy ones."""
+"""prune-targets wipes only inactive direct Hull targets, never unknown or busy targets."""
 import fcntl
 import os
 from pathlib import Path
@@ -21,29 +21,33 @@ with tempfile.TemporaryDirectory() as root:
             os.utime(each, (stamp, stamp))
         return path
 
-    stale_stray = make(targets / "my-agent-lane", OLD)
-    fresh_stray = make(targets / "running-lane")
+    unknown = make(targets / "my-agent-lane", OLD)
     legacy = make(home / ".hull-target-old", OLD)
     main_dev = make(home / ".hull-target-dev", OLD)
     (main_dev / "debug" / "blob").unlink()
-    oversized = make(targets / "dev-branch")
+    oversized = make(targets / "dev-branch", OLD)
     (oversized / "signed-abc123").mkdir()
     (oversized / "signed-abc123" / "hull-app").write_bytes(b"app")
     (oversized / "signed").symlink_to("signed-abc123")
+    stamp = os.stat(oversized).st_mtime - OLD
+    os.utime(oversized, (stamp, stamp))
+    os.utime(oversized / "signed-abc123", (stamp, stamp))
     busy = make(targets / "shared-check")
     lock = (busy / "debug" / ".cargo-lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX)
+    linked_target = make(targets / "linked-target", OLD)
+    (targets / "signed-tests").symlink_to("linked-target")
 
     env = dict(os.environ, HOME=str(home), HULL_TARGET_CAP_GB="0")
     subprocess.run([str(SCRIPT), "--now"], env=env, check=True, capture_output=True)
 
-    assert not stale_stray.exists(), "a stray target untouched for a day is deleted"
-    assert not legacy.exists(), "a legacy ~/.hull-target-* folder is deleted"
-    assert fresh_stray.exists(), "a stray target in use today stays"
+    assert unknown.exists(), "unknown folders are never deleted"
+    assert legacy.exists(), "legacy folders are never deleted"
     assert not (oversized / "debug").exists(), "a kept target over the cap is wiped"
     assert (oversized / "signed" / "hull-app").exists(), "a wipe keeps the published signed app"
     assert busy.exists(), "a target with a running build is never wiped"
+    assert linked_target.exists(), "a symlink target is never wiped"
     assert main_dev.exists(), "main's dev app is never deleted as a stray"
     lock.close()
 
-print("PASS prune targets: stale strays deleted, oversized idle targets wiped, busy ones kept")
+print("PASS prune targets: inactive direct targets wiped, unknown, linked and busy targets kept")
