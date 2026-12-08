@@ -5,7 +5,7 @@ use hull_core::{
     DecisionState, DecisionUrgency, ProjectRelativePath, ReviewLink, Timestamp, ToolCall,
     ToolCallId, ToolOutcome, ToolSchema,
 };
-use hull_store::{CreateDecisionForRunInput, Store, StoreError};
+use hull_store::{CreateDecisionForRunInput, StoreError};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
