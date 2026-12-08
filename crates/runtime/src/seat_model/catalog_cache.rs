@@ -291,7 +291,11 @@ pub(crate) fn complete_cached_models(
     if bytes.len() as u64 > MAX_CACHE_BYTES {
         return None;
     }
-    let cached = serde_json::from_slice::<CachedModels>(&bytes).ok()?;
+    let mut cached = serde_json::from_slice::<CachedModels>(&bytes).ok()?;
+    for model in &mut cached.models {
+        model.supported_efforts =
+            hull_providers::adapters::ordered_efforts(std::mem::take(&mut model.supported_efforts));
+    }
     cached.complete.then_some(cached.models)
 }
 
@@ -331,6 +335,18 @@ mod tests {
         let data_dir = directory.path();
         crate::initialize_host_provider_routes(data_dir).unwrap();
         let runtime = Runtime::open_local(data_dir).await.unwrap();
+        runtime.refresh_host_provider_routes(data_dir).unwrap();
+        assert_eq!(
+            runtime
+                .active_host_provider_route_settings()
+                .unwrap()
+                .unwrap()
+                .request_defaults[0]
+                .1
+                .effort,
+            Some("xhigh".into()),
+            "the fixture begins with the persisted default"
+        );
         let route = RouteId::from("anthropic_subscription_oauth");
         let other = RouteId::from("openai_siwc");
         let receipt = crate::auth::begin_auth_receipt(data_dir, route.as_str()).unwrap();
@@ -377,6 +393,55 @@ mod tests {
 
         assert!(runtime.cached_route_models(route).await.unwrap().is_none());
         assert!(runtime.cached_route_models(other).await.unwrap().is_some());
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn complete_catalog_reload_clears_a_stale_effective_effort_default() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        let path = crate::host_config::host_provider_routes_path(data_dir);
+        let route = RouteId::from("base");
+        let model = "wire-model".to_owned();
+        let file = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"base","provider":"openai","endpoint":"http://127.0.0.1:18765/v1","model":"wire-model","effort":"xhigh"}]});
+        std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        let runtime = Runtime::open_local(data_dir).await.unwrap();
+        runtime.refresh_host_provider_routes(data_dir).unwrap();
+        runtime
+            .store_route_models(
+                &route,
+                &RouteModels {
+                    outcome: RouteModelDiscovery::Complete {
+                        models: vec![hull_providers::ProviderModel {
+                            id: model,
+                            display_name: None,
+                            context_window_tokens: None,
+                            max_output_tokens: None,
+                            pricing: None,
+                            supported_efforts: vec!["low".into()],
+                        }],
+                    },
+                    cached: false,
+                    authentication_required: false,
+                    refused: false,
+                },
+            )
+            .await
+            .unwrap();
+        let settings = runtime
+            .active_host_provider_route_settings()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            settings
+                .request_defaults
+                .iter()
+                .find(|(id, _)| id == &route)
+                .unwrap()
+                .1
+                .effort,
+            None
+        );
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 }
