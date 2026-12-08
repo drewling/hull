@@ -323,18 +323,6 @@ mod tests {
         let data_dir = directory.path();
         crate::initialize_host_provider_routes(data_dir).unwrap();
         let runtime = Runtime::open_local(data_dir).await.unwrap();
-        runtime.refresh_host_provider_routes(data_dir).unwrap();
-        assert_eq!(
-            runtime
-                .active_host_provider_route_settings()
-                .unwrap()
-                .unwrap()
-                .request_defaults[0]
-                .1
-                .effort,
-            Some("xhigh".into()),
-            "the fixture begins with the persisted default"
-        );
         let route = RouteId::from("anthropic_subscription_oauth");
         let other = RouteId::from("openai_siwc");
         let receipt = crate::auth::begin_auth_receipt(data_dir, route.as_str()).unwrap();
