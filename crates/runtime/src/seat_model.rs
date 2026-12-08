@@ -452,9 +452,24 @@ impl Runtime {
                     .provider_config_writes
                     .lock()
                     .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
-                runtime
-                    .set_provider_route_effort_admitted(&data_dir, &route, None)
+                let settings = runtime
+                    .active_host_provider_route_settings()
                     .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
+                if settings
+                    .as_ref()
+                    .and_then(|settings| {
+                        settings
+                            .request_defaults
+                            .iter()
+                            .find(|(id, _)| id == &route)
+                    })
+                    .and_then(|(_, defaults)| defaults.effort.as_ref())
+                    == Some(&effort)
+                {
+                    runtime
+                        .set_provider_route_effort_admitted(&data_dir, &route, None)
+                        .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
+                }
                 Ok::<_, RuntimeError>(())
             })
             .await
