@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     HostProviderConfigError, Runtime, RuntimeError,
-    host_config::{read_host_provider_route_document, read_host_provider_route_file},
+    host_config::{RouteEditor, read_host_provider_route_file},
 };
 
 /// Credential configuration supported by a route, without exposing secrets or environment names.
@@ -158,22 +158,20 @@ impl Runtime {
             .provider_config_writes
             .lock()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
-        let (file, mut config) =
-            read_host_provider_route_document(data_dir)?.ok_or(HostProviderConfigError::Invalid)?;
-        if !file
+        let mut editor = RouteEditor::open(data_dir)?;
+        if !editor
+            .file
             .routes
             .iter()
             .any(|entry| entry.id == route.as_str() && entry.provider.supports_effort())
         {
             return Err(HostProviderConfigError::Invalid);
         }
-        let entry = config
-            .get_mut("routes")
-            .and_then(serde_json::Value::as_array_mut)
-            .and_then(|routes| {
-                routes.iter_mut().find(|entry| {
-                    entry.get("id").and_then(serde_json::Value::as_str) == Some(route.as_str())
-                })
+        let entry = editor
+            .routes_mut()?
+            .iter_mut()
+            .find(|entry| {
+                entry.get("id").and_then(serde_json::Value::as_str) == Some(route.as_str())
             })
             .and_then(serde_json::Value::as_object_mut)
             .ok_or(HostProviderConfigError::Invalid)?;
@@ -182,13 +180,7 @@ impl Runtime {
         } else {
             entry.remove("effort");
         }
-        let bytes =
-            serde_json::to_vec_pretty(&config).map_err(HostProviderConfigError::InvalidJson)?;
-        crate::host_config::write_route_config_atomically(
-            &crate::host_provider_routes_path(data_dir),
-            &bytes,
-        )
-        .map_err(HostProviderConfigError::Read)?;
+        editor.save()?;
         self.refresh_host_provider_routes_admitted(data_dir)
     }
 
@@ -210,17 +202,13 @@ impl Runtime {
             .provider_config_writes
             .lock()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
-        let Some((_, mut document)) = read_host_provider_route_document(data_dir)? else {
-            return Err(HostProviderConfigError::Invalid);
-        };
-        let default = document
+        let mut editor = RouteEditor::open(data_dir)?;
+        let default = editor
+            .document
             .get("default_route")
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
-        let routes = document
-            .get_mut("routes")
-            .and_then(serde_json::Value::as_array_mut)
-            .ok_or(HostProviderConfigError::Invalid)?;
+        let routes = editor.routes_mut()?;
         let source = routes
             .iter()
             .find(|route| {
@@ -269,18 +257,7 @@ impl Runtime {
             route["enabled"] = true.into();
             routes.push(route);
         }
-        let mut validated: RouteFile = serde_json::from_value(document.clone())
-            .map_err(HostProviderConfigError::InvalidJson)?;
-        validated
-            .prepare()
-            .map_err(|_| HostProviderConfigError::Invalid)?;
-        let bytes =
-            serde_json::to_vec_pretty(&document).map_err(HostProviderConfigError::InvalidJson)?;
-        crate::host_config::write_route_config_atomically(
-            &crate::host_provider_routes_path(data_dir),
-            &bytes,
-        )
-        .map_err(HostProviderConfigError::Read)?;
+        editor.save()?;
         self.refresh_host_provider_routes_admitted(data_dir)
             .map(|_| ())
             .map_err(|_| HostProviderConfigError::ModelsSavedRefreshFailed)
@@ -378,10 +355,7 @@ impl Runtime {
             .provider_config_writes
             .lock()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
-        let Some((_file, document)) = read_host_provider_route_document(data_dir)? else {
-            return Err(HostProviderConfigError::Invalid);
-        };
-        self.apply_provider_route_add(data_dir, draft, selected_model_id, document)
+        self.apply_provider_route_add(data_dir, draft, selected_model_id)
     }
 
     /// Adds the subscription sign-in route for `provider` when it is not configured yet.
@@ -402,23 +376,13 @@ impl Runtime {
             .lock()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
         crate::initialize_host_provider_routes(data_dir)?;
-        let Some((_file, mut document)) = read_host_provider_route_document(data_dir)? else {
-            return Err(HostProviderConfigError::Invalid);
-        };
+        let mut editor = RouteEditor::open(data_dir)?;
         let route = crate::host_config::default_oauth_route(provider)?;
-        let routes = document["routes"]
-            .as_array_mut()
-            .ok_or(HostProviderConfigError::Invalid)?;
+        let routes = editor.routes_mut()?;
         if !routes.iter().any(|existing| existing["id"] == route["id"]) {
             routes.push(route);
         }
-        let bytes =
-            serde_json::to_vec_pretty(&document).map_err(HostProviderConfigError::InvalidJson)?;
-        crate::host_config::write_route_config_atomically(
-            &crate::host_provider_routes_path(data_dir),
-            &bytes,
-        )
-        .map_err(HostProviderConfigError::Read)?;
+        editor.save()?;
         self.refresh_host_provider_routes_admitted(data_dir)?;
         let file =
             read_host_provider_route_file(data_dir)?.ok_or(HostProviderConfigError::Invalid)?;
@@ -430,92 +394,57 @@ impl Runtime {
         data_dir: &Path,
         draft: &ProviderRouteDraftHandle,
         selected_model_id: &str,
-        document: serde_json::Value,
     ) -> Result<ProviderRouteSnapshot, HostProviderConfigError> {
-        let previously_saved = document
-            .get("routes")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|routes| {
-                routes.iter().any(|route| {
-                    route.get("id").and_then(serde_json::Value::as_str) == Some(&draft.route_id)
-                })
-            });
-        let prepared = prepare_route_add(document, draft, selected_model_id)?;
+        let mut editor = RouteEditor::open(data_dir)?;
+        let previously_saved = insert_draft_route(&mut editor, draft, selected_model_id)?;
+        let bytes = editor.prepare()?;
         let credentials = if previously_saved {
             None
         } else {
-            persist_route_add_credential(
-                data_dir,
-                prepared.credential_ref.as_ref(),
-                draft.api_key.as_ref(),
-            )?
+            let reference = draft
+                .api_key
+                .as_ref()
+                .map(|_| CredentialRef::from(draft.route_id.as_str()));
+            persist_route_add_credential(data_dir, reference.as_ref(), draft.api_key.as_ref())?
         };
-        let path = crate::host_provider_routes_path(data_dir);
-        if let Err(error) =
-            crate::host_config::write_route_config_atomically(&path, &prepared.bytes)
-        {
+        if let Err(error) = editor.write(&bytes) {
             if !previously_saved && !clear_route_add_credential(credentials) {
                 tracing::warn!("provider credential could not be cleared after config save failed");
             }
-            return Err(HostProviderConfigError::Read(error));
+            return Err(error);
         }
         self.refresh_host_provider_routes_admitted(data_dir)?;
         let file =
             read_host_provider_route_file(data_dir)?.ok_or(HostProviderConfigError::Invalid)?;
-        let snapshot = snapshot_from_file(file)?;
-        Ok(snapshot)
+        snapshot_from_file(file)
     }
 }
 
-struct PreparedRouteAdd {
-    credential_ref: Option<CredentialRef>,
-    bytes: Vec<u8>,
-}
-
-fn prepare_route_add(
-    mut document: serde_json::Value,
+/// Adds the previewed route unless an earlier attempt already saved it; returns whether it was.
+fn insert_draft_route(
+    editor: &mut RouteEditor,
     draft: &ProviderRouteDraftHandle,
     selected_model_id: &str,
-) -> Result<PreparedRouteAdd, HostProviderConfigError> {
+) -> Result<bool, HostProviderConfigError> {
     let route_id = &draft.route_id;
-    let provider_id = &draft.route_id;
-    let credential_ref = draft.api_key.as_ref().map(|_| draft.route_id.clone());
     let route_value = serde_json::json!({
-        "id": route_id.clone(),
-        "provider_id": provider_id.clone(),
-        "credential_ref": credential_ref.clone(),
+        "id": route_id,
+        "provider_id": route_id,
+        "credential_ref": draft.api_key.as_ref().map(|_| route_id),
         "provider": setup_provider_name(draft.provider),
         "endpoint": draft.endpoint,
         "model": selected_model_id,
         "api_key_env": null,
         "auth": "api_key",
     });
-    let Some(routes) = document
-        .get_mut("routes")
-        .and_then(serde_json::Value::as_array_mut)
-    else {
-        return Err(HostProviderConfigError::Invalid);
-    };
-    if !routes
+    let routes = editor.routes_mut()?;
+    let previously_saved = routes
         .iter()
-        .any(|route| route.get("id").and_then(serde_json::Value::as_str) == Some(route_id))
-    {
+        .any(|route| route.get("id").and_then(serde_json::Value::as_str) == Some(route_id));
+    if !previously_saved {
         routes.push(route_value);
     }
-    let mut validated: RouteFile =
-        serde_json::from_value(document.clone()).map_err(HostProviderConfigError::InvalidJson)?;
-    validated
-        .prepare()
-        .map_err(|_| HostProviderConfigError::Invalid)?;
-    let bytes =
-        serde_json::to_vec_pretty(&document).map_err(HostProviderConfigError::InvalidJson)?;
-    if bytes.len() > crate::MAX_PROJECT_FILE_BYTES {
-        return Err(HostProviderConfigError::Invalid);
-    }
-    Ok(PreparedRouteAdd {
-        credential_ref: credential_ref.as_deref().map(CredentialRef::from),
-        bytes,
-    })
+    Ok(previously_saved)
 }
 
 fn persist_route_add_credential(

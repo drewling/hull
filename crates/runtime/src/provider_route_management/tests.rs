@@ -110,9 +110,7 @@ fn route_add_clears_api_key_after_a_real_definitive_file_write_failure() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path();
     crate::initialize_host_provider_routes(data_dir).unwrap();
-    let (_file, document) = read_host_provider_route_document(data_dir)
-        .unwrap()
-        .unwrap();
+    let mut editor = RouteEditor::open(data_dir).unwrap();
     let draft = ProviderRouteDraftHandle {
         provider: ProviderRouteSetupKind::OpenAiApiKey,
         endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
@@ -120,8 +118,9 @@ fn route_add_clears_api_key_after_a_real_definitive_file_write_failure() {
         model_ids: HashSet::from(["selected-model".to_owned()]),
         route_id: uuid::Uuid::now_v7().to_string(),
     };
-    let prepared = prepare_route_add(document, &draft, "selected-model").unwrap();
-    let reference = prepared.credential_ref.as_ref().unwrap();
+    insert_draft_route(&mut editor, &draft, "selected-model").unwrap();
+    let bytes = editor.prepare().unwrap();
+    let reference = &hull_providers::CredentialRef::from(draft.route_id.as_str());
     let store = hull_providers::adapters::CredentialFileStore::new(data_dir);
     let observer = store.clone();
     store
@@ -134,8 +133,7 @@ fn route_add_clears_api_key_after_a_real_definitive_file_write_failure() {
     let mut denied = data_dir_permissions.clone();
     denied.set_mode(0o500);
     std::fs::set_permissions(data_dir, denied).unwrap();
-    let path = crate::host_provider_routes_path(data_dir);
-    let outcome = crate::host_config::write_route_config_atomically(&path, &prepared.bytes);
+    let outcome = editor.write(&bytes);
     std::fs::set_permissions(data_dir, data_dir_permissions).unwrap();
 
     assert!(outcome.is_err());
@@ -238,4 +236,33 @@ fn new_runtime(data_dir: &Path) -> Runtime {
         None,
     )
     .unwrap()
+}
+
+#[tokio::test]
+async fn editing_one_route_keeps_the_others_and_never_rewrites_an_unreadable_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path();
+    let path = crate::host_provider_routes_path(data_dir);
+    let document = r#"{"default_route":"a","routes":[
+        {"id":"a","provider_id":"a","provider":"openai","endpoint":"https://api.openai.com/v1","model":"m","auth":"openai_siwc","connect_timeout_seconds":7},
+        {"id":"b","provider_id":"b","provider":"chat_completions","preset":"ollama","model":"m","effort":"high","stream_idle_timeout_seconds":null}]}"#;
+    std::fs::write(&path, document).unwrap();
+    let runtime = new_runtime(data_dir);
+
+    runtime
+        .set_default_provider_route(data_dir, &hull_providers::RouteId::from("b"))
+        .unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut expected: serde_json::Value = serde_json::from_str(document).unwrap();
+    expected["default_route"] = "b".into();
+    assert_eq!(saved, expected);
+
+    std::fs::write(&path, b"{").unwrap();
+    assert!(
+        runtime
+            .set_default_provider_route(data_dir, &hull_providers::RouteId::from("a"))
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"{");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -1,5 +1,4 @@
-use super::route_config::read_route_config;
-use super::{HostProviderConfigError, RouteId, read_routes, write_route_config_atomically};
+use super::{HostProviderConfigError, RouteEditor, RouteId};
 use std::path::Path;
 
 /// Finds or adds a route for `model` on `base_id`'s credentials. `effort`, when given, must match
@@ -10,15 +9,8 @@ pub(crate) fn ensure_catalog_route(
     model: &str,
     effort: Option<&str>,
 ) -> Result<RouteId, HostProviderConfigError> {
-    let path = super::host_provider_routes_path(data_dir);
-    if std::fs::symlink_metadata(&path)
-        .map_err(HostProviderConfigError::Read)?
-        .file_type()
-        .is_symlink()
-    {
-        return Err(HostProviderConfigError::Invalid);
-    }
-    let (file, original) = read_routes(&path)?.ok_or(HostProviderConfigError::Invalid)?;
+    let mut editor = RouteEditor::open(data_dir)?;
+    let file = &editor.file;
     let base = file
         .routes
         .iter()
@@ -50,34 +42,13 @@ pub(crate) fn ensure_catalog_route(
     }) {
         return Ok(RouteId::from(existing.id.as_str()));
     }
-    let (id, bytes) = append_catalog_route(&original, base_id, model, effort)?;
-    // Recheck before replacement, but an independent writer can still race the rename.
-    // This is not a compare-and-swap; the user can retry after a detected change.
-    if read_route_config(&path).map_err(HostProviderConfigError::Read)? != original {
-        return Err(HostProviderConfigError::Invalid);
-    }
-    write_route_config_atomically(&path, &bytes).map_err(HostProviderConfigError::Read)?;
-    Ok(id)
-}
-
-fn append_catalog_route(
-    original: &[u8],
-    base_id: &RouteId,
-    model: &str,
-    effort: Option<&str>,
-) -> Result<(RouteId, Vec<u8>), HostProviderConfigError> {
-    let mut document: serde_json::Value =
-        serde_json::from_slice(original).map_err(HostProviderConfigError::InvalidJson)?;
-    let routes = document
-        .get_mut("routes")
-        .and_then(serde_json::Value::as_array_mut)
-        .ok_or(HostProviderConfigError::Invalid)?;
+    let id = format!("catalog-{}", hull_core::CommandId::new());
+    let routes = editor.routes_mut()?;
     let mut route = routes
         .iter()
         .find(|route| route.get("id").and_then(serde_json::Value::as_str) == Some(base_id.as_str()))
         .cloned()
         .ok_or(HostProviderConfigError::Invalid)?;
-    let id = format!("catalog-{}", hull_core::CommandId::new());
     let fields = route
         .as_object_mut()
         .ok_or(HostProviderConfigError::Invalid)?;
@@ -90,14 +61,8 @@ fn append_catalog_route(
         fields.insert("effort".into(), effort.into());
     }
     routes.push(route);
-    let bytes =
-        serde_json::to_vec_pretty(&document).map_err(HostProviderConfigError::InvalidJson)?;
-    let mut validated: hull_providers::RouteFile =
-        serde_json::from_slice(&bytes).map_err(HostProviderConfigError::InvalidJson)?;
-    validated
-        .prepare()
-        .map_err(|_| HostProviderConfigError::Invalid)?;
-    Ok((RouteId::from(id.as_str()), bytes))
+    editor.save()?;
+    Ok(RouteId::from(id.as_str()))
 }
 
 #[cfg(test)]
