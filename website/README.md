@@ -1,7 +1,13 @@
 # Hull website
 
+The landing hero plays a short muted loop (`img/demo.webm` and `img/demo.mp4`, poster `img/demo-poster.webp`) stitched from real frames of the signed Dev build against scratch seed data; see [Demo loop](#demo-loop) to regenerate it.
+
 One landing page (`index.html`) and two comparison pages in `compare/`, sharing `styles.css` and `img/`. No build step. The comparison pages use no JavaScript. Each claim about another tool cites its public docs with the date it was checked; recheck them when you edit. The [website FigCraft file](../docs/design/website.figcraft) contains the desktop and mobile designs. See [editing and reviewing designs](../docs/design/README.md) for frame exports.
 
 Preview: `python3 -m http.server 4321 -d website`, then open http://127.0.0.1:4321.
 
 Merges to main that touch `website/` deploy it to GitHub Pages (`.github/workflows/pages.yml`).
+
+## Demo loop
+
+Play a scenario with `scripts/ui-capture/dev.sh shot` (scratch data only), for example clicking Inbox, choosing an answer, clicking Answer and turning on Away at `light 1280x800`. Flatten the transparent PNG edges onto white, concatenate the frames with ffmpeg (hard cuts, about 2.8 seconds each, scaled to 1600x1000) and encode H.264 and VP9 without audio. Keep each file under about 1.5 MB. The poster is the first frame as WebP. With reduced motion, CSS hides the video and shows the poster image.
