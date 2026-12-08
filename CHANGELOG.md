@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.6 (2026-12-07)
+
+### Fixed
+
+- In the model picker, the hover and keyboard highlight spans the whole row instead of stopping at the end of the model name.
+
 ## v0.1.0-alpha.5 (2026-12-07)
 
 ### New
