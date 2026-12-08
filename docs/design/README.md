@@ -33,7 +33,24 @@ frame=98784256750
 "$fc" export "$review/edited.figcraft" --node "$frame" --out "$review/after.png"
 ```
 
-Open both images at the same scale. Check the whole frame for clipping, spacing and type, then check the affected themes, states or breakpoints. Once satisfied, copy the edited native file over the branch copy. For a live review, start from that same branch revision, save the session’s result separately, and use the same before/after check. If another change to that file lands first, reapply your edits to the newer design.
+Open both images at the same scale. Check the whole frame for clipping, spacing and type, then check the affected themes, states or breakpoints. Once satisfied, copy the edited native file over the branch copy. For a live review, start from that same branch revision, save the session’s result separately, and use the same before/after check. Keep each headless change as its `changes.json` script until the PR merges: node IDs stay stable, so the scripts replay on a newer file.
+
+Git cannot merge two versions of a `.figcraft` file, so never resolve a conflict by picking one side. Before you push a design change, check whether `main`'s copy moved since your branch started:
+
+```sh
+git fetch origin && git diff --quiet "$(git merge-base HEAD origin/main)" origin/main -- docs/design/
+```
+
+If it did, start from `main`'s file, replay your scripts and redo any hand edits, then export your frames again. Then check that no thread was missed and nothing else changed:
+
+```sh
+echo '[{"command":"comment.list","params":{"page":"all","filter":"open"}}]' > "$review/threads.json"
+"$fc" run --in "$design" "$review/threads.json"
+git show origin/main:docs/design/product.figcraft > "$review/main.figcraft"
+"$fc" diff "$review/main.figcraft" "$design"
+```
+
+When you and someone else edit the same open file in a live session, make your changes in a FigCraft branch named after your Git branch (`branch.create`), so neither of you saves over the other. Read `branch.review`, resolve each conflict, then `branch.merge` and save. Convert the saved file to a clean copy as below, which also drops the merged branch.
 
 ## Keep history in Git
 
