@@ -261,6 +261,7 @@ fn signed_in_and_resolvable(
 #[cfg(test)]
 mod tests {
     use crate::{RouteModelDiscovery, RouteModels, Runtime};
+    use hull_core::SeatModelRoute;
     use hull_providers::{ProviderModel, RouteId};
 
     #[tokio::test]
@@ -318,6 +319,74 @@ mod tests {
             ["low", "xhigh", "max"]
         );
         assert!(efforts("no-levels").unwrap().is_empty());
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn selecting_a_configured_model_clears_an_effort_it_no_longer_supports() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        crate::initialize_host_provider_routes(data_dir).unwrap();
+        let runtime = Runtime::open_local(data_dir).await.unwrap();
+        let route = RouteId::from("anthropic_subscription_oauth");
+        let receipt = crate::auth::begin_auth_receipt(data_dir, route.as_str()).unwrap();
+        crate::auth::set_credential_async(
+            data_dir,
+            crate::auth::AuthProvider::Anthropic,
+            route.as_str(),
+            &hull_providers::CredentialRef::from("synthetic-reference"),
+            &receipt,
+        )
+        .await
+        .unwrap();
+        runtime.refresh_host_provider_routes(data_dir).unwrap();
+        runtime
+            .store_route_models(
+                &route,
+                &RouteModels {
+                    outcome: RouteModelDiscovery::Complete {
+                        models: vec![ProviderModel {
+                            id: hull_providers::DEFAULT_ANTHROPIC_MODEL.into(),
+                            display_name: None,
+                            context_window_tokens: None,
+                            max_output_tokens: None,
+                            pricing: None,
+                            supported_efforts: vec!["low".into()],
+                        }],
+                    },
+                    cached: false,
+                    authentication_required: false,
+                    refused: false,
+                },
+            )
+            .await
+            .unwrap();
+        runtime
+            .set_provider_route_effort(data_dir, &route, Some("high".into()))
+            .unwrap();
+
+        runtime
+            .request_seat_model_change(
+                None,
+                runtime.hull_seat_id(),
+                SeatModelRoute::new(route.as_str()).unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert!(
+            runtime
+                .active_host_provider_route_settings()
+                .unwrap()
+                .unwrap()
+                .request_defaults
+                .iter()
+                .find(|(configured, _)| configured == &route)
+                .unwrap()
+                .1
+                .effort
+                .is_none()
+        );
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 }

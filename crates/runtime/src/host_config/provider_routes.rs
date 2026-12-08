@@ -27,6 +27,7 @@ use thiserror::Error;
 
 use crate::auth::{self, AuthProvider};
 pub use crate::project_mcp_config::HostMcpConfigError;
+use crate::seat_model::catalog_cache::complete_cached_models;
 pub use crate::tools::host_tool_registrations;
 use crate::{ProviderRegistration, Runtime, RuntimeError};
 
@@ -379,27 +380,34 @@ fn load_host_provider_routes_with_sources(
         let adapter = resolve_route(data_dir, &entry, openrouter_credentials, session)
             .map_err(|_| HostProviderConfigError::Invalid)?;
         let has_credential_metadata = credential_ref.is_some();
-        catalog_identities.push((
-            route_id.clone(),
-            CatalogIdentity {
-                provider: entry.provider,
-                auth: auth_mode,
-                endpoint: entry.endpoint.trim_end_matches('/').to_owned(),
-                api_key_env: if matches!(entry.provider, ProviderKind::ChatCompletions)
-                    && auth_mode == RouteAuth::ApiKey
-                    && entry.credential_ref.is_none()
-                {
-                    entry.api_key_env.clone()
-                } else {
-                    None
-                },
-                credential: if oauth_provider.is_some() || entry.credential_ref.is_some() {
-                    credential_ref.clone()
-                } else {
-                    None
-                },
+        let catalog_identity = CatalogIdentity {
+            provider: entry.provider,
+            auth: auth_mode,
+            endpoint: entry.endpoint.trim_end_matches('/').to_owned(),
+            api_key_env: if matches!(entry.provider, ProviderKind::ChatCompletions)
+                && auth_mode == RouteAuth::ApiKey
+                && entry.credential_ref.is_none()
+            {
+                entry.api_key_env.clone()
+            } else {
+                None
             },
-        ));
+            credential: if oauth_provider.is_some() || entry.credential_ref.is_some() {
+                credential_ref.clone()
+            } else {
+                None
+            },
+        };
+        let effort = entry.effort.clone().filter(|effort| {
+            hull_providers::adapters::valid_effort(effort)
+                && complete_cached_models(data_dir, &catalog_identity).is_none_or(|models| {
+                    models
+                        .iter()
+                        .find(|model| model.id == entry.model)
+                        .is_some_and(|model| model.supported_efforts.contains(effort))
+                })
+        });
+        catalog_identities.push((route_id.clone(), catalog_identity));
         let route = Route::new(
             route_id.clone(),
             provider_id.clone(),
@@ -443,7 +451,7 @@ fn load_host_provider_routes_with_sources(
         request_defaults.push((
             route_id,
             ProviderRequestDefaults {
-                effort: entry.effort,
+                effort,
                 max_output_tokens: entry.max_output_tokens,
             },
         ));

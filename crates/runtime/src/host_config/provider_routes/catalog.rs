@@ -34,18 +34,40 @@ pub(crate) fn ensure_catalog_route(
     let effort_matches = |route: &hull_providers::RouteEntry| {
         effort.is_none_or(|effort| route.effort.as_deref() == Some(effort))
     };
-    if base.model == model && effort_matches(base) {
+    let supported = |route: &hull_providers::RouteEntry| {
+        route
+            .effort
+            .as_ref()
+            .is_none_or(|level| supported_efforts.contains(level))
+    };
+    let base_matches = base.model == model && effort_matches(base);
+    if base_matches && (effort.is_some() || supported(base)) {
         return Ok(base_id.clone());
     }
-    if let Some(existing) = file.routes.iter().find(|route| {
+    let alias = file.routes.iter().find(|route| {
         route.model == model
             && route.credential_route.as_deref() == Some(base_id.as_str())
             && effort_matches(route)
-    }) {
-        return Ok(RouteId::from(existing.id.as_str()));
+    });
+    if let Some(existing) = alias.or(base_matches.then_some(base)) {
+        let existing_id = RouteId::from(existing.id.as_str());
+        if effort.is_some() || supported(existing) {
+            return Ok(existing_id);
+        }
+        let fields = editor
+            .routes_mut()?
+            .iter_mut()
+            .find(|route| {
+                route.get("id").and_then(serde_json::Value::as_str) == Some(existing_id.as_str())
+            })
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or(HostProviderConfigError::Invalid)?;
+        fields.remove("effort");
+        editor.save()?;
+        return Ok(existing_id);
     }
-    let id = format!("catalog-{}", hull_core::CommandId::new());
     let routes = editor.routes_mut()?;
+    let id = format!("catalog-{}", hull_core::CommandId::new());
     let mut route = routes
         .iter()
         .find(|route| route.get("id").and_then(serde_json::Value::as_str) == Some(base_id.as_str()))
@@ -140,5 +162,38 @@ mod tests {
         let dropped =
             ensure_catalog_route(root.path(), &base, "third", None, &["low".into()]).unwrap();
         assert!(effort_of(&dropped).is_null());
+    }
+
+    #[test]
+    fn selecting_a_model_again_clears_its_unsupported_base_effort() {
+        let root = tempfile::tempdir().unwrap();
+        let path = host_provider_routes_path(root.path());
+        let document = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"provider","credential_ref":"synthetic-key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":"first","effort":"xhigh"}]});
+        std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+
+        let route =
+            ensure_catalog_route(root.path(), &RouteId::from("base"), "first", None, &[]).unwrap();
+        assert_eq!(route, RouteId::from("base"));
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(saved["routes"][0]["effort"].is_null());
+    }
+
+    #[test]
+    fn selecting_a_reused_alias_clears_its_unsupported_effort() {
+        let root = tempfile::tempdir().unwrap();
+        let path = host_provider_routes_path(root.path());
+        let document = serde_json::json!({"default_route":"base","routes":[
+            {"id":"base","provider_id":"provider","credential_ref":"synthetic-key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":"first"},
+            {"id":"alias","provider_id":"alias","credential_route":"base","credential_ref":"synthetic-key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":"second","effort":"xhigh"}
+        ]});
+        std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+
+        let route =
+            ensure_catalog_route(root.path(), &RouteId::from("base"), "second", None, &[]).unwrap();
+        assert_eq!(route, RouteId::from("alias"));
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(saved["routes"][1]["effort"].is_null());
     }
 }
