@@ -142,6 +142,7 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
                 "instructions_path": {"type": "string", "description": "Project-relative file whose contents are sent as the new seat's first delegated message. Provide this or instructions, but not both."},
                 "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."},
                 "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats. Choose deliberately: a strong model for writing, judgement or review roles, a cheaper one for mechanical work. Omit to use your own model."},
+                "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
                 "effort": {"type": "string", "enum": crate::team_composition::SEAT_EFFORTS, "description": "Reasoning effort for the new seat: high for hard judgement, low for routine work. Omit to use your own effort."}
             },
             "required": ["name"],

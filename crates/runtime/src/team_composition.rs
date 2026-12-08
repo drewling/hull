@@ -59,6 +59,7 @@ struct CreateSeatArguments {
     instructions_path: Option<String>,
     pod: Option<PodId>,
     model: Option<String>,
+    source: Option<String>,
     effort: Option<String>,
 }
 
@@ -214,7 +215,7 @@ pub(super) async fn create_seat(
         Err(outcome) => return outcome,
     };
     let initial_model = match runtime
-        .new_seat_route(creator, arguments.model, arguments.effort)
+        .new_seat_route(creator, arguments.model, arguments.source, arguments.effort)
         .await
     {
         Ok(route) => route,

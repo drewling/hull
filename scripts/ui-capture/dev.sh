@@ -43,6 +43,7 @@ import sys
 
 lock_path = sys.argv[1]
 os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+open(os.path.join(os.path.dirname(lock_path), ".hull-dev-target"), "a").close()
 lock = open(lock_path, "a")
 fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
 os.set_inheritable(lock.fileno(), True)

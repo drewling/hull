@@ -123,17 +123,18 @@ async fn seat_page_outcome(
         .into_iter()
         .map(|seat| serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod}))
         .collect::<Vec<_>>();
-    // Model choices for project.create_seat; a listing failure leaves them out, not the roster.
-    let models = runtime
-        .seat_model_names()
-        .await
-        .inspect_err(|error| tracing::warn!(%error, "seat model choices unavailable"))
-        .unwrap_or_default();
+    let models = match runtime.seat_model_options().await {
+        Ok(models) => models,
+        Err(_) => return crate::tools::tool_error(
+            "seat_model_unavailable",
+            "the available seat models could not be read",
+        ),
+    };
     let result = serde_json::json!({
         "seats": seats,
         "truncated": truncated,
         "next_cursor": page.next_cursor,
-        "seat_models": models,
+        "seat_models": models.into_iter().map(|(model, source)| serde_json::json!({"model": model, "source": source})).collect::<Vec<_>>(),
         "seat_efforts": super::SEAT_EFFORTS
     });
     ToolOutcome::Success {

@@ -17,8 +17,10 @@ struct ModelChoice {
 impl Runtime {
     /// Models a seat can use: each signed-in configured route's model and the last recorded
     /// catalog of each base route, first route first.
-    async fn seat_model_choices(&self) -> Result<Vec<ModelChoice>, RuntimeError> {
-        let registry = self.route_registry_snapshot()?;
+    async fn seat_model_choices(
+        &self,
+        registry: &crate::RouteRegistry,
+    ) -> Result<Vec<ModelChoice>, RuntimeError> {
         let Some(settings) = registry.host_settings.as_ref() else {
             return Ok(Vec::new());
         };
@@ -36,7 +38,9 @@ impl Runtime {
                 models.extend(listed.into_iter().map(|model| model.id));
             }
             for model in models {
-                if !choices.iter().any(|choice| choice.model == model) {
+                if !choices.iter().any(|choice| {
+                    choice.model == model && choice.source_route == source_route
+                }) {
                     choices.push(ModelChoice {
                         model,
                         source_route: source_route.clone(),
@@ -49,12 +53,13 @@ impl Runtime {
     }
 
     /// Model names a seat can be created with, for agents choosing one.
-    pub(crate) async fn seat_model_names(&self) -> Result<Vec<String>, RuntimeError> {
+    pub(crate) async fn seat_model_options(&self) -> Result<Vec<(String, String)>, RuntimeError> {
+        let registry = self.route_registry_snapshot()?;
         Ok(self
-            .seat_model_choices()
+            .seat_model_choices(&registry)
             .await?
             .into_iter()
-            .map(|choice| choice.model)
+            .map(|choice| (choice.model, choice.source_route.as_str().to_owned()))
             .collect())
     }
 
@@ -64,6 +69,7 @@ impl Runtime {
         &self,
         creator: (Option<ProjectId>, SeatId),
         model: Option<String>,
+        source: Option<String>,
         effort: Option<String>,
     ) -> Result<Option<SeatModelRoute>, ToolOutcome> {
         let unavailable =
@@ -73,7 +79,7 @@ impl Runtime {
             .await
             .map_err(unavailable)?
             .current;
-        if model.is_none() && effort.is_none() {
+        if model.is_none() && source.is_none() && effort.is_none() {
             return Ok(creator_route);
         }
         if let Some(effort) = effort.as_deref()
@@ -99,7 +105,7 @@ impl Runtime {
                 .iter()
                 .find(|route| route.id.as_str() == current.route_id)
         });
-        let choices = self.seat_model_choices().await.map_err(unavailable)?;
+        let choices = self.seat_model_choices(&registry).await.map_err(unavailable)?;
         let names = || {
             choices
                 .iter()
@@ -113,7 +119,16 @@ impl Runtime {
                 format!("choose a model for the new seat from: {}", names()),
             ));
         };
-        let Some(choice) = choices.iter().find(|choice| choice.model == model) else {
+        let route_choice = source.as_deref().and_then(|source| {
+            choices.iter().find(|choice| {
+                choice.model == model && choice.source_route.as_str() == source
+            })
+        });
+        let matching_choices = choices
+            .iter()
+            .filter(|choice| choice.model == model)
+            .collect::<Vec<_>>();
+        let Some(choice) = route_choice.or_else(|| matching_choices.first().copied()) else {
             return Err(tool_error(
                 "unknown_seat_model",
                 format!(
@@ -122,6 +137,25 @@ impl Runtime {
                 ),
             ));
         };
+        if source.is_some() && route_choice.is_none() {
+            return Err(tool_error(
+                "unknown_seat_model",
+                format!("model {model:?} is not available from source {:?}", source),
+            ));
+        }
+        if route_choice.is_none() && matching_choices.len() > 1 {
+            return Err(tool_error(
+                "ambiguous_seat_model",
+                format!(
+                    "model {model:?} has several credential routes; choose one route ID: {}",
+                    matching_choices
+                        .iter()
+                        .map(|choice| choice.source_route.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ));
+        }
         if effort.is_some() && !choice.supports_effort {
             return Err(tool_error(
                 "invalid_seat_effort",
@@ -136,6 +170,7 @@ impl Runtime {
         let usable = |route: &&crate::ConfiguredRouteSummary| {
             signed_in_and_resolvable(&registry, route)
                 && route.model == model
+                && route.credential_route.as_ref().unwrap_or(&route.id) == &choice.source_route
                 && effort
                     .as_ref()
                     .is_none_or(|effort| route_effort(&route.id).as_ref() == Some(effort))
