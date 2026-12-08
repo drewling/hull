@@ -46,6 +46,8 @@ pub(super) struct RuntimeInner {
     pub(super) store_workers: tokio_util::task::TaskTracker,
     pub(super) active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
     pub(super) queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
+    /// Serializes seat-message admission against a project stop snapshot.
+    pub(super) seat_submission_gate: tokio::sync::Mutex<()>,
     pub(super) changes: broadcast::Sender<RuntimeChange>,
     pub(super) tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     /// Wakes `shutdown` when a run registers, so a cancelling shutdown can cancel it too.
@@ -469,6 +471,7 @@ impl Runtime {
                 store_workers,
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
+                seat_submission_gate: tokio::sync::Mutex::new(()),
                 changes,
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
                 run_registered: tokio::sync::Notify::new(),

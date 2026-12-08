@@ -232,6 +232,7 @@ impl Runtime {
                 })
                 .await?;
             let mut dropped = Vec::new();
+            let submission = self.inner.seat_submission_gate.lock().await;
             {
                 let mut queues = self
                     .inner
@@ -264,6 +265,7 @@ impl Runtime {
                     *id
                 })
                 .collect::<Vec<_>>();
+            drop(submission);
             for result in
                 futures_util::future::join_all(active.iter().map(|run| self.cancel(*run))).await
             {
@@ -285,6 +287,7 @@ impl Runtime {
         cancellation: Option<SeatMessageCancellation>,
     ) -> Result<RunHandle, RuntimeError> {
         let operation = self.begin_public_operation()?;
+        let _submission = self.inner.seat_submission_gate.lock().await;
         input.execution.max_output_tokens = None;
         let run = input.execution.run;
         let mut input = Some(input);
@@ -457,6 +460,7 @@ impl Runtime {
                 continue;
             }
 
+            let _submission = self.inner.seat_submission_gate.lock().await;
             let queued = match self.inner.queued_seat_messages.lock() {
                 Ok(mut queues) => {
                     let Some(queue) = queues.get_mut(&key) else {
@@ -474,11 +478,15 @@ impl Runtime {
             let Some(queued) = queued else {
                 return;
             };
-            self.run_queued_seat_message(queued).await;
+            self.run_queued_seat_message(queued, _submission).await;
         }
     }
 
-    pub(super) async fn run_queued_seat_message(&self, queued: crate::QueuedSeatMessage) {
+    pub(super) async fn run_queued_seat_message(
+        &self,
+        queued: crate::QueuedSeatMessage,
+        submission_guard: tokio::sync::MutexGuard<'_, ()>,
+    ) {
         let crate::QueuedSeatMessage {
             input,
             pending_message,
@@ -487,16 +495,25 @@ impl Runtime {
             cancellation_finished,
             provisional_events,
         } = queued;
-        self.run_seat_message(SeatMessageRun {
+        let (submission, mut receipt) = oneshot::channel();
+        let mut run = Box::pin(self.run_seat_message(SeatMessageRun {
             input,
             pending_message,
             started,
             completion,
-            submission: None,
+            submission: Some(submission),
             cancellation_finished,
             provisional_events,
-        })
-        .await;
+        }));
+        tokio::select! {
+            _ = &mut run => {}
+            _ = &mut receipt => {
+                drop(submission_guard);
+                run.await;
+                return;
+            }
+        }
+        drop(submission_guard);
     }
 
     async fn run_seat_message(&self, request: SeatMessageRun) {
