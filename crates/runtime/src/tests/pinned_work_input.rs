@@ -37,7 +37,8 @@ async fn concurrent_work_input_writes_preserve_the_existing_pinned_artifact() {
         vec![ContentBlock::Text {
             text: "Message from Hull (send_message to \"Hull\" to reach it):\n\noriginal".into(),
         }],
-    );
+    )
+    .with_sender_label("Hull".into());
     let pin = runtime
         .write_task_execution_input_artifact(project, task, vec![original.clone()])
         .await

@@ -333,3 +333,75 @@ async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(provider.request_count(), 1);
 }
+
+#[tokio::test]
+async fn project_message_without_a_valid_saved_input_never_starts_a_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("handled")]));
+    let runtime = open_sender_runtime(root.path(), provider.clone(), vec![]).await;
+    let (project, lead) = create_lead(&runtime, root.path(), ProjectId::new()).await;
+    let mut admitted = run_starts(&runtime);
+    let mut queued = Vec::new();
+    for saved_input in [None, Some(MessageId::new())] {
+        let task = hull_core::TaskId::new();
+        let pending = hull_store::PendingMessage {
+            id: MessageId::new(),
+            seat: lead,
+            work: Some((project, task)),
+            from_seat: runtime.hull_seat_id(),
+            text: "do work".into(),
+            display_text: None,
+            created_at: hull_core::Timestamp::now(),
+        };
+        runtime
+            .create_work(hull_core::CreateWorkInput {
+                task,
+                scope: hull_core::Scope::of_project(project),
+                title: "do work".into(),
+                outcome: "do work".into(),
+                done_condition: "Done".into(),
+                owner: lead,
+            })
+            .await
+            .unwrap();
+        if let Some(other) = saved_input {
+            let wrong = Message::new(
+                other,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "wrong".into(),
+                }],
+            );
+            let pin = runtime
+                .write_task_execution_input_artifact(project, task, vec![wrong])
+                .await
+                .unwrap();
+            runtime
+                .set_work_execution_input(project, task, 0, pin)
+                .await
+                .unwrap();
+        }
+        let row = pending.clone();
+        runtime
+            .store_call(move |store| store.insert_pending_message(&row, None, None))
+            .await
+            .unwrap();
+        queued.push(pending.id);
+    }
+    runtime
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(500), admitted.recv())
+            .await
+            .is_err()
+    );
+    assert_eq!(provider.request_count(), 0);
+    let remaining = runtime
+        .store_call(move |store| store.pending_messages(Some(project)))
+        .await
+        .unwrap();
+    assert_eq!(remaining.iter().map(|m| m.id).collect::<Vec<_>>(), queued);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

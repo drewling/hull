@@ -218,6 +218,26 @@ async fn two_seat_project(
     (runtime, project, alpha, task)
 }
 
+/// Saves the labelled input a project send writes with its task.
+async fn saved_input(
+    runtime: &Runtime,
+    (project, task, id): (ProjectId, TaskId, MessageId),
+    (sender, label, text): (&str, &str, &str),
+) -> hull_core::ArtifactRef {
+    let frame = Message::new(
+        id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: format!("Message from {sender}:\n\n{text}"),
+        }],
+    )
+    .with_sender_label(label.into());
+    runtime
+        .write_task_execution_input_artifact(project, task, vec![frame])
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -267,6 +287,16 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         display_text: None,
         created_at: Timestamp::now(),
     };
+    let input = saved_input(
+        &runtime,
+        (project, task, message.id),
+        (
+            "Hull (send_message to \"Hull\" to reach it)",
+            "Hull",
+            "handle once",
+        ),
+    )
+    .await;
     store
         .insert_pending_message(
             &message,
@@ -278,7 +308,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
                 done_condition: "Done".into(),
                 owner: seat,
             }),
-            None,
+            Some(&input),
         )
         .unwrap();
     let mut admitted = crate::testing::run_starts(&runtime);
@@ -330,10 +360,16 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
         .find(|seat| seat.display_name == "Bravo")
         .unwrap()
         .seat;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(runtime);
     let task = TaskId::new();
     let id = MessageId::new();
+    let input = saved_input(
+        &runtime,
+        (project, task, id),
+        ("Alpha (a teammate on this project)", "Alpha", "ping"),
+    )
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     store
         .insert_pending_message(
@@ -354,7 +390,7 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                 done_condition: "Replied".into(),
                 owner: bravo,
             }),
-            None,
+            Some(&input),
         )
         .unwrap();
     drop(store);
