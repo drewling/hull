@@ -461,7 +461,7 @@ impl TranscriptView {
         let position = gpui_kit::base::motion::spring(
             format!("turn-navigator-position-{}", navigator.preview_opening),
             navigator.anchor as f32,
-            spring.clone(),
+            spring,
             window,
             cx,
         );

@@ -9,6 +9,7 @@ use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
 };
+use hull_store::Store;
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
