@@ -371,6 +371,8 @@ pub enum RuntimeChange {
         project: Option<ProjectId>,
         decision: Option<DecisionId>,
     },
+    /// A seat todo plan was saved. It leaves projects, decisions and questions untouched.
+    Todo { project: Option<ProjectId> },
     /// A run hint. Only a terminal state is a finalization barrier.
     Run(RunChange),
 }

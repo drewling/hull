@@ -109,6 +109,7 @@ impl Sidebar {
                         hull_runtime::RuntimeChange::Data {
                             decision: Some(_), ..
                         }
+                        | hull_runtime::RuntimeChange::Todo { .. }
                         | hull_runtime::RuntimeChange::Run(_),
                     ) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
@@ -249,7 +250,9 @@ pub(crate) async fn load_consistent_project_window(
                     decision: None,
                 }) => break true,
                 Ok(
-                    hull_runtime::RuntimeChange::Data { .. } | hull_runtime::RuntimeChange::Run(_),
+                    hull_runtime::RuntimeChange::Data { .. }
+                    | hull_runtime::RuntimeChange::Todo { .. }
+                    | hull_runtime::RuntimeChange::Run(_),
                 ) => {}
                 Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => break true,
                 Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break false,

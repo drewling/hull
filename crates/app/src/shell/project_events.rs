@@ -28,9 +28,12 @@ pub(super) fn project_changed(
 ) -> Result<bool, ()> {
     loop {
         match changes.try_recv() {
-            Ok(hull_runtime::RuntimeChange::Data {
-                project: changed, ..
-            }) if changed.is_none_or(|id| id == project) => return Ok(true),
+            Ok(
+                hull_runtime::RuntimeChange::Data {
+                    project: changed, ..
+                }
+                | hull_runtime::RuntimeChange::Todo { project: changed },
+            ) if changed.is_none_or(|id| id == project) => return Ok(true),
             Ok(hull_runtime::RuntimeChange::Run(change)) if change.project == Some(project) => {
                 return Ok(true);
             }
