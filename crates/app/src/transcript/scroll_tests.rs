@@ -615,3 +615,134 @@ fn assert_selected_turn_survives_older_history(
         );
     });
 }
+
+#[gpui::test]
+fn turn_navigator_eases_marks_and_settles_on_the_turn_under_the_pointer(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, point, px};
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.bind_keys(super::navigator_bindings());
+        cx.set_reduce_motion(false);
+    });
+    let (_root, _executor, view, window) = mount_turn_page(
+        test_cx,
+        (1..=8).map(|turn| (Role::User, format!("Turn {turn}"))),
+    );
+    let top = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Loaded turns:"))
+            })
+            .expect("navigator")
+            .bounds()
+    });
+    let mark_y = |turn: usize| top.top() + px(5.0 * turn as f32 + 2.5);
+    let x = top.center().x;
+    let width = |window: &mut gpui::VisualTestContext, turn: usize| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window
+            .debug_bounds(Box::leak(format!("turn-mark-bar-{turn}").into_boxed_str()))
+            .map(|bounds| bounds.size.width.as_f32())
+            .expect("mark is rendered")
+    };
+    let settle = |window: &mut gpui::VisualTestContext| {
+        for _ in 0..40 {
+            window
+                .executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            window.update(|window, cx| window.draw(cx).clear(cx));
+        }
+    };
+    let preview_label = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find_map(|item| {
+                    item.label()
+                        .filter(|label| label.starts_with("Turn: "))
+                        .map(str::to_owned)
+                })
+        })
+    };
+
+    window.simulate_mouse_move(point(x, mark_y(1)), None, Modifiers::default());
+    assert!(
+        width(window, 1) < 17.0,
+        "the hovered mark starts from its rest width"
+    );
+    settle(window);
+    assert!(
+        (width(window, 1) - 18.0).abs() < 0.5,
+        "and eases to full width"
+    );
+
+    window.simulate_mouse_move(point(x + px(200.0), mark_y(1)), None, Modifiers::default());
+    settle(window);
+    assert!(
+        (width(window, 1) - 8.0).abs() < 0.5,
+        "marks ease back to rest on leave"
+    );
+    assert_eq!(preview_label(window), None, "and the preview closes");
+
+    // Sweeping across several turns settles on the last one without replaying the rest.
+    for turn in 2..=6 {
+        window.simulate_mouse_move(point(x, mark_y(turn)), None, Modifiers::default());
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+    }
+    window.simulate_mouse_move(point(x, mark_y(7)), None, Modifiers::default());
+    assert_eq!(preview_label(window).as_deref(), Some("Turn: Turn 8"));
+    window.simulate_click(point(x, mark_y(4)), Modifiers::default());
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        let selected = view
+            .rows
+            .iter()
+            .position(|row| Some(row.key()) == view.navigator.selection);
+        assert_eq!(selected, Some(4), "a click mid-transition jumps at once");
+    });
+    settle(window);
+    assert!((width(window, 4) - 18.0).abs() < 0.5);
+}
+
+#[gpui::test]
+fn turn_navigator_updates_at_once_with_reduce_motion(test_cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, point, px};
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.bind_keys(super::navigator_bindings());
+        cx.set_reduce_motion(true);
+    });
+    let (_root, _executor, _view, window) = mount_turn_page(
+        test_cx,
+        (1..=4).map(|turn| (Role::User, format!("Turn {turn}"))),
+    );
+    let bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Loaded turns:"))
+            })
+            .expect("navigator")
+            .bounds()
+    });
+    window.simulate_mouse_move(
+        point(bounds.center().x, bounds.top() + px(7.5)),
+        None,
+        Modifiers::default(),
+    );
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let width = window.debug_bounds("turn-mark-bar-1").expect("mark");
+    assert!((width.size.width.as_f32() - 18.0).abs() < 0.5);
+}

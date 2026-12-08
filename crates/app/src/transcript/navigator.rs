@@ -1,7 +1,9 @@
+use gpui::AnimationExt as _;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, prelude::*, px,
 };
+use gpui_component::ActiveTheme as _;
 use gpui_kit::TestSupportExt;
 
 use super::{
@@ -21,8 +23,18 @@ const PREVIEW_WIDTH: f32 = 262.0;
 const PREVIEW_HEIGHT: f32 = 54.0;
 const PREVIEW_PROMPT_LINE: f32 = 15.0;
 const PREVIEW_REPLY_LINE: f32 = 13.0;
-const HOVER_WIDTHS: [f32; 5] = [RAIL_WIDTH, 15.95, 11.0, 7.0, 5.5];
-const HOVER_OPACITIES: [f32; 5] = [1.0, 0.89, 0.625, 0.36, 0.25];
+const REST_OPACITY: f32 = 0.25;
+/// Mark width and opacity by distance, in turns, from the hovered position.
+const HOVER_WIDTHS: [f32; 6] = [RAIL_WIDTH, 15.95, 11.0, 7.0, 5.5, spacing::XXS];
+const HOVER_OPACITIES: [f32; 6] = [1.0, 0.89, 0.625, 0.36, REST_OPACITY, REST_OPACITY];
+
+/// Reads `table` at a fractional distance so marks glide while the hovered position moves.
+fn at_distance(table: &[f32; 6], distance: f32) -> f32 {
+    let last = table.len() - 1;
+    let below = (distance.floor() as usize).min(last);
+    let above = (below + 1).min(last);
+    table[below] + (table[above] - table[below]) * distance.fract()
+}
 
 gpui::actions!(
     turn_navigator,
@@ -105,6 +117,11 @@ pub(super) struct NavigatorState {
     pub(super) selected_index: Option<usize>,
     pub(super) hover: Option<TranscriptMessageKey>,
     pub(super) viewport: Option<TranscriptMessageKey>,
+    /// The last previewed turn, so the marks ease back from where the pointer left.
+    anchor: usize,
+    /// Whether a preview was open last frame; each opening starts its position spring afresh.
+    preview_open: bool,
+    preview_opening: u32,
 }
 
 impl NavigatorState {
@@ -116,6 +133,9 @@ impl NavigatorState {
             selected_index: None,
             hover: None,
             viewport: None,
+            anchor: 0,
+            preview_open: false,
+            preview_opening: 0,
         }
     }
 }
@@ -205,20 +225,18 @@ impl TranscriptView {
     fn turn_marks(
         &self,
         turns: &[Turn],
-        active: Option<TranscriptMessageKey>,
+        (position, amount): (f32, f32),
         cx: &mut Context<Self>,
     ) -> gpui::UniformList {
         let theme = cx.hull_theme();
         let keys = turns.iter().map(|turn| turn.key).collect::<Vec<_>>();
-        let hovered = active;
-        let hovered_index = hovered.and_then(|key| keys.iter().position(|item| *item == key));
         let weak = cx.entity().downgrade();
         gpui::uniform_list("turn-navigator-marks", keys.len(), move |range, _, _| {
             range
                 .filter_map(|index| {
                     keys.get(index)
                         .copied()
-                        .map(|key| Self::turn_mark(index, key, hovered_index, &weak, theme))
+                        .map(|key| Self::turn_mark(index, key, (position, amount), &weak, theme))
                 })
                 .collect::<Vec<_>>()
         })
@@ -230,25 +248,16 @@ impl TranscriptView {
     fn turn_mark(
         index: usize,
         key: TranscriptMessageKey,
-        hovered_index: Option<usize>,
+        (position, amount): (f32, f32),
         owner: &gpui::WeakEntity<Self>,
         theme: crate::theme::Theme,
     ) -> gpui::Stateful<gpui::Div> {
         let hover_owner = owner.clone();
         let click_owner = owner.clone();
-        let distance = hovered_index.map(|hover| hover.abs_diff(index));
-        let width = distance
-            .and_then(|distance| HOVER_WIDTHS.get(distance))
-            .copied()
-            .unwrap_or(if hovered_index.is_some() {
-                spacing::XXS
-            } else {
-                MARK_WIDTH
-            });
-        let opacity = distance
-            .and_then(|distance| HOVER_OPACITIES.get(distance))
-            .copied()
-            .unwrap_or(0.25);
+        let distance = (position - index as f32).abs();
+        let width = MARK_WIDTH + (at_distance(&HOVER_WIDTHS, distance) - MARK_WIDTH) * amount;
+        let opacity =
+            REST_OPACITY + (at_distance(&HOVER_OPACITIES, distance) - REST_OPACITY) * amount;
         div()
             .id(format!("turn-{}", key.suffix()))
             .w_full()
@@ -282,20 +291,23 @@ impl TranscriptView {
                     })
                     .ok();
             })
-            .child(
-                div()
+            .child({
+                let bar = div()
                     .w(px(width))
                     .h(px(MARK_HEIGHT))
-                    .bg(theme.text.opacity(opacity)),
-            )
+                    .bg(theme.text.opacity(opacity));
+                #[cfg(test)]
+                let bar = bar.debug_selector(move || format!("turn-mark-bar-{index}"));
+                bar
+            })
     }
 
-    fn turn_preview(&self, index: usize, turn: &Turn, cx: &gpui::App) -> impl IntoElement {
+    fn turn_preview(&self, position: f32, turn: &Turn, cx: &gpui::App) -> impl IntoElement {
         let theme = cx.hull_theme();
         let scroll = self.navigator.scroll.0.borrow().base_handle.clone();
         let available_height =
             self.list.viewport_bounds().size.height - px(spacing::MD * 2.0 + PREVIEW_HEIGHT);
-        let preview_top = (px(MARK_PITCH * index as f32) + scroll.offset().y)
+        let preview_top = (px(MARK_PITCH * position) + scroll.offset().y)
             .max(gpui::Pixels::ZERO)
             .min(available_height.max(gpui::Pixels::ZERO));
         crate::components::raised_surface(theme)
@@ -320,22 +332,37 @@ impl TranscriptView {
             .child(
                 div()
                     .w_full()
-                    .truncate()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .line_height(px(PREVIEW_PROMPT_LINE))
-                    .child(turn.prompt.clone()),
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XXS))
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .line_height(px(PREVIEW_PROMPT_LINE))
+                            .child(turn.prompt.clone()),
+                    )
+                    .when_some(turn.reply.clone(), |lines, reply| {
+                        lines.child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .text_size(px(LABEL_SIZE))
+                                .line_height(px(PREVIEW_REPLY_LINE))
+                                .text_color(theme.text_muted)
+                                .child(reply),
+                        )
+                    })
+                    // The text fades in per turn; the card itself keeps its surface.
+                    .with_animation(
+                        gpui::ElementId::Name(
+                            format!("turn-preview-text-{}", turn.key.suffix()).into(),
+                        ),
+                        gpui::Animation::new(cx.theme().motion_tokens().duration_fast),
+                        |lines, progress| lines.opacity(0.4 + 0.6 * progress),
+                    ),
             )
-            .when_some(turn.reply.clone(), |card, reply| {
-                card.child(
-                    div()
-                        .w_full()
-                        .truncate()
-                        .text_size(px(LABEL_SIZE))
-                        .line_height(px(PREVIEW_REPLY_LINE))
-                        .text_color(theme.text_muted)
-                        .child(reply),
-                )
-            })
             .test_support()
     }
 
@@ -343,10 +370,10 @@ impl TranscriptView {
         &self,
         turns: &[Turn],
         label: String,
-        preview_key: Option<TranscriptMessageKey>,
+        motion: (f32, f32),
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let marks = self.turn_marks(turns, preview_key, cx);
+        let marks = self.turn_marks(turns, motion, cx);
         div()
             .id("turn-navigator")
             .key_context("TurnNavigator")
@@ -380,7 +407,7 @@ impl TranscriptView {
 
     pub(super) fn turn_navigator(
         &mut self,
-        window: &gpui::Window,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let turns = turns(&self.rows);
@@ -418,10 +445,35 @@ impl TranscriptView {
             turns.len(),
             current + 1
         );
-        let rail = self.turn_rail(&turns, label, preview_key, cx);
-        let preview = preview_key
-            .and_then(|key| turns.iter().enumerate().find(|(_, turn)| turn.key == key))
-            .map(|(index, turn)| self.turn_preview(index, turn, cx));
+        let previewed =
+            preview_key.and_then(|key| turns.iter().enumerate().find(|(_, turn)| turn.key == key));
+        let navigator = &mut self.navigator;
+        if let Some((index, _)) = previewed {
+            navigator.anchor = index;
+        }
+        if previewed.is_some() && !navigator.preview_open {
+            navigator.preview_opening = navigator.preview_opening.wrapping_add(1);
+        }
+        navigator.preview_open = previewed.is_some();
+        // One spring carries the hovered position, so a sweep retargets to the turn under the
+        // pointer instead of queuing the turns it crossed; Reduce Motion settles at once.
+        let spring = cx.theme().motion_tokens().spring_control;
+        let position = gpui_kit::base::motion::spring(
+            format!("turn-navigator-position-{}", navigator.preview_opening),
+            navigator.anchor as f32,
+            spring.clone(),
+            window,
+            cx,
+        );
+        let amount = gpui_kit::base::motion::spring(
+            "turn-navigator-amount",
+            if previewed.is_some() { 1.0_f32 } else { 0.0 },
+            spring,
+            window,
+            cx,
+        );
+        let rail = self.turn_rail(&turns, label, (position, amount), cx);
+        let preview = previewed.map(|(_, turn)| self.turn_preview(position, turn, cx));
         Some(
             div()
                 .absolute()
