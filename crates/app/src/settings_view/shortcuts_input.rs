@@ -291,7 +291,9 @@ impl SettingsView {
                 cx.global_mut::<KeymapState>().restore_defaults()
             }
         };
-        if result.is_err() {
+        if result.is_ok() {
+            crate::menus::install(cx);
+        } else {
             let failure = Rc::new(ShortcutSaveFailure {
                 intent,
                 base,

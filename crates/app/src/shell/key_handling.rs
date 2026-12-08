@@ -197,12 +197,7 @@ impl AppShell {
             .try_global::<KeymapState>()
             .is_some_and(|state| keymap::matches_state(event, ActionId::OpenCommandPalette, state))
         {
-            if self.palette_is_open(cx) {
-                self.close_palette(window, cx);
-            } else {
-                self.open_palette(window, cx);
-            }
-            cx.notify();
+            self.toggle_palette(window, cx);
             return true;
         }
         if cx

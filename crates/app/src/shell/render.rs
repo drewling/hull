@@ -143,6 +143,14 @@ impl Render for AppShell {
                 this.open_settings(window, cx);
             }),
         )
+        .on_action(
+            cx.listener(|this, _: &crate::keymap::OpenCommandPalette, window, cx| {
+                this.toggle_palette(window, cx);
+            }),
+        )
+        .on_action(cx.listener(|this, _: &super::OpenFolder, _, cx| {
+            this.create_project_from_picker(cx);
+        }))
         .on_action(cx.listener(
             |this, _: &crate::seat_view::OpenProviderSettings, window, cx| {
                 this.open_settings(window, cx);
