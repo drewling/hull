@@ -643,6 +643,45 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
         .unwrap();
 }
 
+#[tokio::test]
+async fn version_two_work_input_is_invalid_and_left_on_disk() {
+    let h = Box::pin(harness()).await;
+    let pinned = h
+        .runtime
+        .work_snapshot(h.project, h.task, 1)
+        .await
+        .unwrap()
+        .execution_input;
+    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
+        version: 2,
+        messages: vec![h.work_input.clone()],
+    })
+    .unwrap();
+    let artifact = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{}/work/input-v2.json", h.project)).unwrap(),
+        content_hash: ContentHash::sha256(&bytes),
+        media_type: Some("application/json".into()),
+    };
+    let artifacts = h._root.path().join("artifacts");
+    write_artifact(&artifacts, &artifact, &bytes);
+    assert!(matches!(
+        h.runtime
+            .set_work_execution_input(h.project, h.task, 1, artifact.clone())
+            .await,
+        Err(hull_runtime::RuntimeError::InvalidWorkExecutionInput)
+    ));
+    assert_eq!(
+        h.runtime
+            .work_snapshot(h.project, h.task, 1)
+            .await
+            .unwrap()
+            .execution_input,
+        pinned
+    );
+    assert!(artifacts.join(artifact.path.as_str()).exists());
+    h.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 fn write_artifact(root: &Path, artifact: &ArtifactRef, bytes: &[u8]) {
     let path = root.join(artifact.path.as_str());
     fs::create_dir_all(path.parent().unwrap()).unwrap();
