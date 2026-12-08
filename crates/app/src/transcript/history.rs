@@ -400,7 +400,8 @@ impl TranscriptView {
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
         self.expanded_message_details.retain(|key| key.run() != run);
-        self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
+        self.expanded_tool_calls
+            .retain(|(key, _), _| key.run() != run);
         self.recalculate_loaded_run_count();
     }
 
@@ -507,6 +508,7 @@ impl TranscriptView {
                         if let Err(error) = this.accept_content_page(run, cursor, page, cx) {
                             this.fail_page_load(run, cursor, error);
                         }
+                        this.reveal_pending_prompt(cx);
                         if this.is_loading_older_run(run) {
                             this.older_run_load_state = OlderRunLoadState::Idle;
                             this.recalculate_loaded_run_count();
@@ -571,7 +573,8 @@ impl TranscriptView {
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
         self.expanded_message_details.retain(|key| key.run() != run);
-        self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
+        self.expanded_tool_calls
+            .retain(|(key, _), _| key.run() != run);
         if let Some(loaded) = self
             .loaded_runs
             .iter_mut()

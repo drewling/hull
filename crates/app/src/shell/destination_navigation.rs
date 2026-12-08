@@ -128,7 +128,10 @@ impl AppShell {
             && destination != AppDestination::HullConversation
             && let Some(view) = &self.hull_conversation
         {
-            view.update(cx, |view, cx| view.set_active(false, cx));
+            view.update(cx, |view, cx| {
+                view.set_active(false, cx);
+                view.set_back_to(None, cx);
+            });
         }
         if self.destination != AppDestination::HullConversation
             && destination == AppDestination::HullConversation
@@ -195,9 +198,15 @@ impl AppShell {
                 return;
             }
         };
-        cx.subscribe(&view, |shell, _, event, cx| match event {
+        cx.subscribe_in(&view, window, |shell, _, event, window, cx| match event {
             crate::seat_view::SeatViewEvent::OpenFolder => shell.create_project_from_picker(cx),
             crate::seat_view::SeatViewEvent::FileBrowserVisibilityChanged => {}
+            crate::seat_view::SeatViewEvent::OpenSeat {
+                project,
+                seat,
+                task,
+            } => shell.open_handoff(*project, *seat, *task, window, cx),
+            crate::seat_view::SeatViewEvent::Back => shell.return_from_handoff(window, cx),
         })
         .detach();
         let active = self.destination == AppDestination::HullConversation;
@@ -566,7 +575,7 @@ impl AppShell {
         }
     }
 
-    fn open_requesting_seat(
+    pub(super) fn open_requesting_seat(
         &mut self,
         project: Option<ProjectId>,
         seat: hull_core::SeatId,

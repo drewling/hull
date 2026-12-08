@@ -97,25 +97,133 @@ impl AppShell {
                 view.update(cx, |view, _| {
                     view.set_refresh_project_home(Some(refresh_project_home))
                 });
-                cx.subscribe(&view, |shell, view, event, cx| {
-                    if matches!(
-                        event,
-                        crate::seat_view::SeatViewEvent::FileBrowserVisibilityChanged
-                    ) && shell.seat_view.as_ref() == Some(&view)
-                    {
-                        cx.notify();
+                cx.subscribe_in(&view, window, |shell, view, event, window, cx| {
+                    if shell.seat_view.as_ref() != Some(view) {
+                        return;
+                    }
+                    match event {
+                        crate::seat_view::SeatViewEvent::FileBrowserVisibilityChanged => {
+                            cx.notify();
+                        }
+                        crate::seat_view::SeatViewEvent::OpenSeat {
+                            project,
+                            seat,
+                            task,
+                        } => shell.open_handoff(*project, *seat, *task, window, cx),
+                        crate::seat_view::SeatViewEvent::Back => {
+                            shell.return_from_handoff(window, cx);
+                        }
+                        crate::seat_view::SeatViewEvent::OpenFolder => {}
                     }
                 })
                 .detach();
+                if self
+                    .handoff_return
+                    .as_ref()
+                    .is_some_and(|handoff| handoff.opened != target)
+                {
+                    self.handoff_return = None;
+                }
                 if let Some(previous) = self.seat_view.replace(view.clone()) {
                     previous.update(cx, |view, cx| view.set_active(false, cx));
                 }
                 view
             }
         };
+        let handoff = self
+            .handoff_return
+            .as_mut()
+            .filter(|handoff| handoff.opened == target);
+        let back_to = handoff.as_ref().map(|handoff| handoff.back_label.clone());
+        let reveal = handoff.and_then(|handoff| handoff.task.take());
         view.update(cx, |view, cx| {
             view.set_header_details(pod_name, cx);
             view.set_project_lead(is_project_lead, cx);
+            view.set_back_to(back_to, cx);
+            if let Some(task) = reveal {
+                view.reveal_prompt(task, cx);
+            }
         });
     }
+
+    /// Opens a handoff's recipient at the prompt it created, keeping the sender's chat so Back
+    /// returns to the same place.
+    pub(super) fn open_handoff(
+        &mut self,
+        project: Option<hull_core::ProjectId>,
+        seat: hull_core::SeatId,
+        task: Option<hull_core::TaskId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let back = match self.destination {
+            AppDestination::HullConversation => None,
+            AppDestination::Seats => {
+                let Some(view) = self.active_seat_view(cx).cloned() else {
+                    return;
+                };
+                self.seat_view = None;
+                view.update(cx, |view, cx| view.set_active(false, cx));
+                Some(view)
+            }
+            _ => return,
+        };
+        let back_label = back
+            .as_ref()
+            .and_then(|view| view.read(cx).seat().map(|seat| seat.display_name.clone()))
+            .unwrap_or_else(|| "Hull lead".to_owned());
+        self.handoff_return = Some(HandoffReturn {
+            opened: SeatViewTarget { project, seat },
+            back,
+            back_label: back_label.clone(),
+            task,
+        });
+        self.open_requesting_seat(project, seat, window, cx);
+        if project.is_none()
+            && let Some(view) = &self.hull_conversation
+        {
+            view.update(cx, |view, cx| view.set_back_to(Some(back_label), cx));
+        }
+    }
+
+    pub(super) fn return_from_handoff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(handoff) = self.handoff_return.take() else {
+            return;
+        };
+        if let Some(view) = &self.hull_conversation {
+            view.update(cx, |view, cx| view.set_back_to(None, cx));
+        }
+        let Some(view) = handoff.back else {
+            self.open_hull_conversation(window, cx);
+            return;
+        };
+        let target = view.read(cx).target();
+        // Only the Hull lead hands off across projects, so a seat sender is in this project.
+        let Some(index) = self
+            .snapshot
+            .seats
+            .iter()
+            .position(|item| Some(item.project) == target.project && item.seat == target.seat)
+        else {
+            Self::show_seat_notice("That seat is no longer available.", window, cx);
+            return;
+        };
+        if let Some(previous) = self.seat_view.replace(view.clone()) {
+            previous.update(cx, |view, cx| view.set_active(false, cx));
+        }
+        view.update(cx, |view, cx| view.set_active(true, cx));
+        self.selected_index = Some(index);
+        self.set_destination(AppDestination::Seats, cx);
+        self.sync_seat_view(window, cx);
+        cx.notify();
+    }
+}
+
+pub(super) struct HandoffReturn {
+    opened: SeatViewTarget,
+    /// The sending seat's chat; `None` is the Hull chat, which the shell always keeps.
+    back: Option<Entity<SeatViewEntity>>,
+    back_label: String,
+    /// The prompt to reveal once the recipient's chat opens.
+    task: Option<hull_core::TaskId>,
 }

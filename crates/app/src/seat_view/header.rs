@@ -19,18 +19,47 @@ const WORK_PLAN_VERTICAL_GAP: f32 = 25.0;
 
 #[derive(Default, Eq, PartialEq)]
 pub(super) struct HeaderDetails {
+    /// Who opened this chat from a handoff, shown as "Back to …".
+    back_to: Option<String>,
     pod_name: Option<String>,
 }
 
 impl SeatView {
     pub(crate) fn set_header_details(&mut self, pod_name: Option<String>, cx: &mut Context<Self>) {
         let details = HeaderDetails {
+            back_to: self.header_details.back_to.clone(),
             pod_name: pod_name.filter(|name| !name.trim().is_empty()),
         };
         if self.header_details != details {
             self.header_details = details;
             cx.notify();
         }
+    }
+
+    /// Shows "Back to {name}" while this chat was opened from that seat's handoff.
+    pub(crate) fn set_back_to(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        if self.header_details.back_to != name {
+            self.header_details.back_to = name;
+            cx.notify();
+        }
+    }
+
+    fn render_back(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let name = self.header_details.back_to.as_ref()?;
+        let label = format!("Back to {name}");
+        Some(
+            crate::components::action_button(
+                "seat-handoff-back",
+                crate::components::ActionVariant::Quiet,
+                crate::components::ActionSize::Small,
+            )
+            .flex_shrink_0()
+            .icon(IconName::ArrowLeft)
+            .label(label.clone())
+            .accessibility_label(label)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(super::SeatViewEvent::Back)))
+            .into_any_element(),
+        )
     }
 
     fn render_seat_overflow(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
@@ -100,9 +129,19 @@ impl SeatView {
                         .child(self.render_seat_overflow(window, cx)),
                 )
             });
+            let back = self.render_back(cx).map(|back| {
+                gpui::deferred(
+                    div()
+                        .absolute()
+                        .top(px(spacing::XS))
+                        .left(px(spacing::MD))
+                        .child(back),
+                )
+            });
             return div()
                 .w_full()
                 .relative()
+                .children(back)
                 .children(hull_actions)
                 .when(self.away, |view| {
                     view.child(
@@ -127,6 +166,7 @@ impl SeatView {
         let title = self.render_breadcrumb(seat, cx);
         let usage = crate::format::usage_label(&seat.usage);
         let plan_trigger = self.render_plan_trigger(cx);
+        let back = self.render_back(cx);
         let overflow = self.render_seat_overflow(window, cx);
         div()
             .w_full()
@@ -144,6 +184,7 @@ impl SeatView {
                     .flex()
                     .items_center()
                     .gap(px(spacing::XS))
+                    .children(back)
                     .child(title)
                     .when_some(usage, |header, usage| {
                         header.child(

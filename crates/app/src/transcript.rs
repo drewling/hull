@@ -86,7 +86,8 @@ pub(crate) struct TranscriptView {
     copy_task: Option<Task<()>>,
     code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
-    expanded_tool_calls: HashSet<(TranscriptMessageKey, ToolCallId)>,
+    /// Open tool rows map to `true`; a row still animating closed maps to `false`.
+    expanded_tool_calls: HashMap<(TranscriptMessageKey, ToolCallId), bool>,
     provisional_text: String,
     context_usage: hull_runtime::ContextUsageState,
     provisional_attempt: Option<AttemptId>,
@@ -98,6 +99,8 @@ pub(crate) struct TranscriptView {
     skill_install_presenter: Option<hull_runtime::SkillInstallPresenter>,
     skill_install_presentation_task: Option<Task<()>>,
     find: Option<find::FindState>,
+    /// The handoff prompt to scroll to once its page loads.
+    pending_reveal: Option<TaskId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -109,6 +112,12 @@ pub(crate) enum TranscriptEvent {
     ContextUsageChanged {
         target: SeatViewTarget,
         usage: hull_runtime::ContextUsageState,
+    },
+    /// A handoff row's recipient, opened at the prompt that handoff created.
+    OpenSeatRequested {
+        project: Option<hull_core::ProjectId>,
+        seat: hull_core::SeatId,
+        task: Option<TaskId>,
     },
 }
 
@@ -530,7 +539,7 @@ impl TranscriptView {
             copy_task: None,
             code_scroll_controls: HashMap::new(),
             expanded_message_details: HashSet::new(),
-            expanded_tool_calls: HashSet::new(),
+            expanded_tool_calls: HashMap::new(),
             provisional_text: String::new(),
             context_usage: hull_runtime::ContextUsageState::Unknown,
             provisional_attempt: None,
@@ -542,6 +551,7 @@ impl TranscriptView {
             skill_install_presenter: None,
             skill_install_presentation_task: None,
             find: None,
+            pending_reveal: None,
         };
         cx.observe_window_activation(window, |view, window, _| {
             view.sync_skill_install_presenter(window);
@@ -615,6 +625,7 @@ impl TranscriptView {
 
     fn reset_history(&mut self, cx: &mut Context<Self>) {
         self.scroll_motion.cancel();
+        self.pending_reveal = None;
         self.load_task = None;
         self.copied_target = None;
         self.copy_task = None;

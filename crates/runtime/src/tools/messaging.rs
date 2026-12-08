@@ -156,7 +156,7 @@ pub(crate) async fn send_message(
         })
         .await
     {
-        Ok(Some((seat, task))) => {
+        Ok(Some((seat, work))) => {
             let recipient = if arguments.seat_id.is_some() {
                 match runtime
                     .sender_label(arguments.project_id.or(project), seat)
@@ -171,7 +171,10 @@ pub(crate) async fn send_message(
             } else {
                 to.to_owned()
             };
-            let task = task.map_or_else(String::new, |task| format!(", task {task}"));
+            // The app reads these ids to open the recipient's conversation at this handoff.
+            let task = work.map_or_else(String::new, |(project, task)| {
+                format!(", project {project}, task {task}")
+            });
             let reply = if project.is_none() {
                 "The lead can reply in this chat. "
             } else {
@@ -269,7 +272,7 @@ impl Runtime {
     pub(crate) async fn send_seat_message(
         &self,
         input: SendSeatMessageInput<'_>,
-    ) -> Result<Option<(SeatId, Option<TaskId>)>, SendMessageFailure> {
+    ) -> Result<Option<(SeatId, Option<(ProjectId, TaskId)>)>, SendMessageFailure> {
         let SendSeatMessageInput {
             project,
             from_seat,
@@ -359,9 +362,9 @@ impl Runtime {
         })
         .await
         .map_err(SendMessageFailure::from)?;
-        let task = message.work.map(|(_, task)| task);
+        let work = message.work;
         self.spawn_delivery(message);
-        Ok(Some((seat, task)))
+        Ok(Some((seat, work)))
     }
 
     /// Opens every project with undelivered messages, which delivers them, so a message queued

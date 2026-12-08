@@ -5,7 +5,7 @@ use gpui::{
 use gpui_kit::TestSupportExt;
 
 use super::{
-    ContentBlock, Role, TranscriptMessageKey, TranscriptRow, TranscriptView, presentation,
+    ContentBlock, Role, TaskId, TranscriptMessageKey, TranscriptRow, TranscriptView, presentation,
 };
 use crate::theme::{ActiveHullTheme as _, LABEL_SIZE, META_SIZE, spacing};
 
@@ -133,6 +133,30 @@ impl TranscriptView {
         self.turn_at_top(&turns)
             .and_then(|index| turns.get(index))
             .map(|turn| turn.key)
+    }
+
+    /// Scrolls to the prompt a handoff created, now or when the page holding it loads.
+    pub(crate) fn reveal_prompt(&mut self, task: TaskId, cx: &mut Context<Self>) {
+        self.pending_reveal = Some(task);
+        self.reveal_pending_prompt(cx);
+    }
+
+    // ponytail: only loaded pages are searched; a handoff older than them leaves the view at
+    // the latest turn.
+    pub(super) fn reveal_pending_prompt(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.pending_reveal else {
+            return;
+        };
+        let Some(index) = self.rows.iter().position(|row| {
+            matches!(row.key(), TranscriptMessageKey::Prompt { task: prompt, .. } if prompt == task)
+        }) else {
+            return;
+        };
+        self.pending_reveal = None;
+        self.list.pause_following_tail();
+        let scroll_motion = self.scroll_motion.clone();
+        scroll_motion.reveal_item(self, index, cx);
+        cx.notify();
     }
 
     fn jump_to_turn(&mut self, key: TranscriptMessageKey, cx: &mut Context<Self>) -> bool {

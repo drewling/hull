@@ -11,6 +11,10 @@ use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
 
+/// How long closing tool details stay mounted: `spring_control` (180 ms perceptual) settles
+/// within its epsilon by then.
+const TOOL_DETAILS_CLOSE: std::time::Duration = std::time::Duration::from_millis(300);
+
 pub(super) fn render_tool_call_row(
     message: &Message,
     key: TranscriptMessageKey,
@@ -54,7 +58,8 @@ fn render_tool_call_card(
 ) -> gpui::Div {
     let cx = render_context.cx;
     let call_key = (message_key, call.id());
-    let expanded = render_context.expanded_tool_calls.contains(&call_key);
+    let disclosure = render_context.expanded_tool_calls.get(&call_key).copied();
+    let expanded = disclosure == Some(true);
     let result = render_context
         .tool_pairs
         .results
@@ -113,12 +118,43 @@ fn render_tool_call_card(
             result.map(ToolResult::outcome),
             Some(hull_core::ToolOutcome::Success { .. })
         );
+    let open_recipient = message_success
+        .then(|| handoff_target(result))
+        .flatten()
+        .zip(name.strip_prefix("Sent to "))
+        .map(|((project, seat, task), recipient)| {
+            let weak = weak.clone();
+            let label = format!("Open {recipient}");
+            crate::components::action_button(
+                format!("{id}-open-recipient"),
+                crate::components::ActionVariant::Quiet,
+                crate::components::ActionSize::Small,
+            )
+            .icon(gpui_component::Icon::new(
+                gpui_kit::assets::IconName::ArrowUpRight,
+            ))
+            .label(label.clone())
+            .accessibility_label(label)
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                // The view or window may already be closed.
+                let _released_view = weak.update(cx, |_, cx| {
+                    cx.emit(super::super::TranscriptEvent::OpenSeatRequested {
+                        project,
+                        seat,
+                        task,
+                    });
+                });
+            })
+            .into_any_element()
+        });
     let row = if collapsed_success || message_success || expanded_count {
         row::render_collapsed_success_tool_row(
             &format!("{:?}", call_key),
             &name,
             count,
             expanded,
+            open_recipient,
             cx,
         )
     } else {
@@ -151,19 +187,34 @@ fn render_tool_call_card(
             .on_click(move |_, _, cx| {
                 // The view or window may already be closed.
                 let _released_view = weak.update(cx, |this, cx| {
-                    if !this.rows.iter().any(|row| {
+                    let Some(index) = this.rows.iter().position(|row| {
                         row.key() == message_key
                             && row.message().content().iter().any(|block| {
                                 matches!(block, ContentBlock::ToolCall(call) if call.id() == call_key.1)
                             })
-                    }) {
+                    }) else {
                         return;
-                    }
-                    if !this.expanded_tool_calls.remove(&call_key) {
-                        this.expanded_tool_calls.insert(call_key);
+                    };
+                    let open = this.expanded_tool_calls.get(&call_key) != Some(&true);
+                    this.expanded_tool_calls.insert(call_key, open);
+                    if !open {
+                        // Keep the details mounted while they spring shut, then drop them.
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(TOOL_DETAILS_CLOSE).await;
+                            // The view may already be closed.
+                            this.update(cx, |this, cx| {
+                                if this.expanded_tool_calls.get(&call_key) == Some(&false) {
+                                    this.expanded_tool_calls.remove(&call_key);
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        })
+                        .detach();
                     }
                     this.list.pause_following_tail();
-                    this.list.remeasure();
+                    // Only this row changes height; remeasuring every row stalls a long chat.
+                    this.list.remeasure_items(index..index + 1);
                     cx.notify();
                 });
             });
@@ -179,7 +230,7 @@ fn render_tool_call_card(
         .px(px(crate::theme::spacing::MD))
         .py(px(crate::theme::spacing::XS))
         .child(button);
-    if expanded {
+    if disclosure.is_some() {
         let mut details = tool_result_details_text(result);
         if message_success
             && let Some(text) = call
@@ -200,10 +251,13 @@ fn render_tool_call_card(
                 .mt(px(crate::theme::spacing::XS))
                 .pb(px(crate::theme::spacing::XS))
                 .child(result_block);
-            card = card.child(crate::components::DisclosureReveal::new(
-                gpui::ElementId::Name(format!("tool-details-{}", call.id()).into()),
-                result_card,
-            ));
+            card = card.child(
+                crate::components::DisclosureReveal::new(
+                    gpui::ElementId::Name(format!("tool-details-{}", call.id()).into()),
+                    result_card,
+                )
+                .open(expanded),
+            );
         }
     }
     card
@@ -361,6 +415,41 @@ pub(in crate::transcript) fn decode_provider_tool_name(name: &str) -> Option<Str
     String::from_utf8(bytes)
         .ok()
         .filter(|decoded| !decoded.is_empty() && !decoded.chars().any(char::is_control))
+}
+
+/// The recipient a successful `send_message` names: its project, seat and the task it started.
+fn handoff_target(
+    result: Option<&ToolResult>,
+) -> Option<(
+    Option<hull_core::ProjectId>,
+    hull_core::SeatId,
+    Option<hull_core::TaskId>,
+)> {
+    let hull_core::ToolOutcome::Success { content } = result?.outcome() else {
+        return None;
+    };
+    let text = content.iter().find_map(|block| match block {
+        ContentBlock::Text { text } => Some(text.as_str()),
+        _ => None,
+    })?;
+    let ids = text
+        .strip_prefix("Message accepted for delivery to ")?
+        .rsplit_once(" (seat ")?
+        .1
+        .split_once(')')?
+        .0;
+    let uuid = |value: &str| uuid::Uuid::parse_str(value).ok();
+    let mut parts = ids.split(", ");
+    let seat = hull_core::SeatId::from_uuid(uuid(parts.next()?)?);
+    let (mut project, mut task) = (None, None);
+    for part in parts {
+        if let Some(value) = part.strip_prefix("project ") {
+            project = Some(hull_core::ProjectId::from_uuid(uuid(value)?));
+        } else if let Some(value) = part.strip_prefix("task ") {
+            task = Some(hull_core::TaskId::from_uuid(uuid(value)?));
+        }
+    }
+    Some((project, seat, task))
 }
 
 fn send_message_summary(

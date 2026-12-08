@@ -49,6 +49,7 @@ mod palette_events;
 mod rail_focus_tests;
 mod render;
 mod seat_selection;
+use seat_selection::HandoffReturn;
 mod sidebar_events;
 mod startup_error;
 #[cfg(test)]
@@ -181,6 +182,8 @@ pub struct AppShell {
     portable_import_notice: Option<std::rc::Rc<PortableImportNotice>>,
     started_seat_to_select: Option<hull_core::SeatId>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
+    /// The chat a handoff was opened from, kept alive so Back restores its scroll and draft.
+    handoff_return: Option<HandoffReturn>,
     runtime_bootstrap_task: Option<Task<()>>,
     selection_epochs: ProjectSelectionEpoch,
     load_in_flight: bool,
@@ -475,6 +478,7 @@ impl AppShell {
             portable_import_notice: None,
             started_seat_to_select: None,
             seat_view: None,
+            handoff_return: None,
             runtime_bootstrap_task: None,
             selection_epochs: ProjectSelectionEpoch::default(),
             load_in_flight: false,
