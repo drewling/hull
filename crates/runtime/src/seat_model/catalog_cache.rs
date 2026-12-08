@@ -191,7 +191,7 @@ impl Runtime {
                 .find(|model| model.id == summary.model)
                 .is_some_and(|model| model.supported_efforts.contains(effort))
             {
-                unsupported.push(summary.id.clone());
+                unsupported.push((summary.id.clone(), effort.clone()));
             }
         }
         if unsupported.is_empty() {
@@ -204,7 +204,9 @@ impl Runtime {
             .map_err(|_| RuntimeError::StoreWorkerFailed)?;
         if let Some(settings) = registry.host_settings.as_mut() {
             for (route, defaults) in &mut settings.request_defaults {
-                if unsupported.contains(route) {
+                if unsupported.iter().any(|(stale_route, stale_effort)| {
+                    stale_route == route && defaults.effort.as_ref() == Some(stale_effort)
+                }) {
                     defaults.effort = None;
                 }
             }

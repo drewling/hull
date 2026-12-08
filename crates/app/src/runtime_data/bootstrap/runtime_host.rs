@@ -3,7 +3,12 @@ use super::{
     Arc, ComposerAttachments, HostProviderRouteSettings, PathBuf, ProjectId, ReadTracker, Runtime,
     RuntimeHostData, RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
 };
-use std::{fs, path::Path, sync::Mutex, thread};
+use std::{
+    fs,
+    path::Path,
+    sync::{Mutex, PoisonError},
+    thread,
+};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -162,7 +167,9 @@ impl RuntimeHost {
                 tokio.block_on(async move {
                     stop_host_and_drain(&tracker, stop_rx, (&cli_stop, cli_server)).await;
                     project_contexts.shutdown().await;
-                    let _ = shutdown_complete_tx.send(());
+                    if shutdown_complete_tx.send(()).is_err() {
+                        tracing::debug!("Runtime shutdown completion receiver was dropped");
+                    }
                 });
             })
             .map_err(|_| HostStartupIssue::DriverStart)?;
@@ -202,7 +209,7 @@ impl RuntimeHost {
         if let Some(stop) = self
             .stop
             .lock()
-            .expect("runtime host stop lock poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .take()
         {
             let _test_result = stop.send(());
@@ -210,7 +217,7 @@ impl RuntimeHost {
         let complete = self
             .shutdown_complete
             .lock()
-            .expect("runtime host completion lock poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(complete) = complete
             && complete.await.is_err()
@@ -224,7 +231,7 @@ impl RuntimeHost {
         if let Some(stop) = self
             .stop
             .lock()
-            .expect("runtime host stop lock poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .take()
         {
             let _test_result = stop.send(());
@@ -232,7 +239,7 @@ impl RuntimeHost {
         if let Some(driver) = self
             .driver
             .lock()
-            .expect("runtime host driver lock poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .take()
         {
             let _test_result = driver.join();
@@ -270,7 +277,7 @@ impl Drop for RuntimeHost {
         if let Some(stop) = self
             .stop
             .lock()
-            .expect("runtime host stop lock poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .take()
             && stop.send(()).is_err()
         {
@@ -279,7 +286,7 @@ impl Drop for RuntimeHost {
         if let Some(driver) = self
             .driver
             .lock()
-            .expect("runtime host driver lock poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .take()
             && thread::Builder::new()
                 .name("hull-runtime-reaper".to_owned())
