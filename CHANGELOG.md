@@ -9,12 +9,19 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - Stop team stops every seat in a project at once and drops the messages waiting for them, so nothing starts again. Use the button on Project home, the project menu or ⌘.
 - The sidebar groups seats by pod, and a new seat slides in gently instead of appearing suddenly.
 - Any seat can remove a seat the team no longer needs.
+- Open a handoff from chat to jump to the recipient’s original prompt. Back returns you to the sender with your draft and scroll position intact.
+- Check for updates in the Hull menu or About. Hull waits for active agents to finish, installs the update and restarts.
+- Edit Hull’s shared instructions in Settings, or open a seat’s Instructions dialog to change its role.
+- Install the `hull` command from About to list projects and seats or manage work from a terminal while the app is open.
+- Test an MCP server from Settings to see which tools it offers or why the connection failed.
 
 ### Improved
 
 - A seat created by an agent gets a model and effort chosen for its role, or its creator's own, instead of a small default model.
 - Seat names are unique within a project, so messages always reach the right seat.
 - Stopping a seat stops it: its next waiting message no longer starts straight away.
+- Change appearance, add an MCP server, open Instructions, check for updates or install the CLI from the command palette.
+- Tool details expand and collapse smoothly in long transcripts.
 
 ### Fixed
 
