@@ -312,3 +312,22 @@ fn effort_levels_are_listed_from_least_to_most() {
         ["low", "high", "xhigh", "max", "custom"]
     );
 }
+
+#[test]
+fn effort_levels_exclude_unsafe_duplicates() {
+    let levels = [
+        "",
+        "ultra",
+        "low",
+        "turbo",
+        "low",
+        "ultra",
+        "\u{202e}high",
+        "xhigh",
+    ]
+    .map(str::to_owned);
+    assert_eq!(
+        super::ordered_efforts(levels.into()),
+        ["low", "xhigh", "ultra", "turbo"]
+    );
+}

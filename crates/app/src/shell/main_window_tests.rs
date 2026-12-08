@@ -84,7 +84,10 @@ async fn production_main_window_opens_skill_folders_dialog(cx: &mut TestAppConte
             .any(|item| item.label() == Some("Add folder"))
     );
     click_visible_label(&mut window, &rendered, "Done");
-    assert!(window.simulate_close());
+    assert!(
+        !window.simulate_close(),
+        "the last window remains open while graceful shutdown drains"
+    );
 }
 
 fn click_visible_label(window: &mut VisualTestContext, snapshots: &[ElementSnapshot], label: &str) {

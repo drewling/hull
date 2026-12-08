@@ -36,7 +36,8 @@ impl SeatView {
             .request_defaults
             .iter()
             .find_map(|(id, defaults)| (id == route).then(|| defaults.effort.clone()))
-            .flatten();
+            .flatten()
+            .filter(|effort| picker.effort_levels().contains(effort));
         Some((route.clone(), effort))
     }
 

@@ -9,6 +9,7 @@ use gpui::Global;
 pub(crate) struct QuitWarningState {
     active_response: Arc<AtomicBool>,
     prompt_open: Arc<AtomicBool>,
+    shutdown_started: Arc<AtomicBool>,
 }
 
 impl Global for QuitWarningState {}
@@ -32,5 +33,12 @@ impl QuitWarningState {
 
     pub(crate) fn end_prompt(&self) {
         self.prompt_open.store(false, Ordering::Release);
+    }
+
+    /// Returns true for the one path that owns the graceful host shutdown.
+    pub(crate) fn begin_shutdown(&self) -> bool {
+        self.shutdown_started
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
     }
 }
