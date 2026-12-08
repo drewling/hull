@@ -27,6 +27,8 @@ pub struct PromptContextOptions {
 #[serde(rename_all = "snake_case")]
 pub enum PromptLayerKind {
     Base,
+    /// The seat's persistent role prompt, edited in Hull.
+    SeatRole,
     Seat,
     Skills,
     GlobalInstructions,
@@ -99,15 +101,22 @@ impl Runtime {
             .resolved_seat_working_directory(project, seat, Some(root.as_path()))
             .await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
-        let paths = self.hook_paths_for_project(project);
-        let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
-        let instructions = load_prompt_instructions(
+        let data_dir = self.global_instructions_dir();
+        let mut instructions = load_prompt_instructions(
             Some(root.as_path()),
             working_directory.as_deref(),
-            data_dir,
+            data_dir.as_deref(),
             seat_source.as_ref(),
         )
         .await?;
+        let role_prompt = self
+            .store_call(move |store| store.seat_role_prompt(Some(project), seat))
+            .await?;
+        if let Some(text) = role_prompt {
+            instructions
+                .layers
+                .insert(0, layer(PromptLayerKind::SeatRole, None, text, false));
+        }
         let base = options
             .system_prompt
             .unwrap_or_else(|| super::DEFAULT_SEAT_SYSTEM_PROMPT.to_owned());
@@ -158,12 +167,11 @@ impl Runtime {
             .resolved_seat_working_directory(project, seat, Some(project_root.as_path()))
             .await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
-        let paths = self.hook_paths_for_project(project);
-        let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
+        let data_dir = self.global_instructions_dir();
         let instructions = load_prompt_instructions(
             Some(project_root.as_path()),
             working_directory.as_deref(),
-            data_dir,
+            data_dir.as_deref(),
             seat_source.as_ref(),
         )
         .await?;
@@ -221,17 +229,16 @@ impl Runtime {
 
 fn ordered_layers(
     base: PromptContextLayer,
-    mut instructions: Vec<PromptContextLayer>,
+    instructions: Vec<PromptContextLayer>,
     skill_index: Option<String>,
     environment: Option<String>,
 ) -> Vec<PromptContextLayer> {
     let mut ordered = vec![base];
-    if let Some(position) = instructions
-        .iter()
-        .position(|item| item.kind == PromptLayerKind::Seat)
-    {
-        ordered.push(instructions.remove(position));
-    }
+    let (seat, rest): (Vec<_>, Vec<_>) = instructions
+        .into_iter()
+        .partition(|item| matches!(item.kind, PromptLayerKind::SeatRole | PromptLayerKind::Seat));
+    ordered.extend(seat);
+    let mut instructions = rest;
     if let Some(skill_index) = skill_index {
         ordered.push(layer(PromptLayerKind::Skills, None, skill_index, false));
     }
@@ -280,9 +287,6 @@ pub(crate) async fn load_prompt_instructions(
             loaded.text,
             loaded.truncated,
         ));
-    } else {
-        diagnostics
-            .push("No custom seat prompt is registered; stored role remains metadata only.".into());
     }
 
     if let Some(data_dir) = user_data_dir {

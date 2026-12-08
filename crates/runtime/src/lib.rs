@@ -23,6 +23,8 @@ mod generation_setup;
 mod hook_runtime;
 mod hooks;
 pub mod host_config;
+mod hull_instructions;
+pub use hull_instructions::HullInstructions;
 mod loop_stop;
 mod manual_compaction;
 mod message_helpers;
