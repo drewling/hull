@@ -8,7 +8,7 @@ Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **
 
 - One rolled-up needs-you count sits on the open project row; Project home shows it once as "N waiting in Inbox" between Active work and Completed results; seats carry no waiting badges. Missions show as Active work rows on Project Home.
 - Seat rows are one line: the seat role, then the current task in muted text when there is one. A status dot only for a seat confirmed working.
-- Agents manage the team, so the tree only displays it. The manual team controls are a seat's provider and model, and Stop team, which stops every seat in a project while any is running.
+- Agents manage the team, so the tree only displays it. The one manual team control is a seat's provider and model. Stopping work, for one seat or the whole team (Stop team), is a run control rather than team management, and is always allowed while something runs.
 - Unknown values (cost, count, status) show as unknown or loading, never as zero.
 
 ## Shared patterns
@@ -59,5 +59,5 @@ These are learn-only visual references, not authority or feature requirements. C
 
 ## Cut
 
-- Missions in the sidebar, pod counts or pod rows you can select, bare ages ("3h"), "held" (say "2 messages waiting"), fixture seats in a real build, Inbox without a count, duplicate Needs-you lists or badges below the project row.
+- Missions in the sidebar (pods are shown as labels), pod counts or pod rows you can select, bare ages ("3h"), "held" (say "2 messages waiting"), fixture seats in a real build, Inbox without a count, duplicate Needs-you lists or badges below the project row.
 - Conversational voice is not designed yet. It will be a mode of the Hull conversation and needs its own spec first.
