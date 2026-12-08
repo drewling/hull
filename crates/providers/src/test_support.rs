@@ -107,7 +107,7 @@ pub struct ScriptedProvider {
     input_tokens: Option<u32>,
     gate: Option<Gate>,
     requests: Mutex<Vec<RecordedRequest>>,
-    native_results: Option<Vec<ProviderSearchResult>>,
+    native_results: Option<Result<Vec<ProviderSearchResult>, ProviderError>>,
     model_list: Result<ProviderModelList, ProviderError>,
     native_requests: Mutex<Vec<(RouteId, String)>>,
 }
@@ -199,7 +199,14 @@ impl ScriptedProvider {
     /// Enables native search with fixed, local results.
     #[must_use]
     pub fn with_native_search(mut self, results: Vec<ProviderSearchResult>) -> Self {
-        self.native_results = Some(results);
+        self.native_results = Some(Ok(results));
+        self
+    }
+
+    /// Enables native search that always fails with `error`.
+    #[must_use]
+    pub fn with_native_search_error(mut self, error: ProviderError) -> Self {
+        self.native_results = Some(Err(error));
         self
     }
 
@@ -273,7 +280,7 @@ impl Provider for ScriptedProvider {
             .unwrap_or_else(PoisonError::into_inner)
             .push((route.id.clone(), query.to_owned()));
         let results = self.native_results.clone();
-        Box::pin(async move { results.ok_or(ProviderError::UnsupportedCapability) })
+        Box::pin(async move { results.unwrap_or(Err(ProviderError::UnsupportedCapability)) })
     }
 
     fn list_models(

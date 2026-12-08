@@ -50,7 +50,6 @@ pub struct ModelInfo {
     pub context_window_tokens: u32,
     pub max_output_tokens: u32,
     pub rates: Option<Rates>,
-    pub native_search: bool,
     pub exact_token_count: bool,
 }
 
@@ -73,7 +72,6 @@ const MODELS: &[ModelInfo] = &[
             output: 5_000,            // $0.50 / MTok
             max_input_tokens: Some(100_000),
         }),
-        native_search: true,
         exact_token_count: true,
     },
     ModelInfo {
@@ -89,7 +87,6 @@ const MODELS: &[ModelInfo] = &[
             output: 100_000,           // $10.00 / MTok
             max_input_tokens: None,
         }),
-        native_search: true,
         exact_token_count: true,
     },
     ModelInfo {
@@ -105,7 +102,6 @@ const MODELS: &[ModelInfo] = &[
             output: 200_000,           // $20.00 / MTok
             max_input_tokens: None,
         }),
-        native_search: true,
         exact_token_count: true,
     },
     ModelInfo {
@@ -121,7 +117,6 @@ const MODELS: &[ModelInfo] = &[
             output: 5_000,            // $0.50 / MTok
             max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
         }),
-        native_search: true,
         exact_token_count: true,
     },
     ModelInfo {
@@ -137,7 +132,6 @@ const MODELS: &[ModelInfo] = &[
             output: 500_000,            // $50.00 / MTok
             max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
         }),
-        native_search: true,
         exact_token_count: false,
     },
     ModelInfo {
@@ -153,7 +147,6 @@ const MODELS: &[ModelInfo] = &[
             output: 100_000,           // $10.00 / MTok
             max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
         }),
-        native_search: true,
         exact_token_count: false,
     },
 ];

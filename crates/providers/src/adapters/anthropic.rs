@@ -227,8 +227,6 @@ impl Provider for AnthropicAdapter {
         (route.provider == self.provider_id
             && route.endpoint().trim_end_matches('/') == self.base_url
             && self.base_url == API_BASE_URL.trim_end_matches('/')
-            && crate::model_info_for("anthropic", &route.model)
-                .is_some_and(|info| info.native_search)
             && route.credential.is_some())
         .then_some("anthropic")
     }
@@ -249,8 +247,6 @@ impl Provider for AnthropicAdapter {
             if route.provider != self.provider_id
                 || route.endpoint().trim_end_matches('/') != self.base_url
                 || self.base_url != API_BASE_URL.trim_end_matches('/')
-                || !crate::model_info_for("anthropic", &route.model)
-                    .is_some_and(|info| info.native_search)
                 || !(1..=20).contains(&max_results)
                 || query.trim().is_empty()
                 || query.len() > 512
