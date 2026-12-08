@@ -20,7 +20,7 @@ use crate::{FailureKind, ProviderError, SseDecoder};
 use hull_core::{ContentBlock, ToolOutcome, ToolSchema};
 
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
-const MAX_PROVIDER_RESPONSE_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_PROVIDER_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_PROVIDER_TOOL_NAME_BYTES: usize = 64;
 const TOOL_NAME_ALIAS_PREFIX: &str = "hull_";
 
