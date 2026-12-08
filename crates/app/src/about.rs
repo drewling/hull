@@ -1,26 +1,161 @@
+use crate::components::{ActionSize, ActionVariant, action_button, scroll_region_y};
 use crate::theme::ActiveHullTheme as _;
+use crate::transcript::without_control_and_bidi;
+use crate::updater::{Phase, Updater, UpdaterGlobal, display_version};
 use std::sync::Arc;
 
-use crate::theme::{META_SIZE, TITLE_SIZE};
-use gpui::{Context, FontWeight, Image, ImageFormat, Render, Window, div, img, prelude::*, px};
+use crate::theme::{META_SIZE, TITLE_SIZE, spacing};
+use gpui::{
+    Context, Entity, FontWeight, Image, ImageFormat, IntoElement, Render, ScrollHandle,
+    SharedString, Window, div, img, prelude::*, px,
+};
+use gpui_component::Disableable as _;
+
+const NOTES_MAX_HEIGHT: f32 = 112.0;
+const UPDATE_COLUMN_WIDTH: f32 = 340.0;
 
 pub(crate) struct AboutWindow {
     icon: Arc<Image>,
+    updater: Entity<Updater>,
+    notes_scroll: ScrollHandle,
 }
 
 impl AboutWindow {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+        let updater = cx.global::<UpdaterGlobal>().0.clone();
+        cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         Self {
             icon: Arc::new(Image::from_bytes(
                 ImageFormat::Png,
                 include_bytes!("../../../assets/icon/about.png").to_vec(),
             )),
+            updater,
+            notes_scroll: ScrollHandle::new(),
         }
     }
+
+    fn render_updates(&self, current: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let updater = self.updater.read(cx);
+        let phase = updater.phase();
+        let found = updater.update();
+        let status: Option<(String, gpui::Rgba)> = match (phase, found) {
+            (Phase::Checking, _) => Some(("Checking for updates…".into(), theme.text)),
+            (Phase::UpToDate, _) => Some(("Hull is up to date.".into(), theme.text)),
+            (Phase::Failed, None) => {
+                Some(("Couldn’t check for updates.".into(), theme.status_error))
+            }
+            (Phase::Failed, Some(_)) => Some((
+                format!(
+                    "Couldn’t update. Hull {} is still installed.",
+                    display_version(current)
+                ),
+                theme.status_error,
+            )),
+            (_, Some(found)) => Some((
+                format!("Hull {} is available", display_version(&found.version)),
+                theme.text,
+            )),
+            _ => None,
+        };
+        let (label, enabled) = match phase {
+            Phase::Idle | Phase::UpToDate => ("Check for updates", true),
+            Phase::Checking => ("Check for updates", false),
+            Phase::Available => ("Update and restart", true),
+            Phase::Downloading => ("Downloading…", false),
+            Phase::WaitingForAgents => ("Waiting for agents to finish…", false),
+            Phase::Installing => ("Restarting…", false),
+            Phase::Failed => ("Try again", true),
+        };
+        let updater = self.updater.clone();
+        let variant = if phase == Phase::Available {
+            ActionVariant::Primary
+        } else {
+            ActionVariant::Default
+        };
+        let button = action_button("update-action", variant, ActionSize::Default)
+            .label(label)
+            .disabled(!enabled)
+            .on_click(move |_, _, cx| {
+                updater.update(cx, |updater, cx| {
+                    if updater.update().is_some() {
+                        updater.install(cx);
+                    } else {
+                        updater.check_now(cx);
+                    }
+                });
+            });
+        div()
+            .debug_selector(|| "about-updates".into())
+            .w(px(UPDATE_COLUMN_WIDTH))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(spacing::SM))
+            .mt(px(spacing::SM))
+            .children(status.map(|(text, color)| {
+                div()
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .text_color(color)
+                    .child(text)
+            }))
+            .children(found.filter(|_| phase != Phase::Failed).map(|found| {
+                let lines = plain_notes(&found.notes);
+                let notes = div()
+                    .w_full()
+                    .max_h(px(NOTES_MAX_HEIGHT))
+                    .p(px(spacing::XS))
+                    .flex()
+                    .flex_col()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .children(lines.into_iter().map(|line| div().child(line)));
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        crate::components::outlined_surface(div(), theme)
+                            .w_full()
+                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .child(scroll_region_y("update-notes", &self.notes_scroll, notes)),
+                    )
+                    .children(found.resets_data.then(|| {
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .text_center()
+                            .child(
+                                "This update starts with fresh data. Hull keeps your current data as a backup.",
+                            )
+                    }))
+            }))
+            .child(button)
+    }
+}
+
+/// Release notes as readable plain lines: Markdown markers and the data-note tag are dropped.
+fn plain_notes(notes: &str) -> Vec<SharedString> {
+    notes
+        .lines()
+        .map(without_control_and_bidi)
+        .map(|line| {
+            let line = line.trim().trim_start_matches(['#', '>']).trim().to_owned();
+            match line.strip_prefix(['-', '*']) {
+                Some(item) => format!("• {}", item.trim()),
+                None => line,
+            }
+        })
+        .filter(|line| !line.is_empty() && !line.eq_ignore_ascii_case("[!IMPORTANT]"))
+        .map(SharedString::from)
+        .collect()
 }
 
 impl Render for AboutWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let release = self.updater.read(cx).current();
         div()
             .size_full()
             .bg(cx.hull_theme().bg)
@@ -47,7 +182,49 @@ impl Render for AboutWindow {
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(cx.hull_theme().text_faint)
-                    .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+                    .child(format!(
+                        "Version {}",
+                        release.map_or(env!("CARGO_PKG_VERSION"), display_version)
+                    )),
             )
+            .children(release.map(|current| self.render_updates(current, cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+
+    #[test]
+    fn notes_read_as_plain_lines_without_markers_or_hidden_characters() {
+        let notes = "## Changes\n- Faster\u{202e} start\n\n> [!IMPORTANT]\n> Data resets.";
+        assert_eq!(
+            plain_notes(notes),
+            ["Changes", "• Faster start", "Data resets."]
+        );
+    }
+
+    fn open_about(release: Option<&'static str>, cx: &mut TestAppContext) -> VisualTestContext {
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            let updater = cx.new(|_| Updater::new(release));
+            cx.set_global(UpdaterGlobal(updater));
+        });
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| cx.new(AboutWindow::new))
+                .expect("About window opens")
+        });
+        let window = VisualTestContext::from_window(window.into(), cx);
+        window.run_until_parked();
+        window
+    }
+
+    #[gpui::test]
+    fn release_builds_offer_update_checks_and_development_builds_do_not(cx: &mut TestAppContext) {
+        let mut release = open_about(Some("v0.1.0-alpha.5"), cx);
+        assert!(release.debug_bounds("about-updates").is_some());
+        let mut development = open_about(None, cx);
+        assert!(development.debug_bounds("about-updates").is_none());
     }
 }
