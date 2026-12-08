@@ -12,6 +12,8 @@ home = Path.home()
 target = home / ".hull-targets.noindex" / "signed-tests"
 if os.environ.get("GITHUB_ACTIONS") == "true":
     target = Path(os.environ["CARGO_TARGET_DIR"])
+else:
+    subprocess.run(["scripts/prune-targets"], check=False)
 target = target.absolute()
 target.mkdir(parents=True, exist_ok=True)
 env = dict(os.environ, CARGO_TARGET_DIR=str(target))

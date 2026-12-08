@@ -22,7 +22,7 @@ Build UI from the shared components and `theme.rs` tokens, matching the checked-
 
 ## Tests and delivery
 
-- Run the full signed Rust suite with `scripts/test`. Pass nextest filters such as `scripts/test -E 'package(hull-store)'` for a focused run. Local runs share one dedicated Cargo target across worktrees.
+- Run the full signed Rust suite with `scripts/test`. Pass nextest filters such as `scripts/test -E 'package(hull-store)'` for a focused run. Never set `CARGO_TARGET_DIR` or make your own target folder: `scripts/check`, `scripts/test` and `scripts/ui-capture/dev.sh build` (branch Dev builds) use shared targets, and `scripts/prune-targets` keeps them bounded.
 - Tests protect user behavior or costly silent failure, not wiring. Drive Runtime APIs or view actions; no test-only production fields or `*_for_test` methods. Use `hull_runtime::testing::ScriptedProvider` and deterministic waits.
 - GPUI tests scroll with `simulate_event`, measure `debug_bounds` on a `debug_selector`, and mutate state through `window.update` with a live `VisualTestContext`. A new Runtime `ToolBackend` variant updates the exhaustive dispatch validator; check `supported_host_tool_schema` before adding JSON Schema keywords.
 - Before push run `scripts/pre-push` (format and whitespace) and a focused check or test of what you touched. CI on main is the gate. Say which checks you did not run.

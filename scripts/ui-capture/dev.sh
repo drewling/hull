@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Main's dev build is shared; a local build defaults to the current worktree's isolated target.
+# Main's dev build (CI) lives in ~/.hull-target-dev; local branch builds share one dev-branch target.
 #
 #   dev.sh build                       rebuild the selected target's release binaries from the checkout's HEAD (-j4, signed with
 #                                      scripts/sign-dev, offscreen-capture on) and record its SHA.
@@ -11,8 +11,8 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-# The signed picture build is shared and separate from the shared check target.
-TARGET=${HULL_DEV_TARGET:-$HOME/.hull-target-dev}
+# Branch builds share one target so worktrees don't each grow their own; check the printed SHA.
+TARGET=${HULL_DEV_TARGET:-$HOME/.hull-targets.noindex/dev-branch}
 # Build and shot may run from different working directories; relative overrides belong to this worktree.
 case "$TARGET" in
   /*) ;;
@@ -89,6 +89,7 @@ run_capture_seed() {
 case "${1:-}" in
 build)
   cd "$ROOT"
+  scripts/prune-targets || true
   CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=4 \
     cargo build -j4 --release -p hull-cli -p hull-app \
       --features hull-app/offscreen-capture

@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Keep Rust build output bounded. Runs at most once a day from scripts/test, scripts/check and
+scripts/ui-capture/dev.sh; pass --now to run immediately, or target paths to cap only those (CI).
+
+- Under ~/.hull-targets.noindex only the known targets stay. Anything else, and any legacy
+  ~/.hull-target-* folder other than the main dev app, is deleted once untouched for a day.
+- A kept target over the cap (HULL_TARGET_CAP_GB, default 30) is wiped while no build holds it.
+  sccache refills dependencies, so a wipe costs one slower build, not a cold one.
+"""
+import fcntl
+import os
+from pathlib import Path
+import shutil
+import sys
+import time
+
+HOME = Path.home()
+ROOT = HOME / ".hull-targets.noindex"
+KEEP = {"shared-check", "signed-tests", "dev-branch"}
+MAIN_DEV = HOME / ".hull-target-dev"
+CAP = int(os.environ.get("HULL_TARGET_CAP_GB", "30")) * 1024**3
+DAY = 24 * 60 * 60
+STAMP = ROOT / ".pruned"
+
+
+def size(path):
+    total = 0
+    for directory, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(directory, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def idle(path):
+    # A build touches the profile directories, so their mtimes say when it last ran.
+    stamps = [path.stat().st_mtime]
+    stamps += [child.stat().st_mtime for child in path.iterdir() if child.is_dir()]
+    return time.time() - max(stamps) > DAY
+
+
+def wipe_if_free(path):
+    # Cargo and scripts/test hold these locks while building or testing; skip a busy target.
+    names = ["debug/.cargo-lock", "release/.cargo-lock", ".hull-test.lock", "signed.publish.lock"]
+    held = []
+    try:
+        for name in names:
+            lock_path = path / name
+            if not lock_path.exists():
+                continue
+            lock = lock_path.open("a")
+            held.append(lock)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print(f"prune-targets: {path} is busy, leaving it", file=sys.stderr)
+                return
+        print(f"prune-targets: wiping {path} (over {CAP // 1024**3} GB)", file=sys.stderr)
+        # Keep the published signed app so captures keep working until the next build.
+        for child in path.iterdir():
+            # `signed` links to a `signed-<generation>` folder; keep both and the publish lock.
+            if child.name.startswith("signed") or child.name.endswith(".lock"):
+                continue
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                child.unlink(missing_ok=True)
+    finally:
+        for lock in held:
+            lock.close()
+
+
+def cap(paths):
+    for path in paths:
+        if path.is_dir() and size(path) > CAP:
+            wipe_if_free(path)
+
+
+def main(args):
+    if args and args[0] != "--now":
+        cap([Path(arg) for arg in args])
+        return
+    ROOT.mkdir(parents=True, exist_ok=True)
+    if not args and STAMP.exists() and time.time() - STAMP.stat().st_mtime < DAY:
+        return
+    STAMP.touch()
+    strays = [path for path in ROOT.iterdir() if path.is_dir() and path.name not in KEEP]
+    strays += [path for path in HOME.glob(".hull-target*") if path.is_dir()
+               and path not in (ROOT, MAIN_DEV)]
+    for path in strays:
+        if idle(path):
+            print(f"prune-targets: deleting unused {path}", file=sys.stderr)
+            shutil.rmtree(path, ignore_errors=True)
+    cap([ROOT / name for name in KEEP] + [MAIN_DEV])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
