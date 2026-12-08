@@ -194,12 +194,18 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
 /// Orders effort levels from least to most, with unknown levels last in the provider's order.
 pub(super) fn ordered_efforts(mut levels: Vec<String>) -> Vec<String> {
     const ORDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+    levels.retain(|level| {
+        !level.trim().is_empty()
+            && level.len() <= 512
+            && !level.chars().any(shared::unsafe_character)
+    });
     levels.sort_by_key(|level| {
         ORDER
             .iter()
             .position(|known| known == level)
             .unwrap_or(ORDER.len())
     });
+    levels.dedup();
     levels
 }
 

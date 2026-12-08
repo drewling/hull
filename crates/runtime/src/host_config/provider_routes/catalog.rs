@@ -31,10 +31,16 @@ pub(crate) fn ensure_catalog_route(
     {
         return Err(HostProviderConfigError::Invalid);
     }
+    let base_model = base.model.clone();
     let effort_matches = |route: &hull_providers::RouteEntry| {
         effort.is_none_or(|effort| route.effort.as_deref() == Some(effort))
     };
-    if base.model == model && effort_matches(base) {
+    let base_effort_is_supported = base
+        .effort
+        .as_deref()
+        .is_none_or(|inherited| supported_efforts.iter().any(|level| level == inherited));
+    let base_matches = base_model == model && effort_matches(base);
+    if base_matches && (effort.is_some() || base_effort_is_supported) {
         return Ok(base_id.clone());
     }
     if let Some(existing) = file.routes.iter().find(|route| {
@@ -44,8 +50,20 @@ pub(crate) fn ensure_catalog_route(
     }) {
         return Ok(RouteId::from(existing.id.as_str()));
     }
-    let id = format!("catalog-{}", hull_core::CommandId::new());
     let routes = editor.routes_mut()?;
+    if base_matches && effort.is_none() {
+        let fields = routes
+            .iter_mut()
+            .find(|route| {
+                route.get("id").and_then(serde_json::Value::as_str) == Some(base_id.as_str())
+            })
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or(HostProviderConfigError::Invalid)?;
+        fields.remove("effort");
+        editor.save()?;
+        return Ok(base_id.clone());
+    }
+    let id = format!("catalog-{}", hull_core::CommandId::new());
     let mut route = routes
         .iter()
         .find(|route| route.get("id").and_then(serde_json::Value::as_str) == Some(base_id.as_str()))
@@ -140,5 +158,20 @@ mod tests {
         let dropped =
             ensure_catalog_route(root.path(), &base, "third", None, &["low".into()]).unwrap();
         assert!(effort_of(&dropped).is_null());
+    }
+
+    #[test]
+    fn selecting_a_model_again_clears_its_unsupported_base_effort() {
+        let root = tempfile::tempdir().unwrap();
+        let path = host_provider_routes_path(root.path());
+        let document = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"provider","credential_ref":"synthetic-key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":"first","effort":"xhigh"}]});
+        std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+
+        let route =
+            ensure_catalog_route(root.path(), &RouteId::from("base"), "first", None, &[]).unwrap();
+        assert_eq!(route, RouteId::from("base"));
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(saved["routes"][0]["effort"].is_null());
     }
 }

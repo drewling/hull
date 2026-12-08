@@ -396,6 +396,19 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.on_action(quit);
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     menus::install(cx);
+    gpui::App::on_app_quit(cx, |cx| {
+        let runtime = cx
+            .try_global::<shell::RuntimeHostGlobal>()
+            .map(|host| host.0.data().runtime);
+        async move {
+            if let Some(runtime) = runtime
+                && let Err(error) = runtime.shutdown(hull_runtime::ShutdownMode::Drain).await
+            {
+                tracing::error!(%error, "runtime shutdown failed while quitting Hull");
+            }
+        }
+    })
+    .detach();
     cx.on_window_closed(|cx, _window_id| {
         if cx.windows().is_empty() {
             cx.quit();
