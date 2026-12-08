@@ -173,6 +173,7 @@ impl Provider for ChatCompletionsAdapter {
                 .header("content-type", "application/json")
                 .json(&body);
             let keyless = credentials.is_none();
+            builder = with_openrouter_attribution(builder, &base_url);
             if let Some(credentials) = credentials {
                 let credential_ref = request
                     .route()
@@ -202,6 +203,20 @@ impl Provider for ChatCompletionsAdapter {
                 })) as ProviderStream,
             )
         })
+    }
+}
+
+/// OpenRouter lists apps that identify themselves; send these on OpenRouter requests only.
+fn with_openrouter_attribution(
+    builder: reqwest::RequestBuilder,
+    base_url: &str,
+) -> reqwest::RequestBuilder {
+    if base_url == crate::DEFAULT_OPENROUTER_API_ENDPOINT {
+        builder
+            .header("HTTP-Referer", "https://github.com/drewling/hull")
+            .header("X-OpenRouter-Title", "Hull")
+    } else {
+        builder
     }
 }
 
