@@ -13,8 +13,8 @@ use crate::runtime_data::{
     ProjectHomeLoadOutcome, ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
     ProjectSelection,
 };
-use hull_core::{PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot, UsageTotals, ViewError};
-use hull_core::{PodRecord, ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRecord};
+use hull_core::{ProjectId, SeatId, SeatView, SeatViewSnapshot, UsageTotals, ViewError};
+use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRecord};
 use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot};
 use std::{
     collections::HashMap,
@@ -32,13 +32,11 @@ pub(crate) enum ProjectHomeSection<T> {
 pub(crate) struct ProjectHomeSeat {
     pub view: SeatView,
     pub role: Option<String>,
-    pub pod: Option<PodId>,
 }
 
 #[derive(Default)]
 struct SeatRosterContext {
     roles: HashMap<SeatId, String>,
-    pods: HashMap<SeatId, Option<PodId>>,
 }
 
 impl SeatRosterContext {
@@ -46,7 +44,6 @@ impl SeatRosterContext {
         let mut context = Self::default();
         for seat in &roster.seats {
             context.roles.insert(seat.id, seat.role.clone());
-            context.pods.insert(seat.id, seat.pod);
         }
         context
     }
@@ -141,7 +138,6 @@ pub(crate) struct ProjectHomeModel {
     pub metadata: ProjectHomeSection<ProjectRecord>,
     pub metadata_read: ProjectSelection,
     pub archived: Option<bool>,
-    pub pods: ProjectHomeSection<Vec<PodRecord>>,
     pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
     pub mission_tree_read: ProjectSelection,
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
@@ -202,7 +198,6 @@ impl ProjectHomeModel {
             metadata: ProjectHomeSection::Loading,
             metadata_read: selection,
             archived: None,
-            pods: ProjectHomeSection::Loading,
             mission_tree: ProjectHomeSection::Loading,
             mission_tree_read: selection,
             active_work: ProjectHomeSection::Loading,
@@ -304,30 +299,13 @@ impl ProjectHomeModel {
         self.role_for_seat(project, seat).map(str::to_owned)
     }
 
-    /// Resolves header details from the current project-local roster, never from an opaque pod ID.
+    /// Resolves header details from the current project-local roster and the seat's own pod.
     pub(crate) fn header_details_for_seat(
         &self,
         seat: &SeatView,
     ) -> (Option<String>, Option<String>) {
         let role = self.header_role_for_seat(seat.project, seat.seat);
-        // The chat snapshot does not carry pod assignments; use the selected project's roster.
-        let pod_id = match (self.project == seat.project, &self.seats) {
-            (true, ProjectHomeSection::Ready(seats)) => seats
-                .iter()
-                .find(|candidate| {
-                    candidate.view.project == seat.project && candidate.view.seat == seat.seat
-                })
-                .and_then(|candidate| candidate.pod),
-            _ => None,
-        };
-        let pod_name = match (pod_id, &self.pods) {
-            (Some(pod), ProjectHomeSection::Ready(pods)) => pods
-                .iter()
-                .find(|candidate| candidate.project == seat.project && candidate.id == pod)
-                .map(|candidate| candidate.name.clone()),
-            _ => None,
-        };
-        (role, pod_name)
+        (role, seat.pod.as_ref().map(|pod| pod.name.clone()))
     }
 
     pub(crate) fn begin_root_recovery(&mut self) -> bool {
@@ -483,14 +461,8 @@ impl ProjectHomeModel {
             SeatRosterContext::from_roster,
         );
         self.metadata = match roster {
-            Ok(roster) => {
-                self.pods = ProjectHomeSection::Ready(roster.pods);
-                ProjectHomeSection::Ready(roster.project)
-            }
-            Err(error) => {
-                self.pods = ProjectHomeSection::Failed(error.clone());
-                ProjectHomeSection::Failed(error)
-            }
+            Ok(roster) => ProjectHomeSection::Ready(roster.project),
+            Err(error) => ProjectHomeSection::Failed(error),
         };
         context
     }
@@ -517,7 +489,6 @@ impl ProjectHomeModel {
                         .into_iter()
                         .map(|view| ProjectHomeSeat {
                             role: roster_context.roles.get(&view.seat).cloned(),
-                            pod: roster_context.pods.get(&view.seat).copied().flatten(),
                             view,
                         })
                         .collect(),
@@ -569,13 +540,6 @@ impl ProjectHomeModel {
                 .collect::<HashMap<_, _>>(),
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => HashMap::new(),
         };
-        let pods = match &self.seats {
-            ProjectHomeSection::Ready(seats) => seats
-                .iter()
-                .filter_map(|seat| seat.pod.map(|pod| (seat.view.seat, pod)))
-                .collect::<HashMap<_, _>>(),
-            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => HashMap::new(),
-        };
         self.cost = ProjectCostSummary::from_snapshot(snapshot);
         self.seats = ProjectHomeSection::Ready(
             snapshot
@@ -584,7 +548,6 @@ impl ProjectHomeModel {
                 .cloned()
                 .map(|view| ProjectHomeSeat {
                     role: roles.get(&view.seat).cloned(),
-                    pod: pods.get(&view.seat).copied(),
                     view,
                 })
                 .collect(),

@@ -31,6 +31,7 @@ pub enum PaletteCommandId {
     OpenRoutines,
     OpenUserModel,
     NewWork,
+    StopTeam,
 }
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -85,6 +86,7 @@ pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &Key
             PaletteCommandId::OpenInbox => Some(ActionId::OpenInbox),
             PaletteCommandId::OpenSettings => Some(ActionId::OpenSettings),
             PaletteCommandId::NewWork => Some(ActionId::NewWork),
+            PaletteCommandId::StopTeam => Some(ActionId::StopTeam),
             PaletteCommandId::OpenAwayBriefing => Some(ActionId::OpenAwayBriefing),
             PaletteCommandId::FindInChat => Some(ActionId::FindInChat),
             PaletteCommandId::Dictate => Some(ActionId::Dictate),
@@ -138,19 +140,31 @@ pub fn app_palette_results(
             Availability::Available
         };
     let mut results = action_results(&runtime_availability, no_project);
+    if !no_project {
+        let running = snapshot.seats.iter().any(|seat| {
+            app_seat_status_for_view(seat) == crate::view_model::AppSeatStatus::Running
+        });
+        results.push(PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::StopTeam),
+            "Actions",
+            "Stop team".to_owned(),
+            crate::shell::STOP_TEAM_TOOLTIP.to_owned(),
+            &["stop", "cancel", "halt", "team", "seats", "interrupt"],
+            keymap::chord(ActionId::StopTeam).map(str::to_owned),
+            if running {
+                runtime_availability.clone()
+            } else {
+                Availability::Unavailable("Nothing is running in this project".to_owned())
+            },
+        ));
+    }
     results.extend(project_actions());
     results.extend(navigation_actions(
         snapshot,
         selected_seat_exists,
         selected_seat,
     ));
-    let pod_labels = crate::view_model::pod_labels(&snapshot.seats);
-    results.extend(
-        snapshot
-            .seats
-            .iter()
-            .map(|seat| palette_seat_result(seat, &pod_labels)),
-    );
+    results.extend(snapshot.seats.iter().map(palette_seat_result));
     results
 }
 
@@ -617,14 +631,8 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
     ]
 }
 
-fn palette_seat_result(
-    seat: &SeatView,
-    pod_labels: &HashMap<hull_core::PodId, String>,
-) -> PaletteResult {
-    let pod = match &seat.pod {
-        Ok(Some(pod)) => pod_labels.get(pod).map(String::as_str),
-        _ => None,
-    };
+fn palette_seat_result(seat: &SeatView) -> PaletteResult {
+    let pod = seat.pod.as_ref().map(|pod| pod.name.as_str());
     let (age, _) =
         crate::view_model::format_last_activity(seat.last_activity, hull_core::Timestamp::now());
     let detail = [

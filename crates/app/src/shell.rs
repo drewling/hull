@@ -51,6 +51,8 @@ mod render;
 mod seat_selection;
 mod sidebar_events;
 mod startup_error;
+mod stop_team;
+pub(crate) use stop_team::STOP_TEAM_TOOLTIP;
 #[cfg(test)]
 mod startup_tests;
 mod widgets;
@@ -171,6 +173,7 @@ pub struct AppShell {
     project_picker_failure: Option<Rc<()>>,
     workspace_inbox_count: Entity<crate::decisions_view::WorkspaceInboxCount>,
     project_command_task: Option<Task<()>>,
+    stop_team_task: Option<(ProjectId, Task<()>)>,
     archive_failed: Option<ProjectId>,
     rename_project: Option<ProjectId>,
     rename_dialog: Option<(gpui::FocusHandle, Rc<()>)>,
@@ -464,6 +467,7 @@ impl AppShell {
             project_picker_task: None,
             workspace_inbox_count,
             project_command_task: None,
+            stop_team_task: None,
             archive_failed: None,
             rename_project: None,
             rename_dialog: None,

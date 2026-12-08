@@ -23,6 +23,7 @@ use crate::theme::{
 };
 
 const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 28.0;
+const SIDEBAR_POD_LABEL_HEIGHT: f32 = 24.0;
 const SIDEBAR_GROUP_PAD_X: f32 = 12.0;
 const SIDEBAR_SEAT_AVATAR_SIZE: f32 = 20.0;
 /// Where seat text and its status lines start, measured inside the inset row highlight.
@@ -105,14 +106,16 @@ impl Sidebar {
             if project.archived_at.is_none() && props.selected_project == Some(project.id) {
                 let first_seat = before + usize::from(props.root_issue.is_some());
                 focus = match &props.seats {
-                    SeatList::Ready(seats) if ring => seats.get(props.rail_index),
+                    SeatList::Ready(seats) if ring => seats
+                        .get(props.rail_index)
+                        .map(|seat| (seat, pod_labels_through(seats, props.rail_index))),
                     _ => None,
                 }
-                .map(|seat| {
+                .map(|(seat, labels)| {
                     (
                         project.id,
                         seat.seat,
-                        first_seat + props.rail_index,
+                        first_seat + labels + props.rail_index,
                         self.list_scroll.bounds().size.height,
                     )
                 });
@@ -290,6 +293,10 @@ impl Sidebar {
             open: self.menu_project == Some(id),
             selected,
             host: self.data.clone(),
+            stop_team: props
+                .stop_team
+                .filter(|(project, _)| *project == id)
+                .map(|(_, stopping)| stopping),
         };
         let row = HullRow::new(format!("project-row-container-{id:?}"))
             .selected(selected)
@@ -494,7 +501,10 @@ fn project_tree(
         SeatList::Loading => tree.push(tree_status("Loading seats…", cx).into_any_element()),
         SeatList::Unavailable => tree.push(tree_status("Seats unavailable", cx).into_any_element()),
         SeatList::Ready(seats) => {
-            tree.extend(seats.iter().enumerate().map(|(index, seat)| {
+            for (index, seat) in seats.iter().enumerate() {
+                if let Some(pod) = starts_pod(seats, index) {
+                    tree.push(pod_label(&pod.name, cx).into_any_element());
+                }
                 let selected = props.selected_seat == Some(seat.seat);
                 let focused = ring && props.rail_index == index;
                 let handle = (focused && !props.overlay).then_some(&props.roster_focus);
@@ -504,8 +514,8 @@ fn project_tree(
                     .child(seat_row(seat, selected, focused, handle, weak, cx));
                 #[cfg(test)]
                 let row = row.debug_selector(move || format!("sidebar-seat-{index}"));
-                row.into_any_element()
-            }));
+                tree.push(row.into_any_element());
+            }
         }
     }
     tree
@@ -556,13 +566,15 @@ fn seat_row(
                 .items_center()
                 .gap(px(spacing::XS))
                 .child(seat_avatar(seat, SIDEBAR_SEAT_AVATAR_SIZE, cx))
-                .child(
+                .child({
+                    let name = seat.display_name.clone();
                     div()
+                        .debug_selector(move || format!("sidebar-seat-name-{name}"))
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::NORMAL)
-                        .child(seat.display_name.clone()),
-                )
+                        .child(seat.display_name.clone())
+                })
                 .when_some(task, |line, task| {
                     line.child(
                         div()
@@ -580,6 +592,43 @@ fn seat_row(
         row = row.track_focus(focus);
     }
     row
+}
+
+/// The pod whose label goes above this seat: seats arrive grouped by pod, ungrouped seats first.
+fn starts_pod(seats: &[SeatView], index: usize) -> Option<&hull_core::SeatPod> {
+    let pod = seats.get(index)?.pod.as_ref()?;
+    let previous = index
+        .checked_sub(1)
+        .and_then(|previous| seats.get(previous))
+        .and_then(|seat| seat.pod.as_ref());
+    (previous.map(|previous| previous.id) != Some(pod.id)).then_some(pod)
+}
+
+/// How many pod labels the list draws above and at this seat, so its row index counts them.
+fn pod_labels_through(seats: &[SeatView], index: usize) -> usize {
+    (0..=index)
+        .filter(|seat| starts_pod(seats, *seat).is_some())
+        .count()
+}
+
+/// A pod's name above its seats. Display only: it takes no focus and Up/Down skip it.
+fn pod_label(name: &str, cx: &gpui::App) -> impl IntoElement {
+    let selector = format!("sidebar-pod-{name}");
+    div()
+        .id(gpui::SharedString::from(selector.clone()))
+        .debug_selector(move || selector)
+        .role(gpui::Role::Heading)
+        .aria_label(format!("Pod {name}"))
+        .w_full()
+        .h(px(SIDEBAR_POD_LABEL_HEIGHT))
+        .pt(px(spacing::XS))
+        .pl(px(SIDEBAR_TREE_PAD_LEFT))
+        .pr(px(spacing::XS))
+        .flex()
+        .items_center()
+        .text_size(px(LABEL_SIZE))
+        .text_color(cx.hull_theme().text_faint)
+        .child(div().min_w_0().truncate().child(name.to_owned()))
 }
 
 fn tree_status(message: &str, cx: &gpui::App) -> impl IntoElement {

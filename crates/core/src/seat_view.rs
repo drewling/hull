@@ -53,11 +53,18 @@ pub enum ExecutionState {
     Idle,
 }
 
+/// The pod a seat belongs to, named so a view can group seats without another read.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SeatPod {
+    pub id: PodId,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatView {
     pub project: ProjectId,
     pub seat: SeatId,
-    pub pod: Result<Option<PodId>, ViewError>,
+    pub pod: Option<SeatPod>,
     pub display_name: String,
     pub icon: Option<String>,
     pub execution: ExecutionState,

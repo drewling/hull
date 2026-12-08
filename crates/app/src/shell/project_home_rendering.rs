@@ -17,6 +17,7 @@ pub(super) struct ProjectHomeViewInput<'a> {
         Option<&'a gpui::Entity<super::completed_results::CompletedResults>>,
     pub(super) lead_read_failure: Option<&'a std::rc::Rc<super::project_events::LeadReadFailure>>,
     pub(super) lead_read_busy: bool,
+    pub(super) stop_team: super::stop_team::StopTeamState,
 }
 
 pub(super) fn project_home_view(
@@ -385,8 +386,10 @@ fn project_home_header(
         project_id,
         model,
         fallback_project_name,
+        stop_team,
         ..
     } = *input;
+    let stop_team_button = stop_team_button(stop_team, shell, cx);
     let project_name = model
         .map(ProjectHomeModel::project_name)
         .or(fallback_project_name)
@@ -463,58 +466,68 @@ fn project_home_header(
                         }),
                 )
                 .child(
-                    h_flex().items_center().gap(px(spacing::XS)).child(
-                        crate::components::action_button(
-                            project_id.map_or_else(
-                                || "project-home-message-lead".to_owned(),
-                                |project| format!("project-home-message-lead-{project}"),
-                            ),
-                            crate::components::ActionVariant::Primary,
-                            crate::components::ActionSize::Default,
-                        )
-                        .label(if lead_failure.is_some() {
-                            "Retry"
-                        } else {
-                            "Message lead"
-                        })
-                        .accessibility_label(if lead_failure.is_some() {
-                            "Retry loading project lead"
-                        } else {
-                            "Message lead"
-                        })
-                        .disabled(lead_failure.is_some() && lead_read_busy)
-                        .when_some(
-                            lead_failure
-                                .is_none()
-                                .then_some(new_work_shortcut)
-                                .flatten()
-                                .and_then(|shortcut| crate::keymap::parse_chord(&shortcut).ok()),
-                            |button, shortcut| button.child(Kbd::new(shortcut)),
-                        )
-                        .on_click(move |_, window, cx| {
-                            // The view or window may already be closed.
-                            weak.update(cx, |shell, cx| {
-                                let current_project = shell
-                                    .runtime_data
-                                    .as_ref()
-                                    .map(crate::runtime_data::RuntimeProjectData::project);
-                                if shell.destination == AppDestination::ProjectHome
-                                    && current_project == project_id
-                                {
-                                    if let Some(failure) = &lead_failure {
-                                        shell.retry_project_lead_read(failure.clone(), window, cx);
-                                    } else if shell
-                                        .lead_read_failure
-                                        .as_ref()
-                                        .is_none_or(|failure| !failure.is_current(shell))
-                                    {
-                                        shell.open_lead_chat(window, cx);
-                                    }
-                                }
+                    h_flex()
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .children(stop_team_button)
+                        .child(
+                            crate::components::action_button(
+                                project_id.map_or_else(
+                                    || "project-home-message-lead".to_owned(),
+                                    |project| format!("project-home-message-lead-{project}"),
+                                ),
+                                crate::components::ActionVariant::Primary,
+                                crate::components::ActionSize::Default,
+                            )
+                            .label(if lead_failure.is_some() {
+                                "Retry"
+                            } else {
+                                "Message lead"
                             })
-                            .ok();
-                        }),
-                    ),
+                            .accessibility_label(if lead_failure.is_some() {
+                                "Retry loading project lead"
+                            } else {
+                                "Message lead"
+                            })
+                            .disabled(lead_failure.is_some() && lead_read_busy)
+                            .when_some(
+                                lead_failure
+                                    .is_none()
+                                    .then_some(new_work_shortcut)
+                                    .flatten()
+                                    .and_then(|shortcut| {
+                                        crate::keymap::parse_chord(&shortcut).ok()
+                                    }),
+                                |button, shortcut| button.child(Kbd::new(shortcut)),
+                            )
+                            .on_click(move |_, window, cx| {
+                                // The view or window may already be closed.
+                                weak.update(cx, |shell, cx| {
+                                    let current_project = shell
+                                        .runtime_data
+                                        .as_ref()
+                                        .map(crate::runtime_data::RuntimeProjectData::project);
+                                    if shell.destination == AppDestination::ProjectHome
+                                        && current_project == project_id
+                                    {
+                                        if let Some(failure) = &lead_failure {
+                                            shell.retry_project_lead_read(
+                                                failure.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        } else if shell
+                                            .lead_read_failure
+                                            .as_ref()
+                                            .is_none_or(|failure| !failure.is_current(shell))
+                                        {
+                                            shell.open_lead_chat(window, cx);
+                                        }
+                                    }
+                                })
+                                .ok();
+                            }),
+                        ),
                 ),
         )
         .when(
@@ -537,6 +550,53 @@ fn project_home_header(
             |header| header.child(metadata),
         )
         .when_some(root_recovery, gpui::ParentElement::child)
+}
+
+/// Stop team sits left of Message lead only while a seat in the project is running.
+fn stop_team_button(
+    state: super::stop_team::StopTeamState,
+    shell: &gpui::WeakEntity<AppShell>,
+    cx: &gpui::App,
+) -> Option<gpui_component::button::Button> {
+    use super::stop_team::StopTeamState;
+    let (project, stopping) = match state {
+        StopTeamState::Hidden => return None,
+        StopTeamState::Ready(project) => (project, false),
+        StopTeamState::Stopping(project) => (project, true),
+    };
+    let shortcut = cx
+        .try_global::<crate::keymap::KeymapState>()
+        .and_then(|keymap| keymap.chord(crate::keymap::ActionId::StopTeam))
+        .and_then(|chord| crate::keymap::parse_chord(chord).ok());
+    let tooltip = match &shortcut {
+        Some(shortcut) => format!(
+            "{} ({})",
+            super::stop_team::STOP_TEAM_TOOLTIP,
+            gpui_component::kbd::Kbd::format(shortcut)
+        ),
+        None => super::stop_team::STOP_TEAM_TOOLTIP.to_owned(),
+    };
+    let weak = shell.clone();
+    Some(
+        crate::components::action_button(
+            format!("project-home-stop-team-{project}"),
+            crate::components::ActionVariant::Default,
+            crate::components::ActionSize::Default,
+        )
+        .label(if stopping { "Stopping…" } else { "Stop team" })
+        .accessibility_label(if stopping {
+            "Stopping team"
+        } else {
+            "Stop team"
+        })
+        .tooltip(tooltip)
+        .disabled(stopping)
+        .on_click(move |_, window, cx| {
+            // The view or window may already be closed.
+            weak.update(cx, |shell, cx| shell.stop_team(window, cx))
+                .ok();
+        }),
+    )
 }
 
 pub(super) fn project_seat_state_counts(

@@ -57,6 +57,7 @@ pub(crate) enum SidebarEvent {
         context_focus: Option<FocusHandle>,
     },
     OpenRoutines(ProjectId),
+    StopTeam(ProjectId),
     OpenSeat(hull_core::SeatId),
     OpenHullChat,
     OpenSettings,
@@ -118,6 +119,8 @@ pub(crate) struct SidebarProps {
     pub chat_unread: bool,
     pub away: AwayFooterState,
     pub command_busy: bool,
+    /// The open project while a seat there is running; true once a stop is under way.
+    pub stop_team: Option<(ProjectId, bool)>,
     pub notice: Option<String>,
     pub switcher_active: bool,
 }

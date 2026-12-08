@@ -300,7 +300,6 @@ fn mount_seat_project(
         crate::project_home::ProjectHomeSeat {
             view,
             role: Some("lead".into()),
-            pod: None,
         },
     ]);
     shell.project_home = Some(home);
