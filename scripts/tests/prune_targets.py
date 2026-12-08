@@ -39,6 +39,13 @@ with tempfile.TemporaryDirectory() as root:
     fcntl.flock(lock, fcntl.LOCK_EX)
     linked_target = make(targets / "linked-target", OLD)
     (targets / "signed-tests").symlink_to("linked-target")
+    external = make(home / "external-profile", OLD)
+    (external / "sentinel").write_text("keep")
+    stamp = os.stat(external).st_mtime - OLD
+    os.utime(external, (stamp, stamp))
+    (oversized / "release-link").symlink_to(external)
+    stamp = os.stat(oversized).st_mtime - OLD
+    os.utime(oversized, (stamp, stamp))
 
     env = dict(os.environ, HOME=str(home), HULL_TARGET_CAP_GB="0")
     subprocess.run([str(SCRIPT), "--now"], env=env, check=True, capture_output=True)
@@ -49,6 +56,7 @@ with tempfile.TemporaryDirectory() as root:
     assert (oversized / "signed" / "hull-app").exists(), "a wipe keeps the published signed app"
     assert busy.exists(), "a target with a running build is never wiped"
     assert linked_target.exists(), "a symlink target is never wiped"
+    assert (external / "sentinel").exists(), "a profile symlink is never followed"
     assert main_dev.exists(), "main's dev app is never deleted as a stray"
     lock.close()
 

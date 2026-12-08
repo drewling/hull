@@ -40,7 +40,7 @@ impl RuntimeHostData {
         }
         let runtime = self.runtime.clone();
         self.tracker
-            .try_read(&self.executor, async move {
+            .wait_and_drain(&self.executor, async move {
                 runtime
                     .transcript_page(
                         project,

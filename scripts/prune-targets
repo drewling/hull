@@ -72,7 +72,7 @@ def wipe_if_free(path):
             if child.name.startswith("signed") or child.name.endswith(".lock"):
                 continue
             profile_lock = child / ".cargo-lock"
-            if child.is_dir() and profile_lock.exists():
+            if child.name in ("debug", "release") and child.is_dir() and not child.is_symlink() and profile_lock.exists():
                 for profile_child in child.iterdir():
                     if profile_child.name == ".cargo-lock":
                         continue
@@ -81,10 +81,8 @@ def wipe_if_free(path):
                     else:
                         profile_child.unlink(missing_ok=True)
                 continue
-            if child.is_dir() and not child.is_symlink():
+            if child.name in ("debug", "release") and child.is_dir() and not child.is_symlink():
                 shutil.rmtree(child, ignore_errors=True)
-            else:
-                child.unlink(missing_ok=True)
     finally:
         for lock in locks:
             lock.close()
