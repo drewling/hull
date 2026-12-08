@@ -156,6 +156,7 @@ pub(super) async fn edit(
     else {
         return error("read_required", "read the project file before editing it");
     };
+    let whole_file_read = read_receipt.page_range.is_none();
     let resolve_root = root.clone();
     let resolve_path = raw_path.clone();
     let target = match tokio::task::spawn_blocking(move || {
@@ -295,14 +296,29 @@ pub(super) async fn edit(
     };
 
     invalidate_read(runtime, project, run.owner, run.run, &raw_path);
+    let identity = target.identity.clone();
     match runtime
         .write_project_file(target, Some(current_hash), Some(updated), cancellation)
         .await
     {
-        Ok(Some(_)) => crate::tools::tool_success(format!(
-            "edited {raw_path} ({count} match{})",
-            if count == 1 { "" } else { "es" }
-        )),
+        Ok(Some(written)) => {
+            if whole_file_read {
+                // The agent saw the whole file and wrote this content, so it may edit again.
+                record_read(
+                    runtime,
+                    (project, run.owner, run.run, tool_round, raw_path.clone()),
+                    ReadReceipt {
+                        hash: written.new_hash,
+                        page_range: None,
+                        identity,
+                    },
+                );
+            }
+            crate::tools::tool_success(format!(
+                "edited {raw_path} ({count} match{})",
+                if count == 1 { "" } else { "es" }
+            ))
+        }
         Ok(None) => error(
             "edit_conflict",
             "project file changed before the edit could be installed",

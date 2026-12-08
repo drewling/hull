@@ -143,6 +143,73 @@ async fn project_patch_accepts_paged_read_of_large_file() {
 }
 
 #[tokio::test]
+async fn project_edits_and_patches_chain_after_one_full_read() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    fs::write(&path, "one\ntwo\nthree\n").unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let patch = "*** Begin Patch\n*** Update File: notes.txt\n@@\n-THREE\n+3\n*** End Patch";
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":"notes.txt"}),
+        ),
+        tool_turn(
+            "edit-1",
+            "project.edit",
+            serde_json::json!({"path":"notes.txt","old_string":"one","new_string":"ONE"}),
+        ),
+        tool_turn(
+            "edit-2",
+            "project.edit",
+            serde_json::json!({"path":"notes.txt","old_string":"three","new_string":"THREE"}),
+        ),
+        tool_turn(
+            "patch",
+            "project.apply_patch",
+            serde_json::json!({"patch":patch}),
+        ),
+        tool_turn(
+            "edit-3",
+            "project.edit",
+            serde_json::json!({"path":"notes.txt","old_string":"two","new_string":"2"}),
+        ),
+        text_turn("done"),
+    ]));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+            ToolRegistration::project_apply_patch(project, project_root.clone()),
+        ],
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "edit the file several times",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    assert_file_contents(&path, "ONE\n2\n3\n");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn project_patch_requires_a_prior_read_for_an_existing_file() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
