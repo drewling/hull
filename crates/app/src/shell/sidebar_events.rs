@@ -367,7 +367,7 @@ impl AppShell {
             switcher_active: destination == AppDestination::Seats && self.selected_index.is_none(),
         };
         self.sidebar
-            .update(cx, |sidebar, _| sidebar.set_props(props));
+            .update(cx, |sidebar, cx| sidebar.set_props(props, cx));
     }
 }
 

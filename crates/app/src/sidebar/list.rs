@@ -1,10 +1,11 @@
 use crate::view_model::app_seat_status_for_view;
 use gpui::{
-    AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, Context, ElementId, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, WeakEntity,
+    Window, div, prelude::*, px,
 };
 use gpui_component::menu::ContextMenuExt as _;
-use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex};
+use gpui_component::{ActiveTheme as _, Disableable, Icon, IconName, Sizable, h_flex};
 use gpui_kit::TestSupportExt;
 use hull_core::ProjectListItem;
 use hull_core::SeatView;
@@ -119,7 +120,9 @@ impl Sidebar {
                         self.list_scroll.bounds().size.height,
                     )
                 });
-                let tree = project_tree(props, ring, &weak, cx);
+                let now = cx.background_executor().now();
+                let tree =
+                    project_tree(props, ring, |seat| self.seat_entering(seat, now), &weak, cx);
                 before += tree.len();
                 rows = rows.children(tree);
             }
@@ -129,6 +132,16 @@ impl Sidebar {
             && let Some((_, _, row, _)) = focus
         {
             self.list_scroll.scroll_to_item(row);
+        }
+        // ponytail: rows still growing in move the focused seat, so keep scrolling to it until they
+        // settle; a wheel scroll in that second can be pulled back once.
+        let now = cx.background_executor().now();
+        if self
+            .entering_seats
+            .values()
+            .any(|added| now.duration_since(*added) < super::SEAT_ENTRANCE_WINDOW)
+        {
+            self.scrolled_focus.set(None);
         }
         rows = rows.children(self.project_list_tail(props, loading, &weak, cx));
         #[cfg(test)]
@@ -469,6 +482,7 @@ fn project_header(
 fn project_tree(
     props: &SidebarProps,
     ring: bool,
+    entering: impl Fn(hull_core::SeatId) -> bool,
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> Vec<AnyElement> {
@@ -508,10 +522,15 @@ fn project_tree(
                 let selected = props.selected_seat == Some(seat.seat);
                 let focused = ring && props.rail_index == index;
                 let handle = (focused && !props.overlay).then_some(&props.roster_focus);
+                let content = div().child(seat_row(seat, selected, focused, handle, weak, cx));
                 let row = div()
                     .w_full()
                     .when(index + 1 < seats.len(), |row| row.mb(px(spacing::XXXS)))
-                    .child(seat_row(seat, selected, focused, handle, weak, cx));
+                    .child(if entering(seat.seat) {
+                        seat_entrance(content, seat.seat, cx)
+                    } else {
+                        content.into_any_element()
+                    });
                 #[cfg(test)]
                 let row = row.debug_selector(move || format!("sidebar-seat-{index}"));
                 tree.push(row.into_any_element());
@@ -519,6 +538,20 @@ fn project_tree(
         }
     }
     tree
+}
+
+/// A seat added while the window is open grows into place and fades in on the theme's enter motion.
+/// `with_animation` renders the settled row when macOS Reduce Motion is on.
+fn seat_entrance(row: gpui::Div, seat: hull_core::SeatId, cx: &gpui::App) -> AnyElement {
+    let motion = cx.theme().motion_tokens();
+    let easing = motion.easing_enter.clone();
+    row.overflow_hidden()
+        .with_animation(
+            ElementId::Name(format!("sidebar-seat-entrance-{seat}").into()),
+            Animation::new(motion.duration_normal).with_easing(move |t| easing.sample(t)),
+            move |row, delta| row.h(px(SIDEBAR_DETAIL_ROW_HEIGHT * delta)).opacity(delta),
+        )
+        .into_any_element()
 }
 
 fn seat_row(

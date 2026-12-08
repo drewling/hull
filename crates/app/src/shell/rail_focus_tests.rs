@@ -123,7 +123,7 @@ fn prepare_sidebar(
     window.update(|window, cx| {
         let sidebar = shell.read(cx).sidebar.clone();
         sidebar.update(cx, |sidebar, cx| {
-            sidebar.set_props(props);
+            sidebar.set_props(props, cx);
             cx.notify();
         });
         window.draw(cx).clear(cx);
@@ -429,4 +429,118 @@ async fn a_long_seat_name_truncates_in_line_with_its_pod_siblings(cx: &mut gpui:
         long.right() <= row.right(),
         "the long name truncates inside its row"
     );
+}
+
+fn relist_seats(
+    shell: &gpui::Entity<AppShell>,
+    window: &mut gpui::VisualTestContext,
+    seats: Vec<hull_core::SeatView>,
+    project: hull_core::ProjectId,
+) {
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            if shell
+                .runtime_data
+                .as_ref()
+                .map(super::RuntimeProjectData::project)
+                != Some(project)
+            {
+                shell.runtime_data = shell
+                    .host_runtime_data()
+                    .map(|host| host.for_project(project, "Atlas"));
+                let mut home = crate::project_home::ProjectHomeModel::new(
+                    crate::runtime_data::ProjectSelection::new(
+                        project,
+                        hull_core::CommandId::new(),
+                    ),
+                    "Atlas",
+                );
+                home.seats = crate::project_home::ProjectHomeSection::Ready(Vec::new());
+                shell.project_home = Some(home);
+            }
+            shell.snapshot.seats = seats;
+            shell.sync_sidebar(cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+}
+
+fn seat_row_height(window: &mut gpui::VisualTestContext, index: usize) -> f32 {
+    let selector: &'static str = Box::leak(format!("sidebar-seat-{index}").into_boxed_str());
+    f32::from(
+        window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("seat row {index} is laid out"))
+            .size
+            .height,
+    )
+}
+
+#[gpui::test]
+async fn a_seat_added_while_open_grows_in_but_a_switched_project_lists_at_once(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (shell, window, _shell_root, _root, _host) = long_roster_window(cx).await;
+    prepare_sidebar(&shell, window, false, 1, None);
+    let mut seats = window.update(|_, cx| shell.read(cx).snapshot.seats.clone());
+    seats.truncate(3);
+    let project = seats[0].project;
+    let last = seats.len();
+    let settled = seat_row_height(window, last - 1);
+
+    seats.push(hull_core::SeatView {
+        seat: hull_core::SeatId::new(),
+        ..seats[0].clone()
+    });
+    relist_seats(&shell, window, seats.clone(), project);
+    assert!(
+        seat_row_height(window, last) < settled,
+        "the new seat starts collapsed"
+    );
+    assert_eq!(
+        seat_row_height(window, 0),
+        seat_row_height(window, 1),
+        "seats already listed do not move"
+    );
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    draw(window);
+    assert_eq!(
+        seat_row_height(window, last),
+        settled,
+        "the entrance settles at full height"
+    );
+
+    // After a project switch, coming back lists its seats at once, as on launch, even one added meanwhile.
+    let other = hull_core::ProjectId::new();
+    let elsewhere = vec![hull_core::SeatView {
+        project: other,
+        seat: hull_core::SeatId::new(),
+        ..seats[0].clone()
+    }];
+    relist_seats(&shell, window, elsewhere, other);
+    seats.push(hull_core::SeatView {
+        seat: hull_core::SeatId::new(),
+        ..seats[0].clone()
+    });
+    relist_seats(&shell, window, seats, project);
+    assert_eq!(seat_row_height(window, last + 1), settled);
+}
+
+#[gpui::test]
+async fn with_reduce_motion_a_new_seat_appears_at_full_height(cx: &mut gpui::TestAppContext) {
+    let (shell, window, _shell_root, _root, _host) = long_roster_window(cx).await;
+    prepare_sidebar(&shell, window, false, 1, None);
+    let mut seats = window.update(|_, cx| shell.read(cx).snapshot.seats.clone());
+    seats.truncate(3);
+    let project = seats[0].project;
+    let settled = seat_row_height(window, seats.len() - 1);
+    window.update(|_, cx| cx.set_reduce_motion(true));
+    seats.push(hull_core::SeatView {
+        seat: hull_core::SeatId::new(),
+        ..seats[0].clone()
+    });
+    relist_seats(&shell, window, seats.clone(), project);
+    assert_eq!(seat_row_height(window, seats.len() - 1), settled);
 }

@@ -8,6 +8,8 @@ pub(crate) const SEAT_ROW_HEIGHT: f32 = 36.0;
 pub(crate) const SIDEBAR_ROW_PAD_X: f32 = 12.0;
 pub(crate) const SIDEBAR_STATUS_GAP: f32 = 6.0;
 pub(crate) const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;
+/// How long after a seat is added its row may still start its entrance, covering the first paint.
+const SEAT_ENTRANCE_WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
 pub(crate) const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
 pub(crate) const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
 /// Gap between the sidebar edge and its rounded row highlights, and above the first row.
@@ -145,6 +147,9 @@ pub(crate) struct Sidebar {
     seat_focus_handles: Vec<FocusHandle>,
     list_scroll: ScrollHandle,
     scrolled_focus: std::cell::Cell<Option<(ProjectId, hull_core::SeatId, usize, Pixels)>>,
+    /// The seats last listed for a project, so only seats added while the window is open animate in.
+    listed_seats: Option<(ProjectId, std::collections::HashSet<hull_core::SeatId>)>,
+    entering_seats: std::collections::HashMap<hull_core::SeatId, std::time::Instant>,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -170,6 +175,8 @@ impl Sidebar {
             seat_focus_handles: Vec::new(),
             list_scroll: ScrollHandle::new(),
             scrolled_focus: std::cell::Cell::new(None),
+            listed_seats: None,
+            entering_seats: std::collections::HashMap::new(),
         }
     }
 
@@ -242,8 +249,32 @@ impl Sidebar {
             .is_some_and(|(current, rendered)| current.same_host(rendered))
     }
 
-    pub(crate) fn set_props(&mut self, props: SidebarProps) {
+    pub(crate) fn set_props(&mut self, props: SidebarProps, cx: &App) {
+        // ponytail: an empty list is not remembered, so the first seat of an empty project and every
+        // seat of a project still loading appear without motion.
+        if let (Some(project), SeatList::Ready(seats)) = (props.selected_project, &props.seats)
+            && !seats.is_empty()
+        {
+            let listed: std::collections::HashSet<_> = seats.iter().map(|seat| seat.seat).collect();
+            let now = cx.background_executor().now();
+            match &self.listed_seats {
+                Some((known, previous)) if *known == project => self
+                    .entering_seats
+                    .extend(listed.difference(previous).map(|seat| (*seat, now))),
+                _ => self.entering_seats.clear(),
+            }
+            self.entering_seats
+                .retain(|_, added| now.duration_since(*added) < SEAT_ENTRANCE_WINDOW);
+            self.listed_seats = Some((project, listed));
+        }
         self.props = Some(props);
+    }
+
+    /// Whether a seat row should play its entrance: it was added to the open project moments ago.
+    fn seat_entering(&self, seat: hull_core::SeatId, now: std::time::Instant) -> bool {
+        self.entering_seats
+            .get(&seat)
+            .is_some_and(|added| now.duration_since(*added) < SEAT_ENTRANCE_WINDOW)
     }
 
     pub(crate) fn move_focused_seat(
