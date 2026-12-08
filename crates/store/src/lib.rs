@@ -1,4 +1,5 @@
 pub use chat_history_search::{ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource};
+pub use file_replace::{ProjectFileWriteError, replace_in_directory};
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::RunRecord;
 pub use hull_core::SeatWorkingDirectory;
@@ -21,6 +22,7 @@ mod briefing;
 mod chat_history_search;
 mod cursor_signing;
 mod decision;
+mod file_replace;
 mod generation_admission;
 mod pending_messages;
 mod persistence;

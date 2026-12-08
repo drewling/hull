@@ -202,6 +202,28 @@ fn wrong_owner_cannot_replace_pinned_instructions() {
 }
 
 #[test]
+fn symlinked_instruction_file_cannot_leave_the_project() {
+    let fixture = fixture();
+    let outside = fixture._directory.path().join("outside.md");
+    std::fs::write(&outside, BEFORE).unwrap();
+    std::fs::remove_file(&fixture.file_path).unwrap();
+    symlink(&outside, &fixture.file_path).unwrap();
+
+    let result = fixture
+        .store
+        .replace_lead_seat_instruction(request(&fixture, fixture.owner));
+
+    assert!(matches!(
+        result,
+        Err(StoreError::Project(
+            crate::ProjectErrorKind::InvalidSourcePath
+        ))
+    ));
+    assert_eq!(std::fs::read(&outside).unwrap(), BEFORE);
+    assert_source_unchanged(&fixture);
+}
+
+#[test]
 fn stale_store_source_cannot_replace_pinned_instructions() {
     let fixture = fixture();
     let stale_hash = ContentHash::sha256(b"newer source");
@@ -264,8 +286,9 @@ fn portable_instruction_replacement_preserves_target_mode() {
     let path = ProjectRelativePath::new("lead.md").expect("valid source path");
     let target = open_project_file_target(root.path(), &path, false).unwrap();
 
-    let result = atomic_replace_opened_file(
-        &target,
+    let result = replace_in_directory(
+        &target.parent,
+        &target.leaf,
         Some(&ContentHash::sha256(BEFORE)),
         Some(std::io::Cursor::new(AFTER)),
     );
@@ -295,8 +318,12 @@ fn portable_instruction_rejects_a_replaced_temporary_entry() {
         swapped: false,
     };
 
-    let result =
-        atomic_replace_opened_file(&target, Some(&ContentHash::sha256(BEFORE)), Some(reader));
+    let result = replace_in_directory(
+        &target.parent,
+        &target.leaf,
+        Some(&ContentHash::sha256(BEFORE)),
+        Some(reader),
+    );
 
     assert_eq!(result, Err(ProjectFileWriteError::Conflict));
     assert_eq!(std::fs::read(file).unwrap(), BEFORE);
@@ -345,8 +372,12 @@ fn portable_instruction_write_stays_in_the_open_parent_after_symlink_swap() {
     };
 
     let target = open_project_file_target(root.path(), &path, true).unwrap();
-    let result =
-        atomic_replace_opened_file(&target, Some(&ContentHash::sha256(BEFORE)), Some(reader));
+    let result = replace_in_directory(
+        &target.parent,
+        &target.leaf,
+        Some(&ContentHash::sha256(BEFORE)),
+        Some(reader),
+    );
 
     assert_eq!(result, Ok(Some(ContentHash::sha256(AFTER))));
     assert_eq!(std::fs::read(moved.join("file")).unwrap(), AFTER);

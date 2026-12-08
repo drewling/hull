@@ -269,7 +269,13 @@ fn opened_parent_anchors_deletes_after_a_symlink_swap() {
     fs::rename(&parent_path, &moved).unwrap();
     symlink(outside.path(), &parent_path).unwrap();
 
-    delete_file_at(&parent, &leaf, &ContentHash::sha256(b"before")).unwrap();
+    hull_store::replace_in_directory::<&[u8]>(
+        &parent,
+        &leaf,
+        Some(&ContentHash::sha256(b"before")),
+        None,
+    )
+    .unwrap();
 
     assert!(!moved.join("file").exists());
     assert_eq!(fs::read(outside.path().join("file")).unwrap(), b"outside");
