@@ -41,6 +41,7 @@ mod hooks_acceptance;
 mod host_delayed_triage;
 mod host_run_owner;
 mod instructions;
+mod mcp_executor;
 mod mcp_servers_tool;
 mod messaging;
 mod pinned_work_input;

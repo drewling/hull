@@ -1,0 +1,252 @@
+use super::*;
+use hull_mcp::StdioServer;
+use std::{fs, path::PathBuf, time::Duration};
+use tokio::time::timeout;
+
+const ORIGINAL: &str = "fixture-original";
+const HOOKED: &str = "fixture-hooked";
+
+fn hook_output(body: &str) -> String {
+    format!(
+        "cat >/dev/null; printf '%s' '{{\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",{body}}}}}'"
+    )
+}
+
+fn update(text: &str) -> String {
+    hook_output(&format!("\"updatedInput\":{{\"text\":\"{text}\"}}"))
+}
+
+/// A real stdio MCP server that logs every call it receives.
+fn server(root: &std::path::Path) -> (StdioServer, PathBuf) {
+    let log = root.join("calls.jsonl");
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mcp/tests/fixtures/server.py");
+    let server = StdioServer {
+        program: "python3".into(),
+        arguments: vec![fixture.into_os_string(), "stdio".into()],
+        working_directory: root.to_path_buf(),
+        environment: vec![("MCP_CALL_LOG".into(), log.clone().into_os_string())],
+    };
+    (server, log)
+}
+
+fn logged_texts(log: &std::path::Path) -> Vec<String> {
+    fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| {
+            let params: serde_json::Value = serde_json::from_str(line).unwrap();
+            params["arguments"]["text"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Scope_ {
+    Host,
+    Project,
+}
+
+struct Case {
+    runtime: Runtime,
+    log: PathBuf,
+    scope: Scope_,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    run: RunId,
+    cancel: CancellationToken,
+}
+
+async fn start(
+    scope: Scope_,
+    hook: &str,
+    matcher_command: Option<&str>,
+) -> (Case, tempfile::TempDir) {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    let command = matcher_command.unwrap_or(hook);
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({"hooks": {"PreToolUse": [{
+            "matcher": "echo",
+            "hooks": [{"type": "command", "command": command}]
+        }]}}),
+    );
+    let project = ProjectId::new();
+    let (config, log) = server(root.path());
+    let revision = ContentHash::sha256(b"mcp-executor");
+    let registration = match scope {
+        Scope_::Host => crate::McpServerRegistration::host_stdio("fixture", revision, config),
+        Scope_::Project => {
+            crate::McpServerRegistration::stdio(project, "fixture", revision, config)
+        }
+    };
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let (route, provider) = test_route_and_provider(tool_then_done(
+        "echo",
+        serde_json::json!({"text": ORIGINAL}),
+    ));
+    let environment = crate::capture_login_shell_environment(
+        Path::new("/bin/sh"),
+        vec![("HOME".into(), root.path().as_os_str().to_owned())],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let hook_scope = match scope {
+        Scope_::Host => crate::hooks::HookScope::Host {
+            cwd: user_data_dir.clone(),
+        },
+        Scope_::Project => crate::hooks::HookScope::Project {
+            root: fs::canonicalize(&project_root).unwrap(),
+        },
+    };
+    let runtime = Runtime::new_with_mcp_servers_and_hooks(
+        store,
+        root.path().join("artifacts"),
+        None,
+        vec![route],
+        vec![provider],
+        Vec::new(),
+        vec![registration],
+        Some(crate::hooks::HookConfigPaths {
+            user_data_dir,
+            user_root: environment.user_root.clone(),
+            scope: hook_scope,
+        }),
+        Some(environment),
+    )
+    .await
+    .unwrap();
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    if scope == Scope_::Project {
+        create_project_and_task(&runtime, project, seat, task).await;
+    }
+    let case = Case {
+        runtime,
+        log,
+        scope,
+        project,
+        seat,
+        task,
+        run: RunId::new(),
+        cancel: CancellationToken::new(),
+    };
+    (case, root)
+}
+
+impl Case {
+    /// Starts one turn the way the user would: Hull chat for host servers, a seat run for project ones.
+    async fn call(&self) -> Result<(), RuntimeError> {
+        match self.scope {
+            Scope_::Project => {
+                generate_command(
+                    &self.runtime,
+                    CommandId::new(),
+                    self.run,
+                    self.task,
+                    Scope::of_project(self.project),
+                    self.seat,
+                    MessageId::new(),
+                    "call the tool",
+                    Some(64),
+                )
+                .await
+            }
+            Scope_::Host => {
+                let delivery = self
+                    .runtime
+                    .send_to_seat_with_cancellation(
+                        crate::DeliverSeatMessageInput {
+                            seat: self.runtime.hull_seat_id(),
+                            message: Message::new(
+                                MessageId::new(),
+                                Role::User,
+                                vec![ContentBlock::Text {
+                                    text: "call the tool".into(),
+                                }],
+                            ),
+                            execution: crate::SeatMessageExecution {
+                                run: self.run,
+                                work: None,
+                                route: RouteId::from("scripted-route"),
+                                max_output_tokens: Some(64),
+                            },
+                        },
+                        self.cancel.clone(),
+                    )
+                    .await?;
+                delivery.admitted.await.unwrap()?;
+                delivery.completion.await.unwrap()
+            }
+        }
+    }
+
+    async fn outcome(&self) -> ToolOutcome {
+        self.runtime
+            .load_transcript_history(self.run)
+            .await
+            .unwrap()
+            .iter()
+            .flat_map(Message::content)
+            .find_map(|block| match block {
+                ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
+                _ => None,
+            })
+            .expect("the tool call should have a paired result")
+    }
+}
+
+#[tokio::test]
+async fn host_and_project_mcp_calls_share_hook_validation_and_cancellation() {
+    for scope in [Scope_::Host, Scope_::Project] {
+        // A hook that rewrites the arguments changes what the server receives.
+        let (case, _root) = start(scope, &update(HOOKED), None).await;
+        case.call().await.unwrap();
+        assert!(matches!(case.outcome().await, ToolOutcome::Success { .. }));
+        assert_eq!(logged_texts(&case.log), [HOOKED]);
+
+        // A hook that blocks the call keeps it from the server.
+        let deny =
+            hook_output("\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"no\"");
+        let (case, _root) = start(scope, &deny, None).await;
+        case.call().await.unwrap();
+        assert!(matches!(case.outcome().await, ToolOutcome::Denied { .. }));
+        assert!(logged_texts(&case.log).is_empty());
+
+        // A hook answer Hull cannot apply never reaches the server.
+        let (case, _root) = start(scope, &hook_output("\"updatedInput\":\"bad\""), None).await;
+        case.call().await.unwrap();
+        let outcome = case.outcome().await;
+        assert!(
+            !matches!(outcome, ToolOutcome::Success { .. }),
+            "{outcome:?}"
+        );
+        assert!(logged_texts(&case.log).is_empty());
+
+        // Stopping the run while the hook is still running ends the call as Cancelled.
+        let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = started.local_addr().unwrap().port();
+        let slow = format!(
+            "cat >/dev/null; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30"
+        );
+        let (case, _root) = start(scope, &slow, None).await;
+        let call = case.call();
+        let stop = async {
+            hooks_acceptance::wait_for_hook_readiness(&started, "hook should start").await;
+            match case.scope {
+                Scope_::Host => case.cancel.cancel(),
+                Scope_::Project => case.runtime.cancel(case.run).await.unwrap(),
+            }
+        };
+        let (result, ()) = timeout(Duration::from_secs(60), async { tokio::join!(call, stop) })
+            .await
+            .unwrap();
+        assert!(result.is_err());
+        assert!(matches!(case.outcome().await, ToolOutcome::Cancelled));
+        assert!(logged_texts(&case.log).is_empty());
+    }
+}
