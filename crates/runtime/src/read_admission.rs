@@ -10,6 +10,9 @@ use tokio::{
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
 pub const MAX_ACTIVE_READS: usize = 4;
+/// How long `try_read` queues for a slot before reporting Busy. One user action (Stop team,
+/// a project switch) refreshes several screens at once; that burst clears well within this.
+const TRY_READ_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[derive(Debug)]
 pub enum ReadExecutionError {
@@ -212,10 +215,11 @@ impl ReadTracker {
             .map_err(ReadExecutionError::TaskFailed)
     }
 
-    /// Tries a foreground slot without waiting. Once admitted, work drains even if its caller drops.
+    /// Waits briefly for a foreground slot. Once admitted, work drains even if its caller drops.
     ///
     /// # Errors
-    /// Returns Busy or Closed before spawning, or TaskFailed if the executor task fails.
+    /// Returns Busy if no slot frees within `TRY_READ_WAIT`, Closed before spawning, or
+    /// TaskFailed if the executor task fails.
     pub async fn try_read<F>(
         self: &Arc<Self>,
         executor: &Handle,
@@ -227,8 +231,19 @@ impl ReadTracker {
     {
         let guard = match self.begin() {
             ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ReadExecutionError::Busy),
             ReadAdmission::Closed => return Err(ReadExecutionError::Closed),
+            ReadAdmission::Busy => {
+                // The caller may not run on Tokio, so time the wait on the executor.
+                let tracker = self.clone();
+                let wait = executor.spawn(async move {
+                    tokio::time::timeout(TRY_READ_WAIT, tracker.begin_when_available()).await
+                });
+                match wait.await.map_err(ReadExecutionError::TaskFailed)? {
+                    Ok(Some(guard)) => guard,
+                    Ok(None) => return Err(ReadExecutionError::Closed),
+                    Err(_) => return Err(ReadExecutionError::Busy),
+                }
+            }
         };
         spawn_tracked(executor, guard, future)
             .await
@@ -337,5 +352,34 @@ impl Drop for ReadGuard {
             reads.foreground -= 1;
         }
         self.tracker.changed.notify_waiters();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // One action (Stop team) refreshes several screens at once. A read that finds every slot
+    // busy must queue briefly, not fail and blank the screen it was refreshing.
+    #[tokio::test]
+    async fn a_read_beyond_the_limit_waits_briefly_for_a_slot() {
+        let tracker = Arc::new(ReadTracker::new());
+        let mut held: Vec<ReadGuard> = (0..MAX_ACTIVE_READS)
+            .map(|_| match tracker.begin() {
+                ReadAdmission::Acquired(guard) => guard,
+                _ => panic!("slot should be free"),
+            })
+            .collect();
+        let waiting = tokio::spawn({
+            let tracker = tracker.clone();
+            async move { tracker.try_read(&Handle::current(), async { 7 }).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            !waiting.is_finished(),
+            "the extra read waits while every slot is busy"
+        );
+        drop(held.pop());
+        assert_eq!(waiting.await.unwrap().unwrap(), 7);
     }
 }

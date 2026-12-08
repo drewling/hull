@@ -22,6 +22,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - Web fetch reads JSON and other text pages, such as the Hacker News and GitHub APIs.
 - The Inbox count no longer flashes "Unknown" while seats are working.
 - A long seat name no longer shifts its row out of line in the sidebar.
+- A seat chat keeps its history when the team is stopped, instead of showing "Transcript is busy".
 
 ## v0.1.0-alpha.6 (2026-12-07)
 
