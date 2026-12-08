@@ -178,7 +178,7 @@ h3 { font-size: 16px; font-weight: 600; }
 .footer a:hover { color: var(--text); }
 
 /* Comparison pages */
-.doc { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; max-width: 880px; padding-block: 80px 120px; }
+.doc { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; max-width: 1120px; padding-block: 80px 120px; }
 .doc .badge { align-self: flex-start; }
 .doc h1 { font-size: 56px; text-wrap: balance; }
 .doc .lede { text-wrap: pretty; }
