@@ -111,15 +111,10 @@ impl ToastLayer {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
+            // Above dialogs and popups, so a failure stays at the top of the app while one is open.
             .children(self.top.notices.iter().map(|(_, notice, _)| {
-                let item = div().flex_shrink_0().child(notice.clone());
-                if notice.read(cx).scope.is_some() {
-                    gpui::deferred(item)
-                        .with_priority(gpui_kit::base::POPUP_PRIORITY + 1)
-                        .into_any_element()
-                } else {
-                    item.into_any_element()
-                }
+                gpui::deferred(div().flex_shrink_0().child(notice.clone()))
+                    .with_priority(gpui_kit::base::POPUP_PRIORITY + 1)
             }))
     }
 }

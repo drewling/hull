@@ -1,88 +1,48 @@
 use super::*;
 use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
+use crate::toast_stack::ToastWindowExt as _;
 use gpui::{Focusable as _, px};
 use gpui_component::dialog::DialogFooter;
 
-impl AppShell {
-    pub(super) fn retry_project_rename(
-        &mut self,
-        (project, intent, failure, draft): (ProjectId, &Rc<()>, &Rc<()>, &str),
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.project_command_task.is_some()
-            || self.rename_project != Some(project)
-            || !self
-                .rename_dialog
-                .as_ref()
-                .is_some_and(|(_, live)| Rc::ptr_eq(live, intent))
-            || !self
-                .rename_failure
-                .as_ref()
-                .is_some_and(|(live, _)| Rc::ptr_eq(live, failure))
-            || self.rename_input.read(cx).value().as_ref() != draft
-        {
-            return false;
-        }
-        self.save_project_rename(project, intent, cx);
-        true
-    }
+pub(super) struct ProjectRenameToast;
 
+impl AppShell {
+    /// Shows a failed save as the shared top toast. The dialog keeps the draft, so Save retries.
     pub(super) fn show_project_rename_failure(&mut self, cx: &mut Context<Self>) {
-        let (Some(project), Some((_, intent))) = (self.rename_project, &self.rename_dialog) else {
-            return;
-        };
-        let intent = intent.clone();
-        let draft = self.rename_input.read(cx).value();
-        let failure = Rc::new(());
-        let retry_failure = failure.clone();
-        let dismiss_failure = failure.clone();
-        let retry_shell = cx.weak_entity();
-        let dismiss_shell = retry_shell.clone();
-        let notice = cx.new(|_| {
-            crate::toast_stack::Notice::error()
-                .message(PROJECT_RENAME_SAVE_ERROR)
-                .standalone()
-                .with_dismiss("dismiss-project-rename-error")
-                .on_dismiss(move |window, cx| {
-                    drop(dismiss_shell.update(cx, |shell, cx| {
-                        if shell
-                            .rename_failure
-                            .as_ref()
-                            .is_some_and(|(live, _)| Rc::ptr_eq(live, &dismiss_failure))
-                        {
-                            shell.rename_failure = None;
-                            shell
-                                .rename_input
-                                .read(cx)
-                                .focus_handle(cx)
-                                .focus(window, cx);
-                            cx.notify();
-                        }
-                    }));
-                })
-                .action(move |_, _| {
-                    let retry_shell = retry_shell.clone();
-                    let intent = intent.clone();
-                    let failure = retry_failure.clone();
-                    let draft = draft.clone();
-                    crate::theme::toast_retry("retry-project-rename-error").on_click(
-                        move |_, window, cx| {
-                            drop(retry_shell.update(cx, |shell, cx| {
-                                if shell.retry_project_rename(
-                                    (project, &intent, &failure, draft.as_ref()),
-                                    cx,
-                                ) && let Some((owner, _)) = &shell.rename_dialog
-                                {
-                                    owner.focus(window, cx);
+        let window = self.window_handle;
+        let shell = cx.weak_entity();
+        cx.defer(move |cx| {
+            drop(window.update(cx, |_, window, cx| {
+                window.push_toast(
+                    crate::toast_stack::Notice::error()
+                        .id::<ProjectRenameToast>()
+                        .message(PROJECT_RENAME_SAVE_ERROR)
+                        .with_dismiss("dismiss-project-rename-error")
+                        .on_dismiss(move |window, cx| {
+                            drop(shell.update(cx, |shell, cx| {
+                                if shell.rename_dialog.is_some() {
+                                    shell
+                                        .rename_input
+                                        .read(cx)
+                                        .focus_handle(cx)
+                                        .focus(window, cx);
                                 }
                             }));
-                        },
-                    )
-                })
+                        }),
+                    cx,
+                );
+            }));
         });
-        self.rename_failure = Some((failure, notice));
-        self.project_notice = None;
+    }
+
+    pub(super) fn clear_project_rename_failure(&self, cx: &mut Context<Self>) {
+        let window = self.window_handle;
+        cx.defer(move |cx| {
+            drop(window.update(cx, |_, window, cx| {
+                window.remove_toast::<ProjectRenameToast>(cx);
+            }));
+        });
     }
 }
 
@@ -126,16 +86,7 @@ pub(super) fn open_project_rename(
             .close_button(false)
             .on_ok(|_, _, _| false)
             .child(content)
-            .footer(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .when_some(view.rename_failure.as_ref(), |footer, (_, notice)| {
-                        footer.child(notice.clone())
-                    })
-                    .child(footer),
-            )
+            .footer(footer)
     })
 }
 

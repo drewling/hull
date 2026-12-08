@@ -53,14 +53,15 @@ fn failed_login_launch(
 }
 
 #[gpui::test]
-fn rename_retry_rejects_stale_failure_and_draft(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
+fn failed_rename_shows_a_top_toast_and_keeps_the_draft(test_cx: &mut gpui::TestAppContext) {
+    let clock = test_cx.executor();
+    clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
     let (shell, window) = mount_shell_with_toasts(test_cx, launch);
     let project = hull_core::ProjectId::new();
-    window.update(|window, cx| {
+    let intent = window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.runtime_host = None;
             shell.runtime_data = None;
@@ -68,40 +69,26 @@ fn rename_retry_rejects_stale_failure_and_draft(test_cx: &mut gpui::TestAppConte
             shell.rename_input.update(cx, |input, cx| {
                 input.set_value("First name", window, cx);
             });
-        });
-    });
-    let (intent, first) = window.update(|_, cx| {
-        shell.update(cx, |shell, cx| {
             let intent = shell.rename_dialog.as_ref().unwrap().1.clone();
             shell.save_project_rename(project, &intent, cx);
-            let first = shell.rename_failure.as_ref().unwrap().0.clone();
-            assert!(!shell.retry_project_rename((project, &intent, &first, "Other"), cx));
-            (intent, first)
+            intent
         })
     });
+    window.run_until_parked();
     window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        assert!(window.has_toast::<super::project_rename::ProjectRenameToast>(cx));
         shell.update(cx, |shell, cx| {
-            shell.rename_input.update(cx, |input, cx| {
-                input.replace_all("Edited", window, cx);
-                input.replace_all("First name", window, cx);
-            });
+            assert_eq!(shell.rename_input.read(cx).value().as_ref(), "First name");
+            shell.cancel_project_rename(project, &intent, cx).unwrap();
         });
     });
-    window.update(|_, cx| {
-        shell.update(cx, |shell, cx| {
-            assert!(!shell.retry_project_rename((project, &intent, &first, "First name"), cx));
-            shell.save_project_rename(project, &intent, cx);
-            let second = shell.rename_failure.as_ref().unwrap().0.clone();
-            assert!(!shell.retry_project_rename((project, &intent, &first, "First name"), cx));
-            assert!(!shell.retry_project_rename(
-                (hull_core::ProjectId::new(), &intent, &second, "First name"),
-                cx
-            ));
-            assert!(shell.retry_project_rename((project, &intent, &second, "First name"), cx));
-            let third = shell.rename_failure.as_ref().unwrap().0.clone();
-            shell.cancel_project_rename(project, &intent, cx).unwrap();
-            assert!(!shell.retry_project_rename((project, &intent, &third, "First name"), cx));
-        });
+    window.run_until_parked();
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        assert!(window.toasts(cx).is_empty());
     });
 }
 
