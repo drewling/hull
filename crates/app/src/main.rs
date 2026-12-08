@@ -46,6 +46,7 @@ mod test_wait;
 mod theme;
 mod toast_stack;
 mod transcript;
+mod updater;
 mod user_model_view;
 mod view_model;
 mod voice_controls;
@@ -62,6 +63,8 @@ use shell::AppShell;
 
 actions!(hull_app, [ShowAbout, Quit]);
 
+/// Release tag the release workflow bakes in; a development build has none and never updates.
+const RELEASE_VERSION: Option<&str> = option_env!("HULL_VERSION");
 const MAIN_WINDOW_MIN_WIDTH: f32 = 760.0;
 const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
 const DEFAULT_LOG_FILTER: &str =
@@ -227,6 +230,12 @@ fn main() {
             }
             install_app_commands(cx, launch.data_dir.as_deref());
             cx.set_global(QuitWarningState::default());
+            let updater = cx.new(|_| updater::Updater::new(RELEASE_VERSION));
+            cx.set_global(updater::UpdaterGlobal(updater));
+            if RELEASE_VERSION.is_some() {
+                cx.background_spawn(async { hull_runtime::update::remove_update_leftovers() })
+                    .detach();
+            }
             cx.set_global(voice_preferences::VoicePreferences::load(
                 launch.data_dir.as_deref(),
             ));
@@ -407,7 +416,7 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
 }
 
 fn show_about(_: &ShowAbout, cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(420.), px(360.)), cx);
+    let bounds = Bounds::centered(None, size(px(440.), px(520.)), cx);
     if let Err(error) = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -415,12 +424,12 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
                 title: Some("About Hull".into()),
                 ..Default::default()
             }),
-            window_min_size: Some(size(px(420.), px(360.))),
+            window_min_size: Some(size(px(440.), px(520.))),
             ..Default::default()
         },
         |window, cx| {
             install_quit_guard(window, cx);
-            cx.new(|_| AboutWindow::new())
+            cx.new(AboutWindow::new)
         },
     ) {
         tracing::error!(%error, "failed to open About Hull window");
