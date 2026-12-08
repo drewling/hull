@@ -233,7 +233,7 @@ impl AppShell {
 }
 
 pub(super) struct HandoffReturn {
-    opened: SeatViewTarget,
+    pub(super) opened: SeatViewTarget,
     /// The sending seat's chat; `None` is the Hull chat, which the shell always keeps.
     back: Option<Entity<SeatViewEntity>>,
     back_label: String,

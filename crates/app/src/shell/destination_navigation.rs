@@ -1,7 +1,7 @@
 use gpui::{AppContext, Context, Window};
 use hull_core::{ProjectId, Scope};
 
-use crate::routines_view::RoutinesView;
+use crate::{routines_view::RoutinesView, seat_view::SeatViewTarget};
 
 use super::AppShell;
 
@@ -592,6 +592,55 @@ impl AppShell {
             .is_some_and(|host| host.hull_seat_id() == seat)
         {
             self.open_hull_conversation(window, cx);
+        } else if self.handoff_return.as_ref().is_some_and(|handoff| {
+            handoff.opened
+                == SeatViewTarget {
+                    project: None,
+                    seat,
+                }
+        }) && let Some(host) = self.host_runtime_data()
+        {
+            let window_handle = self.window_handle;
+            let runtime = host.runtime.clone();
+            let resolve = host
+                .executor()
+                .spawn(async move { runtime.seat_project(seat).await });
+            cx.spawn(async move |this, cx| {
+                let project = resolve
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result.map_err(|error| error.to_string()));
+                cx.update_window(window_handle, move |_, window, cx| {
+                    this.update(cx, |shell, cx| {
+                        if shell.handoff_return.as_ref().is_none_or(|handoff| {
+                            handoff.opened
+                                != SeatViewTarget {
+                                    project: None,
+                                    seat,
+                                }
+                        }) {
+                            return;
+                        }
+                        match project {
+                            Ok(Some(project)) => {
+                                let handoff = shell.handoff_return.as_mut().unwrap();
+                                handoff.opened.project = Some(project);
+                                shell.open_requesting_seat(Some(project), seat, window, cx);
+                            }
+                            Ok(None) => {
+                                Self::show_seat_notice("Requesting seat unavailable.", window, cx)
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "could not resolve requesting seat");
+                                Self::show_seat_notice("Couldn’t open requesting seat.", window, cx)
+                            }
+                        }
+                    })
+                    .ok();
+                })
+                .ok();
+            })
+            .detach();
         } else {
             Self::show_seat_notice("Requesting seat unavailable.", window, cx);
         }
