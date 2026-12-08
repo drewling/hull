@@ -7,10 +7,19 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### New
 
 - A seat can start a shell command and end its turn. When the command finishes, the seat wakes once with its exit status and can read the output without polling or rerunning the build. Stopping the command cancels the wake.
+- The Mac menu bar has Settings… in the Hull menu, Open Folder… in File, Undo, Redo, Cut, Copy, Paste and Select All in Edit, and Command Palette in View. The menus show your current shortcuts.
 
 ### Improved
 
+- Install Command Line Tool in the command palette installs it right away instead of sending you to About to click again. Choosing an appearance from the palette gets the same Retry as the Settings control when saving fails.
+- A seat's reply to its lead says which request it answers, so a lead with several delegations out can tell which one came back.
 - Saving a seat's todo list no longer makes Hull rescan every project's Inbox, so busy seats stay lighter on the CPU.
+- Hull identifies itself to OpenRouter as an app.
+
+### Fixed
+
+- Web Search tries the active model's own search first even when the model is newer than Hull's bundled list, then the configured search providers and keyless search. When every route fails, the result says which were tried and why they were skipped.
+- A queued message to a project seat is delivered from what was saved when it was sent. If that saved copy is missing, Hull shows the failure and leaves the message in the queue.
 
 ## v0.1.0-alpha.7 (2026-12-07)
 
