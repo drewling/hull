@@ -362,3 +362,23 @@ async fn streams_a_tool_call_whose_arguments_arrive_in_fragments() {
     );
     assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
 }
+
+#[test]
+fn openrouter_requests_carry_app_attribution_headers_and_others_do_not() {
+    let headers = |base_url| {
+        let builder = reqwest::Client::new().post("http://localhost/chat/completions");
+        super::with_openrouter_attribution(builder, base_url)
+            .build()
+            .unwrap()
+            .headers()
+            .clone()
+    };
+    let openrouter = headers(crate::DEFAULT_OPENROUTER_API_ENDPOINT);
+    assert_eq!(
+        openrouter["http-referer"],
+        "https://github.com/drewling/hull"
+    );
+    assert_eq!(openrouter["x-openrouter-title"], "Hull");
+    let other = headers("https://api.groq.com/openai/v1");
+    assert!(other.get("http-referer").is_none() && other.get("x-openrouter-title").is_none());
+}
