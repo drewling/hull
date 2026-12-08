@@ -17,6 +17,8 @@ const COMPOSER_GRADIENT_PINK_STOP: f32 = 0.4239;
 const COMPOSER_GRADIENT_ANGLE: f32 = 226.95;
 const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);
 const COMPOSER_GLOW_FOCUSED: (f32, f32) = (100.0, 0.30);
+/// The opacity of the glow under the Hull chat card's glass, the same in every state.
+const GLOW_UNDER_GLASS: f32 = 0.30;
 
 /// The glow is drawn as drop shadows and reproduces the design's progressive layer blur (sharp at the card
 /// top, the full radius at the bottom): the card is cut into horizontal slices, each slice casts a shadow
@@ -202,6 +204,19 @@ pub(super) fn outline_layers(
         }
     } else {
         layers.extend(three_stops(|color| color).map(edge));
+    }
+    #[cfg(target_os = "macos")]
+    if glow == ComposerGlow::Hull {
+        layers.push(gpui::ParentElement::child(
+            div().absolute().top_0().left_0().right_0().bottom_0(),
+            super::control_glass::glow(
+                format!("{glass_id}.glow"),
+                COMPOSER_RADIUS - 1.0,
+                COMPOSER_GRADIENT.map(rgb),
+                COMPOSER_GRADIENT_PINK_STOP,
+                GLOW_UNDER_GLASS,
+            ),
+        ));
     }
     let panel = div()
         .absolute()

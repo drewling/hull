@@ -96,6 +96,50 @@ void hull_control_glass_frame(void *handle, void *native_view, float x, float y,
     if (!NSEqualRects(material.frame, materialFrame)) material.frame = materialFrame;
 }
 
+// A gradient drawn natively under the controls' glass, so the glass frosts and refracts it.
+void *hull_control_glass_glow_create(void *native_view) {
+#if __has_include(<AppKit/NSGlassEffectView.h>)
+    if (@available(macOS 26.0, *)) {
+        NSView *view = (__bridge NSView *)native_view;
+        HullControlGlass *glow = [[HullControlGlass alloc] initWithFrame:NSZeroRect];
+        glow.layer = [CAGradientLayer layer];
+        glow.wantsLayer = YES;
+        [glow setAccessibilityElement:NO];
+        [view.superview addSubview:glow positioned:NSWindowBelow relativeTo:view];
+        return (__bridge_retained void *)glow;
+    }
+#endif
+    return NULL;
+}
+
+void hull_control_glass_glow_frame(void *handle, void *native_view, float x, float y, float width,
+                                   float height, float radius, float opacity, const float *rgb,
+                                   float middle) {
+    NSView *glow = (__bridge NSView *)handle;
+    NSView *view = (__bridge NSView *)native_view;
+    if (glow.superview == nil || glow.superview != view.superview) return;
+    glow.hidden = opacity <= 0;
+    if (glow.hidden) return;
+    NSRect bounds = view.bounds;
+    NSRect rect = NSMakeRect(NSMinX(bounds) + x,
+        view.isFlipped ? NSMinY(bounds) + y : NSMaxY(bounds) - y - height, width, height);
+    NSRect frame = [view convertRect:rect toView:glow.superview];
+    if (!NSEqualRects(glow.frame, frame)) glow.frame = frame;
+    CAGradientLayer *layer = (CAGradientLayer *)glow.layer;
+    NSMutableArray *colors = [NSMutableArray arrayWithCapacity:3];
+    for (int i = 0; i < 3; i++) {
+        [colors addObject:(__bridge id)[NSColor colorWithSRGBRed:rgb[3 * i] green:rgb[3 * i + 1]
+                                                            blue:rgb[3 * i + 2] alpha:1].CGColor];
+    }
+    layer.colors = colors;
+    layer.locations = @[@0, @(middle), @1];
+    // The first colour sits at the top right and the last at the bottom left.
+    layer.startPoint = CGPointMake(1, 1);
+    layer.endPoint = CGPointMake(0, 0);
+    layer.cornerRadius = radius;
+    layer.opacity = opacity;
+}
+
 void hull_control_glass_destroy(void *handle) {
     NSView *glass = (__bridge_transfer NSView *)handle;
     [glass removeFromSuperview];

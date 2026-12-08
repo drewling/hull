@@ -232,7 +232,7 @@ use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
 const PROVISIONAL_CAPACITY: usize = 128;
-const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
+const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone. For work with several steps, keep a work plan with the todo tool: save it with replace before you start, keep exactly one item in_progress, and mark items completed as you finish them.";
 
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 
