@@ -24,7 +24,8 @@ const TIMEOUT: Duration = Duration::from_secs(180);
 const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments), which returns the tool result object. Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. Calls use the same authorization and hooks as direct calls. Ask, complete and answer decisions must be called directly.";
 
 /// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
-/// one-line signature here.
+/// one-line signature here. Types repeated across tools are named once and a field nearly
+/// every tool takes is listed once, because this text starts every request.
 pub(crate) fn schema(
     code_only: &[ToolSchema],
     instructions: &std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
@@ -32,6 +33,57 @@ pub(crate) fn schema(
     let mut description = DESCRIPTION.to_owned();
     if !code_only.is_empty() {
         description.push_str("\nMCP tools, callable only from here:");
+        let mut counts = std::collections::BTreeMap::new();
+        for field in code_only
+            .iter()
+            .filter_map(|tool| tool.schema["properties"].as_object())
+            .flat_map(|fields| fields.values())
+        {
+            count_types(field, &mut counts);
+        }
+        counts.retain(|key, (_, count)| {
+            let length = key.len();
+            *count > 1 && (*count - 1) * length > *count * 3 + length + 6
+        });
+        let mut aliases = Aliases::new();
+        for (index, key) in counts.keys().enumerate() {
+            aliases.insert(key.clone(), format!("T{}", index + 1));
+        }
+        for (key, (schema, _)) in &counts {
+            let mut others = aliases.clone();
+            let name = others.remove(key).unwrap_or_default();
+            description.push_str(&format!("\n{name} = {}", type_of(schema, &others)));
+        }
+        // A field most tools take, once, instead of on every signature.
+        let mut fields = std::collections::BTreeMap::<(String, String), usize>::new();
+        let tool_fields = code_only
+            .iter()
+            .map(|tool| optional_fields(&tool.schema, &aliases))
+            .collect::<Vec<_>>();
+        for field in tool_fields.iter().flatten() {
+            *fields.entry(field.clone()).or_default() += 1;
+        }
+        let common = fields
+            .into_iter()
+            .filter(|(_, count)| code_only.len() >= 4 && count * 4 >= code_only.len() * 3)
+            .map(|(field, _)| field)
+            .collect::<Vec<_>>();
+        for (name, kind) in &common {
+            let without = code_only
+                .iter()
+                .zip(&tool_fields)
+                .filter(|(tool, _)| tool.schema["properties"].get(name).is_none())
+                .map(|(tool, _)| tool.name.as_str())
+                .collect::<Vec<_>>();
+            let except = if without.is_empty() {
+                String::new()
+            } else {
+                format!(" except {}", without.join(", "))
+            };
+            description.push_str(&format!(
+                "\nEvery tool{except} also takes {name}?: {kind} unless its signature gives it."
+            ));
+        }
         for tool in code_only {
             let summary = tool.schema["description"].as_str().unwrap_or_default();
             // Server-supplied text: one line, so it cannot forge further signature lines.
@@ -41,7 +93,7 @@ pub(crate) fn schema(
             description.push_str(&format!(
                 "\n- tools[\"{}\"]({}) {summary}",
                 tool.name,
-                type_of(&tool.schema)
+                signature(&tool.schema, &aliases, &common)
             ));
         }
     }
@@ -67,8 +119,77 @@ pub(crate) fn schema(
     )
 }
 
-/// A compact TypeScript-like type for a JSON Schema, enough to call the tool correctly.
-fn type_of(schema: &Value) -> String {
+type Aliases = std::collections::BTreeMap<String, String>;
+
+/// Counts each enum or object type by how it renders, keeping one schema per rendering.
+fn count_types(schema: &Value, counts: &mut std::collections::BTreeMap<String, (Value, usize)>) {
+    let rendered = type_of(schema, &Aliases::new());
+    if rendered.len() >= 18 && (schema["enum"].is_array() || schema["properties"].is_object()) {
+        counts
+            .entry(rendered)
+            .or_insert_with(|| (schema.clone(), 0))
+            .1 += 1;
+    }
+    for field in schema["properties"]
+        .as_object()
+        .into_iter()
+        .flat_map(|fields| fields.values())
+    {
+        count_types(field, counts);
+    }
+    let options = ["anyOf", "oneOf"]
+        .into_iter()
+        .filter_map(|key| schema[key].as_array())
+        .flatten();
+    for child in schema.get("items").into_iter().chain(options) {
+        count_types(child, counts);
+    }
+}
+
+fn is_required(schema: &Value, name: &str) -> bool {
+    schema["required"]
+        .as_array()
+        .is_some_and(|required| required.iter().any(|item| item == name))
+}
+
+/// The optional fields of a tool's arguments as (name, type).
+fn optional_fields(schema: &Value, aliases: &Aliases) -> Vec<(String, String)> {
+    schema["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| !is_required(schema, name))
+        .map(|(name, field)| (name.clone(), type_of(field, aliases)))
+        .collect()
+}
+
+/// A tool's arguments as one object type, without the fields listed once for every tool.
+fn signature(schema: &Value, aliases: &Aliases, common: &[(String, String)]) -> String {
+    let Some(properties) = schema["properties"].as_object() else {
+        return type_of(schema, aliases);
+    };
+    let fields = properties
+        .iter()
+        .filter(|(name, field)| {
+            is_required(schema, name)
+                || !common.contains(&((*name).clone(), type_of(field, aliases)))
+        })
+        .map(|(name, field)| {
+            let optional = if is_required(schema, name) { "" } else { "?" };
+            format!("{name}{optional}: {}", type_of(field, aliases))
+        })
+        .collect::<Vec<_>>();
+    format!("{{{}}}", fields.join(", "))
+}
+
+/// A compact TypeScript-like type for a JSON Schema, enough to call the tool correctly. A type
+/// named in `aliases` is written as its name.
+fn type_of(schema: &Value, aliases: &Aliases) -> String {
+    if !aliases.is_empty()
+        && let Some(name) = aliases.get(&type_of(schema, &Aliases::new()))
+    {
+        return name.clone();
+    }
     if let Some(values) = schema["enum"].as_array() {
         return values
             .iter()
@@ -76,7 +197,13 @@ fn type_of(schema: &Value) -> String {
             .collect::<Vec<_>>()
             .join("|");
     }
-    let union = |options: &Vec<Value>| options.iter().map(type_of).collect::<Vec<_>>().join("|");
+    let union = |options: &Vec<Value>| {
+        options
+            .iter()
+            .map(|option| type_of(option, aliases))
+            .collect::<Vec<_>>()
+            .join("|")
+    };
     if let Some(options) = schema["anyOf"].as_array().or(schema["oneOf"].as_array()) {
         return union(options);
     }
@@ -92,29 +219,12 @@ fn type_of(schema: &Value) -> String {
         return union(&options);
     }
     match schema["type"].as_str() {
-        Some("array") => format!("{}[]", type_of(&schema["items"])),
+        Some("array") => format!("{}[]", type_of(&schema["items"], aliases)),
         Some("integer") => "number".into(),
         Some(name @ ("string" | "number" | "boolean" | "null")) => name.into(),
-        _ => match schema["properties"].as_object() {
-            Some(properties) => {
-                let required = schema["required"].as_array();
-                let fields = properties
-                    .iter()
-                    .map(|(name, field)| {
-                        let optional = required
-                            .is_none_or(|required| !required.iter().any(|item| item == name));
-                        format!(
-                            "{name}{}: {}",
-                            if optional { "?" } else { "" },
-                            type_of(field)
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                format!("{{{}}}", fields.join(", "))
-            }
-            None if schema["type"] == "object" => "object".into(),
-            None => "any".into(),
-        },
+        _ if schema["properties"].is_object() => signature(schema, aliases, &[]),
+        _ if schema["type"] == "object" => "object".into(),
+        _ => "any".into(),
     }
 }
 
@@ -426,5 +536,42 @@ mod tests {
         let schema = super::schema(&[tool], &instructions);
         let description = schema.schema["description"].as_str().unwrap();
         assert!(description.ends_with("Click an element\n\nFrom MCP a, b:\nPass a session."));
+    }
+
+    #[test]
+    fn repeated_types_and_common_fields_are_written_once() {
+        let tool = |name: &str, extra: serde_json::Value| {
+            let mut properties = serde_json::json!({
+                "mode": {"enum": ["background", "foreground"]},
+                "session": {"type": "string"}
+            });
+            properties
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            super::tool_schema(
+                name,
+                serde_json::json!({"type": "object", "properties": properties, "required": ["mode"]}),
+            )
+        };
+        let tools = [
+            tool("a", serde_json::json!({})),
+            tool("b", serde_json::json!({"size": {"type": "number"}})),
+            tool("c", serde_json::json!({})),
+            tool("f", serde_json::json!({})),
+            tool("g", serde_json::json!({})),
+            tool("h", serde_json::json!({})),
+            tool("d", serde_json::json!({"session": {"type": "number"}})),
+            super::tool_schema("e", serde_json::json!({"type": "object"})),
+        ];
+        let schema = super::schema(&tools, &std::collections::BTreeMap::new());
+        let description = schema.schema["description"].as_str().unwrap();
+        assert!(description.contains("\nT1 = \"background\"|\"foreground\"\n"));
+        assert!(description.contains("Every tool except e also takes session?: string"));
+        assert!(description.contains(r#"- tools["a"]({mode: T1})"#));
+        assert!(description.contains(r#"- tools["b"]({mode: T1, size?: number})"#));
+        // A tool that types the field differently keeps its own.
+        assert!(description.contains(r#"- tools["d"]({mode: T1, session?: number})"#));
+        assert_eq!(description.matches("\"background\"").count(), 1);
     }
 }
