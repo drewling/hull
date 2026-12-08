@@ -962,7 +962,7 @@ fn seed_transcript(
                 call_id,
                 ToolOutcome::Success {
                     content: vec![ContentBlock::Text {
-                        text: "Message accepted for delivery to Hull lead (seat synthetic)".into(),
+                        text: serde_json::json!({"recipient": "Hull lead"}).to_string(),
                     }],
                 },
             ))],
@@ -1077,7 +1077,7 @@ fn seed_delegation_run(
                 call_id,
                 ToolOutcome::Success {
                     content: vec![ContentBlock::Text {
-                        text: "Message sent to Reviewer.".into(),
+                        text: serde_json::json!({"recipient": "Reviewer"}).to_string(),
                     }],
                 },
             ))],
@@ -1121,7 +1121,7 @@ fn seed_tool_rows(
             serde_json::json!({"to": "Hull lead", "text": "Please review the project plan."}),
             Some(ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
-                    text: "Message sent to Hull lead.".into(),
+                    text: serde_json::json!({"recipient": "Hull lead"}).to_string(),
                 }],
             }),
         ),

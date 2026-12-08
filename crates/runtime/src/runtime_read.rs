@@ -6,11 +6,6 @@ use super::{
     RuntimeError, SeatId, StoreError, TaskId,
 };
 impl Runtime {
-    /// Returns the project that owns a non-Hull seat, if it still exists.
-    pub async fn seat_project(&self, seat: SeatId) -> Result<Option<ProjectId>, RuntimeError> {
-        self.store_call(move |store| store.seat_project(seat)).await
-    }
-
     /// Resolves a link for user confirmation without opening or inspecting the target file.
     /// Relative paths use the originating project's stored root; absolute paths are unchanged.
     ///
