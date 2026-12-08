@@ -982,7 +982,9 @@ async fn a_lead_that_only_answers_in_text_still_reaches_hull() {
         );
         let reply = user_texts(std::slice::from_ref(requests[2].messages.last().unwrap()));
         assert!(
-            reply[0].contains("Reply to your message") && reply[0].contains("There are 2 beds."),
+            reply[0].contains("Reply to your message")
+                && reply[0].contains("How many beds?")
+                && reply[0].contains("There are 2 beds."),
             "{reply:?}"
         );
     });
