@@ -379,16 +379,8 @@ impl Runtime {
         // A closed tracker still accepts new tasks; wait() then acts as an idle barrier.
         store_workers.close();
         let (changes, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
-        tools.push(ask_user::tool_registration(
-            store.clone(),
-            store_workers.clone(),
-            changes.clone(),
-        )?);
-        tools.push(todo::tool_registration(
-            store.clone(),
-            store_workers.clone(),
-            changes.clone(),
-        )?);
+        tools.push(ask_user::tool_registration()?);
+        tools.push(todo::tool_registration()?);
         let mut route_map = HashMap::new();
         for route in routes {
             if route_map.insert(route.id.clone(), route).is_some() {

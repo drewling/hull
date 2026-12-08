@@ -2,7 +2,7 @@ use crate::{Runtime, RuntimeChange, RuntimeError};
 use hull_core::{DecisionId, ProjectId};
 use hull_store::{Store, StoreError};
 use std::sync::{Arc, Mutex};
-use tokio_util::task::TaskTracker;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 impl Runtime {
     /// Notify from the tracked worker after a committed mutation, even if its waiter is dropped.
@@ -25,6 +25,37 @@ impl Runtime {
             Ok(result)
         })
         .await
+    }
+}
+
+impl Runtime {
+    /// Tool-side Store call. `None` means the caller cancelled: before dispatch the write is
+    /// skipped; once the tracked worker starts it runs to completion so shutdown can drain it.
+    pub(crate) async fn cancellable_store_call<T, F>(
+        &self,
+        cancellation: &CancellationToken,
+        operation: F,
+    ) -> Result<Option<T>, RuntimeError>
+    where
+        T: Send + 'static,
+        F: FnOnce(Store) -> Result<T, StoreError> + Send + 'static,
+    {
+        if cancellation.is_cancelled() {
+            return Ok(None);
+        }
+        let worker_cancellation = cancellation.clone();
+        let result = self
+            .store_call(move |store| {
+                if worker_cancellation.is_cancelled() {
+                    return Ok(None);
+                }
+                operation(store).map(Some)
+            })
+            .await;
+        if cancellation.is_cancelled() {
+            return Ok(None);
+        }
+        result
     }
 }
 

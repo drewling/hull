@@ -3,66 +3,18 @@ use crate::runtime_error::RuntimeStoreFailure;
 use crate::{ProviderRegistration, Runtime, SeatTurnLimit};
 use futures_util::stream;
 use hull_core::{
-    AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, Scope, SeatId,
-    TaskId, TodoStatus, ToolCallId,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, TodoStatus,
 };
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
 };
-use std::{
-    io,
-    sync::atomic::{AtomicUsize, Ordering},
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
-use tracing_subscriber::fmt::MakeWriter;
 
-#[derive(Clone)]
-struct TraceBuffer(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for TraceBuffer {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0
-            .lock()
-            .map_err(|_| io::Error::other("trace buffer mutex is poisoned"))?
-            .extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for TraceBuffer {
-    type Writer = Self;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        self.clone()
-    }
-}
-
-#[test]
-fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_output() {
-    let store = Arc::new(Mutex::new(None));
-    let store_for_poison = store.clone();
-    assert!(
-        std::thread::spawn(move || {
-            let _guard = store_for_poison.lock().unwrap();
-            panic!("test poison");
-        })
-        .join()
-        .is_err()
-    );
-
-    let registration = tool_registration(
-        store,
-        tokio_util::task::TaskTracker::new(),
-        tokio::sync::broadcast::channel(1).0,
-    )
-    .unwrap();
-    let crate::tools::ToolBackend::Host(tool) = registration.backend else {
-        panic!("todo registration must use the Runtime tool backend");
-    };
+fn test_runtime() -> (tempfile::TempDir, Runtime) {
     let root = tempfile::tempdir().unwrap();
     let runtime = Runtime::new(
         Store::open(root.path().join("runtime.sqlite")).unwrap(),
@@ -71,82 +23,28 @@ fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_outpu
         vec![],
     )
     .unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let context = crate::tools::ToolExecutionContext {
-        runtime,
-        run: RunContext {
-            run: RunId::new(),
-            owner: seat,
-            target: hull_core::RunTarget::Project {
-                project,
-                task: TaskId::new(),
-            },
-        },
-        attempt: AttemptId::FIRST,
-        assistant_message: hull_core::MessageId::new(),
-        project_root: None,
-        tool_round: 0,
-        code_mode: None,
-    };
-    let call = ToolCall::new(ToolCallId::new(), TOOL_NAME, json!({"action": "read"})).unwrap();
-    let trace_bytes = Arc::new(Mutex::new(Vec::new()));
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_ansi(false)
-        .without_time()
-        .with_writer(TraceBuffer(trace_bytes.clone()))
-        .finish();
-    let executor = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap();
-
-    let outcome = tracing::subscriber::with_default(subscriber, || {
-        executor.block_on(tool.invoke(context, call, CancellationToken::new()))
-    })
-    .unwrap();
-
-    assert!(matches!(
-        outcome,
-        ToolOutcome::Error { ref code, ref message }
-            if code == "runtime_unavailable"
-                && message == "The todo store is no longer available."
-    ));
-    let diagnostics = String::from_utf8(trace_bytes.lock().unwrap().clone()).unwrap();
-    assert!(diagnostics.contains("todo tool store mutex is poisoned"));
-    assert!(diagnostics.contains("error=poisoned lock"));
-    assert!(!diagnostics.contains("test poison"));
+    (root, runtime)
 }
 
 #[tokio::test]
-async fn cancelled_todo_waiter_owns_its_started_store_worker_until_it_finishes() {
-    let root = tempfile::tempdir().unwrap();
-    let store = Arc::new(Mutex::new(Some(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-    )));
-    let workers = tokio_util::task::TaskTracker::new();
-    workers.close();
+async fn cancelled_tool_waiter_owns_its_started_store_worker_until_it_finishes() {
+    let (_root, runtime) = test_runtime();
     let (started_tx, started_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let (finished_tx, finished_rx) = std::sync::mpsc::channel();
     let cancellation = CancellationToken::new();
-    let operation = tokio::spawn(run_todo_store_call(
-        workers.clone(),
-        store,
-        cancellation.clone(),
-        move |_store| {
-            started_tx
-                .send(())
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            release_rx
-                .recv()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            finished_tx
-                .send(())
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            Ok(())
-        },
-    ));
+    let call_runtime = runtime.clone();
+    let call_cancellation = cancellation.clone();
+    let operation = tokio::spawn(async move {
+        call_runtime
+            .cancellable_store_call(&call_cancellation, move |_store| {
+                started_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                finished_tx.send(()).unwrap();
+                Ok(())
+            })
+            .await
+    });
     tokio::task::spawn_blocking(move || started_rx.recv())
         .await
         .unwrap()
@@ -157,7 +55,7 @@ async fn cancelled_todo_waiter_owns_its_started_store_worker_until_it_finishes()
         !operation.is_finished(),
         "the turn must retain its started Store call"
     );
-    let drain_workers = workers.clone();
+    let drain_workers = runtime.inner.store_workers.clone();
     let drain = tokio::spawn(async move { drain_workers.wait().await });
     tokio::task::yield_now().await;
     assert!(
@@ -165,32 +63,25 @@ async fn cancelled_todo_waiter_owns_its_started_store_worker_until_it_finishes()
         "drain must wait for the started Store worker"
     );
     release_tx.send(()).unwrap();
-    assert!(matches!(operation.await.unwrap(), TodoStoreCall::Cancelled));
+    assert!(matches!(operation.await.unwrap(), Ok(None)));
     drain.await.unwrap();
     assert!(finished_rx.try_recv().is_ok());
 }
 
 #[tokio::test]
-async fn already_cancelled_todo_call_never_dispatches() {
-    let root = tempfile::tempdir().unwrap();
-    let store = Arc::new(Mutex::new(Some(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-    )));
+async fn already_cancelled_tool_call_never_dispatches() {
+    let (_root, runtime) = test_runtime();
     let cancellation = CancellationToken::new();
     cancellation.cancel();
     let invoked = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let marker = invoked.clone();
-    let result = run_todo_store_call(
-        tokio_util::task::TaskTracker::new(),
-        store,
-        cancellation,
-        move |_| {
+    let result = runtime
+        .cancellable_store_call(&cancellation, move |_| {
             marker.store(true, Ordering::Release);
             Ok(())
-        },
-    )
-    .await;
-    assert!(matches!(result, TodoStoreCall::Cancelled));
+        })
+        .await;
+    assert!(matches!(result, Ok(None)));
     assert!(!invoked.load(Ordering::Acquire));
 }
 
