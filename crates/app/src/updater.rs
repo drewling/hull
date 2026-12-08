@@ -44,6 +44,8 @@ pub(crate) struct Updater {
     /// Release tag of the running build; `None` for a development build, which never updates.
     current: Option<&'static str>,
     phase: Phase,
+    /// Why the last check or install failed; shown in About while the phase is `Failed`.
+    error: Option<String>,
     update: Option<AvailableUpdate>,
     task: Option<Task<()>>,
 }
@@ -64,6 +66,7 @@ impl Updater {
         Self {
             current,
             phase: Phase::Idle,
+            error: None,
             update: None,
             task: None,
         }
@@ -77,6 +80,10 @@ impl Updater {
         self.phase
     }
 
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
     pub(crate) fn update(&self) -> Option<&AvailableUpdate> {
         self.update.as_ref()
     }
@@ -88,6 +95,7 @@ impl Updater {
 
     fn fail(&mut self, error: &str, cx: &mut Context<Self>) {
         tracing::warn!(%error, "update failed");
+        self.error = Some(error.to_owned());
         self.set_phase(Phase::Failed, cx);
     }
 
@@ -112,6 +120,7 @@ impl Updater {
             Err(error) => return self.fail(&error, cx),
         };
         self.update = None;
+        self.error = None;
         self.set_phase(Phase::Checking, cx);
         let check = host.executor().spawn(update::check_for_update(current));
         self.task = Some(cx.spawn(async move |this, cx| {
@@ -150,6 +159,7 @@ impl Updater {
             Ok(host) => host,
             Err(error) => return self.fail(&error, cx),
         };
+        self.error = None;
         self.set_phase(Phase::Downloading, cx);
         self.task = Some(cx.spawn(async move |this, cx| {
             if let Err(error) = install_and_restart(&this, host, found, cx).await {

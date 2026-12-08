@@ -9,7 +9,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Composer > Effort menu | [Light mode](previews/effort-menu-levels-light.png) · [Dark mode](previews/effort-menu-levels-dark.png) |
 | Settings > Tools | [Light mode](previews/settings-tools-light.png) · [Dark mode](previews/settings-tools-dark.png) |
 | Settings > Instructions | [Light mode](previews/settings-instructions-light.png) · [Dark mode](previews/settings-instructions-dark.png) |
-| About and updates | [Light mode](previews/about-updates-light.png) · [Dark mode](previews/about-updates-dark.png) |
+| About and updates | [Light mode](previews/about-updates-light.png) · [Dark mode](previews/about-updates-dark.png) · Update failed: [Light](previews/about-update-failed-light.png) · [Dark](previews/about-update-failed-dark.png) |
 | Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) |
 
 ## Edit a branch copy

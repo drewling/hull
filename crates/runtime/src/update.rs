@@ -44,6 +44,10 @@ pub enum UpdateError {
     Tool { tool: &'static str, detail: String },
     #[error("Hull is not running from an app bundle, so it cannot update itself")]
     NotInBundle,
+    #[error(
+        "Hull is running from a temporary read-only location. Move Hull to Applications and open it again."
+    )]
+    Translocated,
     #[error("`{version}` is not a Hull version")]
     InvalidVersion { version: String },
     #[error("{action} {path}: {source}")]
@@ -496,11 +500,22 @@ fn parse_signing_identity(details: &str) -> Option<SigningIdentity> {
 fn running_bundle() -> Result<PathBuf, UpdateError> {
     let executable =
         std::env::current_exe().map_err(io_error("locate", Path::new("current executable")))?;
-    executable
+    bundle_of(&executable)
+}
+
+fn bundle_of(executable: &Path) -> Result<PathBuf, UpdateError> {
+    let bundle = executable
         .ancestors()
         .find(|path| path.extension().is_some_and(|extension| extension == "app"))
-        .map(Path::to_path_buf)
-        .ok_or(UpdateError::NotInBundle)
+        .ok_or(UpdateError::NotInBundle)?;
+    // macOS runs a quarantined app from a read-only copy; updating that copy would not stick.
+    if bundle
+        .components()
+        .any(|part| part.as_os_str() == "AppTranslocation")
+    {
+        return Err(UpdateError::Translocated);
+    }
+    Ok(bundle.to_path_buf())
 }
 
 /// Atomically exchanges the running bundle with the verified staged bundle. The staging

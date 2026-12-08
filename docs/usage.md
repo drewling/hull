@@ -4,7 +4,7 @@ Hull is alpha software. See [README](../README.md) for setup and [GOAL](../GOAL.
 
 ## Download and start
 
-Each release on the repository Releases page is an Apple Silicon app for macOS 26 or later, with its changes from [CHANGELOG.md](../CHANGELOG.md). Builds use an Apple Development certificate and are not notarized; use macOS Privacy & Security only for a build you trust. Download the zip and `SHA256SUMS.txt`, verify the checksum, then extract. Quit Hull and back up data before replacing it. When a release changes how Hull stores data, its notes say so: on first launch Hull saves the old data as a backup and starts with a fresh database. There is no in-app updater.
+Each release on the repository Releases page is an Apple Silicon app for macOS 26 or later, with its changes from [CHANGELOG.md](../CHANGELOG.md). Builds use an Apple Development certificate and are not notarized; use macOS Privacy & Security only for a build you trust. Hull checks for a newer release at launch and from About > Check for updates, then downloads it, verifies the checksum and signature, and restarts into it once agents are idle. Release builds only: a build from source never updates, and an app opened straight from Downloads must be moved to Applications first. To install by hand, download the zip and `SHA256SUMS.txt`, verify the checksum, then extract. Quit Hull and back up data before replacing it. When a release changes how Hull stores data, its notes say so: on first launch Hull saves the old data as a backup and starts with a fresh database.
 
 Open a project folder (**Open folder**, ⌘O), then sign in to a provider in Settings. Select a project in the sidebar. ⌘K finds seats, app actions, commands and skills.
 
