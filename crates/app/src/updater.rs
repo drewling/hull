@@ -186,35 +186,39 @@ async fn install_and_restart(
     // Arm the restart before closing admission. The bundle path remains stable across the atomic
     // exchange, so this starts the updated app on success or the current app on a failed swap.
     update::relaunch_after_exit(staged.bundle()).map_err(|error| error.to_string())?;
-    // Draining closes the operation admission gate before the live bundle changes.
-    // The preceding poll is only for the "waiting" affordance; it cannot safely
-    // decide that no work can begin after it returns.
     let runtime = host.runtime.clone();
-    let drain = host
-        .executor()
-        .spawn(async move { runtime.shutdown(ShutdownMode::Drain).await })
-        .await
-        .map_err(|error| error.to_string())
-        .and_then(|result| result.map_err(|error| error.to_string()));
-    if let Err(error) = drain {
-        return quit_after_armed_relaunch(cx, error);
+    let install = async {
+        host.executor()
+            .spawn(async move { runtime.shutdown(ShutdownMode::Drain).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+        cx.background_spawn(async move { update::install_update(staged) })
+            .await
+            .map_err(|error| error.to_string())
+    };
+    if let Err(error) = install.await {
+        tracing::error!(%error, "update failed before bundle exchange");
+        let response = cx.update(|cx| {
+            let window = cx
+                .active_window()
+                .or_else(|| cx.windows().first().copied())?;
+            window
+                .update(cx, |_, window, cx| {
+                    window.prompt(
+                        gpui::PromptLevel::Warning,
+                        "Hull couldn’t install the update.",
+                        Some(&error),
+                        &[gpui::PromptButton::new("Restart current version")],
+                        cx,
+                    )
+                })
+                .ok()
+        });
+        if let Some(response) = response {
+            let _acknowledgement = response.await;
+        }
     }
-    if let Err(error) = cx
-        .background_spawn(async move { update::install_update(staged) })
-        .await
-    {
-        // The restart helper was armed while the runtime was still live. Quit so it can reopen
-        // the unchanged bundle instead of exposing a Retry action on a drained runtime.
-        return quit_after_armed_relaunch(cx, error.to_string());
-    }
-    cx.update(|cx| cx.quit());
-    Ok(())
-}
-
-/// A helper is already waiting to restart the bundle. Quit instead of leaving an app window whose
-/// runtime has stopped accepting work.
-fn quit_after_armed_relaunch(cx: &mut AsyncApp, error: String) -> Result<(), String> {
-    tracing::error!(%error, "update failed after arming relaunch; restarting current version");
     cx.update(|cx| cx.quit());
     Ok(())
 }

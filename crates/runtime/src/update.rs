@@ -26,17 +26,6 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const STAGING_PREFIX: &str = ".Hull-update-";
 const TOOL_OUTPUT_LIMIT: usize = 300;
 
-/// What the UI should do about a failed update step.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UpdateErrorKind {
-    /// GitHub was unreachable or answered unexpectedly. Retry later.
-    Network,
-    /// The download failed a check and was discarded.
-    Verification,
-    /// Hull cannot replace this installation, or the replacement failed and was rolled back.
-    Install,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
     #[error("could not reach GitHub Releases: {0}")]
@@ -63,23 +52,6 @@ pub enum UpdateError {
         path: PathBuf,
         source: std::io::Error,
     },
-}
-
-impl UpdateError {
-    #[must_use]
-    pub fn kind(&self) -> UpdateErrorKind {
-        match self {
-            Self::Network(_) | Self::Response(_) => UpdateErrorKind::Network,
-            Self::TooLarge { .. }
-            | Self::ChecksumMismatch
-            | Self::SignatureInvalid(_)
-            | Self::IdentityMismatch => UpdateErrorKind::Verification,
-            Self::Tool { .. }
-            | Self::NotInBundle
-            | Self::InvalidVersion { .. }
-            | Self::Io { .. } => UpdateErrorKind::Install,
-        }
-    }
 }
 
 fn io_error(action: &'static str, path: &Path) -> impl FnOnce(std::io::Error) -> UpdateError {
