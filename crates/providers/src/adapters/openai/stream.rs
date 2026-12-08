@@ -15,6 +15,9 @@ pub(super) async fn codex_search_response(
     let mut output_bytes = 0_usize;
     loop {
         let data = events.next_data().await?.ok_or(ProviderError::Protocol)?;
+        if data.len() > crate::adapters::shared::MAX_PROVIDER_RESPONSE_BYTES {
+            return Err(ProviderError::Protocol);
+        }
         let event: Value = serde_json::from_str(&data).map_err(|_| ProviderError::Protocol)?;
         match event.get("type").and_then(Value::as_str) {
             Some("response.completed") => {

@@ -507,13 +507,7 @@ fn parse_openai_native_results(
         let Some(url) = result.get("url").and_then(Value::as_str) else {
             continue;
         };
-        let valid_url = url::Url::parse(url).is_ok_and(|parsed| {
-            matches!(parsed.scheme(), "http" | "https")
-                && parsed.host_str().is_some()
-                && parsed.username().is_empty()
-                && parsed.password().is_none()
-        });
-        if !valid_url {
+        if !safe_web_url(url) {
             continue;
         }
         let title = result
@@ -575,13 +569,7 @@ fn openai_citations(value: &Value, max_results: usize) -> Vec<ProviderSearchResu
             ) else {
                 continue;
             };
-            let valid_url = url::Url::parse(url).is_ok_and(|parsed| {
-                matches!(parsed.scheme(), "http" | "https")
-                    && parsed.host_str().is_some()
-                    && parsed.username().is_empty()
-                    && parsed.password().is_none()
-            });
-            if !valid_url {
+            if !safe_web_url(url) {
                 continue;
             }
             let excerpt = content
@@ -613,6 +601,15 @@ fn openai_citations(value: &Value, max_results: usize) -> Vec<ProviderSearchResu
         }
     }
     citations
+}
+
+fn safe_web_url(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|parsed| {
+        matches!(parsed.scheme(), "http" | "https")
+            && parsed.host_str().is_some()
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+    })
 }
 
 #[cfg(test)]

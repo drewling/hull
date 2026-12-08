@@ -207,6 +207,23 @@ async fn codex_search_reads_completed_event_and_rejects_incomplete_streams() {
 }
 
 #[tokio::test]
+async fn codex_search_rejects_an_oversized_event_before_parsing() {
+    let event = json!({
+        "type": "response.completed",
+        "padding": "x".repeat(crate::adapters::shared::MAX_PROVIDER_RESPONSE_BYTES),
+        "response": {"output": []}
+    });
+    let (endpoint, _requests, server) = fixture("200 OK", "", &sse(&event));
+    let response = reqwest::get(endpoint).await.expect("fixture response");
+
+    assert!(matches!(
+        super::codex_search_response(response, CancellationToken::new()).await,
+        Err(ProviderError::Protocol)
+    ));
+    server.join().expect("fixture finished");
+}
+
+#[tokio::test]
 async fn codex_search_uses_completed_items_when_terminal_response_is_sparse() {
     let body = [
         json!({
