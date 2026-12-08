@@ -127,6 +127,7 @@ impl AboutWindow {
         let updater = self.updater.read(cx);
         let phase = updater.phase();
         let found = updater.update();
+        let error = updater.error().filter(|_| phase == Phase::Failed);
         let status: Option<(String, gpui::Rgba)> = match (phase, found) {
             (Phase::Checking, _) => Some(("Checking for updates…".into(), theme.text)),
             (Phase::UpToDate, _) => Some(("Hull is up to date.".into(), theme.text)),
@@ -186,6 +187,14 @@ impl AboutWindow {
                     .text_size(px(crate::theme::BODY_SIZE))
                     .text_color(color)
                     .child(text)
+            }))
+            .children(error.map(|reason| {
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .text_center()
+                    .child(reason.to_owned())
             }))
             .children(found.filter(|_| phase != Phase::Failed).map(|found| {
                 let lines = plain_notes(&found.notes);

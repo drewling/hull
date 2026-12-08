@@ -179,3 +179,19 @@ fn failed_swap_leaves_the_original_bundle_in_place() {
         "old"
     );
 }
+
+#[test]
+fn an_app_translocated_by_macos_cannot_update_itself() {
+    let translocated = Path::new(
+        "/private/var/folders/x/T/AppTranslocation/ID/d/Hull.app/Contents/MacOS/hull-app",
+    );
+    assert!(matches!(
+        bundle_of(translocated),
+        Err(UpdateError::Translocated)
+    ));
+    let installed = Path::new("/Applications/Hull.app/Contents/MacOS/hull-app");
+    assert_eq!(
+        bundle_of(installed).unwrap(),
+        Path::new("/Applications/Hull.app")
+    );
+}
