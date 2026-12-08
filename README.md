@@ -84,7 +84,7 @@ cargo run --release -p hull-app
 
 Windows bring-up is experimental. See the [native Windows build baseline](docs/windows.md) for reproducible diagnostics and the minimal desktop acceptance criteria.
 
-Optional for contributors: `scripts/setup-dev` writes a shared target directory and sccache to `~/.cargo/config.toml` if you have none.
+Optional for contributors: `scripts/setup-dev` installs the agent skills pinned in `skills-lock.json` (needs Node) and writes a shared target directory and sccache to `~/.cargo/config.toml` if you have none. UI checks also need [Cua Driver](https://github.com/trycua/cua/tree/main/libs/cua-driver), which installs its own skill.
 
 Hull stores its data in `~/Library/Application Support/Hull`. To try it without touching that, use a scratch folder:
 
