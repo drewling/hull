@@ -31,30 +31,27 @@ pub(crate) fn ensure_catalog_route(
     {
         return Err(HostProviderConfigError::Invalid);
     }
-    let base_model = base.model.clone();
     let effort_matches = |route: &hull_providers::RouteEntry| {
         effort.is_none_or(|effort| route.effort.as_deref() == Some(effort))
     };
-    let base_effort_is_supported = base
-        .effort
-        .as_deref()
-        .is_none_or(|inherited| supported_efforts.iter().any(|level| level == inherited));
-    let base_matches = base_model == model && effort_matches(base);
-    if base_matches && (effort.is_some() || base_effort_is_supported) {
+    let supported = |route: &hull_providers::RouteEntry| {
+        route
+            .effort
+            .as_ref()
+            .is_none_or(|level| supported_efforts.contains(level))
+    };
+    let base_matches = base.model == model && effort_matches(base);
+    if base_matches && (effort.is_some() || supported(base)) {
         return Ok(base_id.clone());
     }
-    let existing = file.routes.iter().find(|route| {
+    let alias = file.routes.iter().find(|route| {
         route.model == model
             && route.credential_route.as_deref() == Some(base_id.as_str())
             && effort_matches(route)
     });
-    if let Some(existing) = existing {
+    if let Some(existing) = alias.or(base_matches.then_some(base)) {
         let existing_id = RouteId::from(existing.id.as_str());
-        let existing_effort_is_supported = existing
-            .effort
-            .as_deref()
-            .is_none_or(|level| supported_efforts.iter().any(|supported| supported == level));
-        if effort.is_some() || existing_effort_is_supported {
+        if effort.is_some() || supported(existing) {
             return Ok(existing_id);
         }
         let fields = editor
@@ -70,18 +67,6 @@ pub(crate) fn ensure_catalog_route(
         return Ok(existing_id);
     }
     let routes = editor.routes_mut()?;
-    if base_matches && effort.is_none() {
-        let fields = routes
-            .iter_mut()
-            .find(|route| {
-                route.get("id").and_then(serde_json::Value::as_str) == Some(base_id.as_str())
-            })
-            .and_then(serde_json::Value::as_object_mut)
-            .ok_or(HostProviderConfigError::Invalid)?;
-        fields.remove("effort");
-        editor.save()?;
-        return Ok(base_id.clone());
-    }
     let id = format!("catalog-{}", hull_core::CommandId::new());
     let mut route = routes
         .iter()

@@ -51,7 +51,7 @@ pub struct RuntimeHost {
     root: PathBuf,
     data_reset: Option<String>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
-    driver: Mutex<Option<thread::JoinHandle<()>>>,
+    driver: Option<thread::JoinHandle<()>>,
     shutdown_complete: Mutex<Option<oneshot::Receiver<()>>>,
 }
 
@@ -182,7 +182,7 @@ impl RuntimeHost {
             root: host_root,
             data_reset,
             stop: Mutex::new(Some(stop_tx)),
-            driver: Mutex::new(Some(driver)),
+            driver: Some(driver),
             shutdown_complete: Mutex::new(Some(shutdown_complete_rx)),
         })
     }
@@ -201,19 +201,24 @@ impl RuntimeHost {
             .map(|(project, name)| self.data.for_project(*project, name.clone()))
     }
 
-    /// Stops admission and waits for the host driver to drain admitted work.
-    ///
-    /// This is intentionally separate from GPUI's app-quit hook: native app-quit hooks have a
-    /// short platform timeout and cannot safely wait for a provider response.
-    pub(crate) async fn shutdown_and_drain(&self) {
+    fn request_stop(&self) {
         if let Some(stop) = self
             .stop
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
+            && stop.send(()).is_err()
         {
-            let _test_result = stop.send(());
+            tracing::debug!("Runtime driver already stopped");
         }
+    }
+
+    /// Stops admission and waits for the host driver to drain admitted work.
+    ///
+    /// This is intentionally separate from GPUI's app-quit hook: native app-quit hooks have a
+    /// short platform timeout and cannot safely wait for a provider response.
+    pub(crate) async fn shutdown_and_drain(&self) {
+        self.request_stop();
         let complete = self
             .shutdown_complete
             .lock()
@@ -228,20 +233,8 @@ impl RuntimeHost {
 
     #[cfg(test)]
     pub(super) fn shutdown_and_join(&mut self) {
-        if let Some(stop) = self
-            .stop
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            let _test_result = stop.send(());
-        }
-        if let Some(driver) = self
-            .driver
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
+        self.request_stop();
+        if let Some(driver) = self.driver.take() {
             let _test_result = driver.join();
         }
     }
@@ -274,20 +267,8 @@ async fn stop_cli_server(
 
 impl Drop for RuntimeHost {
     fn drop(&mut self) {
-        if let Some(stop) = self
-            .stop
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-            && stop.send(()).is_err()
-        {
-            tracing::debug!("Runtime driver already stopped");
-        }
-        if let Some(driver) = self
-            .driver
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+        self.request_stop();
+        if let Some(driver) = self.driver.take()
             && thread::Builder::new()
                 .name("hull-runtime-reaper".to_owned())
                 .spawn(move || {

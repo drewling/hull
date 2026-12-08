@@ -175,38 +175,17 @@ impl Runtime {
         let Some(path) = cache_path(data_dir, &key) else {
             return Ok(None);
         };
-        let cached = tokio::task::spawn_blocking(move || {
-            let file = std::fs::File::open(path).ok()?;
-            let mut bytes = Vec::new();
-            file.take(MAX_CACHE_BYTES + 1)
-                .read_to_end(&mut bytes)
-                .ok()?;
-            if bytes.len() as u64 > MAX_CACHE_BYTES {
-                return None;
-            }
-            serde_json::from_slice::<CachedModels>(&bytes)
-                .ok()
-                .filter(|cached| cached.complete)
-        })
-        .await
-        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        let cached = tokio::task::spawn_blocking(move || read_complete_catalog(&path))
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
         if catalog_key(&self.route_registry_snapshot()?, &route_id).as_ref() != Some(&key) {
             return Ok(None);
         }
-        Ok(cached.map(|mut cached| {
-            for model in &mut cached.models {
-                model.supported_efforts = hull_providers::adapters::ordered_efforts(
-                    std::mem::take(&mut model.supported_efforts),
-                );
-            }
-            RouteModels {
-                outcome: RouteModelDiscovery::Complete {
-                    models: cached.models,
-                },
-                cached: true,
-                authentication_required: false,
-                refused: false,
-            }
+        Ok(cached.map(|models| RouteModels {
+            outcome: RouteModelDiscovery::Complete { models },
+            cached: true,
+            authentication_required: false,
+            refused: false,
         }))
     }
 
@@ -268,13 +247,18 @@ impl Runtime {
         if bytes.len() as u64 > MAX_CACHE_BYTES {
             return Ok(());
         }
-        tokio::task::spawn_blocking(move || crate::host_config::write_atomically(&path, &bytes))
-            .await
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        self.refresh_host_provider_routes(data_dir)
-            .map(|_| ())
-            .map_err(|_| RuntimeError::StoreWorkerFailed)
+        let runtime = self.clone();
+        let data_dir = data_dir.to_owned();
+        tokio::task::spawn_blocking(move || {
+            crate::host_config::write_atomically(&path, &bytes)
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            runtime
+                .refresh_host_provider_routes(&data_dir)
+                .map(|_| ())
+                .map_err(|_| RuntimeError::StoreWorkerFailed)
+        })
+        .await
+        .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 }
 
@@ -283,6 +267,10 @@ pub(crate) fn complete_cached_models(
     identity: &crate::host_config::CatalogIdentity,
 ) -> Option<Vec<hull_providers::ProviderModel>> {
     let path = cache_path(data_dir, &CatalogKey::Host(identity.clone()))?;
+    read_complete_catalog(&path)
+}
+
+fn read_complete_catalog(path: &Path) -> Option<Vec<hull_providers::ProviderModel>> {
     let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
     file.take(MAX_CACHE_BYTES + 1)
@@ -402,18 +390,27 @@ mod tests {
         let data_dir = directory.path();
         let path = crate::host_config::host_provider_routes_path(data_dir);
         let route = RouteId::from("base");
-        let model = "wire-model".to_owned();
-        let file = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"base","provider":"openai","endpoint":"http://127.0.0.1:18765/v1","model":"wire-model","effort":"xhigh"}]});
+        let file = serde_json::json!({
+            "default_route": "base",
+            "routes": [{
+                "id": "base", "provider_id": "base", "provider": "openai",
+                "endpoint": "http://127.0.0.1:18765/v1", "model": "wire-model", "effort": "xhigh"
+            }]
+        });
         std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
         let runtime = Runtime::open_local(data_dir).await.unwrap();
-        runtime.refresh_host_provider_routes(data_dir).unwrap();
+        let initial = runtime.refresh_host_provider_routes(data_dir).unwrap();
+        assert_eq!(
+            initial.request_defaults[0].1.effort.as_deref(),
+            Some("xhigh")
+        );
         runtime
             .store_route_models(
                 &route,
                 &RouteModels {
                     outcome: RouteModelDiscovery::Complete {
                         models: vec![hull_providers::ProviderModel {
-                            id: model,
+                            id: "wire-model".into(),
                             display_name: None,
                             context_window_tokens: None,
                             max_output_tokens: None,
@@ -428,20 +425,15 @@ mod tests {
             )
             .await
             .unwrap();
-        let settings = runtime
+        let live = runtime
             .active_host_provider_route_settings()
             .unwrap()
             .unwrap();
-        assert_eq!(
-            settings
-                .request_defaults
-                .iter()
-                .find(|(id, _)| id == &route)
-                .unwrap()
-                .1
-                .effort,
-            None
-        );
+        assert_eq!(live.request_defaults[0].1.effort, None);
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+        let reopened = crate::load_host_provider_routes(data_dir)
+            .unwrap()
+            .settings();
+        assert_eq!(reopened.request_defaults[0].1.effort, None);
     }
 }

@@ -399,12 +399,13 @@ fn load_host_provider_routes_with_sources(
             },
         };
         let effort = entry.effort.clone().filter(|effort| {
-            complete_cached_models(data_dir, &catalog_identity).is_none_or(|models| {
-                models
-                    .iter()
-                    .find(|model| model.id == entry.model)
-                    .is_some_and(|model| model.supported_efforts.contains(effort))
-            })
+            hull_providers::adapters::valid_effort(effort)
+                && complete_cached_models(data_dir, &catalog_identity).is_none_or(|models| {
+                    models
+                        .iter()
+                        .find(|model| model.id == entry.model)
+                        .is_some_and(|model| model.supported_efforts.contains(effort))
+                })
         });
         catalog_identities.push((route_id.clone(), catalog_identity));
         let route = Route::new(

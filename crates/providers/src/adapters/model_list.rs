@@ -191,15 +191,16 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
     })
 }
 
+/// Whether a provider effort wire value is safe to display and send.
+pub fn valid_effort(level: &str) -> bool {
+    !level.trim().is_empty() && level.len() <= 512 && !level.chars().any(shared::unsafe_character)
+}
+
 /// Orders effort levels from least to most, with unknown levels last in the provider's order.
 pub fn ordered_efforts(mut levels: Vec<String>) -> Vec<String> {
     use std::collections::HashSet;
     const ORDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-    levels.retain(|level| {
-        !level.trim().is_empty()
-            && level.len() <= 512
-            && !level.chars().any(shared::unsafe_character)
-    });
+    levels.retain(|level| valid_effort(level));
     levels.sort_by_key(|level| {
         ORDER
             .iter()
