@@ -158,6 +158,15 @@ impl Runtime {
             .provider_config_writes
             .lock()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
+        self.set_provider_route_effort_admitted(data_dir, route, effort)
+    }
+
+    pub(crate) fn set_provider_route_effort_admitted(
+        &self,
+        data_dir: &Path,
+        route: &crate::RouteId,
+        effort: Option<crate::ProviderEffort>,
+    ) -> Result<crate::HostProviderRouteSettings, HostProviderConfigError> {
         let mut editor = RouteEditor::open(data_dir)?;
         if !editor
             .file

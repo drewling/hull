@@ -414,6 +414,52 @@ impl Runtime {
     ) -> Result<SeatModelSelection, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
         resolve_target_route(&registry, Some(&target))?;
+        let selected_effort = registry.host_settings.as_ref().and_then(|settings| {
+            let summary = settings
+                .route_summaries
+                .iter()
+                .find(|summary| summary.id.as_str() == target.route_id)?;
+            settings
+                .request_defaults
+                .iter()
+                .find(|(route, _)| route == &summary.id)
+                .and_then(|(_, defaults)| defaults.effort.clone())
+                .map(|effort| {
+                    (
+                        summary
+                            .credential_route
+                            .clone()
+                            .unwrap_or_else(|| summary.id.clone()),
+                        summary.model.clone(),
+                        effort,
+                    )
+                })
+        });
+        if let Some((source_route, model, effort)) = selected_effort
+            && !self
+                .recorded_models(&source_route)
+                .await?
+                .into_iter()
+                .find(|candidate| candidate.id == model)
+                .is_some_and(|candidate| candidate.supported_efforts.contains(&effort))
+            && let Some(data_dir) = self.inner.data_dir.clone()
+        {
+            let runtime = self.clone();
+            let route = RouteId::from(target.route_id.as_str());
+            tokio::task::spawn_blocking(move || {
+                let _guard = runtime
+                    .inner
+                    .provider_config_writes
+                    .lock()
+                    .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
+                runtime
+                    .set_provider_route_effort_admitted(&data_dir, &route, None)
+                    .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
+                Ok::<_, RuntimeError>(())
+            })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)??;
+        }
         match project {
             Some(project_id) => {
                 self.store_change_with_team_definition(
