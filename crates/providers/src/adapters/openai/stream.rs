@@ -11,18 +11,42 @@ pub(super) async fn codex_search_response(
     cancellation: CancellationToken,
 ) -> Result<Value, ProviderError> {
     let mut events = crate::adapters::shared::SseResponseStream::new(response, cancellation);
+    let mut output_items = BTreeMap::new();
     loop {
         let data = events.next_data().await?.ok_or(ProviderError::Protocol)?;
         let event: Value = serde_json::from_str(&data).map_err(|_| ProviderError::Protocol)?;
         match event.get("type").and_then(Value::as_str) {
             Some("response.completed") => {
-                return event
+                let mut response = event
                     .get("response")
                     .cloned()
-                    .ok_or(ProviderError::Protocol);
+                    .ok_or(ProviderError::Protocol)?;
+                if response
+                    .get("output")
+                    .and_then(Value::as_array)
+                    .is_some_and(|output| !output.is_empty())
+                {
+                    return Ok(response);
+                }
+                if !output_items.is_empty() {
+                    let output = output_items.into_values().collect();
+                    response
+                        .as_object_mut()
+                        .ok_or(ProviderError::Protocol)?
+                        .insert("output".into(), Value::Array(output));
+                }
+                return Ok(response);
             }
             Some("response.failed" | "response.incomplete" | "error") => {
                 return Err(ProviderError::Protocol);
+            }
+            Some("response.output_item.done") => {
+                let index = event
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .ok_or(ProviderError::Protocol)?;
+                let item = event.get("item").cloned().ok_or(ProviderError::Protocol)?;
+                output_items.insert(index, item);
             }
             _ => {}
         }
