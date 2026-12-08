@@ -7,6 +7,7 @@ use hull_core::{
 };
 use hull_runtime::{RuntimeError, SeatTranscriptRun};
 
+const PAGE_ADMISSION_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 const TRANSCRIPT_PAGE_LIMIT: usize = 50;
 const TRANSCRIPT_PAGE_MAX_BYTES: usize = 1_048_576;
 
@@ -39,8 +40,15 @@ impl RuntimeHostData {
             return Err(ProjectLoadError::from(RuntimeError::InvalidProjectCommand));
         }
         let runtime = self.runtime.clone();
-        self.tracker
-            .wait_and_drain(&self.executor, async move {
+        let tracker = self.tracker.clone();
+        self.executor
+            .spawn(async move {
+                // Stop refreshes several views at once. Bound admission, not the database read.
+                let _guard =
+                    tokio::time::timeout(PAGE_ADMISSION_WAIT, tracker.begin_when_available())
+                        .await
+                        .map_err(|_| ProjectLoadError::Busy)?
+                        .ok_or(ProjectLoadError::ExecutorStopped)?;
                 runtime
                     .transcript_page(
                         project,
@@ -50,10 +58,10 @@ impl RuntimeHostData {
                         TRANSCRIPT_PAGE_MAX_BYTES,
                     )
                     .await
+                    .map_err(ProjectLoadError::from)
             })
             .await
-            .map_err(ProjectLoadError::from)?
-            .map_err(ProjectLoadError::from)
+            .map_err(super::map_join_error)?
     }
 }
 
