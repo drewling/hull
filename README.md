@@ -124,7 +124,7 @@ flowchart LR
 
 ### How light it is
 
-Measured on an Apple M5 with 24 GB, macOS 27.2, at commit `633e4e3c3` (alpha 7 plus later changes) in release builds, with a machine load average of 1.65 at the start. Reproduce with `scripts/ui-capture/dev.sh build` then `scripts/measure-seats --app`.
+Measured on an Apple M5 with 24 GB, macOS 27.2, at commit `633e4e3c3` (alpha 7 plus later changes) in release builds, with a machine load average of 1.65 after the run. Reproduce with `scripts/ui-capture/dev.sh build` then `scripts/measure-seats --app`.
 
 | Seats | App idle memory | App idle CPU | Runtime memory, seats idle | Runtime CPU per seat while working | Runtime peak memory while working |
 | ---: | ---: | ---: | ---: | ---: | ---: |

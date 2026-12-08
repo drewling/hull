@@ -206,6 +206,66 @@ async fn codex_search_reads_completed_event_and_rejects_incomplete_streams() {
     }
 }
 
+#[tokio::test]
+async fn codex_search_rejects_an_oversized_event_before_parsing() {
+    let event = json!({
+        "type": "response.completed",
+        "padding": "x".repeat(crate::adapters::shared::MAX_PROVIDER_RESPONSE_BYTES),
+        "response": {"output": []}
+    });
+    let (endpoint, _requests, server) = fixture("200 OK", "", &sse(&event));
+    let response = reqwest::get(endpoint).await.expect("fixture response");
+
+    assert!(matches!(
+        super::codex_search_response(response, CancellationToken::new()).await,
+        Err(ProviderError::Protocol)
+    ));
+    server.join().expect("fixture finished");
+}
+
+#[tokio::test]
+async fn codex_search_uses_completed_items_when_terminal_response_is_sparse() {
+    let body = [
+        json!({
+            "type": "response.output_item.done",
+            "output_index": 0,
+            "item": {
+                "type": "web_search_call",
+                "action": {"type": "search", "sources": [
+                    {"type": "url", "url": "https://example.com/first"},
+                    {"type": "url", "url": "https://example.com/second"}
+                ]}
+            }
+        }),
+        json!({
+            "type": "response.output_item.done",
+            "output_index": 1,
+            "item": {"type": "message", "content": [{
+                "text": "First. Second.",
+                "annotations": [
+                    {"type": "url_citation", "url": "https://example.com/first", "title": "First", "start_index": 0, "end_index": 5},
+                    {"type": "url_citation", "url": "https://example.com/second", "title": "Second", "start_index": 7, "end_index": 13}
+                ]
+            }]}
+        }),
+        json!({"type": "response.completed", "response": {"output": []}}),
+    ]
+    .into_iter()
+    .map(|event| sse(&event))
+    .collect::<String>();
+    let (endpoint, _requests, server) = fixture("200 OK", "", &body);
+    let response = reqwest::get(endpoint).await.expect("fixture response");
+    let response = super::codex_search_response(response, CancellationToken::new())
+        .await
+        .expect("sparse terminal response preserves completed output items");
+    server.join().expect("fixture finished");
+
+    let results = super::parse_openai_native_results(&response, 2).unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].url, "https://example.com/first");
+    assert_eq!(results[1].url, "https://example.com/second");
+}
+
 fn captured_body(request: &str) -> Value {
     let (_, body) = request.split_once("\r\n\r\n").expect("request body");
     serde_json::from_str(body).expect("JSON request body")

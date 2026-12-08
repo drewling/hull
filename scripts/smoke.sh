@@ -75,7 +75,6 @@ if [ "$mode" = "--real-model" ]; then
     exit 2
   fi
   cp "$auth_file" "$D/data/provider-auth.json"
-  cp "$HOME_DATA/credentials.json" "$D/data/credentials.json"
   # OAuth sessions live in credentials.json beside the profile metadata; without it the run fails sign-in.
   [ ! -f "$HOME_DATA/credentials.json" ] || install -m 600 "$HOME_DATA/credentials.json" "$D/data/credentials.json"
   commit=$(git -C "$REPO" rev-parse HEAD)

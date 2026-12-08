@@ -391,6 +391,9 @@ fn parse_anthropic_native_results(
     if value.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
         return Err(ProviderError::Refused);
     }
+    if let Some(error) = anthropic_web_search_error(value) {
+        return Err(error);
+    }
     let cited_snippets = anthropic_cited_snippets(value);
     Ok(value
         .get("content")
@@ -415,10 +418,8 @@ fn parse_anthropic_native_results(
                 .get("snippet")
                 .or_else(|| result.get("cited_text"))
                 .and_then(Value::as_str)
-                .or_else(|| cited_snippets.get(url).map(String::as_str))?;
-            if snippet.trim().is_empty() {
-                return None;
-            }
+                .or_else(|| cited_snippets.get(url).map(String::as_str))
+                .unwrap_or_default();
             Some(ProviderSearchResult {
                 title: title.to_owned(),
                 url: url.to_owned(),
@@ -427,6 +428,41 @@ fn parse_anthropic_native_results(
         })
         .take(max_results)
         .collect())
+}
+
+fn anthropic_web_search_error(value: &Value) -> Option<ProviderError> {
+    let error = value
+        .get("content")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("web_search_tool_result"))
+        .find_map(|block| {
+            let content = block.get("content")?;
+            (content.get("type").and_then(Value::as_str) == Some("web_search_tool_result_error"))
+                .then_some(content)
+                .or_else(|| {
+                    content.as_array()?.iter().find(|result| {
+                        result.get("type").and_then(Value::as_str)
+                            == Some("web_search_tool_result_error")
+                    })
+                })
+        })?;
+    let code = error
+        .get("error_code")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Some(if code == "too_many_requests" {
+        ProviderError::RateLimited { retry_after: None }
+    } else if matches!(
+        code,
+        "invalid_tool_input" | "max_uses_exceeded" | "query_too_long" | "request_too_large"
+    ) {
+        ProviderError::InvalidRequest
+    } else if code == "unavailable" {
+        ProviderError::Transient
+    } else {
+        ProviderError::Protocol
+    })
 }
 
 fn anthropic_cited_snippets(value: &Value) -> BTreeMap<String, String> {
@@ -620,7 +656,7 @@ mod native_search_tests {
     use serde_json::json;
 
     #[test]
-    fn native_sources_are_attributed_and_bounded() {
+    fn native_sources_without_snippets_are_preserved() {
         let response = json!({
             "content": [{
                 "type": "web_search_tool_result",
@@ -637,9 +673,26 @@ mod native_search_tests {
 
         let results = parse_anthropic_native_results(&response, 2).unwrap();
 
-        assert_eq!(results.len(), 1);
+        assert_eq!(results.len(), 2);
         assert_eq!(results[0].title, "First");
         assert_eq!(results[0].url, "https://example.com/1");
         assert_eq!(results[0].snippet, "A short cited excerpt.");
+        assert_eq!(results[1].snippet, "");
+    }
+
+    #[test]
+    fn native_search_tool_rate_limit_is_not_empty_results() {
+        let response = json!({"content": [{
+            "type": "web_search_tool_result",
+            "content": {
+                "type": "web_search_tool_result_error",
+                "error_code": "too_many_requests"
+            }
+        }]});
+
+        assert!(matches!(
+            parse_anthropic_native_results(&response, 8),
+            Err(crate::ProviderError::RateLimited { .. })
+        ));
     }
 }
