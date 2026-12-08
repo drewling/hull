@@ -126,6 +126,7 @@ fn codex_responses_request_uses_first_party_account_scoped_headers() {
             .and_then(|value| value.to_str().ok()),
         Some("text/event-stream")
     );
+    assert!(request.headers().get("session_id").is_none());
     assert!(matches!(
         adapter.responses_request(
             &reqwest::Client::new(),
@@ -135,6 +136,39 @@ fn codex_responses_request_uses_first_party_account_scoped_headers() {
         ),
         Err(crate::ProviderError::CodexAccountUnavailable)
     ));
+}
+
+#[test]
+fn codex_responses_request_sends_the_cache_key_as_the_session() {
+    let sessions = manager(
+        memory_store(),
+        Url::parse("http://127.0.0.1:1/token").expect("unused token endpoint"),
+    );
+    let adapter = crate::adapters::OpenAiAdapter::with_siwc_and_timeouts(
+        crate::ProviderId::from("openai"),
+        Arc::new(sessions),
+        std::time::Duration::from_secs(1),
+        None,
+    );
+    let body = json!({"model": "gpt-test", "input": "hello", "prompt_cache_key": "seat-1"});
+    let request = adapter
+        .responses_request(
+            &reqwest::Client::new(),
+            &Secret::new("fixture-access"),
+            Some("fixture-account".to_owned()),
+            &body,
+        )
+        .expect("build Codex request")
+        .build()
+        .expect("valid request");
+
+    assert_eq!(
+        request
+            .headers()
+            .get("session_id")
+            .and_then(|value| value.to_str().ok()),
+        Some("seat-1")
+    );
 }
 
 fn manager_with_discovery(
