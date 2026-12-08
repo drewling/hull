@@ -221,11 +221,14 @@ impl Runtime {
             run_project == Some(project) && seat.is_none_or(|seat| seat == owner)
         };
         // A run cancelled in one pass may already have sent a message that starts another seat,
-        // so repeat until a pass finds nothing left to stop.
+        // so repeat until a pass finds nothing left to stop. Each pass also cancels the tasks of
+        // the runs the previous pass cancelled, so stopped work does not read as waiting to start.
+        let mut stopped_tasks = Vec::new();
         loop {
+            let tasks = std::mem::take(&mut stopped_tasks);
             let stopped = self
                 .store_change(Some(project), None, move |store| {
-                    store.stop_pending_seat_work(project, seat)
+                    store.stop_pending_seat_work(project, seat, &tasks)
                 })
                 .await?;
             let mut dropped = Vec::new();
@@ -245,6 +248,7 @@ impl Runtime {
             }
             let dropped_count = dropped.len();
             for queued in dropped {
+                stopped_tasks.extend(queued.input.execution.work.map(|(_, task)| task));
                 drop(queued.started.send(Err(RuntimeError::RunNotActive)));
                 drop(queued.completion.send(Err(RuntimeError::RunNotActive)));
             }
@@ -255,7 +259,10 @@ impl Runtime {
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?
                 .iter()
                 .filter(|(_, run)| matches(run.project, run.owner))
-                .map(|(run, _)| *run)
+                .map(|(id, run)| {
+                    stopped_tasks.extend(run.task);
+                    *id
+                })
                 .collect::<Vec<_>>();
             for result in
                 futures_util::future::join_all(active.iter().map(|run| self.cancel(*run))).await
@@ -265,7 +272,7 @@ impl Runtime {
                     Err(error) => return Err(error),
                 }
             }
-            if stopped == 0 && dropped_count == 0 && active.is_empty() {
+            if stopped == 0 && dropped_count == 0 && active.is_empty() && stopped_tasks.is_empty() {
                 return Ok(());
             }
         }

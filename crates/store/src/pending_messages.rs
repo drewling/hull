@@ -359,8 +359,9 @@ impl Store {
     }
 
     /// Drops undelivered messages to a project's seats, or to one seat when `seat` is given, and
-    /// cancels the tasks created to receive them. Pending wakes for those seats stop the way a
-    /// cancelled wake dispatch does. Nothing here starts again, even after a relaunch.
+    /// cancels the tasks created to receive them, along with the still-pending `stopped_tasks` of
+    /// runs the caller cancelled. Pending wakes for those seats stop the way a cancelled wake
+    /// dispatch does. Nothing here starts again, even after a relaunch.
     /// Returns how many messages and wakes were stopped.
     ///
     /// # Errors
@@ -369,10 +370,17 @@ impl Store {
         &self,
         project: ProjectId,
         seat: Option<SeatId>,
+        stopped_tasks: &[TaskId],
     ) -> Result<usize, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            for task in stopped_tasks {
+                transaction.execute(
+                    "UPDATE tasks SET state='cancelled', revision=revision+1 WHERE id=?1 AND project_id=?2 AND state='pending'",
+                    params![task.to_string(), project.to_string()],
+                )?;
+            }
             let seats = "SELECT id FROM seats WHERE project_id=?1 AND (?2 IS NULL OR id=?2)";
             let arguments = params![project.to_string(), seat.map(|seat| seat.to_string())];
             transaction.execute(

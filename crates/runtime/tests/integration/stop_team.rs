@@ -176,4 +176,9 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
     }
     // The worker's saved message to the lead would otherwise be delivered after a relaunch.
     assert_eq!(store.pending_messages(Some(project)).unwrap(), Vec::new());
+    // Stopped and dropped work is cancelled rather than left waiting to start.
+    assert_eq!(
+        store.project_active_work(project).unwrap().items,
+        Vec::new()
+    );
 }
