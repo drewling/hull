@@ -1,5 +1,7 @@
 use gpui::Context;
-use hull_runtime::{HostProviderRouteSettings, RouteId, SeatModelSelectionView};
+use hull_runtime::{
+    HostProviderRouteSettings, RouteId, RouteModelDiscovery, RouteModels, SeatModelSelectionView,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::{DiscoveredModel, ModelPicker};
@@ -48,6 +50,30 @@ impl ModelPicker {
                 .unwrap_or(false);
             if !loaded {
                 return;
+            }
+            let source = this
+                .read_with(cx, |this, _| this.selected_source_route())
+                .ok()
+                .flatten();
+            // A missing or unreadable record only leaves the effort control hidden; opening the
+            // menu asks the provider and reports its failure.
+            if let Some(source) = source
+                && let Ok(Some(RouteModels {
+                    outcome: RouteModelDiscovery::Complete { models },
+                    ..
+                })) = data.cached_route_models(source.clone()).await
+            {
+                this.update(cx, |this, cx| {
+                    this.recorded_models = models
+                        .into_iter()
+                        .map(|model| DiscoveredModel {
+                            route_id: source.clone(),
+                            model,
+                        })
+                        .collect();
+                    cx.notify();
+                })
+                .ok();
             }
             // Each route shows its models as it answers; a failed route reports the provider's
             // message and lists nothing.

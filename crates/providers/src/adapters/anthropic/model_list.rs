@@ -143,13 +143,15 @@ pub(super) async fn request_models_page(
                 .pointer("/capabilities/effort")
                 .and_then(Value::as_object)
             {
-                model.supported_efforts = effort
-                    .iter()
-                    .filter(|(_, capability)| {
-                        capability.get("supported").and_then(Value::as_bool) == Some(true)
-                    })
-                    .map(|(level, _)| level.clone())
-                    .collect();
+                model.supported_efforts = super::super::model_list::ordered_efforts(
+                    effort
+                        .iter()
+                        .filter(|(_, capability)| {
+                            capability.get("supported").and_then(Value::as_bool) == Some(true)
+                        })
+                        .map(|(level, _)| level.clone())
+                        .collect(),
+                );
             }
             Ok(model)
         })

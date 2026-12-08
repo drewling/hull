@@ -1,4 +1,10 @@
 # 1280x800, HULL_CAPTURE_CONFIGURED_MODEL=ready. Scratch-only settings write failure; do not activate Retry or Send.
+sleep:1000
+tab
+tab
+enter
+sleep:1500
+esc
 wait-for-button Effort: Medium
 fail-effort-save
 click-button Effort: Medium

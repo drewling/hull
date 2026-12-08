@@ -1,0 +1,20 @@
+# 1280x800, HULL_CAPTURE_CONFIGURED_MODEL=ready. The seeded catalog lists Low to Extra High for the first model and Low and Medium for gpt-5-mini. Opening the model menu records the catalog; the effort control then offers exactly those levels.
+sleep:1000
+tab
+tab
+enter
+sleep:1500
+esc
+wait-for-button Effort: Medium
+click-button Effort: Medium
+sleep:500
+shot effort-menu-open
+down
+down
+down
+down
+down
+shot effort-keyboard-highlight
+enter
+wait-for-button Effort: Extra High
+shot effort-extra-high

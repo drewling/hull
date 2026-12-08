@@ -190,6 +190,8 @@ pub(crate) struct ComposerStatus {
     pub context_usage: Option<hull_runtime::ContextUsageState>,
     pub effort: Option<(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>)>,
     pub effort_saving: bool,
+    /// Effort levels the selected model advertises; the effort control shows only when there are some.
+    pub effort_levels: Vec<hull_runtime::ProviderEffort>,
 }
 
 /// A single-surface, multiline composer. It owns no project, seat, or runtime state.

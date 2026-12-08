@@ -243,6 +243,7 @@ impl SeatView {
                 .map(ComposerErrorAction::SaveDraft)
         };
         let show_open_folder = self.showing_open_folder(cx);
+        let effort_levels = self.effort_levels(cx);
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
             initial_history_pending: self.transcript.read(cx).is_initial_hull_history_pending(),
@@ -289,7 +290,8 @@ impl SeatView {
             context_usage: (self.target.project.is_none()
                 && self.target.seat == self.data.hull_seat_id())
             .then_some(self.context_usage),
-            effort: self.route_effort(cx),
+            effort: self.route_effort(cx).filter(|_| !effort_levels.is_empty()),
+            effort_levels,
             effort_saving: self.effort_task.is_some(),
             ..ComposerStatus::default()
         };

@@ -317,6 +317,13 @@ impl Runtime {
     ) -> Result<RouteId, RuntimeError> {
         let runtime = self.clone();
         let data_dir = data_dir.to_path_buf();
+        let supported_efforts = self
+            .recorded_models(&source_route)
+            .await?
+            .into_iter()
+            .find(|candidate| candidate.id == model)
+            .map(|candidate| candidate.supported_efforts)
+            .unwrap_or_default();
         tokio::task::spawn_blocking(move || {
             let _guard = runtime
                 .inner
@@ -328,6 +335,7 @@ impl Runtime {
                 &source_route,
                 &model,
                 effort.as_deref(),
+                &supported_efforts,
             )
             .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
             runtime

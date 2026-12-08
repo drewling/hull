@@ -236,7 +236,7 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error if the registry or cache write fails.
-    pub(super) async fn store_route_models(
+    pub(crate) async fn store_route_models(
         &self,
         route_id: &RouteId,
         discovered: &RouteModels,
