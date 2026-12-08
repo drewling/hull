@@ -336,6 +336,9 @@ impl ModelMenu {
             .when(choice.target == Some(ModelChoiceTarget::Refresh), |row| {
                 row.debug_selector(|| "model-selection-retry".to_owned())
             })
+            .when(model, |row| {
+                row.debug_selector(move || format!("model-choice-row-{index}"))
+            })
             .gap(px(spacing::XS))
             .when(highlighted && !keyboard, |row| row.bg(theme.hover))
             .hover(|row| row.bg(theme.hover))
@@ -568,7 +571,9 @@ impl ModelMenu {
             Item::NoMatches => return self.no_matches(cx).into_any_element(),
             Item::Row { index, heading } => (*index, heading.clone()),
         };
+        // A list item sizes to its content unless told otherwise; the row highlight spans the menu.
         div()
+            .w_full()
             .flex()
             .flex_col()
             .when_some(heading, |group, heading| {
