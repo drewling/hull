@@ -912,7 +912,7 @@ impl SeatView {
             loop {
                 let change = match changes.recv().await {
                     Ok(RuntimeChange::Run(change)) => Some(change),
-                    Ok(RuntimeChange::Data { .. }) => continue,
+                    Ok(RuntimeChange::Data { .. } | RuntimeChange::Todo { .. }) => continue,
                     Err(RecvError::Lagged(_)) => None,
                     Err(RecvError::Closed) => break,
                 };

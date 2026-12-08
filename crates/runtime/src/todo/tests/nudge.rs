@@ -431,3 +431,36 @@ async fn each_tool_round_request_extends_the_previous_one_while_a_plan_is_open()
     });
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn saving_a_todo_plan_announces_a_todo_change() {
+    let root = tempfile::tempdir().unwrap();
+    let item = TodoItem {
+        id: hull_core::TodoItemId::new(),
+        title: "Persist the step".into(),
+        status: TodoStatus::Completed,
+        blocked_reason: None,
+    };
+    let provider = todo_provider(
+        vec![item],
+        Arc::new(std::sync::Mutex::new(Vec::new())),
+        Arc::new(std::sync::Mutex::new(Vec::new())),
+        None,
+    );
+    let (runtime, route) = todo_runtime(root.path(), provider);
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_todo_work(&runtime, project, seat, task).await;
+    let mut changes = runtime.subscribe_changes();
+    generate_todo_run(&runtime, route, project, seat, task, RunId::new())
+        .await
+        .unwrap();
+    let mut saved = false;
+    while let Ok(change) = changes.try_recv() {
+        if let crate::RuntimeChange::Todo { project: changed } = change {
+            assert_eq!(changed, Some(project));
+            saved = true;
+        }
+    }
+    assert!(saved, "the saved plan is announced");
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}

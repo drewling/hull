@@ -327,9 +327,8 @@ impl TodoTool {
                 let plan = store
                     .replace_seat_todo_plan(input)
                     .map_err(RuntimeError::from_store)?;
-                drop(changes.send(crate::RuntimeChange::Data {
+                drop(changes.send(crate::RuntimeChange::Todo {
                     project: plan.project,
-                    decision: None,
                 }));
                 Ok(TodoToolResult::Saved(TodoPlanSaveReceipt {
                     project: plan.project,

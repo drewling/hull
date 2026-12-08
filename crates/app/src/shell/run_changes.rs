@@ -35,6 +35,10 @@ impl AppShell {
                             }
                             shell.refresh_data_change((project, decision), false, window, cx)
                         }
+                        // A saved todo cannot change a waiting question, so it skips the scan.
+                        Some(hull_runtime::RuntimeChange::Todo { project }) => {
+                            shell.refresh_data_change((project, None), false, window, cx)
+                        }
                         None => {
                             if let Some(data) = shell.host_runtime_data() {
                                 shell.refresh_decision_notifications(data, true, cx);
