@@ -177,6 +177,24 @@ h3 { font-size: 16px; font-weight: 600; }
 .footer nav { display: flex; gap: 20px; }
 .footer a:hover { color: var(--text); }
 
+/* Comparison pages */
+.doc { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; max-width: 1120px; padding-block: 80px 120px; }
+.doc .badge { align-self: flex-start; }
+.doc h1 { font-size: 56px; text-wrap: balance; }
+.doc .lede { text-wrap: pretty; }
+.doc h2 { margin-top: 28px; font-size: 26px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; }
+.doc ul, .doc ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 12px; color: var(--muted); }
+.doc p { color: var(--muted); }
+.doc strong { color: var(--text); font-weight: 600; }
+.doc p a, .doc li a, .doc .note a { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
+.doc p a:hover, .doc li a:hover { text-decoration-color: currentColor; }
+.doc sup { font-size: 0.7em; margin-left: 2px; }
+.doc sup a { text-decoration: none; color: var(--focus); }
+.doc .note, .doc .sources { font-size: 14px; color: var(--faint); }
+.doc .note { padding-top: 20px; border-top: 1px solid var(--border); }
+.doc .ctas { margin-top: 24px; }
+.page .footer nav { flex-wrap: wrap; justify-content: flex-end; }
+
 /* Narrow */
 @media (max-width: 1200px) {
   :root { --pad: 48px; }
@@ -208,6 +226,10 @@ h3 { font-size: 16px; font-weight: 600; }
     .cards { display: none; }
   .flow { height: 780px; }
   .details ul { grid-template-columns: 1fr; gap: 28px; }
+  .doc { padding-block: 48px 80px; }
+  .doc h1 { font-size: 36px; }
+  .doc h2 { font-size: 22px; }
+  .footer { flex-direction: column; align-items: flex-start; gap: 12px; }
   .closing { padding-block: 112px; }
   .closing h2 { font-size: 36px; }
   .closing .lede { font-size: 16px; }
