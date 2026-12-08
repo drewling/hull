@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Render the committed assets, even when the working copy has unsaved design edits.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+rev=${1:-HEAD}
+fc=/Applications/FigCraft.app/Contents/MacOS/figcraft-cli
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+git archive "$rev" -- 'docs/design/*.figcraft' docs/design/previews | tar -x -C "$scratch"
+cd "$scratch/docs/design"
+
+# A missing or duplicate registration must not silently remove a preview from the check.
+cut -f3 previews/frames.tsv | LC_ALL=C sort > "$scratch/listed"
+for preview in previews/*.png; do basename "$preview"; done | LC_ALL=C sort > "$scratch/present"
+diff -u "$scratch/present" "$scratch/listed"
+
+while IFS=$'\t' read -r file id preview; do
+    echo "Checking $file frame $id ($preview)"
+    "$fc" export "$file" --node "$id" --out "$scratch/$preview"
+    cmp "$scratch/$preview" "previews/$preview"
+done < previews/frames.tsv

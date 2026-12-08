@@ -34,24 +34,16 @@ frame=98784256750
 "$fc" export "$review/edited.figcraft" --node "$frame" --out "$review/after.png"
 ```
 
-Open both images at the same scale. Check the whole frame for clipping, spacing and type, then check the affected themes, states or breakpoints. Once satisfied, copy the edited native file over the branch copy. For a live review, start from that same branch revision, save the session’s result separately, and use the same before/after check. Keep each headless change as its `changes.json` script until the PR merges: node IDs stay stable, so the scripts replay on a newer file.
+Open both images at the same scale. Check the whole frame for clipping, spacing and type, then check the affected themes, states or breakpoints. Once satisfied, copy the edited native file over the branch copy. For a live review, start from that same branch revision, save the session’s result separately, and use the same before/after check.
 
-Git cannot merge two versions of a `.figcraft` file, so never resolve a conflict by picking one side. Before you push a design change, check whether `main`'s copy moved since your branch started:
+## When two branches edit the same design
 
-```sh
-git fetch origin && git diff --quiet "$(git merge-base HEAD origin/main)" origin/main -- docs/design/
-```
+Before updating either branch, record the original design commit and the current main commit in the PR. Keep the replayable commands on the PR branch or attach them to the PR. Another contributor must be able to recover both original files and repeat the edit.
 
-If it did, start from `main`'s file, replay your scripts and redo any hand edits, then export your frames again. Then check that no thread was missed and nothing else changed:
-
-```sh
-echo '[{"command":"comment.list","params":{"page":"all","filter":"open"}}]' > "$review/threads.json"
-"$fc" run --in "$design" "$review/threads.json"
-git show origin/main:docs/design/product.figcraft > "$review/main.figcraft"
-"$fc" diff "$review/main.figcraft" "$design"
-```
-
-When you and someone else edit the same open file in a live session, make your changes in a FigCraft branch named after your Git branch (`branch.create`), so neither of you saves over the other. Read `branch.review`, resolve each conflict, then `branch.merge` and save. Convert the saved file to a clean copy as below, which also drops the merged branch.
+- For a shared live document, use FigCraft branches (`branch.create`). Read `branch.review`, resolve conflicts, then `branch.merge` and save the combined document.
+- For independent Git copies, fetch main and start from its native file. Replay the incoming commands or recreate the hand edits there. Existing IDs can identify the same layer across branches, but two branches can allocate the same new ID to different layers or comments. Locate each target by its page, parent and name, then use the IDs allocated in the combined file for component instances and comment anchors.
+- Compare the saved result with **both original commits**. Check each changed page and frame, its light/dark variants, component instances and their masters, and affected comment threads including resolved threads and replies. Record the page and frame names, any IDs that changed, and any intentional removals in the PR. FigCraft's `diff` compares counts and can miss a replaced page or a retargeted instance.
+- Incorporate the checked version of main into the Git branch. Immediately before merging, fetch main again and run `scripts/pre-push`. If both sides moved the same native file, the check stops so you can repeat the reconciliation. Never select one binary wholesale to resolve the conflict.
 
 ## Keep history in Git
 
@@ -66,19 +58,11 @@ The conversion keeps the current design and comments and omits the embedded snap
 
 ## Review a design PR
 
-Include before/after PNGs for the frames changed and name the page and frame in the PR. Refresh the checked-in previews below when those frames change, so GitHub’s image diff shows the change alongside the native file. For other frames, attach their exports to the PR. Keep temporary edit scripts and trial exports outside the design folder.
+Include before/after exports for the frames changed and name the page and frame in the PR. Register each new product screen or website breakpoint in [the frame list](previews/frames.tsv), with its native filename, frame ID and preview filename. Export changed previews with the bundled CLI using the IDs in that list. Review GitHub’s image diff, including any removed previews or frame registrations.
 
 ```sh
-"$fc" export docs/design/product.figcraft --node 9972914077872 --out docs/design/previews/inbox-light.png
-"$fc" export docs/design/product.figcraft --node 98784256750 --out docs/design/previews/inbox-dark.png
-"$fc" export docs/design/product.figcraft --node 9972914087508 --out docs/design/previews/stop-team-pods-light.png
-"$fc" export docs/design/product.figcraft --node 9972914087727 --out docs/design/previews/stop-team-pods-dark.png
-"$fc" export docs/design/product.figcraft --node 85899356349 --out docs/design/previews/settings-tools-light.png
-"$fc" export docs/design/product.figcraft --node 85899356584 --out docs/design/previews/settings-tools-dark.png
-"$fc" export docs/design/product.figcraft --node 9972914088811 --out docs/design/previews/settings-instructions-light.png
-"$fc" export docs/design/product.figcraft --node 9972914089154 --out docs/design/previews/settings-instructions-dark.png
-"$fc" export docs/design/product.figcraft --node 9972914088671 --out docs/design/previews/about-updates-light.png
-"$fc" export docs/design/product.figcraft --node 9972914088760 --out docs/design/previews/about-updates-dark.png
-"$fc" export docs/design/website.figcraft --node 12884901889 --out docs/design/previews/website-desktop.png
-"$fc" export docs/design/website.figcraft --node 12884901985 --out docs/design/previews/website-mobile.png
+"$fc" export "$design" --node 9972914088811 --out docs/design/previews/settings-instructions-light.png
+scripts/check-design HEAD
 ```
+
+The check exports every registered frame from the committed revision and compares it with that revision’s checked-in PNG. After merge, CI runs the same check on the exact main commit. To verify it locally, fetch main and run `scripts/check-design origin/main`. If only a local checkout is missing the page, save any pending work before fast-forwarding it.

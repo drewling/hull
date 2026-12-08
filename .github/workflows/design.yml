@@ -1,0 +1,18 @@
+name: FigCraft previews
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/design/*.figcraft'
+      - 'docs/design/previews/**'
+      - 'scripts/check-design'
+      - '.github/workflows/design.yml'
+permissions:
+  contents: read
+jobs:
+  previews:
+    runs-on: [self-hosted, macOS, ARM64, hull-local]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/check-design HEAD

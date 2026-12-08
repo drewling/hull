@@ -1,9 +1,21 @@
 #!/usr/bin/env bash
-# Pre-push: formatting and whitespace only. The merge train compiles and runs Clippy, nextest and
+# Pre-push: formatting, whitespace and changed design assets. The merge train compiles and runs Clippy, nextest and
 # scripts/check on the exact candidate, which must pass before landing; a local compile here made every
 # seat wait on one shared Cargo lock before publishing. Run a focused check yourself when it helps:
 # cargo nextest run -p hull-<crate> <filter>
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo fmt --all -- --check
-git diff --check "$(git merge-base origin/main HEAD)" HEAD
+base=$(git merge-base origin/main HEAD)
+git diff --check "$base" HEAD
+if ! git diff --quiet "$base" HEAD -- 'docs/design/*.figcraft' docs/design/previews scripts/check-design; then
+    git fetch origin main
+    base=$(git merge-base origin/main HEAD)
+    while IFS= read -r -d '' file; do
+        if ! git diff --quiet "$base" origin/main -- "$file" && ! git diff --quiet origin/main HEAD -- "$file"; then
+            echo "$file also changed on main. Reconcile both designs following docs/design/README.md." >&2
+            exit 1
+        fi
+    done < <(git diff --no-renames --name-only -z "$base" HEAD -- 'docs/design/*.figcraft')
+    scripts/check-design HEAD
+fi
