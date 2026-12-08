@@ -98,7 +98,7 @@ build)
   CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=4 \
     cargo build -j4 --release -p hull-cli -p hull-app \
       --features hull-app/offscreen-capture
-  CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
+  CARGO_TARGET_DIR="$TARGET" cargo build --release -p hull-runtime --example capture_seed
   if [[ $(git rev-parse --short HEAD) != "$source_sha" ]]; then
     echo "Checkout changed during the Dev build. Run dev.sh build again." >&2
     exit 1
@@ -106,7 +106,7 @@ build)
   generation=$(mktemp -d "$TARGET/.signed-candidate-$source_sha.XXXXXX")
   candidate=$generation
   trap 'rm -rf -- "$candidate"' EXIT
-  cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$TARGET/debug/examples/capture_seed" "$generation/"
+  cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$TARGET/release/examples/capture_seed" "$generation/"
   "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull" "$generation/capture_seed"
   codesign --verify --strict "$generation/capture_seed"
   echo "$source_sha" >"$generation/hull-app.sha"
