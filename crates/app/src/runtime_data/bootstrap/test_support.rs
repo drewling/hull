@@ -66,21 +66,17 @@ pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> Runti
     }
 }
 
-pub(crate) fn start_wake_consumer(
-    data: &RuntimeHostData,
-    route: hull_runtime::RouteId,
-) -> (
-    tokio::sync::oneshot::Sender<()>,
-    tokio::task::JoinHandle<()>,
-) {
-    let (stop, receiver) = tokio::sync::oneshot::channel();
-    let task = data.executor.spawn(super::wake_consumer::run(
-        data.project_contexts.clone(),
-        data.runtime.clone(),
-        Some(route),
-        receiver,
-    ));
-    (stop, task)
+pub(crate) fn start_wake_scheduler(data: &RuntimeHostData, route: hull_runtime::RouteId) {
+    let _enter = data.executor.enter();
+    data.runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(route),
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    data.runtime
+        .start_routine_scheduler(Some(&data.project_contexts))
+        .unwrap();
 }
 
 pub(crate) async fn occupy_read_slots(

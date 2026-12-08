@@ -15,4 +15,5 @@ mod routine_scheduling;
 mod seat_messages;
 mod seat_tool_dispatch;
 mod user_profile;
+mod wake_dispatch;
 mod work_start;

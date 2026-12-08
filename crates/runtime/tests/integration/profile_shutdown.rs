@@ -63,7 +63,7 @@ async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
     let pending = runtime.user_profile().await.unwrap();
     assert!(pending.forget_rebuild_required);
     assert_eq!(pending.new_evidence_count, 1);
-    runtime.start_routine_scheduler().unwrap();
+    runtime.start_routine_scheduler(None).unwrap();
     tokio::time::timeout(Duration::from_secs(5), started.notified())
         .await
         .unwrap();

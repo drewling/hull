@@ -81,7 +81,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
         transcript(harness.read(cx).view.read(cx))
     });
     let mut updates = window.notifications(&transcript);
-    let (stop, consumer) = test_support::start_wake_consumer(&data, route.clone());
+    test_support::start_wake_scheduler(&data, route.clone());
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let mut changes = runtime.subscribe_changes();
     let run = RunId::new();
@@ -214,7 +214,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
         }
     }
     executor.block_on(async {
-        // The existing wake consumer scans every five seconds.
+        // The runtime scheduler dispatches the continuation.
         tokio::time::timeout(Duration::from_secs(15), async {
             let continuation = loop {
                 let event = admitted.recv().await.unwrap();
@@ -287,8 +287,6 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
             .wakes
             .is_empty()
     );
-    stop.send(()).unwrap();
-    executor.block_on(consumer).unwrap();
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();

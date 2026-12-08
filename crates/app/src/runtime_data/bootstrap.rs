@@ -19,7 +19,6 @@ pub(crate) mod todo;
 mod transcript;
 pub(crate) use transcript::TranscriptFragmentAssembly;
 pub(crate) mod user_model;
-mod wake_consumer;
 pub(crate) use decisions::{AnswerSubmissionError, InboxQuery};
 use hull_core::CreateWorkInput;
 use hull_core::ProjectListPage;
@@ -692,7 +691,6 @@ impl RuntimeProjectData {
         }
         let (started_sender, started_receiver) = oneshot::channel();
         let (completion_sender, completion) = oneshot::channel();
-        let project_contexts = self.project_contexts.clone();
         self.executor.spawn(async move {
             let _guard = guard;
             let (admitted, run_completion, handle) =
@@ -700,7 +698,6 @@ impl RuntimeProjectData {
                     Ok(delivery) => delivery,
                     Err(message) => {
                         drop(started_sender.send(Err(message)));
-                        project_contexts.changed().notify_one();
                         return;
                     }
                 };
@@ -720,8 +717,6 @@ impl RuntimeProjectData {
                 Err(_) => Err(RuntimeError::StoreWorkerFailed),
             };
             drop(completion_sender.send(result));
-            // The run may have created due seat work. Recheck it before the polling interval ends.
-            project_contexts.changed().notify_one();
         });
         started_receiver
             .await

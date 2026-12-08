@@ -1,3 +1,7 @@
+use crate::{
+    ProjectRuntimeContexts,
+    wake_diagnostics::{Severity, report_wake_retry, report_wake_retry_persist_failed},
+};
 use hull_core::{ProjectId, Timestamp};
 use std::{
     sync::{Arc, Weak},
@@ -10,14 +14,18 @@ const ROUTINE_PAGE_SIZE: usize = 200;
 const CLOCK_RESYNC_SECONDS: i64 = 60;
 
 impl crate::Runtime {
-    /// Starts the single Runtime-owned scheduler on the current Tokio driver.
+    /// Starts the single Runtime-owned scheduler on the current Tokio driver. With `contexts`,
+    /// it opens the context of any project that has due work before dispatching it.
     ///
     /// Repeated calls are idempotent. Routine edits, shutdown, due deadlines, and the bounded
     /// wall-clock resynchronization all wake the same task.
     ///
     /// # Errors
     /// Returns an error if the Runtime scheduler state lock is poisoned or Tokio is not running.
-    pub fn start_routine_scheduler(&self) -> Result<(), crate::RuntimeError> {
+    pub fn start_routine_scheduler(
+        &self,
+        contexts: Option<&Arc<ProjectRuntimeContexts>>,
+    ) -> Result<(), crate::RuntimeError> {
         let mut task = self
             .inner
             .routine_scheduler_task
@@ -31,8 +39,9 @@ impl crate::Runtime {
         let weak = Arc::downgrade(&self.inner);
         let changed = Arc::clone(&self.inner.routine_scheduler_changed);
         let stop = self.inner.routine_scheduler_stop.clone();
+        let contexts = contexts.map(Arc::downgrade);
         *task = Some(handle.spawn(async move {
-            scheduler_loop(weak, changed, stop).await;
+            scheduler_loop(weak, contexts, changed, stop).await;
         }));
         Ok(())
     }
@@ -55,6 +64,7 @@ impl crate::Runtime {
 
 async fn scheduler_loop(
     runtime: Weak<crate::RuntimeInner>,
+    contexts: Option<Weak<ProjectRuntimeContexts>>,
     changed: Arc<tokio::sync::Notify>,
     stop: CancellationToken,
 ) {
@@ -76,7 +86,8 @@ async fn scheduler_loop(
         let host = crate::Runtime { inner };
         host.rewrite_due_user_profile(&changed, &stop).await;
         let now = Timestamp::now();
-        let scanned_deadline = match scan_and_fire(&host, now, &stop).await {
+        let contexts = contexts.as_ref().and_then(Weak::upgrade);
+        let scanned_deadline = match scan_and_fire(&host, contexts.as_deref(), now, &stop).await {
             Ok(deadline) => deadline,
             Err(_) => resync_deadline(now),
         };
@@ -110,6 +121,7 @@ async fn scheduler_loop(
 
 async fn scan_and_fire(
     runtime: &crate::Runtime,
+    contexts: Option<&ProjectRuntimeContexts>,
     now: Timestamp,
     stop: &CancellationToken,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
@@ -186,13 +198,22 @@ async fn scan_and_fire(
         if stop.is_cancelled() {
             return Ok(None);
         }
-        if let Some(retry_at) =
-            dispatch_due_wakes(runtime, Some(project), fallback_route.clone(), now, stop).await?
+        if let Some(retry_at) = dispatch_due_wakes(
+            runtime,
+            contexts,
+            Some(project),
+            fallback_route.clone(),
+            now,
+            stop,
+        )
+        .await?
         {
             earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
         }
     }
-    if let Some(retry_at) = dispatch_due_wakes(runtime, None, fallback_route, now, stop).await? {
+    if let Some(retry_at) =
+        dispatch_due_wakes(runtime, contexts, None, fallback_route, now, stop).await?
+    {
         earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
     }
 
@@ -206,6 +227,7 @@ async fn scan_and_fire(
 
 async fn dispatch_due_wakes(
     runtime: &crate::Runtime,
+    contexts: Option<&ProjectRuntimeContexts>,
     project: Option<ProjectId>,
     route: Option<crate::RouteId>,
     now: Timestamp,
@@ -226,6 +248,11 @@ async fn dispatch_due_wakes(
                 .pending_host_wakes_due_page(now, cursor, crate::MAX_DUE_WAKE_PAGE_SIZE)
                 .await?
         };
+        if let (Some(project), Some(contexts), false) = (project, contexts, page.wakes.is_empty())
+            && !contexts.open_for_due_work(project).await
+        {
+            return Ok(earliest_retry);
+        }
         for wake in page.wakes {
             if stop.is_cancelled() {
                 return Ok(earliest_retry);
@@ -284,12 +311,13 @@ async fn dispatch_due_wake(
             Ok(None)
         }
         Ok(crate::WakeDispatchStart::Stopped { .. }) => Ok(None),
-        Err(error) => defer_scheduled_wake_failure(runtime, &wake, &error).await,
+        Err(error) => defer_scheduled_wake_failure(runtime, project, &wake, &error).await,
     }
 }
 
 async fn defer_scheduled_wake_failure(
     runtime: &crate::Runtime,
+    project: Option<ProjectId>,
     wake: &crate::WakeIntent,
     error: &crate::RuntimeError,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
@@ -309,7 +337,6 @@ async fn defer_scheduled_wake_failure(
         tracing::debug!(wake = %wake.id, "scheduled wake remains pending for a later scan");
         return Ok(None);
     }
-    tracing::warn!(wake = %wake.id, %error, "scheduled wake admission failed");
     match runtime
         .defer_wake_failure(
             wake.clone(),
@@ -318,9 +345,26 @@ async fn defer_scheduled_wake_failure(
         )
         .await
     {
-        Ok(Some(retry_at)) => Ok(Some(retry_at)),
+        Ok(Some(retry_at)) => {
+            report_wake_retry(
+                Severity::Warning,
+                project,
+                wake.id,
+                "wake_dispatch_deferred",
+                error,
+                Some(retry_at),
+            );
+            Ok(Some(retry_at))
+        }
         Ok(None) => {
-            tracing::error!(wake = %wake.id, "scheduled wake retries exhausted");
+            report_wake_retry(
+                Severity::Error,
+                project,
+                wake.id,
+                "wake_retries_exhausted",
+                error,
+                None,
+            );
             Ok(None)
         }
         Err(defer_error)
@@ -333,7 +377,7 @@ async fn defer_scheduled_wake_failure(
             Ok(None)
         }
         Err(defer_error) => {
-            tracing::warn!(wake = %wake.id, %defer_error, "could not persist scheduled wake retry");
+            report_wake_retry_persist_failed(project, wake.id, error, &defer_error);
             Ok(None)
         }
     }

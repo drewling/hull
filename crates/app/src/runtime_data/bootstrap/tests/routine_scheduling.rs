@@ -19,7 +19,6 @@ struct RoutineProofFixture {
     project: ProjectId,
     target: SeatId,
     lead: SeatId,
-    route: RouteId,
     scheduled_at: Timestamp,
     provider: Arc<ScriptedProvider>,
 }
@@ -82,7 +81,6 @@ impl RoutineProofFixture {
             project,
             target,
             lead,
-            route,
             scheduled_at,
             provider,
         }
@@ -259,7 +257,7 @@ async fn assert_fired_once(fixture: &RoutineProofFixture) {
 }
 
 #[test]
-fn lead_one_off_routine_runs_through_the_app_wake_consumer_once() {
+fn lead_one_off_routine_runs_through_the_app_scheduler_once() {
     let fixture = RoutineProofFixture::new();
     fixture.executor.block_on(async {
         let mut admitted = hull_runtime::testing::run_starts(&fixture.runtime);
@@ -292,9 +290,13 @@ fn lead_one_off_routine_runs_through_the_app_wake_consumer_once() {
         assert!(matches!(wake.target, hull_core::WakeTarget::Project { project, seat, .. } if project == fixture.project && seat == fixture.target));
 
         let contexts = fixture.data.host.project_contexts.clone();
-        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
-        // Exercise the app's production consumer path instead of dispatching through Runtime directly.
-        let consumer = tokio::spawn(super::super::wake_consumer::run(contexts, fixture.runtime.clone(), Some(fixture.route.clone()), stop_rx));
+        // Exercise the app's production scheduler path instead of dispatching through Runtime directly.
+        fixture
+            .runtime
+            .register_host_project_context(fixture._directory.path(), fixture.project)
+            .await
+            .expect("register the project context");
+        fixture.runtime.start_routine_scheduler(Some(&contexts)).expect("start the app scheduler");
         let run = scheduled_admission(&fixture.runtime, &mut admitted, fixture.project, &wake, fixture.target).await;
         assert_ne!(run.run, submitted_run);
         assert_eq!(
@@ -303,8 +305,6 @@ fn lead_one_off_routine_runs_through_the_app_wake_consumer_once() {
         );
         assert_fired_once(&fixture).await;
         assert_eq!(fixture.provider.request_count(), 3);
-        stop_tx.send(()).expect("stop app wake consumer");
-        consumer.await.expect("app wake consumer exits cleanly");
         fixture
             .runtime
             .shutdown(ShutdownMode::Drain)

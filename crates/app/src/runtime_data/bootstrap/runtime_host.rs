@@ -51,6 +51,7 @@ pub struct RuntimeHost {
 
 struct InitializedRuntime {
     runtime: Runtime,
+    project_contexts: Arc<ProjectRuntimeContexts>,
     route_settings: HostProviderRouteSettings,
     selected_project: Option<(ProjectId, String)>,
     data_reset: Option<String>,
@@ -79,7 +80,6 @@ impl RuntimeHost {
         let host_root = root.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
-        let (wake_stop_tx, wake_stop_rx) = oneshot::channel();
         let driver = thread::Builder::new()
             .name("hull-runtime".to_owned())
             .spawn(move || {
@@ -99,6 +99,7 @@ impl RuntimeHost {
                 };
                 let InitializedRuntime {
                     runtime,
+                    project_contexts,
                     route_settings,
                     selected_project,
                     data_reset,
@@ -119,13 +120,6 @@ impl RuntimeHost {
                     }
                 };
                 let tracker = Arc::new(ReadTracker::new());
-                let wake_routes = route_settings.clone();
-                let project_contexts = Arc::new(ProjectRuntimeContexts::new(
-                    Some(root.clone()),
-                    None,
-                    runtime.clone(),
-                    wake_routes,
-                ));
                 eprintln!("hull: recovering selected project lead");
                 recover_selected_project(&tokio, &runtime, selected_project.as_ref());
                 let data = RuntimeHostData {
@@ -137,12 +131,6 @@ impl RuntimeHost {
                     route_settings,
                     composer_attachments: ComposerAttachments::default(),
                 };
-                let wake_consumer = tokio.spawn(super::wake_consumer::run(
-                    project_contexts.clone(),
-                    runtime.clone(),
-                    data.route_settings.default_route.clone(),
-                    wake_stop_rx,
-                ));
                 let cli_stop = tokio_util::sync::CancellationToken::new();
                 let cli_server = tokio.spawn({
                     let (runtime, contexts, root, stop) = (
@@ -165,19 +153,12 @@ impl RuntimeHost {
                     tokio.block_on(async {
                         stop_cli_server(&cli_stop, cli_server).await;
                         tracker.close_and_drain().await;
-                        if wake_stop_tx.send(()).is_err() {
-                            tracing::debug!("Wake consumer already stopped");
-                        }
-                        if wake_consumer.await.is_err() {
-                            tracing::error!("App wake consumer stopped unexpectedly");
-                        }
                         project_contexts.shutdown().await;
                     });
                     return;
                 }
                 tokio.block_on(async move {
-                    stop_host_and_drain(&tracker, stop_rx, (&cli_stop, cli_server), wake_stop_tx, wake_consumer)
-                        .await;
+                    stop_host_and_drain(&tracker, stop_rx, (&cli_stop, cli_server)).await;
                     project_contexts.shutdown().await;
                 });
             })
@@ -227,20 +208,12 @@ pub(super) async fn stop_host_and_drain(
         &tokio_util::sync::CancellationToken,
         tokio::task::JoinHandle<()>,
     ),
-    wake_stop: oneshot::Sender<()>,
-    wake_consumer: tokio::task::JoinHandle<()>,
 ) {
     if stop.await.is_err() {
         tracing::debug!("Runtime shutdown sender was dropped");
     }
     stop_cli_server(cli_stop, cli_server).await;
     tracker.close_and_drain().await;
-    if wake_stop.send(()).is_err() {
-        tracing::debug!("Wake consumer already stopped");
-    }
-    if wake_consumer.await.is_err() {
-        tracing::error!("App wake consumer stopped unexpectedly");
-    }
 }
 
 async fn stop_cli_server(
@@ -348,9 +321,15 @@ fn initialize_runtime(
             .ok()
             .map(|roster| (project, roster.project.name))
     });
+    let project_contexts = Arc::new(ProjectRuntimeContexts::new(
+        Some(root.to_owned()),
+        None,
+        runtime.clone(),
+        route_settings.clone(),
+    ));
     eprintln!("hull: starting routine scheduler");
     tokio
-        .block_on(async { runtime.start_routine_scheduler() })
+        .block_on(async { runtime.start_routine_scheduler(Some(&project_contexts)) })
         .map_err(|_| HostStartupError {
             issue: HostStartupIssue::Scheduler,
             backup: opened.data_reset.clone(),
@@ -365,6 +344,7 @@ fn initialize_runtime(
     eprintln!("hull: pending projects restored");
     Ok(InitializedRuntime {
         runtime,
+        project_contexts,
         route_settings,
         selected_project,
         data_reset: opened.data_reset,

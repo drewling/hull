@@ -397,8 +397,10 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         );
         let mut admitted = hull_runtime::testing::run_starts(&runtime);
         let mut changes = runtime.subscribe_changes();
-        let (stop, consumer) =
-            crate::runtime_data::test_support::start_wake_consumer(&consumer_data, route.clone());
+        executor
+            .block_on(runtime.register_host_project_context(root.path(), project))
+            .unwrap();
+        crate::runtime_data::test_support::start_wake_scheduler(&consumer_data, route.clone());
         executor.block_on(async {
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 let next = loop {
@@ -421,8 +423,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             })
             .await
             .expect("project chat wake must complete");
-            stop.send(()).unwrap();
-            consumer.await.unwrap();
         });
     } else {
         let outcome = executor

@@ -182,7 +182,6 @@ pub use tool_activity::{
 mod tools;
 #[doc(hidden)]
 pub mod wake_diagnostics;
-pub use wake_scan::run_wake_consumer;
 mod wake_runtime;
 mod wake_scan;
 
