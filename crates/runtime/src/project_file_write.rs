@@ -1,17 +1,13 @@
 //! Path-based target resolution with directory-anchored mutations for project files.
 use crate::{Runtime, project_mutation};
-use hull_core::{ContentHash, ProjectId, SeatId, ToolCall, ToolOutcome};
-use sha2::{Digest, Sha256};
+use hull_core::{ContentHash, ProjectId, ToolCall, ToolOutcome};
 use std::{
     ffi::CString,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Seek, SeekFrom, Write},
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::{
-            ffi::OsStrExt,
-            fs::{MetadataExt, OpenOptionsExt},
-        },
+    io::{self, Read},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
 };
