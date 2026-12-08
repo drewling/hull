@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.8 (2026-12-08)
+
+### New
+
+- A seat can start a shell command and end its turn. When the command finishes, the seat wakes once with its exit status and can read the output without polling or rerunning the build. Stopping the command cancels the wake.
+
+### Improved
+
+- Saving a seat's todo list no longer makes Hull rescan every project's Inbox, so busy seats stay lighter on the CPU.
+
 ## v0.1.0-alpha.7 (2026-12-07)
 
 ### New
