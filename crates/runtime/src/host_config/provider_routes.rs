@@ -6,6 +6,7 @@ mod runtime_open;
 pub(crate) use catalog::ensure_catalog_route;
 pub(crate) use hull_providers::valid_endpoint;
 use hull_providers::{ProviderKind, RouteAuth, RouteFile, RouteSession, resolve_route};
+pub(crate) use route_config::RouteEditor;
 use route_config::read_routes;
 pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
@@ -502,18 +503,7 @@ pub fn host_provider_routes_path(data_dir: &Path) -> PathBuf {
 pub(crate) fn read_host_provider_route_file(
     data_dir: &Path,
 ) -> Result<Option<RouteFile>, HostProviderConfigError> {
-    Ok(read_host_provider_route_document(data_dir)?.map(|(file, _document)| file))
-}
-
-pub(crate) fn read_host_provider_route_document(
-    data_dir: &Path,
-) -> Result<Option<(RouteFile, serde_json::Value)>, HostProviderConfigError> {
-    let Some((file, contents)) = read_routes(&host_provider_routes_path(data_dir))? else {
-        return Ok(None);
-    };
-    let document =
-        serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
-    Ok(Some((file, document)))
+    Ok(read_routes(&host_provider_routes_path(data_dir))?.map(|(file, _)| file))
 }
 
 /// Creates the default OAuth routes for a new Hull data directory without replacing user config.
@@ -545,34 +535,16 @@ pub(crate) fn set_default_route(
     route_id: &RouteId,
 ) -> Result<(), HostProviderConfigError> {
     initialize_host_provider_routes(data_dir)?;
-    let path = host_provider_routes_path(data_dir);
-    let Some((_, contents)) = read_routes(&path)? else {
-        return Err(HostProviderConfigError::Invalid);
-    };
-    let mut config: serde_json::Value =
-        serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
-    let route_exists = config["routes"].as_array().is_some_and(|routes| {
-        routes
-            .iter()
-            .any(|route| route["id"].as_str() == Some(route_id.as_str()))
-    });
-    if !route_exists {
+    let mut editor = RouteEditor::open(data_dir)?;
+    if !editor
+        .routes_mut()?
+        .iter()
+        .any(|route| route["id"].as_str() == Some(route_id.as_str()))
+    {
         return Err(HostProviderConfigError::Invalid);
     }
-    config["default_route"] = route_id.as_str().into();
-    let bytes = serde_json::to_vec_pretty(&config).map_err(HostProviderConfigError::InvalidJson)?;
-    write_route_config_atomically(&path, &bytes).map_err(HostProviderConfigError::Read)
-}
-
-/// Bounds every serialized provider-route rewrite by the matching reader limit.
-pub(crate) fn write_route_config_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if bytes.len() > crate::MAX_PROJECT_FILE_BYTES {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "provider route configuration exceeds the size limit",
-        ));
-    }
-    write_atomically(path, bytes)
+    editor.document["default_route"] = route_id.as_str().into();
+    editor.save()
 }
 
 /// Replaces `path` with `bytes` through a temporary file in the same directory, so a reader sees
