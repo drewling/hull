@@ -365,6 +365,9 @@ fn install_quit_guard(window: &mut Window, cx: &mut App) {
         if cx.windows().len() == 1 && cx.global::<QuitWarningState>().response_active() {
             show_quit_warning(window, cx);
             false
+        } else if cx.windows().len() == 1 {
+            begin_graceful_quit(cx);
+            false
         } else {
             true
         }
@@ -396,22 +399,9 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.on_action(quit);
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     menus::install(cx);
-    gpui::App::on_app_quit(cx, |cx| {
-        let runtime = cx
-            .try_global::<shell::RuntimeHostGlobal>()
-            .map(|host| host.0.data().runtime);
-        async move {
-            if let Some(runtime) = runtime
-                && let Err(error) = runtime.shutdown(hull_runtime::ShutdownMode::Drain).await
-            {
-                tracing::error!(%error, "runtime shutdown failed while quitting Hull");
-            }
-        }
-    })
-    .detach();
     cx.on_window_closed(|cx, _window_id| {
         if cx.windows().is_empty() {
-            cx.quit();
+            begin_graceful_quit(cx);
         }
     })
     .detach();
@@ -459,7 +449,7 @@ fn check_for_updates(_: &CheckForUpdates, cx: &mut App) {
 
 fn quit(_: &Quit, cx: &mut App) {
     if !cx.global::<QuitWarningState>().response_active() {
-        cx.quit();
+        begin_graceful_quit(cx);
         return;
     }
 
@@ -471,6 +461,23 @@ fn quit(_: &Quit, cx: &mut App) {
     {
         tracing::warn!(%error, "could not show quit confirmation");
     }
+}
+
+fn begin_graceful_quit(cx: &mut App) {
+    let state = cx.global::<QuitWarningState>().clone();
+    if !state.begin_shutdown() {
+        return;
+    }
+    let host = cx
+        .try_global::<shell::RuntimeHostGlobal>()
+        .map(|host| host.0.clone());
+    cx.spawn(async move |cx| {
+        if let Some(host) = host {
+            host.shutdown_and_drain().await;
+        }
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
 }
 
 fn show_quit_warning(window: &mut Window, cx: &mut App) {
@@ -491,7 +498,7 @@ fn show_quit_warning(window: &mut Window, cx: &mut App) {
         let answer = response.await;
         state.end_prompt();
         if answer == Ok(1) {
-            cx.update(|cx| cx.quit());
+            cx.update(begin_graceful_quit);
         }
     })
     .detach();

@@ -3,7 +3,7 @@ use super::{
     Arc, ComposerAttachments, HostProviderRouteSettings, PathBuf, ProjectId, ReadTracker, Runtime,
     RuntimeHostData, RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
 };
-use std::{fs, path::Path, thread};
+use std::{fs, path::Path, sync::Mutex, thread};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,8 +45,9 @@ pub struct RuntimeHost {
     selected_project: Option<(ProjectId, String)>,
     root: PathBuf,
     data_reset: Option<String>,
-    stop: Option<oneshot::Sender<()>>,
-    driver: Option<thread::JoinHandle<()>>,
+    stop: Mutex<Option<oneshot::Sender<()>>>,
+    driver: Mutex<Option<thread::JoinHandle<()>>>,
+    shutdown_complete: Mutex<Option<oneshot::Receiver<()>>>,
 }
 
 struct InitializedRuntime {
@@ -80,6 +81,7 @@ impl RuntimeHost {
         let host_root = root.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
+        let (shutdown_complete_tx, shutdown_complete_rx) = oneshot::channel();
         let driver = thread::Builder::new()
             .name("hull-runtime".to_owned())
             .spawn(move || {
@@ -160,6 +162,7 @@ impl RuntimeHost {
                 tokio.block_on(async move {
                     stop_host_and_drain(&tracker, stop_rx, (&cli_stop, cli_server)).await;
                     project_contexts.shutdown().await;
+                    let _ = shutdown_complete_tx.send(());
                 });
             })
             .map_err(|_| HostStartupIssue::DriverStart)?;
@@ -171,8 +174,9 @@ impl RuntimeHost {
             selected_project,
             root: host_root,
             data_reset,
-            stop: Some(stop_tx),
-            driver: Some(driver),
+            stop: Mutex::new(Some(stop_tx)),
+            driver: Mutex::new(Some(driver)),
+            shutdown_complete: Mutex::new(Some(shutdown_complete_rx)),
         })
     }
 
@@ -190,12 +194,47 @@ impl RuntimeHost {
             .map(|(project, name)| self.data.for_project(*project, name.clone()))
     }
 
-    #[cfg(test)]
-    pub(super) fn shutdown_and_join(&mut self) {
-        if let Some(stop) = self.stop.take() {
+    /// Stops admission and waits for the host driver to drain admitted work.
+    ///
+    /// This is intentionally separate from GPUI's app-quit hook: native app-quit hooks have a
+    /// short platform timeout and cannot safely wait for a provider response.
+    pub(crate) async fn shutdown_and_drain(&self) {
+        if let Some(stop) = self
+            .stop
+            .lock()
+            .expect("runtime host stop lock poisoned")
+            .take()
+        {
             let _test_result = stop.send(());
         }
-        if let Some(driver) = self.driver.take() {
+        let complete = self
+            .shutdown_complete
+            .lock()
+            .expect("runtime host completion lock poisoned")
+            .take();
+        if let Some(complete) = complete
+            && complete.await.is_err()
+        {
+            tracing::warn!("Runtime driver stopped before completing shutdown");
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn shutdown_and_join(&self) {
+        if let Some(stop) = self
+            .stop
+            .lock()
+            .expect("runtime host stop lock poisoned")
+            .take()
+        {
+            let _test_result = stop.send(());
+        }
+        if let Some(driver) = self
+            .driver
+            .lock()
+            .expect("runtime host driver lock poisoned")
+            .take()
+        {
             let _test_result = driver.join();
         }
     }
@@ -228,12 +267,20 @@ async fn stop_cli_server(
 
 impl Drop for RuntimeHost {
     fn drop(&mut self) {
-        if let Some(stop) = self.stop.take()
+        if let Some(stop) = self
+            .stop
+            .lock()
+            .expect("runtime host stop lock poisoned")
+            .take()
             && stop.send(()).is_err()
         {
             tracing::debug!("Runtime driver already stopped");
         }
-        if let Some(driver) = self.driver.take()
+        if let Some(driver) = self
+            .driver
+            .lock()
+            .expect("runtime host driver lock poisoned")
+            .take()
             && thread::Builder::new()
                 .name("hull-runtime-reaper".to_owned())
                 .spawn(move || {
