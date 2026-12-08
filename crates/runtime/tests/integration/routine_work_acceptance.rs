@@ -152,7 +152,7 @@ async fn assert_wake_stays_pending(
 async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = context_ready_wake_fixture().await?;
-    fixture.runtime.start_routine_scheduler()?;
+    fixture.runtime.start_routine_scheduler(None)?;
     assert!(
         tokio::time::timeout(Duration::from_millis(250), fixture.started.notified())
             .await

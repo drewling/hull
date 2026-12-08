@@ -76,7 +76,7 @@ async fn scheduler_fixture() -> SchedulerFixture {
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
-    runtime.start_routine_scheduler().unwrap();
+    runtime.start_routine_scheduler(None).unwrap();
     SchedulerFixture {
         root,
         answers,

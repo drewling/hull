@@ -1,11 +1,11 @@
 use crate::{HostProviderRouteSettings, OpenHostRuntimeError, RootHealth, Runtime, ShutdownMode};
 use hull_core::ProjectId;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
 };
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::RwLock;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProjectRecoveryIssue {
@@ -61,17 +61,11 @@ pub struct ProjectRuntimeContexts {
     route_settings: HostProviderRouteSettings,
     root_runtime: Runtime,
     contexts: RwLock<HashMap<ProjectId, ProjectRuntimeContext>>,
-    archived_projects: RwLock<HashSet<ProjectId>>,
     recovery_issues: RwLock<HashMap<ProjectId, ProjectRecoveryIssue>>,
-    changed: Notify,
     closed: AtomicBool,
-    discovery_offset: AtomicUsize,
 }
 
 impl ProjectRuntimeContexts {
-    #[cfg(test)]
-    const PROJECT_DISCOVERY_PAGE_SIZE: usize = 100;
-
     pub fn new(
         data_dir: Option<PathBuf>,
         startup_project: Option<ProjectId>,
@@ -93,11 +87,8 @@ impl ProjectRuntimeContexts {
             route_settings,
             root_runtime: runtime,
             contexts: RwLock::new(contexts),
-            archived_projects: RwLock::new(HashSet::new()),
             recovery_issues: RwLock::new(HashMap::new()),
-            changed: Notify::new(),
             closed: AtomicBool::new(false),
-            discovery_offset: AtomicUsize::new(0),
         }
     }
 
@@ -191,7 +182,6 @@ impl ProjectRuntimeContexts {
         }
         contexts.insert(project, context);
         drop(contexts);
-        self.changed.notify_one();
         Ok(())
     }
 
@@ -288,71 +278,15 @@ impl ProjectRuntimeContexts {
         }
     }
 
-    /// Discovers paused projects and opens contexts only for projects with due work.
-    ///
-    /// Each call inspects one bounded page. Project-list offsets can shift while projects are
-    /// archived or reordered, so the supervisor repeats complete sweeps and never treats one
-    /// incomplete traversal as permanent coverage.
-    pub async fn discover_due_projects(&self) -> HashSet<ProjectId> {
-        let mut paused = self.archived_projects.read().await.clone();
-        paused.extend(self.recovery_issues.read().await.keys().copied());
-        let now = hull_core::Timestamp::now();
-        let offset = self.discovery_offset.load(Ordering::Relaxed);
-        let page = match self.root_runtime.wake_discovery_page(offset).await {
-            Ok(page) => page,
-            Err(error) => {
-                crate::wake_diagnostics::report_runtime_error(
-                    crate::wake_diagnostics::Severity::Warning,
-                    None,
-                    "project_wake_discovery_page",
-                    &error,
-                );
-                self.discovery_offset.store(0, Ordering::Relaxed);
-                return paused;
-            }
-        };
-        self.discovery_offset
-            .store(page.next_offset.unwrap_or(0), Ordering::Relaxed);
-        {
-            let mut archived = self.archived_projects.write().await;
-            for project in &page.projects {
-                if project.archived_at.is_some() {
-                    archived.insert(project.id);
-                } else {
-                    archived.remove(&project.id);
-                }
-            }
-            paused.clone_from(&archived);
+    /// Opens a project with due work so its tools and hooks exist before dispatch.
+    /// A project that cannot open stays paused with its recovery issue recorded.
+    pub async fn open_for_due_work(&self, project: ProjectId) -> bool {
+        if self.ensure(project).await.is_err() {
+            tracing::error!(%project, operation = "project_context_open", "due project wakes are blocked because their project context could not open");
+            return false;
         }
-        paused.extend(self.recovery_issues.read().await.keys().copied());
-        for project in page.projects {
-            if project.archived_at.is_some() {
-                paused.insert(project.id);
-                continue;
-            }
-            let due = self
-                .root_runtime
-                .project_has_due_wakes(project.id, now)
-                .await;
-            let recovery_pending = self.recovery_issues.read().await.contains_key(&project.id);
-            if due || recovery_pending {
-                match self.ensure(project.id).await {
-                    Err(_) => {
-                        paused.insert(project.id);
-                        tracing::error!(project = %project.id, operation = "project_context_open", "due project wakes are blocked because their project context could not open");
-                    }
-                    Ok(_) => {
-                        self.record_reconciliation(project.id, None).await;
-                        paused.remove(&project.id);
-                    }
-                }
-            }
-        }
-        paused
-    }
-
-    pub fn changed(&self) -> &Notify {
-        &self.changed
+        self.record_reconciliation(project, None).await;
+        true
     }
 
     pub async fn shutdown(&self) {
@@ -469,81 +403,6 @@ mod tests {
             ProjectRootRecoveryOutcome::StillUnavailable
         ));
         assert!(contexts.opened().await.is_empty());
-        contexts.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn reconciliation_pause_survives_an_omitting_discovery_page() {
-        let temp = tempfile::tempdir().unwrap();
-        let data_dir = temp.path().join("data");
-        let root = temp.path().join("project-root");
-        std::fs::create_dir_all(&data_dir).unwrap();
-        std::fs::create_dir_all(&root).unwrap();
-        let startup_project = ProjectId::new();
-        let environment = scratch_shell_environment(&data_dir);
-        let runtime = open_project_free_host_runtime(&data_dir, environment)
-            .await
-            .unwrap()
-            .runtime;
-        for index in 0..=ProjectRuntimeContexts::PROJECT_DISCOVERY_PAGE_SIZE {
-            let project = if index == 0 {
-                startup_project
-            } else {
-                ProjectId::new()
-            };
-            let project_root = root.join(format!("project-{index}"));
-            std::fs::create_dir_all(&project_root).unwrap();
-            runtime
-                .create_project(project, format!("Project {index}"), project_root)
-                .await
-                .unwrap();
-        }
-        let contexts = ProjectRuntimeContexts::new(
-            None,
-            Some(startup_project),
-            runtime.clone(),
-            HostProviderRouteSettings::default(),
-        );
-
-        // Model a reconciliation failure for a project that is already open. The registry must
-        // retain the gate when the next bounded project-list page does not include that project.
-        let second_page = runtime
-            .list_projects(ProjectRuntimeContexts::PROJECT_DISCOVERY_PAGE_SIZE, 1)
-            .await
-            .unwrap();
-        let paused_project = second_page.projects[0].id;
-        contexts.contexts.write().await.insert(
-            paused_project,
-            ProjectRuntimeContext {
-                project: paused_project,
-                route_settings: HostProviderRouteSettings::default(),
-            },
-        );
-        contexts
-            .record_reconciliation(paused_project, Some(ProjectRecoveryIssue::RootUnavailable))
-            .await;
-        let first_page = runtime
-            .list_projects(0, ProjectRuntimeContexts::PROJECT_DISCOVERY_PAGE_SIZE)
-            .await
-            .unwrap();
-        assert!(
-            !first_page
-                .projects
-                .iter()
-                .any(|project| project.id == paused_project)
-        );
-
-        let paused = contexts.discover_due_projects().await;
-
-        assert!(paused.contains(&paused_project));
-        assert!(
-            !contexts
-                .discover_due_projects()
-                .await
-                .contains(&paused_project),
-            "the later bounded page must revisit and clear this project's recovery pause"
-        );
-        assert_eq!(contexts.recovery_issue(paused_project).await, None);
         contexts.shutdown().await;
     }
 }

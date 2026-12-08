@@ -302,7 +302,7 @@ pub async fn run_foreground(
     idle_after_seconds: Option<u64>,
 ) -> Result<(), CliError> {
     let host_routes = super::load_host_routes(data_dir).await?;
-    runtime.start_routine_scheduler()?;
+    runtime.start_routine_scheduler(None)?;
     let idle_timeout = idle_after_seconds
         .filter(|seconds| *seconds > 0)
         .map(Duration::from_secs);

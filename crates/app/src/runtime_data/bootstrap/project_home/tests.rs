@@ -45,15 +45,6 @@ async fn project_home_retries_missing_and_unavailable_roots_before_recovery() {
     assert_eq!(opened.len(), 1);
     assert_eq!(opened[0].project, data.project());
     assert!(
-        !data
-            .project_contexts
-            .discover_due_projects()
-            .await
-            .contains(&secondary_project),
-        "observing a missing root in Project Home does not claim scheduler admission is paused"
-    );
-
-    assert!(
         data.project_contexts
             .ensure(secondary_project)
             .await
@@ -100,12 +91,11 @@ async fn project_home_retries_missing_and_unavailable_roots_before_recovery() {
         fs::canonicalize(recovered_root).expect("recovered root resolves"),
         fs::canonicalize(&secondary_root).expect("restored fixture root resolves")
     );
-    assert!(
-        !data
-            .project_contexts
-            .discover_due_projects()
-            .await
-            .contains(&secondary_project),
+    assert_eq!(
+        data.project_contexts
+            .recovery_issue(secondary_project)
+            .await,
+        None,
         "successful context opening and startup reconciliation clear the scheduler pause"
     );
     let reconciled = secondary

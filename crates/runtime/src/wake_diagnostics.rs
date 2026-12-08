@@ -8,18 +8,9 @@ pub enum Severity {
 }
 
 /// Logs a bounded error category instead of formatting a Runtime or Store source chain.
-pub fn report_runtime_error(
-    severity: Severity,
-    project: Option<ProjectId>,
-    operation: &'static str,
-    error: &RuntimeError,
-) {
-    report_runtime_error_details(severity, project, operation, None, error, None, None);
-}
-
 pub(crate) fn report_wake_retry(
     severity: Severity,
-    project: ProjectId,
+    project: Option<ProjectId>,
     wake: WakeId,
     operation: &'static str,
     error: &RuntimeError,
@@ -27,7 +18,7 @@ pub(crate) fn report_wake_retry(
 ) {
     report_runtime_error_details(
         severity,
-        Some(project),
+        project,
         operation,
         Some(wake),
         error,
@@ -37,14 +28,14 @@ pub(crate) fn report_wake_retry(
 }
 
 pub(crate) fn report_wake_retry_persist_failed(
-    project: ProjectId,
+    project: Option<ProjectId>,
     wake: WakeId,
     error: &RuntimeError,
     secondary_error: &RuntimeError,
 ) {
     report_runtime_error_details(
         Severity::Error,
-        Some(project),
+        project,
         "wake_retry_persist_failed",
         Some(wake),
         error,
@@ -154,7 +145,12 @@ mod tests {
         ));
 
         tracing::subscriber::with_default(subscriber, || {
-            report_wake_retry_persist_failed(project, WakeId::new(), &error, &secondary_error);
+            report_wake_retry_persist_failed(
+                Some(project),
+                WakeId::new(),
+                &error,
+                &secondary_error,
+            );
         });
 
         let output = String::from_utf8(writer.0.lock().unwrap().clone()).unwrap();
