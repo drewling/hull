@@ -221,6 +221,10 @@ impl SettingsView {
         }
     }
 
+    pub(crate) fn add_mcp_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mcp.update(cx, |mcp, cx| mcp.open_editor(window, cx));
+    }
+
     pub(crate) fn set_appearance(
         &mut self,
         appearance: Option<gpui::WindowAppearance>,

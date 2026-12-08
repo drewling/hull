@@ -31,6 +31,25 @@ pub enum PaletteCommandId {
     OpenRoutines,
     OpenUserModel,
     NewWork,
+    SetAppearance(AppearanceChoice),
+    AddMcpServer,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum AppearanceChoice {
+    System,
+    Light,
+    Dark,
+}
+
+impl AppearanceChoice {
+    pub(crate) fn window_appearance(self) -> Option<gpui::WindowAppearance> {
+        match self {
+            Self::System => None,
+            Self::Light => Some(gpui::WindowAppearance::Light),
+            Self::Dark => Some(gpui::WindowAppearance::Dark),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -538,16 +557,22 @@ fn palette_project_actions(
 }
 
 fn settings_palette_actions() -> Vec<PaletteResult> {
-    let page = |command, label: &str, detail: &str, keywords: &[&str]| {
+    let entry = |group: &str, command, label: &str, detail: &str, keywords: &[&str]| {
         PaletteResult::new(
             PaletteResultId::Command(command),
-            "Navigation",
+            group,
             label.to_owned(),
             detail.to_owned(),
             keywords,
             None,
             Availability::Available,
         )
+    };
+    let page = |command, label: &str, detail: &str, keywords: &[&str]| {
+        entry("Navigation", command, label, detail, keywords)
+    };
+    let action = |command, label: &str, detail: &str, keywords: &[&str]| {
+        entry("Settings", command, label, detail, keywords)
     };
     vec![
         PaletteResult::new(
@@ -613,6 +638,30 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
             "Settings: Appearance",
             "Theme and display options",
             &["settings", "appearance", "theme", "dark", "light"],
+        ),
+        action(
+            PaletteCommandId::SetAppearance(AppearanceChoice::Light),
+            "Appearance: Light",
+            "Use the light theme",
+            &["appearance", "theme", "light", "mode"],
+        ),
+        action(
+            PaletteCommandId::SetAppearance(AppearanceChoice::Dark),
+            "Appearance: Dark",
+            "Use the dark theme",
+            &["appearance", "theme", "dark", "mode", "night"],
+        ),
+        action(
+            PaletteCommandId::SetAppearance(AppearanceChoice::System),
+            "Appearance: Match System",
+            "Follow the macOS appearance",
+            &["appearance", "theme", "system", "auto", "mode"],
+        ),
+        action(
+            PaletteCommandId::AddMcpServer,
+            "Add MCP Server",
+            "Connect a stdio or Streamable HTTP server",
+            &["mcp", "server", "add", "connector", "tools"],
         ),
     ]
 }

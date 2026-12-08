@@ -132,7 +132,11 @@ impl McpSettingsView {
         })
     }
 
-    pub(super) fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::settings_view) fn open_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(cwd) = self
             .data
             .as_ref()
