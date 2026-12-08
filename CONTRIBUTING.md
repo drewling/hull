@@ -29,7 +29,7 @@ Keep each pull request to one focused change and fill in the template, including
 ```sh
 cargo run --release -p hull-app          # the app
 cargo build --release -p hull-cli        # the hull CLI
-scripts/pre-push                         # formatting and whitespace
+scripts/pre-push                         # formatting, whitespace and changed design assets
 cargo nextest run -p hull-<crate>        # focused tests
 ```
 
