@@ -122,6 +122,18 @@ flowchart LR
     Inbox -->|your choices| Model[User model]
 ```
 
+### How light it is
+
+Measured on an Apple M5 with 24 GB, macOS 27.2, at commit `633e4e3c3` (alpha 7 plus later changes) in release builds, with a machine load average of 1.65 at the start. Reproduce with `scripts/ui-capture/dev.sh build` then `scripts/measure-seats --app`.
+
+| Seats | App idle memory | App idle CPU | Runtime memory, seats idle | Runtime CPU per seat while working | Runtime peak memory while working |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 117.5 MB | 0.03% | 13.5 MB | 0.23 s | 28.3 MB |
+| 5 | 117.3 MB | 0.03% | 13.6 MB | 0.74 s | 113.4 MB |
+| 20 | 117.5 MB | 0.03% | 13.9 MB | 1.15 s | 574.8 MB |
+
+The app columns are the signed Dev `hull-app` opening a scratch store with that many seats, 30 seconds after a 15 second settle. The runtime columns run one Runtime with that many seats and a scripted provider that never waits: each seat makes 600 `project.read_file` calls in one run, so the work figures show Hull's own cost per turn with a growing transcript, not model latency or a real workload. The app was not driving seats in these runs. Memory is resident size from `ps`; CPU is process CPU time over the window. We have not measured other agent apps, so there is no comparison here.
+
 ## Why Hull
 
 Agent teams work best with a clear structure: missions and slices, a lead you can think out loud with before anything reaches the team, and a team picked for each project. Good orchestration matters more than a heavy harness, so Hull puts that structure in one small Rust app instead of another TypeScript and Node stack.

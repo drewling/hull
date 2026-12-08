@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Measure Hull's memory and CPU at 1, 5 and 20 seats on a release build.
+
+  scripts/measure-seats            print a table (also as JSON with --json)
+  scripts/measure-seats --check    fail if memory or idle CPU exceeds scripts/measure-seats.baseline.json
+  scripts/measure-seats --app      also open the seeded store in the signed Dev hull-app and sample it
+
+The runtime rows run one Runtime with N seats against a scripted provider that never waits, so the
+work phase is Hull's own cost per turn, not model latency. The app rows launch hull-app on a scratch
+data directory; they open a real window. Nothing touches Application Support/Hull.
+Build the app first with scripts/ui-capture/dev.sh build.
+"""
+import argparse, json, os, platform, shutil, signal, statistics, subprocess, sys, tempfile, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TARGET = Path(os.environ.get("HULL_DEV_TARGET", Path.home() / ".hull-targets.noindex/dev-branch"))
+BASELINE = ROOT / "scripts/measure-seats.baseline.json"
+OWNER = (Path.home() / "Library/Application Support/Hull").resolve()
+
+
+def sample(pid):
+    """Returns (rss MB, cpu seconds) or None once the process is gone."""
+    out = subprocess.run(["ps", "-o", "rss=,time=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
+    if len(out) != 2:
+        return None
+    minutes, seconds = out[1].split(":")
+    return int(out[0]) / 1024, int(minutes) * 60 + float(seconds)
+
+
+def window(samples, start, end):
+    """Peak and median RSS plus CPU percent between two timestamps."""
+    inside = [s for s in samples if start <= s[0] <= end]
+    if len(inside) < 2:
+        return None
+    wall = inside[-1][0] - inside[0][0]
+    return {
+        "rss_mb": round(statistics.median(s[1] for s in inside), 1),
+        "peak_rss_mb": round(max(s[1] for s in inside), 1),
+        "cpu_percent": round(100 * (inside[-1][2] - inside[0][2]) / wall, 2),
+        "cpu_seconds": round(inside[-1][2] - inside[0][2], 2),
+        "wall_seconds": round(wall, 1),
+    }
+
+
+def measure_runtime(binary, seats, idle, rounds, scratch):
+    proc = subprocess.Popen([binary, scratch, str(seats), str(idle), str(rounds)], stdout=subprocess.PIPE, text=True)
+    marks, samples = {}, []
+    import threading
+
+    def reader():
+        for line in proc.stdout:
+            if line.startswith("PHASE "):
+                marks[line.split()[1]] = time.monotonic()
+
+    threading.Thread(target=reader, daemon=True).start()
+    while proc.poll() is None:
+        if (s := sample(proc.pid)) is not None:
+            samples.append((time.monotonic(), *s))
+        time.sleep(0.1)
+    if proc.returncode != 0 or "done" not in marks:
+        sys.exit(f"measure_seats failed for {seats} seats")
+    settle = (marks["work"] - marks["idle"]) * 0.3
+    return {"idle": window(samples, marks["idle"] + settle, marks["work"]), "work": window(samples, marks["work"], marks["done"])}
+
+
+def measure_app(app, seats, binary, settle, duration, scratch):
+    subprocess.run([binary, scratch, str(seats), "0", "0", "seed-only"], check=True)
+    # A private copy keeps other agents' name-based `pkill hull-app` from ending the measurement.
+    private = f"{scratch}/hull-measure"
+    shutil.copy2(app, private)
+    # Launched directly as a child, the app received SIGTERM within a second on this machine. Started
+    # detached (parent pid 1), as Finder does, it runs normally; so start it through a shell and
+    # find it by its private path.
+    subprocess.run(["sh", "-c", '"$0" --data-dir "$1" >/dev/null 2>&1 &', private, f"{scratch}/data"], check=True)
+    time.sleep(1)
+    pids = subprocess.run(["pgrep", "-f", private], capture_output=True, text=True).stdout.split()
+    if len(pids) != 1:
+        sys.exit(f"could not find the launched hull-app for {seats} seats")
+    pid = int(pids[0])
+    try:
+        time.sleep(settle)
+        start = time.monotonic()
+        samples = []
+        while time.monotonic() - start < duration:
+            if (s := sample(pid)) is None:
+                sys.exit(f"hull-app exited while idle with {seats} seats")
+            samples.append((time.monotonic(), *s))
+            time.sleep(0.1)
+        return window(samples, start, time.monotonic())
+    finally:
+        os.kill(pid, signal.SIGTERM)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--seats", default="1,5,20")
+    parser.add_argument("--idle", type=int, default=20, help="idle seconds per runtime run")
+    parser.add_argument("--rounds", type=int, default=600, help="tool calls per seat in the work phase")
+    parser.add_argument("--app", action="store_true", help="also sample the signed Dev hull-app")
+    parser.add_argument("--app-settle", type=int, default=15)
+    parser.add_argument("--app-seconds", type=int, default=30)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--write-baseline", action="store_true")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    counts = [int(n) for n in args.seats.split(",")]
+
+    env = {**os.environ, "CARGO_TARGET_DIR": str(TARGET)}
+    subprocess.run(["cargo", "build", "--release", "-p", "hull-runtime", "--example", "measure_seats"], cwd=ROOT, env=env, check=True)
+    binary = str(TARGET / "release/examples/measure_seats")
+    app = str(TARGET / "signed/hull-app")
+    if args.app and not Path(app).exists():
+        sys.exit("run scripts/ui-capture/dev.sh build first")
+
+    rows = {}
+    for seats in counts:
+        with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
+            assert OWNER not in Path(scratch).resolve().parents and Path(scratch).resolve() != OWNER
+            row = {"runtime": measure_runtime(binary, seats, args.idle, args.rounds, scratch)}
+        if args.app:
+            with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
+                row["app_idle"] = measure_app(app, seats, binary, args.app_settle, args.app_seconds, scratch)
+        rows[str(seats)] = row
+
+    def run(*cmd):
+        return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
+
+    report = {
+        "machine": f"{run('sysctl', '-n', 'machdep.cpu.brand_string')}, {int(run('sysctl', '-n', 'hw.memsize')) // 2**30} GB, macOS {platform.mac_ver()[0]}",
+        "commit": run("git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"),
+        "load_average_at_start": run("sysctl", "-n", "vm.loadavg").strip("{} "),
+        "idle_seconds": args.idle,
+        "tool_calls_per_seat": args.rounds,
+        "seats": rows,
+    }
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"{report['machine']} | commit {report['commit']} | load {report['load_average_at_start']}")
+        print("seats | idle MB | idle CPU% | work peak MB | work CPU% | work s | CPU s/seat" + (" | app idle MB | app idle CPU%" if args.app else ""))
+        for seats, row in rows.items():
+            i, w = row["runtime"]["idle"], row["runtime"]["work"]
+            line = f"{seats:>5} | {i['rss_mb']:>7} | {i['cpu_percent']:>9} | {w['peak_rss_mb']:>12} | {w['cpu_percent']:>9} | {w['wall_seconds']:>6} | {round(w['cpu_seconds'] / int(seats), 2):>10}"
+            if args.app:
+                a = row["app_idle"]
+                line += f" | {a['rss_mb']:>11} | {a['cpu_percent']:>13}"
+            print(line)
+
+    if args.write_baseline:
+        BASELINE.write_text(json.dumps({s: {"idle_mb": r["runtime"]["idle"]["rss_mb"], "work_peak_mb": r["runtime"]["work"]["peak_rss_mb"]} for s, r in rows.items()}, indent=2) + "\n")
+    if args.check:
+        base = json.loads(BASELINE.read_text())
+        failed = False
+        for seats, row in rows.items():
+            i, w = row["runtime"]["idle"], row["runtime"]["work"]
+            limits = base.get(seats)
+            if limits is None:
+                continue
+            for name, value, limit in (("idle MB", i["rss_mb"], limits["idle_mb"] * 1.25), ("work peak MB", w["peak_rss_mb"], limits["work_peak_mb"] * 2), ("idle CPU%", i["cpu_percent"], 1.0)):
+                if value > limit:
+                    failed = True
+                    print(f"FAIL {seats} seats: {name} {value} > {round(limit, 2)}", file=sys.stderr)
+        sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
