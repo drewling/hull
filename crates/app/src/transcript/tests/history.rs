@@ -280,76 +280,105 @@ fn send_host_history_with_provider(
 }
 
 #[gpui::test]
-fn revealing_a_handoff_loads_its_older_run(test_cx: &mut gpui::TestAppContext) {
+async fn revealing_a_handoff_loads_all_older_runs_through_history_callbacks(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use hull_runtime::{
+        DeliverSeatMessageInput, RouteId, SeatMessageExecution,
+        testing::{ScriptedProvider, text_turn},
+    };
+    test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let (_executor, host) = open_seeded_host_history(root.path());
-    let target = SeatViewTarget {
-        project: None,
-        seat: SeatId::HULL_LEAD,
-    };
-    let (view, window) = mount_host_history(test_cx, host, target);
-    let (newer, older, task) = (RunId::new(), RunId::new(), TaskId::new());
-    let prompt = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Review the handoff".into(),
-        }],
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = executor.block_on(crate::runtime_data::test_support::scripted_host_runtime(
+        root.path(),
+        std::sync::Arc::new(ScriptedProvider::new(vec![
+            text_turn("old"),
+            text_turn("middle"),
+            text_turn("new"),
+        ])),
+    ));
+    let (project, seat, tasks) = (
+        ProjectId::new(),
+        SeatId::new(),
+        [TaskId::new(), TaskId::new(), TaskId::new()],
     );
-    window.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.load_task = None;
-            view.history_load_state = TranscriptHistoryLoadState::Loaded;
-            view.run_descriptors = vec![
-                hull_runtime::SeatTranscriptRun {
-                    run: newer,
-                    state: None,
-                    task: None,
-                    user_messages: vec![],
-                },
-                hull_runtime::SeatTranscriptRun {
-                    run: older,
-                    state: None,
-                    task: Some(task),
-                    user_messages: vec![prompt.clone()],
-                },
-            ];
-            view.loaded_runs.clear();
-            view.rows.clear();
-            view.loaded_runs.push(super::super::LoadedTranscriptRun {
-                metadata: view.run_descriptors[0].clone(),
-                descriptor_index: 0,
-                next_cursor: None,
-                fragment_cursor: None,
-                fragment_assembly: None,
-                page_load_state: TranscriptPageLoadState::Loaded,
-            });
-            view.recalculate_loaded_run_count();
-            view.reveal_prompt(task, cx);
-            assert!(
-                view.loaded_runs
-                    .iter()
-                    .any(|loaded| loaded.metadata.run == older)
-            );
-            view.accept_content_page(
-                older,
-                None,
-                hull_core::TranscriptPage {
-                    project: None,
-                    run: older,
-                    high_water_sequence: None,
-                    blocks: vec![],
-                    fragment: None,
-                    next_cursor: None,
-                },
-                cx,
-            )
+    let snapshot = executor.block_on(async {
+        runtime
+            .create_project(project, "History".into(), root.path().into())
+            .await
             .unwrap();
-            view.reveal_pending_prompt(cx);
-            assert!(view.pending_reveal.is_none());
-        });
+        runtime
+            .create_seat(project, seat, "Reviewer".into(), "reviewer".into())
+            .await
+            .unwrap();
+        for (index, task) in tasks.into_iter().enumerate() {
+            let message = Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: format!("Prompt {index}"),
+                }],
+            );
+            let input = runtime
+                .write_task_execution_input_artifact(project, task, vec![message.clone()])
+                .await
+                .unwrap();
+            runtime
+                .create_task_with_input(project, task, format!("Task {index}"), seat, input)
+                .await
+                .unwrap();
+            let handle = runtime
+                .send_to_seat_with_cancellation(
+                    DeliverSeatMessageInput {
+                        seat,
+                        message,
+                        execution: SeatMessageExecution {
+                            run: RunId::new(),
+                            work: Some((hull_core::Scope::of_project(project), task)),
+                            route: RouteId::from("host-wake-test"),
+                            max_output_tokens: None,
+                        },
+                    },
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            handle.completion.await.unwrap().unwrap();
+        }
+        runtime
+            .seat_view_snapshot(project, 10)
+            .await
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|item| item.seat == seat)
+            .unwrap()
     });
+    let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "History");
+    let host = data.host_data();
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(host, target, "Reviewer".into(), Some(&snapshot), window, cx)
+    });
+    window
+        .condition(&view, |view, _| view.run_descriptors.len() == 3)
+        .await;
+    window.update(|_, cx| view.update(cx, |view, cx| view.reveal_prompt(tasks[0], cx)));
+    window
+        .condition(&view, |view, _| {
+            view.pending_reveal.is_none()
+                && view.loaded_runs.len() == 3
+                && view
+                    .rows
+                    .iter()
+                    .any(|row| message_text(row.message()) == "Prompt 0")
+        })
+        .await;
 }
 
 #[gpui::test]

@@ -601,6 +601,7 @@ impl AppShell {
         }) && let Some(host) = self.host_runtime_data()
         {
             let window_handle = self.window_handle;
+            let destination = self.destination;
             let runtime = host.runtime.clone();
             let resolve = host
                 .executor()
@@ -612,18 +613,21 @@ impl AppShell {
                     .and_then(|result| result.map_err(|error| error.to_string()));
                 cx.update_window(window_handle, move |_, window, cx| {
                     this.update(cx, |shell, cx| {
-                        if shell.handoff_return.as_ref().is_none_or(|handoff| {
-                            handoff.opened
-                                != SeatViewTarget {
-                                    project: None,
-                                    seat,
-                                }
-                        }) {
+                        let Some(handoff) = (shell.destination == destination)
+                            .then_some(())
+                            .and(shell.handoff_return.as_mut())
+                            .filter(|handoff| {
+                                handoff.opened
+                                    == SeatViewTarget {
+                                        project: None,
+                                        seat,
+                                    }
+                            })
+                        else {
                             return;
-                        }
+                        };
                         match project {
                             Ok(Some(project)) => {
-                                let handoff = shell.handoff_return.as_mut().unwrap();
                                 handoff.opened.project = Some(project);
                                 shell.open_requesting_seat(Some(project), seat, window, cx);
                             }
