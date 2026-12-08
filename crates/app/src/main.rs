@@ -61,7 +61,7 @@ use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
 use shell::AppShell;
 
-actions!(hull_app, [ShowAbout, CheckForUpdates, Quit]);
+actions!(hull_app, [ShowAbout, CheckForUpdates, InstallCli, Quit]);
 
 /// Release tag the release workflow bakes in; a development build has none and never updates.
 const RELEASE_VERSION: Option<&str> = option_env!("HULL_VERSION");
@@ -391,6 +391,7 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     )]);
     cx.on_action(show_about);
     cx.on_action(check_for_updates);
+    cx.on_action(install_cli);
     cx.on_action(quit);
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     cx.set_menus(vec![Menu {
@@ -416,9 +417,13 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
 const ABOUT_WINDOW_SIZE: (f32, f32) = (440.0, 520.0);
 
 fn show_about(_: &ShowAbout, cx: &mut App) {
+    open_about(cx);
+}
+
+fn open_about(cx: &mut App) -> Option<gpui::WindowHandle<AboutWindow>> {
     let about_size = size(px(ABOUT_WINDOW_SIZE.0), px(ABOUT_WINDOW_SIZE.1));
     let bounds = Bounds::centered(None, about_size, cx);
-    if let Err(error) = cx.open_window(
+    cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -432,8 +437,14 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
             install_quit_guard(window, cx);
             cx.new(AboutWindow::new)
         },
-    ) {
-        tracing::error!(%error, "failed to open About Hull window");
+    )
+    .inspect_err(|error| tracing::error!(%error, "failed to open About Hull window"))
+    .ok()
+}
+
+fn install_cli(_: &InstallCli, cx: &mut App) {
+    if let Some(about) = open_about(cx) {
+        about.update(cx, |about, _, cx| about.install_cli(cx)).ok();
     }
 }
 

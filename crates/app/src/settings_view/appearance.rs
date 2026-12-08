@@ -71,6 +71,20 @@ impl SettingsView {
         );
     }
 
+    /// Applies and saves the appearance, offering Retry when saving fails. Settings and the
+    /// command palette both choose through here.
+    pub(crate) fn choose_appearance(
+        &mut self,
+        appearance: Option<WindowAppearance>,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.appearance = appearance;
+        cx.emit(SettingsEvent::AppearanceChanged(appearance));
+        self.save_appearance(window, cx);
+        cx.notify();
+    }
+
     fn appearance_select(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = self.appearance;
         let label = match selected {
@@ -99,10 +113,7 @@ impl SettingsView {
                                 .on_click(move |_, window, cx| {
                                     weak.update(cx, |view, cx| {
                                         if view.page == SettingsPage::Appearance {
-                                            view.appearance = appearance;
-                                            cx.emit(SettingsEvent::AppearanceChanged(appearance));
-                                            view.save_appearance(window, cx);
-                                            cx.notify();
+                                            view.choose_appearance(appearance, window, cx);
                                         }
                                     })
                                     .ok();
@@ -187,5 +198,41 @@ impl SettingsView {
                     .child(contrast),
             );
         settings_section("Appearance", "Choose how Hull looks.", None, content, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn choosing_appearance_applies_it_and_offers_retry_when_saving_fails(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::theme::init_test_app);
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("not-a-folder");
+        std::fs::write(&blocked, b"").unwrap();
+        cx.update(|cx| {
+            cx.set_global(crate::voice_preferences::VoicePreferences::load(Some(
+                &blocked,
+            )));
+        });
+        let (settings, window) = cx.add_window_view(SettingsView::new);
+        let emitted = std::rc::Rc::new(std::cell::Cell::new(None));
+        let seen = emitted.clone();
+        window.update(|window, cx| {
+            cx.subscribe(&settings, move |_, event, _| {
+                if let SettingsEvent::AppearanceChanged(appearance) = event {
+                    seen.set(Some(*appearance));
+                }
+            })
+            .detach();
+            settings.update(cx, |view, cx| {
+                view.choose_appearance(Some(WindowAppearance::Dark), window, cx);
+            });
+            assert!(settings.read(cx).appearance_failure.is_some());
+        });
+        assert_eq!(emitted.get(), Some(Some(WindowAppearance::Dark)));
     }
 }

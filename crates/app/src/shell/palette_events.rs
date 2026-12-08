@@ -226,30 +226,22 @@ impl AppShell {
             }
             PaletteResultId::Command(PaletteCommandId::SetAppearance(choice)) => {
                 self.close_palette(window, cx);
-                let appearance = choice.window_appearance();
-                self.ui.appearance_override = appearance;
-                self.apply_theme(cx);
-                if let Some(settings) = &self.settings_view {
-                    settings.update(cx, |settings, cx| settings.set_appearance(appearance, cx));
+                self.ensure_settings_view(window, cx);
+                if let Some(settings) = self.settings_view.clone() {
+                    settings.update(cx, |settings, cx| {
+                        settings.choose_appearance(choice.window_appearance(), window, cx);
+                    });
                 }
-                if cx
-                    .global_mut::<crate::voice_preferences::VoicePreferences>()
-                    .set_appearance(appearance)
-                    .is_err()
-                {
-                    Self::show_seat_notice("Couldn’t save appearance.", window, cx);
-                }
-                cx.notify();
             }
             PaletteResultId::Command(
                 command @ (PaletteCommandId::CheckForUpdates | PaletteCommandId::InstallCli),
             ) => {
                 self.close_palette(window, cx);
-                // Both live in the About window, where the result stays visible.
+                // Both run in the About window, where the result stays visible.
                 if command == PaletteCommandId::CheckForUpdates {
                     window.dispatch_action(Box::new(crate::CheckForUpdates), cx);
                 } else {
-                    window.dispatch_action(Box::new(crate::ShowAbout), cx);
+                    window.dispatch_action(Box::new(crate::InstallCli), cx);
                 }
             }
             PaletteResultId::Command(PaletteCommandId::AddMcpServer) => {

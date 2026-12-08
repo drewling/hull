@@ -355,6 +355,25 @@ impl AppShell {
         }
     }
 
+    /// Creates the settings view on first use, so palette commands can run its operations
+    /// without opening Settings.
+    pub(super) fn ensure_settings_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_view.is_some() {
+            return;
+        }
+        let view = cx.new(|cx| crate::settings_view::SettingsView::new(window, cx));
+        self.settings_subscription =
+            Some(
+                cx.subscribe_in(&view, window, |shell, _, event, window, cx| {
+                    shell.handle_settings_event(event, window, cx);
+                }),
+            );
+        view.update(cx, |view, cx| {
+            view.set_appearance(self.ui.appearance_override, cx)
+        });
+        self.settings_view = Some(view);
+    }
+
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let opening = self.destination != AppDestination::Settings;
         if opening {
@@ -369,16 +388,7 @@ impl AppShell {
             .as_ref()
             .map(|host| host.data())
             .or_else(|| self.runtime_data.clone().map(|data| data.host_data()));
-        if self.settings_view.is_none() {
-            let view = cx.new(|cx| crate::settings_view::SettingsView::new(window, cx));
-            self.settings_subscription =
-                Some(
-                    cx.subscribe_in(&view, window, |shell, _, event, window, cx| {
-                        shell.handle_settings_event(event, window, cx);
-                    }),
-                );
-            self.settings_view = Some(view);
-        }
+        self.ensure_settings_view(window, cx);
         self.set_destination(AppDestination::Settings, cx);
         self.selected_index = None;
         if !opening && self.destination_write_failed.is_some() {
