@@ -192,6 +192,85 @@ impl Runtime {
         }
     }
 
+    /// Stops a project's whole team: drops every message waiting for its seats, including saved
+    /// ones that would otherwise be delivered after a relaunch, and cancels every active run.
+    /// Cancelled runs end as Cancelled and nothing starts again until someone sends a new message.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down or a cancellation cannot be persisted.
+    pub async fn stop_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
+        self.stop_project_seats(project, None).await
+    }
+
+    /// Stops one project seat the way [`Runtime::stop_project`] stops a team, so its next waiting
+    /// message does not start in place of the cancelled run.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down or a cancellation cannot be persisted.
+    pub async fn stop_seat(&self, project: ProjectId, seat: SeatId) -> Result<(), RuntimeError> {
+        self.stop_project_seats(project, Some(seat)).await
+    }
+
+    async fn stop_project_seats(
+        &self,
+        project: ProjectId,
+        seat: Option<SeatId>,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let matches = |run_project: Option<ProjectId>, owner: SeatId| {
+            run_project == Some(project) && seat.is_none_or(|seat| seat == owner)
+        };
+        // A run cancelled in one pass may already have sent a message that starts another seat,
+        // so repeat until a pass finds nothing left to stop.
+        loop {
+            let stopped = self
+                .store_change(Some(project), None, move |store| {
+                    store.stop_pending_seat_work(project, seat)
+                })
+                .await?;
+            let mut dropped = Vec::new();
+            {
+                let mut queues = self
+                    .inner
+                    .queued_seat_messages
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                for (key, queue) in queues.iter_mut() {
+                    if matches(key.0, key.1) {
+                        dropped.extend(queue.messages.drain(..));
+                        // The queue's worker removes the empty queue once the seat is idle.
+                        queue.changed.notify_one();
+                    }
+                }
+            }
+            let dropped_count = dropped.len();
+            for queued in dropped {
+                drop(queued.started.send(Err(RuntimeError::RunNotActive)));
+                drop(queued.completion.send(Err(RuntimeError::RunNotActive)));
+            }
+            let active = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .iter()
+                .filter(|(_, run)| matches(run.project, run.owner))
+                .map(|(run, _)| *run)
+                .collect::<Vec<_>>();
+            for result in
+                futures_util::future::join_all(active.iter().map(|run| self.cancel(*run))).await
+            {
+                match result {
+                    Ok(()) | Err(RuntimeError::RunNotActive) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            if stopped == 0 && dropped_count == 0 && active.is_empty() {
+                return Ok(());
+            }
+        }
+    }
+
     async fn deliver_seat_message_inner(
         &self,
         mut input: DeliverSeatMessageInput,

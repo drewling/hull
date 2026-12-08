@@ -31,6 +31,7 @@ mod send_message_self;
 mod shared_todo;
 mod shell_output;
 mod skill_management;
+mod stop_team;
 mod task_result_pages;
 mod user_profile;
 mod user_profile_limits;
