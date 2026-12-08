@@ -57,6 +57,8 @@ pub(super) fn parse_decision_notification_tag(
     ))
 }
 
+type PendingRetry = Option<(ProjectSelection, Task<()>)>;
+
 impl AppShell {
     pub(super) fn retry_project_metadata(
         &mut self,
@@ -121,7 +123,7 @@ impl AppShell {
         &mut self,
         (selection, failed_read, destination): (ProjectSelection, ProjectSelection, AppDestination),
         section: fn(&mut ProjectHomeModel) -> (&mut ProjectSelection, &mut ProjectHomeSection<T>),
-        task: fn(&mut Self) -> &mut Option<(ProjectSelection, Task<()>)>,
+        task: fn(&mut Self) -> &mut PendingRetry,
         load: impl FnOnce(RuntimeProjectData) -> F + 'static,
         apply: fn(&mut ProjectHomeModel, Result<R, ProjectLoadError>),
         cx: &mut Context<Self>,
