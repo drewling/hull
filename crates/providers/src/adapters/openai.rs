@@ -486,9 +486,11 @@ fn parse_openai_native_results(
     {
         return Err(ProviderError::Refused);
     }
-    let citations = openai_citations(value);
-    let mut results = Vec::new();
-    let mut seen_urls = BTreeSet::new();
+    let mut results = openai_citations(value, max_results);
+    let mut seen_urls = results
+        .iter()
+        .map(|result| result.url.clone())
+        .collect::<BTreeSet<_>>();
     for result in value
         .pointer("/output")
         .and_then(Value::as_array)
@@ -505,50 +507,45 @@ fn parse_openai_native_results(
         let Some(url) = result.get("url").and_then(Value::as_str) else {
             continue;
         };
-        let citation = citations.get(url);
+        let valid_url = url::Url::parse(url).is_ok_and(|parsed| {
+            matches!(parsed.scheme(), "http" | "https")
+                && parsed.host_str().is_some()
+                && parsed.username().is_empty()
+                && parsed.password().is_none()
+        });
+        if !valid_url {
+            continue;
+        }
         let title = result
             .get("title")
             .and_then(Value::as_str)
-            .or_else(|| citation.map(|(title, _)| title.as_str()));
-        let Some(title) = title.filter(|title| !title.trim().is_empty()) else {
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or(url);
+        if !seen_urls.insert(url.to_owned()) {
             continue;
-        };
+        }
         let snippet = result
             .get("snippet")
             .or_else(|| result.get("description"))
             .and_then(Value::as_str)
             .filter(|snippet| !snippet.trim().is_empty())
             .map(str::to_owned)
-            .or_else(|| {
-                citation
-                    .and_then(|(_, summary)| summary.as_deref())
-                    .map(|summary| format!("AI-generated summary: {summary}"))
-            })
             .unwrap_or_default();
-        seen_urls.insert(url.to_owned());
         results.push(ProviderSearchResult {
             title: title.to_owned(),
             url: url.to_owned(),
             snippet,
         });
-    }
-    for (url, (title, summary)) in citations {
-        if seen_urls.insert(url.clone()) {
-            results.push(ProviderSearchResult {
-                title,
-                url,
-                snippet: summary
-                    .map(|summary| format!("AI-generated summary: {summary}"))
-                    .unwrap_or_default(),
-            });
+        if results.len() == max_results {
+            break;
         }
     }
-    results.truncate(max_results);
     Ok(results)
 }
 
-fn openai_citations(value: &Value) -> BTreeMap<String, (String, Option<String>)> {
-    let mut citations: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
+fn openai_citations(value: &Value, max_results: usize) -> Vec<ProviderSearchResult> {
+    let mut citations = Vec::new();
+    let mut seen_urls = BTreeSet::new();
     for content in value
         .pointer("/output")
         .and_then(Value::as_array)
@@ -572,18 +569,27 @@ fn openai_citations(value: &Value) -> BTreeMap<String, (String, Option<String>)>
                 annotation.get("type").and_then(Value::as_str) == Some("url_citation")
             })
         {
-            let (Some(url), Some(title), Some(start), Some(end)) = (
+            let (Some(url), Some(title)) = (
                 annotation.get("url").and_then(Value::as_str),
                 annotation.get("title").and_then(Value::as_str),
-                annotation.get("start_index").and_then(Value::as_u64),
-                annotation.get("end_index").and_then(Value::as_u64),
             ) else {
                 continue;
             };
+            let valid_url = url::Url::parse(url).is_ok_and(|parsed| {
+                matches!(parsed.scheme(), "http" | "https")
+                    && parsed.host_str().is_some()
+                    && parsed.username().is_empty()
+                    && parsed.password().is_none()
+            });
+            if !valid_url {
+                continue;
+            }
             let excerpt = content
                 .get("text")
                 .and_then(Value::as_str)
                 .and_then(|text| {
+                    let start = annotation.get("start_index").and_then(Value::as_u64)?;
+                    let end = annotation.get("end_index").and_then(Value::as_u64)?;
                     let length = end.saturating_sub(start);
                     let (Ok(start), Ok(length)) = (usize::try_from(start), usize::try_from(length))
                     else {
@@ -592,14 +598,18 @@ fn openai_citations(value: &Value) -> BTreeMap<String, (String, Option<String>)>
                     let excerpt: String = text.chars().skip(start).take(length).collect();
                     (!excerpt.trim().is_empty()).then_some(excerpt)
                 });
-            citations
-                .entry(url.to_owned())
-                .and_modify(|(_, existing)| {
-                    if existing.is_none() {
-                        *existing = excerpt.clone();
-                    }
-                })
-                .or_insert_with(|| (title.to_owned(), excerpt));
+            if !title.trim().is_empty() && seen_urls.insert(url.to_owned()) {
+                citations.push(ProviderSearchResult {
+                    title: title.to_owned(),
+                    url: url.to_owned(),
+                    snippet: excerpt
+                        .map(|excerpt| format!("AI-generated summary: {excerpt}"))
+                        .unwrap_or_default(),
+                });
+                if citations.len() == max_results {
+                    return citations;
+                }
+            }
         }
     }
     citations
@@ -622,7 +632,7 @@ mod native_search_tests {
     }
 
     #[test]
-    fn native_sources_are_attributed_and_bounded() {
+    fn native_citations_precede_url_only_consulted_sources() {
         let response = json!({
             "output": [{
                 "type": "web_search_call",
@@ -641,10 +651,12 @@ mod native_search_tests {
 
         let results = parse_openai_native_results(&response, 2).unwrap();
 
-        assert_eq!(results.len(), 1);
+        assert_eq!(results.len(), 2);
         assert_eq!(results[0].title, "First");
         assert_eq!(results[0].url, "https://example.com/1");
         assert_eq!(results[0].snippet, "AI-generated summary: One summary");
+        assert_eq!(results[1].title, "https://example.com/2");
+        assert_eq!(results[1].snippet, "");
     }
 
     #[test]
@@ -653,7 +665,9 @@ mod native_search_tests {
             "output": [{
                 "type": "web_search_call",
                 "action": {"type": "search", "sources": [
-                    {"type": "url", "url": "https://example.com/source", "title": "Source"}
+                    {"type": "url", "url": "https://example.com/source"},
+                    {"type": "url", "url": "https://example.com/citation"},
+                    {"type": "url", "url": "https://example.com/source"}
                 ]}
             }, {
                 "type": "message",
@@ -669,13 +683,14 @@ mod native_search_tests {
             }]
         });
 
-        let results = parse_openai_native_results(&response, 2).unwrap();
+        let results = parse_openai_native_results(&response, 3).unwrap();
 
         assert_eq!(results.len(), 2);
-        assert_eq!(results[0].url, "https://example.com/source");
+        assert_eq!(results[0].url, "https://example.com/citation");
+        assert_eq!(results[0].title, "Citation");
         assert_eq!(results[0].snippet, "");
-        assert_eq!(results[1].url, "https://example.com/citation");
-        assert_eq!(results[1].title, "Citation");
+        assert_eq!(results[1].url, "https://example.com/source");
+        assert_eq!(results[1].title, "https://example.com/source");
         assert_eq!(results[1].snippet, "");
     }
 }
