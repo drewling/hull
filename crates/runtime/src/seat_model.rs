@@ -294,27 +294,9 @@ impl Runtime {
         request: CatalogModelRequest,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let runtime = self.clone();
-        let data_dir = data_dir.to_path_buf();
-        let route = tokio::task::spawn_blocking(move || {
-            let _guard = runtime
-                .inner
-                .provider_config_writes
-                .lock()
-                .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
-            let route = crate::host_config::ensure_catalog_route(
-                &data_dir,
-                &request.source_route,
-                &request.model,
-            )
-            .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
-            runtime
-                .refresh_host_provider_routes_admitted(&data_dir)
-                .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
-            Ok::<_, RuntimeError>(route)
-        })
-        .await
-        .map_err(|_| RuntimeError::StoreWorkerFailed)??;
+        let route = self
+            .ensure_catalog_route_admitted(data_dir, request.source_route, request.model, None)
+            .await?;
         self.request_seat_model_change_admitted(
             request.project,
             request.seat,
@@ -323,6 +305,38 @@ impl Runtime {
             },
         )
         .await
+    }
+
+    /// Finds or adds the route for `model` on `source_route`'s credentials and reloads routes.
+    pub(crate) async fn ensure_catalog_route_admitted(
+        &self,
+        data_dir: &std::path::Path,
+        source_route: RouteId,
+        model: String,
+        effort: Option<String>,
+    ) -> Result<RouteId, RuntimeError> {
+        let runtime = self.clone();
+        let data_dir = data_dir.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let _guard = runtime
+                .inner
+                .provider_config_writes
+                .lock()
+                .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
+            let route = crate::host_config::ensure_catalog_route(
+                &data_dir,
+                &source_route,
+                &model,
+                effort.as_deref(),
+            )
+            .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
+            runtime
+                .refresh_host_provider_routes_admitted(&data_dir)
+                .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
+            Ok::<_, RuntimeError>(route)
+        })
+        .await
+        .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     /// Resolves the route a seat's next turn uses. A seat with no saved route is saved to the

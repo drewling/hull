@@ -109,6 +109,7 @@ fn project_seat_view(
     project: ProjectId,
     seat: SeatId,
     identity: (&str, Option<String>),
+    pod: Option<hull_core::SeatPod>,
     usage: UsageTotals,
 ) -> Result<SeatView, StoreError> {
     let (attention, current_run, current_task, route_label, execution, last_activity) =
@@ -117,7 +118,7 @@ fn project_seat_view(
     Ok(SeatView {
         project,
         seat,
-        pod: Err(ViewError::Unsupported),
+        pod,
         display_name: label,
         icon: identity.1,
         execution,
@@ -161,20 +162,32 @@ fn seat_view_snapshot_in_transaction(
         return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     let observed_at = Timestamp::now();
-    let mut statement = transaction
-        .prepare("SELECT id,name,icon FROM seats WHERE project_id=?1 ORDER BY created_at,id")?;
+    // Seats without a pod come first, then each pod's seats together in pod creation order.
+    let mut statement = transaction.prepare(
+        "SELECT seats.id,seats.name,seats.icon,pods.id,pods.name FROM seats LEFT JOIN pods ON pods.id=seats.pod_id
+         WHERE seats.project_id=?1 ORDER BY pods.id IS NOT NULL,pods.created_at,pods.id,seats.created_at,seats.id",
+    )?;
     let rows = statement.query_map([project.to_string()], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, Option<String>>(4)?,
         ))
     })?;
     let usage = crate::usage::usage_totals_in(transaction, project, UsageBy::Seat, None)?;
     let mut seats = Vec::with_capacity(seat_count);
     for row in rows {
-        let (seat_text, name, icon) = row?;
+        let (seat_text, name, icon, pod_id, pod_name) = row?;
         let seat = parse_id::<SeatId>(&seat_text)?;
+        let pod = match (pod_id, pod_name) {
+            (Some(id), Some(name)) => Some(hull_core::SeatPod {
+                id: parse_id(&id)?,
+                name: escape_c0_and_del(&name),
+            }),
+            _ => None,
+        };
         let totals = usage
             .iter()
             .find(|totals| totals.subject == UsageSubject::Seat(seat))
@@ -185,6 +198,7 @@ fn seat_view_snapshot_in_transaction(
             project,
             seat,
             (&name, icon),
+            pod,
             totals,
         )?);
     }

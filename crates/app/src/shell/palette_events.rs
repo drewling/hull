@@ -309,6 +309,10 @@ impl AppShell {
                 self.close_palette(window, cx);
                 self.open_lead_chat(window, cx);
             }
+            PaletteResultId::Command(PaletteCommandId::StopTeam) => {
+                self.close_palette(window, cx);
+                self.stop_team(window, cx);
+            }
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
                 self.select_next_seat_needing_you(keyboard_navigation, window, cx);
                 self.close_palette(window, cx);

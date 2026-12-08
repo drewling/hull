@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Main's dev build is shared; a local build defaults to the current worktree's isolated target.
+# Main's dev build (CI) lives in ~/.hull-target-dev; local branch builds share one dev-branch target.
 #
 #   dev.sh build                       rebuild the selected target's release binaries from the checkout's HEAD (-j4, signed with
 #                                      scripts/sign-dev, offscreen-capture on) and record its SHA.
@@ -11,26 +11,30 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-# The signed picture build is shared and separate from the shared check target.
-TARGET=${HULL_DEV_TARGET:-$HOME/.hull-target-dev}
+# Branch builds share one target so worktrees don't each grow their own; check the printed SHA.
+TARGET=${HULL_DEV_TARGET:-$HOME/.hull-targets.noindex/dev-branch}
 # Build and shot may run from different working directories; relative overrides belong to this worktree.
 case "$TARGET" in
   /*) ;;
   *) TARGET="$ROOT/$TARGET" ;;
 esac
 MODE=${1:-}
-if [[ ($MODE == shot || $MODE == recording) && ${HULL_SIGNED_PUBLISH_LOCK_HELD:-} != 1 ]]; then
-  exec python3 - "$TARGET/signed.publish.lock" "$HERE/dev.sh" "$@" <<'PYTHON'
+if [[ $MODE =~ ^(build|shot|recording)$ && ${HULL_DEV_LOCK_HELD:-} != 1 ]]; then
+  exec python3 - "$TARGET" "$HERE/dev.sh" "$@" <<'PYTHON'
 import fcntl
 import os
+from pathlib import Path
 import sys
 
-lock = open(sys.argv[1], "a")
-fcntl.flock(lock.fileno(), fcntl.LOCK_SH)
+target = Path(sys.argv[1])
+target.mkdir(parents=True, exist_ok=True)
+building = sys.argv[3] == "build"
+if building:
+    (target / ".hull-dev-target").touch(exist_ok=True)
+lock = (target / ("build.lock" if building else "signed.publish.lock")).open("a")
+fcntl.flock(lock, fcntl.LOCK_EX if building else fcntl.LOCK_SH)
 os.set_inheritable(lock.fileno(), True)
-environment = os.environ.copy()
-environment["HULL_SIGNED_PUBLISH_LOCK_HELD"] = "1"
-os.execvpe("bash", ["bash", sys.argv[2], *sys.argv[3:]], environment)
+os.execvpe("bash", ["bash", *sys.argv[2:]], {**os.environ, "HULL_DEV_LOCK_HELD": "1"})
 PYTHON
 fi
 
@@ -89,25 +93,32 @@ run_capture_seed() {
 case "${1:-}" in
 build)
   cd "$ROOT"
+  source_sha=$(git rev-parse --short HEAD)
+  scripts/prune-targets || true
   CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=4 \
     cargo build -j4 --release -p hull-cli -p hull-app \
       --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
-  generation=$(mktemp -d "$TARGET/.signed-candidate-$(git rev-parse --short HEAD).XXXXXX")
+  if [[ $(git rev-parse --short HEAD) != "$source_sha" ]]; then
+    echo "Checkout changed during the Dev build. Run dev.sh build again." >&2
+    exit 1
+  fi
+  generation=$(mktemp -d "$TARGET/.signed-candidate-$source_sha.XXXXXX")
   candidate=$generation
   trap 'rm -rf -- "$candidate"' EXIT
   cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$TARGET/debug/examples/capture_seed" "$generation/"
   "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull" "$generation/capture_seed"
   codesign --verify --strict "$generation/capture_seed"
-  git rev-parse --short HEAD >"$generation/hull-app.sha"
-  promotion=$(python3 - "$generation" "$TARGET/signed" "$ROOT" <<'PYTHON'
+  echo "$source_sha" >"$generation/hull-app.sha"
+  promotion=$(python3 - "$generation" "$TARGET/signed" "$ROOT" "${HULL_DEV_MONOTONIC:-}" <<'PYTHON'
 import fcntl, os, shutil, subprocess, sys
 from pathlib import Path
-generation, link, root = map(Path, sys.argv[1:])
+generation, link, root = map(Path, sys.argv[1:4])
+monotonic = sys.argv[4] == "1"
 with link.with_name("signed.publish.lock").open("a") as lock:
     fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
     previous = link.parent / os.readlink(link) if link.is_symlink() else None
-    if previous is not None:
+    if previous is not None and monotonic:
         current_sha = (previous / "hull-app.sha").read_text().strip()
         candidate_sha = (generation / "hull-app.sha").read_text().strip()
         result = subprocess.run(
@@ -164,6 +175,10 @@ shot|recording)
   elif (($#)); then
     echo "expected optional light|dark, WxH, then -- before app arguments" >&2
     exit 2
+  fi
+  if [[ -z ${HULL_DEV_TARGET:-} && $(cat "$STAMP" 2>/dev/null) != "$(git -C "$ROOT" rev-parse --short HEAD)" ]]; then
+    echo "Build this checkout with scripts/ui-capture/dev.sh build before capturing it." >&2
+    exit 1
   fi
   echo "binary $(cat "$STAMP" 2>/dev/null || echo unknown-sha) $(stat -f %Sm "$BIN")"
   if [[ $MODE == shot ]]; then

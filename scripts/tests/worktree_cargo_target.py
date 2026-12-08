@@ -106,9 +106,9 @@ with tempfile.TemporaryDirectory() as temporary:
     assert result.returncode == 73, result.stderr
     assert "intentional cargo stub stop" in result.stderr
     selected_target = target_record.read_text().strip()
-    expected_target = f"{home}/.hull-target-dev"
+    expected_target = f"{home}/.hull-targets.noindex/dev-branch"
     assert selected_target == expected_target, (
-        "dev.sh build uses the shared signed picture target, not the check target"
+        "a local dev.sh build uses the shared branch target, not main's dev app or the check target"
     )
 
 print("PASS worktree targets: shared default, explicit override, and lane entry points")

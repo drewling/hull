@@ -71,6 +71,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::project::create_mission_schema(),
         super::project::create_slice_schema(),
         super::project::rename_seat_schema(),
+        super::project::remove_seat_schema(),
         schema(
             "project.create_pod",
             serde_json::json!({
@@ -152,6 +153,7 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             | "project.create_mission"
             | "project.create_slice"
             | "project.rename_seat"
+            | "project.remove_seat"
     ) && original.arguments().get("project_id") != call.arguments().get("project_id")
     {
         return Some(tool_error(
@@ -159,7 +161,7 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             "A hook cannot change the selected project.",
         ));
     }
-    if call.name() == "project.rename_seat"
+    if matches!(call.name(), "project.rename_seat" | "project.remove_seat")
         && original.arguments().get("seat") != call.arguments().get("seat")
     {
         return Some(tool_error(
@@ -229,7 +231,8 @@ async fn execute(
         | "project.create_seat"
         | "project.create_mission"
         | "project.create_slice"
-        | "project.rename_seat" => {
+        | "project.rename_seat"
+        | "project.remove_seat" => {
             let target = match call.arguments().get("project_id") {
                 Some(value) => serde_json::from_value::<ProjectId>(value.clone()).ok(),
                 None => context.run.project(),
@@ -263,7 +266,18 @@ async fn execute(
                     crate::team_composition::create_seat(
                         runtime,
                         project,
+                        (context.run.project(), context.run.owner),
+                        context.run.run,
                         context.run.owner,
+                        call,
+                        cancellation,
+                    )
+                    .await
+                }
+                "project.remove_seat" => {
+                    crate::team_composition::remove_seat(
+                        runtime,
+                        project,
                         context.run.run,
                         context.run.owner,
                         call,

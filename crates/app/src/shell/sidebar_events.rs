@@ -38,6 +38,12 @@ impl AppShell {
                     cx,
                 );
             }
+            SidebarEvent::StopTeam(id) => {
+                // The menu only offers this for the open project; a stale menu does nothing.
+                if self.runtime_data.as_ref().map(|data| data.project()) == Some(*id) {
+                    self.stop_team(window, cx);
+                }
+            }
             SidebarEvent::OpenRoutines(id) => {
                 let current = self.runtime_data.as_ref().map(|data| data.project());
                 if current != Some(*id) {
@@ -349,6 +355,7 @@ impl AppShell {
                 .is_some_and(|view| view.read(cx).has_unread()),
             away: self.away.read(cx).footer_state(),
             command_busy: self.project_command_task.is_some(),
+            stop_team: self.stop_team_state(),
             notice: self
                 .project_notice
                 .clone()
@@ -356,7 +363,7 @@ impl AppShell {
             switcher_active: destination == AppDestination::Seats && self.selected_index.is_none(),
         };
         self.sidebar
-            .update(cx, |sidebar, _| sidebar.set_props(props));
+            .update(cx, |sidebar, cx| sidebar.set_props(props, cx));
     }
 }
 

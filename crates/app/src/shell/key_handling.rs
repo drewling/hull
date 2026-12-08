@@ -237,6 +237,19 @@ impl AppShell {
         }
         if cx
             .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::StopTeam, state))
+            && !event.is_held
+            && matches!(
+                self.stop_team_state(),
+                super::stop_team::StopTeamState::Ready(_)
+            )
+        {
+            self.stop_team(window, cx);
+            window.prevent_default();
+            return true;
+        }
+        if cx
+            .try_global::<KeymapState>()
             .is_some_and(|state| keymap::matches_state(event, ActionId::OpenSettings, state))
             && !event.is_held
         {

@@ -3,7 +3,6 @@ use hull_core::{
     AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatView, SeatViewSnapshot,
     Timestamp,
 };
-use std::collections::HashMap;
 
 #[cfg(test)]
 mod test_support;
@@ -80,17 +79,6 @@ impl SeatRoster {
             },
         }
     }
-}
-
-pub(crate) fn pod_labels(seats: &[SeatView]) -> HashMap<hull_core::PodId, String> {
-    let mut labels = HashMap::new();
-    for seat in seats {
-        if let Ok(Some(pod)) = seat.pod {
-            let next = format!("Pod {}", labels.len() + 1);
-            labels.entry(pod).or_insert(next);
-        }
-    }
-    labels
 }
 
 pub(crate) fn app_seat_status_for_view(seat: &SeatView) -> AppSeatStatus {

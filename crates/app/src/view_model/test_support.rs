@@ -52,7 +52,10 @@ fn realistic_fixture_seats() -> Vec<SeatView> {
         SeatView {
             project,
             seat,
-            pod: Ok(pod.map(|id| PodId::from_uuid(uuid::Uuid::from_u128(id)))),
+            pod: pod.map(|id| hull_core::SeatPod {
+                id: PodId::from_uuid(uuid::Uuid::from_u128(id)),
+                name: format!("Pod {id}"),
+            }),
             display_name: name.to_owned(),
             icon: None,
             execution: if running {

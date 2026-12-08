@@ -358,6 +358,48 @@ impl Store {
         })
     }
 
+    /// Drops undelivered messages to a project's seats, or to one seat when `seat` is given, and
+    /// cancels the tasks created to receive them, along with the still-pending `stopped_tasks` of
+    /// runs the caller cancelled. Pending wakes for those seats stop the way a cancelled wake
+    /// dispatch does. Nothing here starts again, even after a relaunch.
+    /// Returns how many messages and wakes were stopped.
+    ///
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn stop_pending_seat_work(
+        &self,
+        project: ProjectId,
+        seat: Option<SeatId>,
+        stopped_tasks: &[TaskId],
+    ) -> Result<usize, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            for task in stopped_tasks {
+                transaction.execute(
+                    "UPDATE tasks SET state='cancelled', revision=revision+1 WHERE id=?1 AND project_id=?2 AND state='pending'",
+                    params![task.to_string(), project.to_string()],
+                )?;
+            }
+            let seats = "SELECT id FROM seats WHERE project_id=?1 AND (?2 IS NULL OR id=?2)";
+            let arguments = params![project.to_string(), seat.map(|seat| seat.to_string())];
+            transaction.execute(
+                &format!("UPDATE tasks SET state='cancelled', revision=revision+1 WHERE state='pending' AND id IN (SELECT task_id FROM pending_messages WHERE seat_id IN ({seats}))"),
+                arguments,
+            )?;
+            let messages = transaction.execute(
+                &format!("DELETE FROM pending_messages WHERE seat_id IN ({seats})"),
+                arguments,
+            )?;
+            let wakes = transaction.execute(
+                &format!("UPDATE wake_intents SET last_failure='cancelled', stop_reason='attempts_exhausted', revision=revision+1 WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND target_seat IN ({seats})"),
+                arguments,
+            )?;
+            transaction.commit()?;
+            Ok(messages + wakes)
+        })
+    }
+
     /// Lists projects that have messages waiting for delivery.
     ///
     /// # Errors

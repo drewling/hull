@@ -63,7 +63,7 @@ async fn fetch_returns_readable_content_without_exposing_query_secrets() {
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         read_request(&mut stream).await;
-        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 10\r\nConnection: close\r\n\r\nHello Hull").await.unwrap();
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"hello\":\"Hull\"}").await.unwrap();
     });
     let url = Url::parse(&format!(
         "http://127.0.0.1:{}/?token=secret",
@@ -74,7 +74,8 @@ async fn fetch_returns_readable_content_without_exposing_query_secrets() {
         .await
         .unwrap();
     server.await.unwrap();
-    assert!(output.markdown.contains("Hello Hull"));
+    // JSON APIs (HN Algolia, GitHub) come back as their raw text.
+    assert!(output.markdown.contains(r#"{"hello":"Hull"}"#));
     assert!(!output.original_url.contains("secret"));
     assert!(!output.final_url.contains("secret"));
 }

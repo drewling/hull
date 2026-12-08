@@ -29,7 +29,10 @@ impl WorkspaceInboxCount {
 
     pub(crate) fn refresh(&mut self, data: RuntimeHostData, cx: &mut Context<Self>) {
         drop(self.task.take());
-        self.state = InboxCountState::Loading;
+        // Keep the last count on screen while it rereads, so the row does not blink.
+        if !matches!(self.state, InboxCountState::Ready(_)) {
+            self.state = InboxCountState::Loading;
+        }
         self.task = Some(cx.spawn(async move |this, cx| {
             let count = match load_consistent_project_window(&data, None).await {
                 Ok(window) => data

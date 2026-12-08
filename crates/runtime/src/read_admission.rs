@@ -227,8 +227,8 @@ impl ReadTracker {
     {
         let guard = match self.begin() {
             ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ReadExecutionError::Busy),
             ReadAdmission::Closed => return Err(ReadExecutionError::Closed),
+            ReadAdmission::Busy => return Err(ReadExecutionError::Busy),
         };
         spawn_tracked(executor, guard, future)
             .await

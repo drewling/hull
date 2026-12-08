@@ -234,6 +234,7 @@ impl Runtime {
                 | "project.create_mission"
                 | "project.create_slice"
                 | "project.rename_seat"
+                | "project.remove_seat"
         ) {
             return dispatch_host_tool(self, execution_context, call, cancellation, native_search)
                 .await;

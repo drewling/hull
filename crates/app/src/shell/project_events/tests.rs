@@ -217,8 +217,8 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
             .workspace_inbox_count
             .read(cx)
             .state),
-        crate::decisions::InboxCountState::Loading,
-        "re-entering Inbox starts a fresh full-membership count"
+        crate::decisions::InboxCountState::Ready(105),
+        "re-entering Inbox rereads the count without blanking the last one"
     );
     wait_for_inbox_count(
         window,

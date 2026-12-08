@@ -145,6 +145,7 @@ pub(super) fn seat_avatar(
         );
     div()
         .size(px(size))
+        .flex_none()
         .relative()
         .flex()
         .items_center()

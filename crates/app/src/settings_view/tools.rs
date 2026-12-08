@@ -197,6 +197,11 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
                 "Give a seat a new name.",
             ),
             (
+                "project.remove_seat",
+                "Remove seat",
+                "Take an idle seat off the team.",
+            ),
+            (
                 "project.create_pod",
                 "Add pod",
                 "Create a pod to group seats.",

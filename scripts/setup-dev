@@ -9,9 +9,9 @@ fi
 mkdir -p "$HOME/.cargo"
 cat >"$config" <<TOML
 [build]
-target-dir = "$HOME/.hull-target"
+target-dir = "$HOME/.hull-targets.noindex/shared-check"
 rustc-wrapper = "sccache"
 [env]
-SCCACHE_CACHE_SIZE = "30G"
+SCCACHE_CACHE_SIZE = "40G"
 TOML
 echo "setup-dev: wrote $config (needs sccache: brew install sccache)"

@@ -1,6 +1,6 @@
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, MissionId, ProjectId, ResponseUsage, Role, RunId,
-    SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy, UsageSubject, UsageTotals, ViewError,
+    SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy, UsageSubject, UsageTotals,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -73,7 +73,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
             .all(|seat| seat.last_activity == hull_core::LastActivity::NeverActive)
     );
     for seat in &snapshot.seats {
-        assert_eq!(seat.pod, Err(ViewError::Unsupported));
+        assert_eq!(seat.pod, None);
         assert_eq!(seat.execution, hull_core::ExecutionState::Idle);
         assert_eq!(seat.usage.responses, 0);
     }
@@ -323,4 +323,53 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         reopened.transcript_page(Some(project), run, None, 1, 1),
         Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
     ));
+}
+
+#[test]
+fn seat_view_lists_seats_without_a_pod_first_then_each_pod_with_its_name() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let (builder, lead, reviewer) = (SeatId::new(), SeatId::new(), SeatId::new());
+    create_roster(
+        &store,
+        directory.path(),
+        project,
+        &[builder, lead, reviewer],
+    );
+    let (build, review) = (hull_core::PodId::new(), hull_core::PodId::new());
+    for (pod, name) in [(review, "Review"), (build, "Build")] {
+        store
+            .create_pod(hull_core::CreatePodInput {
+                project,
+                pod,
+                name: name.into(),
+                actor: hull_core::Actor::User,
+            })
+            .unwrap();
+    }
+    for (seat, pod) in [(builder, build), (reviewer, review)] {
+        store
+            .set_seat_pod(hull_core::SetSeatPodInput {
+                project,
+                seat,
+                pod: Some(pod),
+                actor: hull_core::Actor::User,
+            })
+            .unwrap();
+    }
+
+    let seats = store.seat_view_snapshot(project, 10).unwrap().seats;
+    let order: Vec<_> = seats
+        .iter()
+        .map(|seat| (seat.seat, seat.pod.clone().map(|pod| pod.name)))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (lead, None),
+            (reviewer, Some("Review".to_owned())),
+            (builder, Some("Build".to_owned())),
+        ]
+    );
 }

@@ -1,10 +1,11 @@
 use crate::view_model::app_seat_status_for_view;
 use gpui::{
-    AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, Context, ElementId, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, WeakEntity,
+    Window, div, prelude::*, px,
 };
 use gpui_component::menu::ContextMenuExt as _;
-use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex};
+use gpui_component::{ActiveTheme as _, Disableable, Icon, IconName, Sizable, h_flex};
 use gpui_kit::TestSupportExt;
 use hull_core::ProjectListItem;
 use hull_core::SeatView;
@@ -23,6 +24,7 @@ use crate::theme::{
 };
 
 const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 28.0;
+const SIDEBAR_POD_LABEL_HEIGHT: f32 = 24.0;
 const SIDEBAR_GROUP_PAD_X: f32 = 12.0;
 const SIDEBAR_SEAT_AVATAR_SIZE: f32 = 20.0;
 /// Where seat text and its status lines start, measured inside the inset row highlight.
@@ -105,18 +107,22 @@ impl Sidebar {
             if project.archived_at.is_none() && props.selected_project == Some(project.id) {
                 let first_seat = before + usize::from(props.root_issue.is_some());
                 focus = match &props.seats {
-                    SeatList::Ready(seats) if ring => seats.get(props.rail_index),
+                    SeatList::Ready(seats) if ring => seats
+                        .get(props.rail_index)
+                        .map(|seat| (seat, pod_labels_through(seats, props.rail_index))),
                     _ => None,
                 }
-                .map(|seat| {
+                .map(|(seat, labels)| {
                     (
                         project.id,
                         seat.seat,
-                        first_seat + props.rail_index,
+                        first_seat + labels + props.rail_index,
                         self.list_scroll.bounds().size.height,
                     )
                 });
-                let tree = project_tree(props, ring, &weak, cx);
+                let now = cx.background_executor().now();
+                let tree =
+                    project_tree(props, ring, |seat| self.seat_entering(seat, now), &weak, cx);
                 before += tree.len();
                 rows = rows.children(tree);
             }
@@ -126,6 +132,16 @@ impl Sidebar {
             && let Some((_, _, row, _)) = focus
         {
             self.list_scroll.scroll_to_item(row);
+        }
+        // ponytail: rows still growing in move the focused seat, so keep scrolling to it until they
+        // settle; a wheel scroll in that second can be pulled back once.
+        let now = cx.background_executor().now();
+        if self
+            .entering_seats
+            .values()
+            .any(|added| now.duration_since(*added) < super::SEAT_ENTRANCE_WINDOW)
+        {
+            self.scrolled_focus.set(None);
         }
         rows = rows.children(self.project_list_tail(props, loading, &weak, cx));
         #[cfg(test)]
@@ -290,6 +306,11 @@ impl Sidebar {
             open: self.menu_project == Some(id),
             selected,
             host: self.data.clone(),
+            stop_team: match props.stop_team {
+                super::StopTeamState::Ready(project) if project == id => Some(false),
+                super::StopTeamState::Stopping(project) if project == id => Some(true),
+                _ => None,
+            },
         };
         let row = HullRow::new(format!("project-row-container-{id:?}"))
             .selected(selected)
@@ -462,6 +483,7 @@ fn project_header(
 fn project_tree(
     props: &SidebarProps,
     ring: bool,
+    entering: impl Fn(hull_core::SeatId) -> bool,
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> Vec<AnyElement> {
@@ -494,21 +516,43 @@ fn project_tree(
         SeatList::Loading => tree.push(tree_status("Loading seats…", cx).into_any_element()),
         SeatList::Unavailable => tree.push(tree_status("Seats unavailable", cx).into_any_element()),
         SeatList::Ready(seats) => {
-            tree.extend(seats.iter().enumerate().map(|(index, seat)| {
+            for (index, seat) in seats.iter().enumerate() {
+                if let Some(pod) = starts_pod(seats, index) {
+                    tree.push(pod_label(&pod.name, cx).into_any_element());
+                }
                 let selected = props.selected_seat == Some(seat.seat);
                 let focused = ring && props.rail_index == index;
                 let handle = (focused && !props.overlay).then_some(&props.roster_focus);
+                let content = div().child(seat_row(seat, selected, focused, handle, weak, cx));
                 let row = div()
                     .w_full()
                     .when(index + 1 < seats.len(), |row| row.mb(px(spacing::XXXS)))
-                    .child(seat_row(seat, selected, focused, handle, weak, cx));
+                    .child(if entering(seat.seat) {
+                        seat_entrance(content, seat.seat, cx)
+                    } else {
+                        content.into_any_element()
+                    });
                 #[cfg(test)]
                 let row = row.debug_selector(move || format!("sidebar-seat-{index}"));
-                row.into_any_element()
-            }));
+                tree.push(row.into_any_element());
+            }
         }
     }
     tree
+}
+
+/// A seat added while the window is open grows into place and fades in on the theme's enter motion.
+/// `with_animation` renders the settled row when macOS Reduce Motion is on.
+fn seat_entrance(row: gpui::Div, seat: hull_core::SeatId, cx: &gpui::App) -> AnyElement {
+    let motion = cx.theme().motion_tokens();
+    let easing = motion.easing_enter.clone();
+    row.overflow_hidden()
+        .with_animation(
+            ElementId::Name(format!("sidebar-seat-entrance-{seat}").into()),
+            Animation::new(motion.duration_normal).with_easing(move |t| easing.sample(t)),
+            move |row, delta| row.h(px(SIDEBAR_DETAIL_ROW_HEIGHT * delta)).opacity(delta),
+        )
+        .into_any_element()
 }
 
 fn seat_row(
@@ -556,13 +600,15 @@ fn seat_row(
                 .items_center()
                 .gap(px(spacing::XS))
                 .child(seat_avatar(seat, SIDEBAR_SEAT_AVATAR_SIZE, cx))
-                .child(
+                .child({
+                    let name = seat.display_name.clone();
                     div()
+                        .debug_selector(move || format!("sidebar-seat-name-{name}"))
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::NORMAL)
-                        .child(seat.display_name.clone()),
-                )
+                        .child(seat.display_name.clone())
+                })
                 .when_some(task, |line, task| {
                     line.child(
                         div()
@@ -580,6 +626,43 @@ fn seat_row(
         row = row.track_focus(focus);
     }
     row
+}
+
+/// The pod whose label goes above this seat: seats arrive grouped by pod, ungrouped seats first.
+fn starts_pod(seats: &[SeatView], index: usize) -> Option<&hull_core::SeatPod> {
+    let pod = seats.get(index)?.pod.as_ref()?;
+    let previous = index
+        .checked_sub(1)
+        .and_then(|previous| seats.get(previous))
+        .and_then(|seat| seat.pod.as_ref());
+    (previous.map(|previous| previous.id) != Some(pod.id)).then_some(pod)
+}
+
+/// How many pod labels the list draws above and at this seat, so its row index counts them.
+fn pod_labels_through(seats: &[SeatView], index: usize) -> usize {
+    (0..=index)
+        .filter(|seat| starts_pod(seats, *seat).is_some())
+        .count()
+}
+
+/// A pod's name above its seats. Display only: it takes no focus and Up/Down skip it.
+fn pod_label(name: &str, cx: &gpui::App) -> impl IntoElement {
+    let selector = format!("sidebar-pod-{name}");
+    div()
+        .id(gpui::SharedString::from(selector.clone()))
+        .debug_selector(move || selector)
+        .role(gpui::Role::Heading)
+        .aria_label(format!("Pod {name}"))
+        .w_full()
+        .h(px(SIDEBAR_POD_LABEL_HEIGHT))
+        .pt(px(spacing::XS))
+        .pl(px(SIDEBAR_TREE_PAD_LEFT))
+        .pr(px(spacing::XS))
+        .flex()
+        .items_center()
+        .text_size(px(LABEL_SIZE))
+        .text_color(cx.hull_theme().text_faint)
+        .child(div().min_w_0().truncate().child(name.to_owned()))
 }
 
 fn tree_status(message: &str, cx: &gpui::App) -> impl IntoElement {

@@ -9,6 +9,7 @@
 # provenance is incomplete. Added-seat RSS allows 20% growth over its retained baseline.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+scripts/prune-targets || true
 CARGO_TARGET_DIR=$(scripts/worktree-cargo-target)
 export CARGO_TARGET_DIR
 printf 'CARGO_TARGET_DIR=%s\n' "$CARGO_TARGET_DIR"
@@ -43,6 +44,7 @@ python3 scripts/tests/sign_dev_run.py || fail=1
 python3 scripts/tests/ui_capture.py || fail=1
 python3 scripts/tests/ci_docs_fast_path.py || fail=1
 python3 scripts/tests/worktree_cargo_target.py || fail=1
+python3 scripts/tests/prune_targets.py || fail=1
 
 # ---- counted metrics ----------------------------------------------------------
 not_test=(--glob '!**/tests/**' --glob '!**/tests.rs' --glob '!**/*_tests.rs' --glob '!**/test_support.rs')

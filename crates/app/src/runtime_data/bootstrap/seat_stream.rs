@@ -13,6 +13,33 @@ impl RuntimeHostData {
             .map_err(ProjectLoadError::from)
     }
 
+    /// Stops every seat in a project and drops the messages waiting for them.
+    pub async fn stop_project(
+        &self,
+        project: hull_core::ProjectId,
+    ) -> Result<(), ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.stop_project(project).await })
+            .await
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+
+    /// Stops one project seat and drops the messages waiting for it.
+    pub async fn stop_seat(
+        &self,
+        project: hull_core::ProjectId,
+        seat: hull_core::SeatId,
+    ) -> Result<(), ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.stop_seat(project, seat).await })
+            .await
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+
     pub(crate) fn subscribe_changes(&self) -> broadcast::Receiver<hull_runtime::RuntimeChange> {
         self.runtime.subscribe_changes()
     }

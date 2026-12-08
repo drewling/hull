@@ -79,6 +79,22 @@ pub(super) fn rename_seat_schema() -> hull_core::ToolSchema {
     )
 }
 
+pub(super) fn remove_seat_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.remove_seat",
+        serde_json::json!({
+            "type": "object",
+            "description": "Remove an idle seat from the team. The project lead and your own seat cannot be removed. The seat's pending work is cancelled and its queued messages, open questions and routines are dropped; its past transcript stays in history.",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
+                "seat": {"type": "string", "description": "ID of the seat to remove."}
+            },
+            "required": ["seat"],
+            "additionalProperties": false
+        }),
+    )
+}
+
 pub(super) fn create_slice_schema() -> hull_core::ToolSchema {
     schema(
         "project.create_slice",
@@ -124,7 +140,10 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
                 "role_prompt": {"type": "string", "description": "A persistent system prompt addendum for the seat's team role, separate from the initial instructions."},
                 "instructions": {"type": "string", "description": "Instructions sent as the new seat's first delegated message. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
                 "instructions_path": {"type": "string", "description": "Project-relative file whose contents are sent as the new seat's first delegated message. Provide this or instructions, but not both."},
-                "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."}
+                "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."},
+                "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats. Choose deliberately: a strong model for writing, judgement or review roles, a cheaper one for mechanical work. Omit to use your own model."},
+                "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
+                "effort": {"type": "string", "enum": crate::team_composition::SEAT_EFFORTS, "description": "Reasoning effort for the new seat: high for hard judgement, low for routine work. Omit to use your own effort."}
             },
             "required": ["name"],
             "additionalProperties": false
