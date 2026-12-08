@@ -2,6 +2,18 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.9 (2026-12-08)
+
+### Improved
+
+- The effort menu in the composer lists the levels the selected model offers, including Extra High and Max when a model supports them, and hides the control when a model lists none. Switching to a model that lacks your previous level returns to Default. A seat created on a model can use any level that model offers.
+- The marks beside a conversation ease to their new widths as the pointer moves between turns, and the preview glides between turns instead of jumping. A quick sweep settles on the turn under the pointer, clicking still jumps at once, and Reduce Motion turns the easing off.
+
+### Fixed
+
+- When you quit or close the last window, Hull now waits for a project response already in progress to finish. A due wake can run after relaunch even before you reopen its project.
+- Handoff cards read their destination from the message Hull recorded, so Open takes you to the right seat and task. Older handoffs saved as plain text keep their message and lose the Open button. Handoffs with a recorded seat and task still open.
+
 ## v0.1.0-alpha.8 (2026-12-08)
 
 ### New
