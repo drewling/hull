@@ -179,6 +179,11 @@ impl OpenAiAdapter {
                 )
                 .header("originator", "codex_cli_rs")
                 .header("openai-beta", "responses=experimental");
+            // The ChatGPT backend routes by session, as Codex sends it. The conversation's
+            // cache key is that session, so its requests reach the machine holding the cache.
+            if let Some(key) = body.get("prompt_cache_key").and_then(Value::as_str) {
+                request = request.header("session_id", key);
+            }
             if body.get("stream").and_then(Value::as_bool) == Some(true) {
                 request = request.header("accept", "text/event-stream");
             }
