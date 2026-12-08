@@ -91,6 +91,8 @@ h1 { font-size: 76px; line-height: 1.1; font-weight: 600; letter-spacing: -0.025
   box-shadow: 0 24px 64px -12px rgb(24 24 27 / .12);
 }
 .hero-shot { position: relative; max-width: 1440px; margin: 64px auto 0; padding-inline: 120px; perspective: 1600px; --p: 1; }
+/* Soft glow so the white screenshot does not sit white on white. */
+.hero-shot::before { content: ""; position: absolute; z-index: -1; inset: 10% 11% -8%; border-radius: 50%; background: #adb8ff; opacity: .45; filter: blur(110px); pointer-events: none; }
 .tilt { transform-origin: 50% 0; transform: rotateX(calc((1 - var(--p)) * 14deg)) scale(calc(.94 + var(--p) * .06)); will-change: transform; }
 
 .demo { display: block; height: auto; aspect-ratio: 8 / 5; background: #fff; }
@@ -218,6 +220,7 @@ h3 { font-size: 16px; font-weight: 600; }
   .lede { font-size: 17px; }
   .ctas { flex-direction: column; align-items: center; }
   .hero-shot { margin-top: 48px; padding-inline: 16px; }
+  .hero-shot::before { inset-inline: 16px; filter: blur(36px); }
   .shot { border-radius: 8px; }
   .features { gap: 72px; padding-top: 96px; }
   .feature, .feature.flip { grid-template-columns: 1fr; gap: 28px; }
