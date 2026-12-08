@@ -2,6 +2,20 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.10 (2026-12-08)
+
+### Improved
+
+- Seats cache their tools and instructions for an hour on Anthropic, so a seat that pauses or a conversation started a few minutes later no longer pays for the whole prefix again.
+- ChatGPT sign-in requests identify their conversation, so each seat finds its cache far more often. In our runs gpt-6-luna read 92% of its input from cache, up from 55%, and gpt-6.1-terra 99%, up from 66%.
+- The bundled computer and browser tools take less room at the start of every request.
+- When an update fails, About says why. An app opened straight from Downloads is asked to move to Applications and open again, since macOS runs it from a read-only location that cannot update itself.
+
+### Fixed
+
+- Starting Hull no longer misses the cache on about half of launches. The bundled tool list came out in a different order each time Hull started, so a new launch could not reuse what the last one had cached.
+- When Hull cannot start, Retry starting Hull sits in the first card of a new chat, where Connect a provider normally is, instead of a stray button at the bottom of the window. The Inbox offers the same Retry beside Open Settings.
+
 ## v0.1.0-alpha.9 (2026-12-08)
 
 ### Improved
