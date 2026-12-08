@@ -316,6 +316,22 @@ impl Runtime {
         if expected_name.is_some() && run.is_none() {
             return Err(SendMessageFailure::Failed);
         }
+        let sender_run = run.map(|run| (run, expected_name));
+        let work = self
+            .queue_seat_message((project, seat), from_seat, (text, display_text), sender_run)
+            .await?;
+        Ok(Some((seat, work)))
+    }
+
+    /// Saves a message for a seat, in a project or Hull chat, and starts its delivery. A
+    /// `sender_run` makes the save fail unless that run still owns the sender's project.
+    pub(crate) async fn queue_seat_message(
+        &self,
+        (project, seat): (Option<ProjectId>, SeatId),
+        from_seat: SeatId,
+        (text, display_text): (String, Option<String>),
+        sender_run: Option<(RunId, Option<String>)>,
+    ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
         let message = PendingMessage {
             id: MessageId::new(),
             seat,
@@ -348,12 +364,12 @@ impl Runtime {
         };
         let stored = message.clone();
         self.store_change(project, None, move |store| {
-            if let Some(run) = run {
+            if let Some((run, expected_name)) = &sender_run {
                 store.insert_pending_message_for_run(
                     &stored,
                     work.as_ref(),
                     input.as_ref(),
-                    (run, expected_name.as_deref()),
+                    (*run, expected_name.as_deref()),
                 )
             } else {
                 store.insert_pending_message(&stored, work.as_ref(), input.as_ref())
@@ -363,7 +379,7 @@ impl Runtime {
         .map_err(SendMessageFailure::from)?;
         let work = message.work;
         self.spawn_delivery(message);
-        Ok(Some((seat, work)))
+        Ok(work)
     }
 
     /// Opens every project with undelivered messages, which delivers them, so a message queued
@@ -457,9 +473,9 @@ impl Runtime {
             }
             framed
         };
-        // Hull chat answers the user, and a reply is never answered automatically.
+        // Hull chat answers the user, a reply is never answered automatically, and a seat's own wake has no one to answer.
         let answer_to = work
-            .filter(|_| !message.text.starts_with(REPLY))
+            .filter(|_| !message.text.starts_with(REPLY) && from_seat != seat)
             .map(|(project, _)| project);
         let run = RunId::new();
         let execution = match work {

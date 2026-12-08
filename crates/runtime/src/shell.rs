@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) const MAX_ACTIVE_TASKS: usize = 128;
 pub(super) const MAX_READ_BYTES: usize = 64 * 1024;
+const WAKE_TASK_RETENTION: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 #[derive(Clone)]
 pub(super) struct ShellTaskOutput {
@@ -35,12 +36,15 @@ struct ShellTaskState {
     pending_output: HashMap<String, Vec<u8>>,
     next_offset: u64,
     active_permit: Option<OwnedSemaphorePermit>,
+    finished_at: Option<std::time::Instant>,
 }
 
 struct ShellTask {
     project: ProjectId,
     owner: SeatId,
     run: RunId,
+    /// Outlives its run and wakes its seat once when it finishes.
+    wake: bool,
     cancellation: CancellationToken,
     state: Mutex<ShellTaskState>,
     join: AsyncMutex<Option<JoinHandle<()>>>,
@@ -101,6 +105,7 @@ impl ShellTasks {
         owner: SeatId,
         run: RunId,
         output: std::fs::File,
+        wake: bool,
     ) -> Result<ShellTaskHandle, ()> {
         let mut tasks = self.tasks.lock().map_err(|_| ())?;
         let id = hull_core::CommandId::new().to_string();
@@ -108,6 +113,7 @@ impl ShellTasks {
             project,
             owner,
             run,
+            wake,
             cancellation: CancellationToken::new(),
             state: Mutex::new(ShellTaskState {
                 status: "queued",
@@ -119,6 +125,7 @@ impl ShellTasks {
                 pending_output: HashMap::new(),
                 next_offset: 0,
                 active_permit: None,
+                finished_at: None,
             }),
             join: AsyncMutex::new(None),
         });
@@ -171,31 +178,45 @@ impl ShellTasks {
         Ok(())
     }
 
-    pub(super) fn finish(&self, id: &str, completion: ShellTaskCompletion) {
-        let Ok(tasks) = self.tasks.lock() else {
-            return;
+    /// Records the outcome and returns the final status and exit code.
+    pub(super) fn finish(
+        &self,
+        id: &str,
+        completion: ShellTaskCompletion,
+    ) -> Option<(&'static str, Option<i32>)> {
+        let Ok(mut tasks) = self.tasks.lock() else {
+            return None;
         };
-        let Some(task) = tasks.get(id) else {
-            return;
+        // A finished waking task stays readable after its run ends, for a while.
+        tasks.retain(|_, task| {
+            !task.wake
+                || task.state.lock().map_or(true, |state| {
+                    state
+                        .finished_at
+                        .is_none_or(|at| at.elapsed() < WAKE_TASK_RETENTION)
+                })
+        });
+        let task = tasks.get(id)?;
+        let mut state = task.state.lock().ok()?;
+        flush_pending_output(&mut state);
+        state.status = if state.output_failed {
+            "failed"
+        } else {
+            completion.status
         };
-        if let Ok(mut state) = task.state.lock() {
-            flush_pending_output(&mut state);
-            state.status = if state.output_failed {
-                "failed"
-            } else {
-                completion.status
-            };
-            state.exit_code = completion.exit_code;
-            state.detail = if state.output_failed {
-                Some("shell output could not be retained; command outcome may be unknown".into())
-            } else {
-                completion.detail
-            };
-            state.cleanup_complete = completion.cleanup_complete;
-            let active_permit = state.active_permit.take();
-            drop(state);
-            drop(active_permit);
-        }
+        state.exit_code = completion.exit_code;
+        state.detail = if state.output_failed {
+            Some("shell output could not be retained; command outcome may be unknown".into())
+        } else {
+            completion.detail
+        };
+        state.cleanup_complete = completion.cleanup_complete;
+        state.finished_at = Some(std::time::Instant::now());
+        let ended = (state.status, state.exit_code);
+        let active_permit = state.active_permit.take();
+        drop(state);
+        drop(active_permit);
+        Some(ended)
     }
 
     pub(super) fn read(
@@ -290,7 +311,7 @@ impl ShellTasks {
             .map(|tasks| {
                 tasks
                     .iter()
-                    .filter(|(_, task)| task.run == run)
+                    .filter(|(_, task)| task.run == run && !task.wake)
                     .map(|(id, task)| (id.clone(), task.clone()))
                     .collect::<Vec<_>>()
             })
@@ -353,7 +374,7 @@ impl ShellTasks {
             .get(id)
             .cloned()
             .ok_or(ShellTaskAccessError::Missing)?;
-        if task.project != project || task.owner != owner || task.run != run {
+        if task.project != project || task.owner != owner || (task.run != run && !task.wake) {
             return Err(ShellTaskAccessError::Denied);
         }
         Ok(task)

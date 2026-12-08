@@ -597,3 +597,143 @@ async fn shell_output_can_be_reconstructed(action: &'static str, fail: bool) {
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+fn message_text(message: &Message) -> String {
+    message
+        .content()
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                hull_core::ToolOutcome::Success { content } => {
+                    content.iter().find_map(|block| match block {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn idle_seat_wakes_once_with_the_failed_command_output() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let recorded = seen.clone();
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new())
+            .with_input_tokens(1)
+            .with_responder(move |call, messages| match call {
+                0 => tool_turn(
+                    "shell",
+                    "shell",
+                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo 'suite failed'; exit 3"}),
+                ),
+                1 => text_turn("Waiting for the build"),
+                2 => {
+                    let wake = messages.last().map(message_text).unwrap_or_default();
+                    let id = wake
+                        .split_once("shell command ")
+                        .and_then(|(_, rest)| rest.split_whitespace().next())
+                        .unwrap_or_default()
+                        .to_owned();
+                    recorded.lock().unwrap().push(wake);
+                    tool_turn(
+                        "shell",
+                        "shell",
+                        json!({"project_id":project,"action":"read","task_id":id}),
+                    )
+                }
+                _ => {
+                    let output = messages
+                        .iter()
+                        .rev()
+                        .find(|message| message.role() == Role::Tool)
+                        .map(message_text)
+                        .unwrap_or_default();
+                    recorded.lock().unwrap().push(output);
+                    text_turn("Saw the failure")
+                }
+            }),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+
+    submit_project_shell_run(&runtime, project, seat, task, RunId::new())
+        .await
+        .wait_for_completion()
+        .await
+        .unwrap();
+    assert_eq!(provider.request_count(), 2, "the seat is idle");
+    std::fs::write(root.path().join("project/go"), "").unwrap();
+    crate::eventually(Duration::from_secs(30), "the seat must wake", || {
+        provider.request_count() == 4
+    })
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].contains("status failed") && seen[0].contains("exit code 3"));
+    assert!(seen[1].contains("suite failed") && seen[1].contains("\"exit_code\":3"));
+    assert_eq!(provider.request_count(), 4, "the wake arrives once");
+}
+
+#[tokio::test]
+async fn stopping_a_waking_command_cancels_its_wake() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new())
+            .with_input_tokens(1)
+            .with_responder(move |call, messages| match call {
+                0 => tool_turn(
+                    "shell",
+                    "shell",
+                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"exec /bin/sleep 30"}),
+                ),
+                1 => {
+                    let started = messages.last().map(message_text).unwrap_or_default();
+                    let id = serde_json::from_str::<Value>(&started).unwrap()["task_id"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned();
+                    tool_turn(
+                        "shell",
+                        "shell",
+                        json!({"project_id":project,"action":"cancel","task_id":id}),
+                    )
+                }
+                _ => text_turn("Stopped it"),
+            }),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+
+    submit_project_shell_run(&runtime, project, seat, task, RunId::new())
+        .await
+        .wait_for_completion()
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(provider.request_count(), 3, "no wake turn follows the stop");
+}

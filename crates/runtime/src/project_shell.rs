@@ -66,8 +66,14 @@ impl Runtime {
                 if cancellation.is_cancelled() {
                     return ToolOutcome::Cancelled;
                 }
+                let wake = action == "start"
+                    && arguments
+                        .get("wake_on_exit")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false);
                 let manager = self.inner.shell_tasks.clone();
-                let Ok(handle) = manager.start(project, context.owner, context.run, output) else {
+                let Ok(handle) = manager.start(project, context.owner, context.run, output, wake)
+                else {
                     return ToolOutcome::Error {
                         code: "shell_task_unavailable".into(),
                         message:
@@ -173,6 +179,7 @@ impl Runtime {
                 let worker_manager = manager.clone();
                 let worker_context = context.clone();
                 let worker_id = id.clone();
+                let runtime = self.clone();
                 let command = command.to_owned();
                 let task_cancellation = handle.cancellation.clone();
                 let join = tokio::spawn(async move {
@@ -219,13 +226,29 @@ impl Runtime {
                         },
                     };
                     let completion = shell_task_completion(&outcome, &worker_output);
-                    if tokio::task::spawn_blocking(move || {
-                        worker_manager.finish(&worker_id, completion)
+                    let finish_manager = worker_manager.clone();
+                    let finish_id = worker_id.clone();
+                    let Ok(ended) = tokio::task::spawn_blocking(move || {
+                        finish_manager.finish(&finish_id, completion)
                     })
                     .await
-                    .is_err()
-                    {
+                    else {
                         tracing::warn!("background task completion could not be recorded");
+                        return;
+                    };
+                    // Stopping the command wakes nobody.
+                    if let Some((status, exit_code)) = ended
+                        && wake
+                        && status != "cancelled"
+                    {
+                        runtime
+                            .wake_seat_for_shell_task(
+                                &worker_context,
+                                &worker_id,
+                                status,
+                                exit_code,
+                            )
+                            .await;
                     }
                 });
                 if manager.attach(&id, join).await.is_err() {
@@ -295,6 +318,34 @@ impl Runtime {
     }
 }
 
+impl Runtime {
+    /// Delivers a finished waking command to the seat that started it: an idle seat starts a
+    /// turn and a busy one receives it next.
+    async fn wake_seat_for_shell_task(
+        &self,
+        context: &RunContext,
+        id: &str,
+        status: &str,
+        exit_code: Option<i32>,
+    ) {
+        let exit = exit_code.map_or_else(|| "none".to_owned(), |code| code.to_string());
+        let text = format!(
+            "Your background shell command {id} finished: status {status}, exit code {exit}. Read its output with the shell action read and task_id {id}. Do not rerun it."
+        );
+        if let Err(error) = self
+            .queue_seat_message(
+                (context.project(), context.owner),
+                context.owner,
+                (text, Some(format!("Shell command finished ({status})"))),
+                None,
+            )
+            .await
+        {
+            tracing::warn!(?error, "shell command wake could not be delivered");
+        }
+    }
+}
+
 pub(super) fn validate_project_shell_arguments(
     arguments: &serde_json::Value,
 ) -> Result<(), super::RuntimeError> {
@@ -314,6 +365,9 @@ pub(super) fn validate_project_shell_arguments(
                 .is_some()
                 && timeout_is_valid
                 && arguments.get("task_id").is_none()
+                && arguments
+                    .get("wake_on_exit")
+                    .is_none_or(|value| value.is_boolean() && (action == "start" || value == false))
         }
         "read" => {
             arguments
