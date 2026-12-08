@@ -41,7 +41,11 @@ class Provider(BaseHTTPRequestHandler):
         if response in ("500", "401"):
             self.send_error(int(response))
             return
-        models = [{"id": MODEL}, {"id": "gpt-5-mini"}]
+        levels = lambda *efforts: [{"effort": effort} for effort in efforts]
+        models = [
+            {"id": MODEL, "supported_reasoning_levels": levels("low", "medium", "high", "xhigh")},
+            {"id": "gpt-5-mini", "supported_reasoning_levels": levels("low", "medium")},
+        ]
         if response == "large":
             models += [{"id": f"gpt-scratch-{i:03}"} for i in range(500)]
         payload = b"{invalid json" if response == "malformed" else json.dumps(

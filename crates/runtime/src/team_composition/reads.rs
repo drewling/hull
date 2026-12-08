@@ -131,9 +131,8 @@ async fn seat_page_outcome(
         "seats": seats,
         "truncated": truncated,
         "next_cursor": page.next_cursor,
-        "seat_models": models.into_iter().map(|(model, source)| serde_json::json!({"model": model, "source": source})).collect::<Vec<_>>(),
-        "seat_models_error": models_error,
-        "seat_efforts": super::SEAT_EFFORTS
+        "seat_models": models.into_iter().map(|(model, source, efforts)| serde_json::json!({"model": model, "source": source, "efforts": efforts})).collect::<Vec<_>>(),
+        "seat_models_error": models_error
     });
     ToolOutcome::Success {
         content: vec![ContentBlock::Text {

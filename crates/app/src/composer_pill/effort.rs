@@ -11,18 +11,28 @@ use crate::components::MenuStyle as _;
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE, spacing};
 
 const EFFORT_MENU_WIDTH: f32 = 160.0;
-const EFFORT_CHOICES: [(Option<&str>, &str); 4] = [
-    (None, "Default"),
-    (Some("low"), "Low"),
-    (Some("medium"), "Medium"),
-    (Some("high"), "High"),
-];
+
+/// The words for a provider effort level. Levels Hull has no word for show with a capital.
+fn effort_label(level: &str) -> String {
+    match level {
+        "xhigh" => "Extra High".to_owned(),
+        "max" => "Max".to_owned(),
+        _ => {
+            let mut letters = level.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(letters).collect()
+            })
+        }
+    }
+}
 
 struct EffortMenu {
     focus: FocusHandle,
     scroll: gpui::ScrollHandle,
     highlighted: Option<usize>,
     effort: Option<ProviderEffort>,
+    /// Default, then each level the selected model advertises.
+    choices: Vec<(Option<ProviderEffort>, String)>,
     route: RouteId,
     composer: WeakEntity<Composer>,
 }
@@ -56,7 +66,7 @@ impl EffortMenu {
         if event.keystroke.modifiers != gpui::Modifiers::default() {
             return;
         }
-        let last = EFFORT_CHOICES.len() - 1;
+        let last = self.choices.len() - 1;
         match event.keystroke.key.as_str() {
             "up" => {
                 self.highlighted = Some(
@@ -68,15 +78,17 @@ impl EffortMenu {
             "down" => {
                 self.highlighted = Some(
                     self.highlighted
-                        .map_or(0, |index| (index + 1) % EFFORT_CHOICES.len()),
+                        .map_or(0, |index| (index + 1) % self.choices.len()),
                 );
                 cx.notify();
             }
             "enter" | "space" => {
-                if let Some(&(choice, _)) =
-                    self.highlighted.and_then(|index| EFFORT_CHOICES.get(index))
+                if let Some((choice, _)) = self
+                    .highlighted
+                    .and_then(|index| self.choices.get(index))
+                    .cloned()
                 {
-                    self.choose(choice.map(str::to_owned), cx);
+                    self.choose(choice, cx);
                 }
             }
             "escape" => cx.emit(DismissEvent),
@@ -107,15 +119,16 @@ impl Render for EffortMenu {
             .focusable()
             .capture_key_down(cx.listener(Self::key_down))
             .children(
-                EFFORT_CHOICES
-                    .into_iter()
+                self.choices
+                    .iter()
                     .enumerate()
                     .map(|(index, (choice, label))| {
-                        let checked = self.effort.as_deref() == choice;
+                        let checked = &self.effort == choice;
+                        let choice = choice.clone();
                         crate::components::menu_row_button(
                             ("effort-choice", index),
                             Some(checked),
-                            label,
+                            label.clone(),
                         )
                         .menu_row_style()
                         .px_0()
@@ -131,7 +144,7 @@ impl Render for EffortMenu {
                                 self.highlighted == Some(index) && window.last_input_was_keyboard(),
                                 |row| row.bg(theme.hover),
                             )
-                            .child(label)
+                            .child(label.clone())
                             .when(checked, |row| {
                                 row.child(
                                     Icon::new(IconName::Check)
@@ -141,7 +154,7 @@ impl Render for EffortMenu {
                             }),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.choose(choice.map(str::to_owned), cx);
+                            this.choose(choice.clone(), cx);
                         }))
                     }),
             )
@@ -155,10 +168,17 @@ impl Composer {
         effort: Option<ProviderEffort>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let current = EFFORT_CHOICES
-            .iter()
-            .find_map(|(choice, label)| (*choice == effort.as_deref()).then_some(*label))
-            .unwrap_or("Default");
+        let current = effort
+            .as_deref()
+            .map_or_else(|| "Default".to_owned(), effort_label);
+        let choices: Vec<_> = std::iter::once((None, "Default".to_owned()))
+            .chain(
+                self.status
+                    .effort_levels
+                    .iter()
+                    .map(|level| (Some(level.clone()), effort_label(level))),
+            )
+            .collect();
         let route = route.clone();
         let composer = cx.weak_entity();
         let disabled = self.status.effort_saving || self.status.sending;
@@ -167,7 +187,7 @@ impl Composer {
             id.clone(),
             crate::components::ActionVariant::Selector,
         )
-        .label(current)
+        .label(current.clone())
         .text_color(cx.hull_theme().text)
         .border_1()
         .border_color(cx.hull_theme().border)
@@ -201,6 +221,7 @@ impl Composer {
                             scroll: gpui::ScrollHandle::new(),
                             highlighted: None,
                             effort,
+                            choices: choices.clone(),
                             route,
                             composer,
                         });

@@ -303,3 +303,12 @@ async fn malformed_or_unsafe_model_pages_fail_instead_of_hiding_models() {
         assert!(matches!(result, Err(ProviderError::Protocol)));
     }
 }
+
+#[test]
+fn effort_levels_are_listed_from_least_to_most() {
+    let levels = ["max", "high", "custom", "xhigh", "low"].map(str::to_owned);
+    assert_eq!(
+        super::ordered_efforts(levels.into()),
+        ["low", "high", "xhigh", "max", "custom"]
+    );
+}

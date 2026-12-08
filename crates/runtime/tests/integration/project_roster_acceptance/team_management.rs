@@ -161,7 +161,12 @@ async fn new_seats_start_on_the_chosen_or_the_creators_model() {
             (
                 "clerk",
                 "project.create_seat",
-                serde_json::json!({"name":"Clerk","instructions":"File","model":"small","source":"alternate","effort":"low"}),
+                serde_json::json!({"name":"Clerk","instructions":"File","model":"small","source":"alternate"}),
+            ),
+            (
+                "overeager",
+                "project.create_seat",
+                serde_json::json!({"name":"Deep","instructions":"Think","model":"small","source":"alternate","effort":"max"}),
             ),
             (
                 "ambiguous",
@@ -190,6 +195,7 @@ async fn new_seats_start_on_the_chosen_or_the_creators_model() {
             vec![
                 None,
                 None,
+                Some("invalid_seat_effort".to_owned()),
                 Some("ambiguous_seat_model".to_owned()),
                 Some("unknown_seat_model".to_owned())
             ]
@@ -214,7 +220,7 @@ async fn new_seats_start_on_the_chosen_or_the_creators_model() {
         !roster
             .seats
             .iter()
-            .any(|seat| matches!(seat.name.as_str(), "Ghost" | "Unrouted"))
+            .any(|seat| matches!(seat.name.as_str(), "Ghost" | "Unrouted" | "Deep"))
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

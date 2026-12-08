@@ -5,16 +5,31 @@ use crate::{ProjectId, Runtime, RuntimeError, SeatId, ToolOutcome};
 use hull_core::SeatModelRoute;
 use hull_providers::RouteId;
 
-/// Efforts the seat model picker offers.
-pub(crate) const SEAT_EFFORTS: [&str; 3] = ["low", "medium", "high"];
-
 struct ModelChoice {
     model: String,
     source_route: RouteId,
-    supports_effort: bool,
+    /// Effort levels the provider catalog lists for this model; none means no override is offered.
+    efforts: Vec<String>,
 }
 
 impl Runtime {
+    /// Models in the last recorded catalog of `route`; empty when none is saved.
+    pub(crate) async fn recorded_models(
+        &self,
+        route: &RouteId,
+    ) -> Result<Vec<hull_providers::ProviderModel>, RuntimeError> {
+        Ok(
+            match self
+                .cached_route_models(route.clone())
+                .await?
+                .map(|cached| cached.outcome)
+            {
+                Some(crate::RouteModelDiscovery::Complete { models }) => models,
+                _ => Vec::new(),
+            },
+        )
+    }
+
     /// Models a seat can use: each signed-in configured route's model and the last recorded
     /// catalog of each base route, first route first.
     async fn seat_model_choices(
@@ -30,14 +45,23 @@ impl Runtime {
                 continue;
             }
             let source_route = route.credential_route.clone().unwrap_or(route.id.clone());
-            let mut models = vec![route.model.clone()];
-            if route.credential_route.is_none()
-                && let Some(cached) = self.cached_route_models(route.id.clone()).await?
-                && let crate::RouteModelDiscovery::Complete { models: listed } = cached.outcome
-            {
-                models.extend(listed.into_iter().map(|model| model.id));
-            }
-            for model in models {
+            let recorded = self.recorded_models(&source_route).await?;
+            let mut models: Vec<(String, Vec<String>)> = if route.credential_route.is_none() {
+                recorded
+                    .iter()
+                    .filter(|model| model.id != route.model)
+                    .map(|model| (model.id.clone(), model.supported_efforts.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let own = recorded
+                .iter()
+                .find(|model| model.id == route.model)
+                .map(|model| model.supported_efforts.clone())
+                .unwrap_or_default();
+            models.insert(0, (route.model.clone(), own));
+            for (model, efforts) in models {
                 if !choices
                     .iter()
                     .any(|choice| choice.model == model && choice.source_route == source_route)
@@ -45,7 +69,11 @@ impl Runtime {
                     choices.push(ModelChoice {
                         model,
                         source_route: source_route.clone(),
-                        supports_effort: route.supports_effort,
+                        efforts: if route.supports_effort {
+                            efforts
+                        } else {
+                            Vec::new()
+                        },
                     });
                 }
             }
@@ -53,14 +81,22 @@ impl Runtime {
         Ok(choices)
     }
 
-    /// Model names a seat can be created with, for agents choosing one.
-    pub(crate) async fn seat_model_options(&self) -> Result<Vec<(String, String)>, RuntimeError> {
+    /// Models a seat can be created with, with source and effort levels, for agents choosing one.
+    pub(crate) async fn seat_model_options(
+        &self,
+    ) -> Result<Vec<(String, String, Vec<String>)>, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
         Ok(self
             .seat_model_choices(&registry)
             .await?
             .into_iter()
-            .map(|choice| (choice.model, choice.source_route.as_str().to_owned()))
+            .map(|choice| {
+                (
+                    choice.model,
+                    choice.source_route.as_str().to_owned(),
+                    choice.efforts,
+                )
+            })
             .collect())
     }
 
@@ -82,14 +118,6 @@ impl Runtime {
             .current;
         if model.is_none() && source.is_none() && effort.is_none() {
             return Ok(creator_route);
-        }
-        if let Some(effort) = effort.as_deref()
-            && !SEAT_EFFORTS.contains(&effort)
-        {
-            return Err(tool_error(
-                "invalid_seat_effort",
-                format!("effort must be one of: {}", SEAT_EFFORTS.join(", ")),
-            ));
         }
         let registry = self.route_registry_snapshot().map_err(unavailable)?;
         let settings = registry.host_settings.clone().unwrap_or_default();
@@ -163,16 +191,25 @@ impl Runtime {
             }
             first
         };
-        if effort.is_some() && !choice.supports_effort {
+        if let Some(effort) = effort.as_deref()
+            && !choice.efforts.iter().any(|level| level == effort)
+        {
             return Err(tool_error(
                 "invalid_seat_effort",
-                format!("model {model:?} does not take an effort; omit effort"),
+                if choice.efforts.is_empty() {
+                    format!("model {model:?} lists no effort levels; omit effort")
+                } else {
+                    format!(
+                        "model {model:?} supports these efforts: {}",
+                        choice.efforts.join(", ")
+                    )
+                },
             ));
         }
         let effort = effort.or_else(|| {
             creator_summary
-                .filter(|_| choice.supports_effort)
                 .and_then(|route| route_effort(&route.id))
+                .filter(|inherited| choice.efforts.contains(inherited))
         });
         let usable = |route: &&crate::ConfiguredRouteSummary| {
             signed_in_and_resolvable(&registry, route)
@@ -219,4 +256,68 @@ fn signed_in_and_resolvable(
     };
     (route.oauth_provider.is_none() || route.has_credential_metadata)
         && crate::seat_model::resolve_target_route(registry, Some(&target)).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{RouteModelDiscovery, RouteModels, Runtime};
+    use hull_providers::{ProviderModel, RouteId};
+
+    #[tokio::test]
+    async fn seat_models_carry_the_effort_levels_their_catalog_lists() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        crate::initialize_host_provider_routes(data_dir).unwrap();
+        let runtime = Runtime::open_local(data_dir).await.unwrap();
+        let route = RouteId::from("anthropic_subscription_oauth");
+        let receipt = crate::auth::begin_auth_receipt(data_dir, route.as_str()).unwrap();
+        crate::auth::set_credential_async(
+            data_dir,
+            crate::auth::AuthProvider::Anthropic,
+            route.as_str(),
+            &hull_providers::CredentialRef::from("synthetic-reference"),
+            &receipt,
+        )
+        .await
+        .unwrap();
+        runtime.refresh_host_provider_routes(data_dir).unwrap();
+        let model = |id: &str, efforts: &[&str]| ProviderModel {
+            id: id.to_owned(),
+            display_name: None,
+            context_window_tokens: None,
+            max_output_tokens: None,
+            pricing: None,
+            supported_efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
+        };
+        let listed = RouteModels {
+            outcome: RouteModelDiscovery::Complete {
+                models: vec![
+                    model(
+                        hull_providers::DEFAULT_ANTHROPIC_MODEL,
+                        &["low", "xhigh", "max"],
+                    ),
+                    model("no-levels", &[]),
+                ],
+            },
+            cached: false,
+            authentication_required: false,
+            refused: false,
+        };
+        runtime.store_route_models(&route, &listed).await.unwrap();
+
+        let options = runtime.seat_model_options().await.unwrap();
+
+        let efforts = |id: &str| {
+            options
+                .iter()
+                .find(|(model, _, _)| model == id)
+                .map(|(_, _, efforts)| efforts.clone())
+        };
+        assert_eq!(
+            efforts(hull_providers::DEFAULT_ANTHROPIC_MODEL).unwrap(),
+            ["low", "xhigh", "max"]
+        );
+        assert!(efforts("no-levels").unwrap().is_empty());
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
 }

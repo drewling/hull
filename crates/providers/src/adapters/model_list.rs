@@ -178,15 +178,29 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
         max_output_tokens: positive("/max_tokens")
             .or_else(|| positive("/top_provider/max_completion_tokens")),
         pricing,
-        supported_efforts: value
-            .get("supported_reasoning_levels")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|level| level.get("effort").and_then(Value::as_str))
-            .map(str::to_owned)
-            .collect(),
+        supported_efforts: ordered_efforts(
+            value
+                .get("supported_reasoning_levels")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|level| level.get("effort").and_then(Value::as_str))
+                .map(str::to_owned)
+                .collect(),
+        ),
     })
+}
+
+/// Orders effort levels from least to most, with unknown levels last in the provider's order.
+pub(super) fn ordered_efforts(mut levels: Vec<String>) -> Vec<String> {
+    const ORDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+    levels.sort_by_key(|level| {
+        ORDER
+            .iter()
+            .position(|known| known == level)
+            .unwrap_or(ORDER.len())
+    });
+    levels
 }
 
 pub(super) async fn list_compatible_models(

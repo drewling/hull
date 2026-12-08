@@ -41,6 +41,9 @@ pub(crate) struct ModelPicker {
     selection: Option<SeatModelSelectionView>,
     settings: Option<HostProviderRouteSettings>,
     discovered_models: Vec<DiscoveredModel>,
+    /// The selected route's last recorded catalog, read without asking the provider, so its
+    /// effort levels are known before the menu is opened.
+    recorded_models: Vec<DiscoveredModel>,
     discovery_cancellation: Option<CancellationToken>,
     /// First provider message from the last model load; the menu offers a refresh while set.
     discovery_problem: Option<String>,
@@ -62,6 +65,7 @@ impl ModelPicker {
             selection: None,
             settings: None,
             discovered_models: Vec::new(),
+            recorded_models: Vec::new(),
             discovery_cancellation: None,
             discovery_problem: None,
             reload_task: None,
@@ -97,6 +101,7 @@ impl ModelPicker {
         self.selection = None;
         self.settings = None;
         self.discovered_models.clear();
+        self.recorded_models.clear();
         self.open = false;
         self.saving = false;
         self.retry_choice = None;
@@ -147,6 +152,7 @@ impl ModelPicker {
     pub(crate) fn provider_credentials_changed(&mut self, cx: &mut Context<Self>) {
         if !self.saving {
             self.discovered_models.clear();
+            self.recorded_models.clear();
             self.reload_selection(true, cx);
         }
     }
@@ -301,6 +307,44 @@ impl ModelPicker {
             SeatModelRouteStatus::Configured { route_id, .. } => Some(route_id),
             _ => None,
         }
+    }
+
+    /// The route whose provider catalog describes the selected route's model.
+    fn selected_source_route(&self) -> Option<hull_runtime::RouteId> {
+        let route = self.selected_route_id()?;
+        let summary = self
+            .settings
+            .as_ref()?
+            .route_summaries
+            .iter()
+            .find(|summary| &summary.id == route)?;
+        Some(
+            summary
+                .credential_route
+                .clone()
+                .unwrap_or(summary.id.clone()),
+        )
+    }
+
+    /// Effort levels the provider catalog lists for the selected route's model.
+    pub(crate) fn effort_levels(&self) -> &[String] {
+        let (Some(source), Some(route)) = (self.selected_source_route(), self.selected_route_id())
+        else {
+            return &[];
+        };
+        let Some(model) = self
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.route_summaries.iter().find(|s| &s.id == route))
+            .map(|summary| &summary.model)
+        else {
+            return &[];
+        };
+        self.discovered_models
+            .iter()
+            .chain(&self.recorded_models)
+            .find(|found| found.route_id == source && &found.model.id == model)
+            .map_or(&[], |found| &found.model.supported_efforts)
     }
 
     pub(super) fn signed_out_model_with_alternative(

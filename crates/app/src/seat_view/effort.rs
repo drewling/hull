@@ -40,6 +40,14 @@ impl SeatView {
         Some((route.clone(), effort))
     }
 
+    /// The effort levels the selected model advertises; none when its catalog lists none.
+    pub(super) fn effort_levels(&self, cx: &App) -> Vec<ProviderEffort> {
+        self.model_picker
+            .as_ref()
+            .map(|picker| picker.read(cx).effort_levels().to_vec())
+            .unwrap_or_default()
+    }
+
     pub(super) fn effort_recovery(&self, cx: &Context<Self>) -> Option<Rc<()>> {
         let failure = self.effort_retry.as_ref()?;
         (self.active

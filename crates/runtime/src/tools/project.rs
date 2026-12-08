@@ -143,7 +143,7 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
                 "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."},
                 "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats. Choose deliberately: a strong model for writing, judgement or review roles, a cheaper one for mechanical work. Omit to use your own model."},
                 "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
-                "effort": {"type": "string", "enum": crate::team_composition::SEAT_EFFORTS, "description": "Reasoning effort for the new seat: high for hard judgement, low for routine work. Omit to use your own effort."}
+                "effort": {"type": "string", "description": "Reasoning effort for the new seat, one of the efforts listed for that model in seat_models of project.list_seats: higher for hard judgement, lower for routine work. Omit to use your own effort."}
             },
             "required": ["name"],
             "additionalProperties": false
