@@ -9,6 +9,10 @@ on:
         description: Existing version tag to publish
         required: true
         type: string
+      issues:
+        description: Space-separated issue numbers shipped in this release, or none
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -123,3 +127,39 @@ jobs:
           fi
           gh release create "$TAG" "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/SHA256SUMS.txt" \
             --title "Hull $TAG" --notes-file "$RUNNER_TEMP/notes.md" "${release_flags[@]}"
+
+  close-issues:
+    name: Update shipped issues
+    needs: release
+    if: inputs.issues != 'none'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Link the published release and close each issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          ISSUES: ${{ inputs.issues }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$ISSUES" =~ ^[1-9][0-9]*(\ [1-9][0-9]*)*$ ]]; then
+            echo 'Expected space-separated issue numbers or none.' >&2
+            exit 1
+          fi
+          read -ra numbers <<< "$ISSUES"
+          release_url=$(gh release view "$TAG" --json url --jq .url)
+          note="Shipped in [Hull $TAG]($release_url)."
+          for number in "${numbers[@]}"; do
+            issue="repos/$GH_REPO/issues/$number"
+            state=$(gh api "$issue" --jq 'if has("pull_request") then error("Expected an issue, got a pull request") else .state end')
+            comments=$(gh api --paginate "$issue/comments" --jq '.[].body')
+            if ! grep -Fxq -- "$note" <<< "$comments"; then
+              gh issue comment "$number" --body "$note"
+            fi
+            if [[ "$state" == open ]]; then
+              gh issue close "$number" --reason completed
+            fi
+          done
