@@ -504,6 +504,10 @@ impl SeatView {
             .map(|recovery| ComposerRecoveryNotice {
                 identity: self.provider_recovery_id.clone(),
                 welcome: true,
+                card: (
+                    "Connect a provider".to_owned(),
+                    "Set up a provider to start chatting.".to_owned(),
+                ),
                 message: recovery.message.clone(),
                 action_label: if self.provider_recovery_busy {
                     "Working…".to_owned()

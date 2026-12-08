@@ -265,7 +265,7 @@ impl Composer {
                 Rc::as_ptr(&notice.identity)
             );
             let accessibility_label = if notice.welcome {
-                "Connect a provider".to_owned()
+                notice.card.0.clone()
             } else {
                 notice.actions[0].clone()
             };
@@ -302,14 +302,14 @@ impl Composer {
                                     div()
                                         .line_height(px(spacing::MD))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child("Connect a provider"),
+                                        .child(notice.card.0.clone()),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(META_SIZE))
                                         .line_height(px(spacing::MD))
                                         .text_color(theme.text_muted)
-                                        .child("Set up a provider to start chatting."),
+                                        .child(notice.card.1.clone()),
                                 ),
                         ),
                 )

@@ -86,6 +86,8 @@ pub(crate) struct ComposerPillFocusHandles {
 pub(crate) struct ComposerRecoveryNotice {
     pub identity: Rc<()>,
     pub message: String,
+    /// The welcome card's title and description, shown in place of the inline message.
+    pub card: (String, String),
     pub action_label: String,
     pub actions: Vec<String>,
     pub busy: bool,
