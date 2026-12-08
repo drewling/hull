@@ -202,7 +202,17 @@ pub(crate) async fn send_message(
 }
 
 /// Starts an automatic reply, whose delivery never sends an automatic reply back.
-const REPLY: &str = "Reply to your message: ";
+const REPLY: &str = "Reply to your message";
+
+/// Names the request an automatic reply answers, so a sender with several outstanding
+/// delegations can tell which one came back.
+fn reply_text(task: TaskId, request: &str, answer: &str) -> String {
+    let mut excerpt: String = request.trim().chars().take(80).collect();
+    if excerpt.len() < request.trim().len() {
+        excerpt.push_str("...");
+    }
+    format!("{REPLY} (work {task}, {excerpt:?}):\n\n{answer}")
+}
 
 /// Names the sender so the receiver can act on the message and reply with `send_message`.
 fn framed_text(sender: &str, text: &str) -> String {
@@ -482,16 +492,27 @@ impl Runtime {
             message: initial_message,
             execution,
         };
+        let request = message.text.clone();
         self.wait_for_handoff(input, message).await?;
         if let Some(project) = answer_to {
-            self.send_final_answer(run, project, seat, from_seat).await;
+            if let Some((_, task)) = work {
+                self.send_final_answer(run, (project, task), seat, from_seat, &request)
+                    .await;
+            }
         }
         Ok(())
     }
 
     /// Sends a finished run's final answer to whoever sent the message that started it, so the
     /// sender hears back even when the seat did not call `send_message`.
-    async fn send_final_answer(&self, run: RunId, project: ProjectId, seat: SeatId, to: SeatId) {
+    async fn send_final_answer(
+        &self,
+        run: RunId,
+        (project, task): (ProjectId, TaskId),
+        seat: SeatId,
+        to: SeatId,
+        request: &str,
+    ) {
         let answer = match self
             .store_call(move |store| store.transcripts_for_run(run))
             .await
@@ -525,7 +546,7 @@ impl Runtime {
                 to: "hull",
                 target,
                 name_project: None,
-                content: (format!("{REPLY}{answer}"), Some(answer)),
+                content: (reply_text(task, request, &answer), Some(answer)),
                 run: None,
             })
             .await;
