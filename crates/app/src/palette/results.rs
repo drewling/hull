@@ -33,6 +33,8 @@ pub enum PaletteCommandId {
     NewWork,
     SetAppearance(AppearanceChoice),
     AddMcpServer,
+    CheckForUpdates,
+    InstallCli,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -656,6 +658,18 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
             "Appearance: Match System",
             "Follow the macOS appearance",
             &["appearance", "theme", "system", "auto", "mode"],
+        ),
+        action(
+            PaletteCommandId::CheckForUpdates,
+            "Check for Updates",
+            "Look for a newer Hull release",
+            &["update", "upgrade", "release", "version", "about"],
+        ),
+        action(
+            PaletteCommandId::InstallCli,
+            "Install Command Line Tool",
+            "Run hull from the terminal",
+            &["cli", "terminal", "command line", "install", "shell"],
         ),
         action(
             PaletteCommandId::AddMcpServer,

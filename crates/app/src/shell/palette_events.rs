@@ -241,6 +241,17 @@ impl AppShell {
                 }
                 cx.notify();
             }
+            PaletteResultId::Command(
+                command @ (PaletteCommandId::CheckForUpdates | PaletteCommandId::InstallCli),
+            ) => {
+                self.close_palette(window, cx);
+                // Both live in the About window, where the result stays visible.
+                if command == PaletteCommandId::CheckForUpdates {
+                    window.dispatch_action(Box::new(crate::CheckForUpdates), cx);
+                } else {
+                    window.dispatch_action(Box::new(crate::ShowAbout), cx);
+                }
+            }
             PaletteResultId::Command(PaletteCommandId::AddMcpServer) => {
                 self.close_palette(window, cx);
                 self.open_settings(window, cx);

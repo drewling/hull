@@ -61,7 +61,7 @@ use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
 use shell::AppShell;
 
-actions!(hull_app, [ShowAbout, Quit]);
+actions!(hull_app, [ShowAbout, CheckForUpdates, Quit]);
 
 /// Release tag the release workflow bakes in; a development build has none and never updates.
 const RELEASE_VERSION: Option<&str> = option_env!("HULL_VERSION");
@@ -394,12 +394,14 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
         Some("Inbox && detail_open == true && !Input"),
     )]);
     cx.on_action(show_about);
+    cx.on_action(check_for_updates);
     cx.on_action(quit);
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     cx.set_menus(vec![Menu {
         name: "Hull".into(),
         items: vec![
             MenuItem::action("About Hull", ShowAbout),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
@@ -434,6 +436,12 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
     ) {
         tracing::error!(%error, "failed to open About Hull window");
     }
+}
+
+fn check_for_updates(_: &CheckForUpdates, cx: &mut App) {
+    show_about(&ShowAbout, cx);
+    let updater = cx.global::<updater::UpdaterGlobal>().0.clone();
+    updater.update(cx, |updater, cx| updater.check_now(cx));
 }
 
 fn quit(_: &Quit, cx: &mut App) {

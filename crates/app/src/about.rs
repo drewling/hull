@@ -18,6 +18,9 @@ pub(crate) struct AboutWindow {
     icon: Arc<Image>,
     updater: Entity<Updater>,
     notes_scroll: ScrollHandle,
+    /// The last Install hull command result: where it went, or why it failed.
+    cli_install: Option<Result<SharedString, SharedString>>,
+    cli_task: Option<gpui::Task<()>>,
 }
 
 impl AboutWindow {
@@ -31,7 +34,88 @@ impl AboutWindow {
             )),
             updater,
             notes_scroll: ScrollHandle::new(),
+            cli_install: None,
+            cli_task: None,
         }
+    }
+
+    /// Links the `hull` command bundled next to this app into `~/.local/bin`.
+    fn install_cli(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<crate::shell::RuntimeHostGlobal>() else {
+            self.cli_install = Some(Err("Hull is still starting.".into()));
+            cx.notify();
+            return;
+        };
+        let bundled = std::env::current_exe()
+            .ok()
+            .and_then(|app| Some(app.parent()?.join("hull")))
+            .unwrap_or_default();
+        let install = host
+            .0
+            .data()
+            .executor()
+            .spawn(async move { hull_cli::install_cli(&bundled).await });
+        self.cli_install = None;
+        self.cli_task = Some(cx.spawn(async move |this, cx| {
+            let result = match install.await {
+                Ok(Ok(installed)) if installed.on_path => {
+                    Ok("Installed at ~/.local/bin/hull".into())
+                }
+                Ok(Ok(_)) => {
+                    Ok("Installed at ~/.local/bin/hull. Add ~/.local/bin to your PATH.".into())
+                }
+                Ok(Err(error)) => Err(format!("Couldn’t install: {error}").into()),
+                Err(error) => Err(format!("Couldn’t install: {error}").into()),
+            };
+            // The window may already be closed.
+            this.update(cx, |this, cx| {
+                this.cli_task = None;
+                this.cli_install = Some(result);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn render_cli(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let result = self.cli_install.clone().map(|result| match result {
+            Ok(text) => (text, theme.text_muted),
+            Err(text) => (text, theme.status_error),
+        });
+        div()
+            .w(px(UPDATE_COLUMN_WIDTH))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(spacing::XS))
+            .mt(px(spacing::SM))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Command line"),
+                    )
+                    .child(
+                        action_button("install-cli", ActionVariant::Default, ActionSize::Default)
+                            .label("Install hull command")
+                            .disabled(self.cli_task.is_some())
+                            .on_click(cx.listener(|this, _, _, cx| this.install_cli(cx))),
+                    ),
+            )
+            .children(result.map(|(text, color)| {
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(color)
+                    .text_center()
+                    .child(text)
+            }))
     }
 
     fn render_updates(&self, current: &str, cx: &mut Context<Self>) -> impl IntoElement {
@@ -188,6 +272,7 @@ impl Render for AboutWindow {
                     )),
             )
             .children(release.map(|current| self.render_updates(current, cx)))
+            .child(self.render_cli(cx))
     }
 }
 
