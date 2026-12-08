@@ -822,3 +822,58 @@ async fn hull_chat_escape_closes_narrow_overlay_from_sidebar_row_focus(
         assert!(shell.read(cx).sidebar_toggle_focus.is_focused(window));
     });
 }
+
+#[gpui::test]
+async fn retrying_two_failed_home_sections_keeps_both_reads_and_ignores_them_after_a_switch(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::project_home::ProjectHomeSection::{Failed, Loading, Ready};
+    use crate::runtime_data::ProjectLoadError::Busy;
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let project = seat.project;
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data.clone(), seat, window, cx);
+            drop(shell.project_home_task.take());
+            shell.set_destination(AppDestination::ProjectHome, cx);
+            drop(shell.project_home_task.take());
+            let home = shell.project_home.as_mut().unwrap();
+            home.metadata = Failed(Busy);
+            home.seats = Failed(Busy);
+            home.mission_tree = Ready(hull_core::ProjectMissionSnapshot {
+                project,
+                missions: Vec::new(),
+            });
+            let selection = home.selection;
+            let (metadata_read, seats_read) = (home.metadata_read, home.seats_read);
+            shell.retry_project_metadata(selection, metadata_read, cx);
+            shell.retry_project_seats(selection, seats_read, cx);
+            let home = shell.project_home.as_ref().unwrap();
+            assert!(matches!(home.metadata, Loading) && matches!(home.seats, Loading));
+            assert!(matches!(home.mission_tree, Ready(_)));
+            assert!(shell.project_metadata_task.is_some() && shell.project_seats_task.is_some());
+            // The user opens the project again before either read returns.
+            let reopened =
+                crate::runtime_data::ProjectSelection::new(project, hull_core::CommandId::new());
+            let mut next = crate::project_home::ProjectHomeModel::new(reopened, "Project");
+            next.metadata = Failed(Busy);
+            next.seats = Failed(Busy);
+            shell.project_home = Some(next);
+        })
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        let home = shell.project_home.as_ref().unwrap();
+        assert!(
+            matches!(home.metadata, Failed(Busy)),
+            "old metadata read leaked"
+        );
+        assert!(matches!(home.seats, Failed(Busy)), "old seats read leaked");
+    });
+}
