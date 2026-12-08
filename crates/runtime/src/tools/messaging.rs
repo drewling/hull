@@ -494,11 +494,11 @@ impl Runtime {
         };
         let request = message.text.clone();
         self.wait_for_handoff(input, message).await?;
-        if let Some(project) = answer_to {
-            if let Some((_, task)) = work {
-                self.send_final_answer(run, (project, task), seat, from_seat, &request)
-                    .await;
-            }
+        if let Some(project) = answer_to
+            && let Some((_, task)) = work
+        {
+            self.send_final_answer(run, (project, task), seat, from_seat, &request)
+                .await;
         }
         Ok(())
     }
