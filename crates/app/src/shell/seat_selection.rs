@@ -209,6 +209,7 @@ impl AppShell {
             }
             self.switch_project(project, self.project_name(project, cx), false, cx);
             self.pending_inbox_seat = Some((project, target.seat));
+            self.request_project_load(cx);
             return;
         }
         let Some(index) = self

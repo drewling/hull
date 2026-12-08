@@ -171,13 +171,21 @@ async fn handle(
             let _ = result?;
         }
     }
-    let response = match respond(&line, runtime, contexts, data_dir, cancellation).await {
+    let response = match respond(&line, runtime, contexts, data_dir, cancellation.clone()).await {
         Ok(value) => json!({ "ok": value }),
         Err(error) => json!({ "error": error.to_string() }),
     };
-    write.write_all(response.to_string().as_bytes()).await?;
-    write.write_all(b"\n").await?;
-    write.shutdown().await
+    tokio::select! {
+        () = cancellation.cancelled() => Err(std::io::Error::new(
+            ErrorKind::ConnectionAborted,
+            "CLI server is shutting down",
+        )),
+        result = async {
+            write.write_all(response.to_string().as_bytes()).await?;
+            write.write_all(b"\n").await?;
+            write.shutdown().await
+        } => result,
+    }
 }
 
 async fn respond(

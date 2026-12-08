@@ -328,6 +328,13 @@ pub struct StagedUpdate {
     bundle: PathBuf,
 }
 
+impl StagedUpdate {
+    /// The running bundle that will be atomically exchanged with this update.
+    pub fn bundle(&self) -> &Path {
+        &self.bundle
+    }
+}
+
 /// Downloads and verifies an update, staging it on the same volume as the running bundle.
 ///
 /// # Errors
@@ -524,22 +531,13 @@ fn running_bundle() -> Result<PathBuf, UpdateError> {
         .ok_or(UpdateError::NotInBundle)
 }
 
-/// The bundle that was replaced, to relaunch once the old process has exited.
-#[derive(Debug)]
-pub struct InstalledUpdate {
-    bundle: PathBuf,
-}
-
 /// Atomically exchanges the running bundle with the verified staged bundle. The staging
 /// directory owns the previous bundle and removes it after the exchange succeeds.
 ///
 /// # Errors
 /// Returns an error if either rename fails; the original bundle is back in place.
-pub fn install_update(staged: StagedUpdate) -> Result<InstalledUpdate, UpdateError> {
-    swap_bundle(&staged.bundle, &staged.new_bundle)?;
-    Ok(InstalledUpdate {
-        bundle: staged.bundle,
-    })
+pub fn install_update(staged: StagedUpdate) -> Result<(), UpdateError> {
+    swap_bundle(&staged.bundle, &staged.new_bundle)
 }
 
 fn swap_bundle(bundle: &Path, new_bundle: &Path) -> Result<(), UpdateError> {
@@ -563,19 +561,20 @@ fn swap_bundle(bundle: &Path, new_bundle: &Path) -> Result<(), UpdateError> {
     }
 }
 
-/// Starts a detached helper that opens the new bundle once this process has exited, so the new
-/// Hull gets the data-directory lock. The caller quits right after.
+/// Starts a detached helper that opens `bundle` once this process has exited, so the new Hull
+/// gets the data-directory lock. The caller quits right after. When armed before an atomic
+/// exchange, the fixed path opens either the new bundle or the untouched old one.
 ///
 /// # Errors
 /// Returns an error if the helper cannot be spawned.
-pub fn relaunch_after_exit(installed: &InstalledUpdate) -> Result<(), UpdateError> {
+pub fn relaunch_after_exit(bundle: &Path) -> Result<(), UpdateError> {
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new("/bin/sh");
     command
         .arg("-c")
         .arg(r#"pid=$0; bundle=$1; cwd=$2; shift 2; while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done; cd "$cwd" || exit; exec "$bundle/Contents/MacOS/hull-app" "$@""#)
         .arg(std::process::id().to_string())
-        .arg(&installed.bundle)
+        .arg(bundle)
         .arg(std::env::current_dir().map_err(io_error("read", Path::new("current directory")))?)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -585,7 +584,7 @@ pub fn relaunch_after_exit(installed: &InstalledUpdate) -> Result<(), UpdateErro
         .process_group(0)
         .spawn()
         .map(drop)
-        .map_err(io_error("relaunch", &installed.bundle))
+        .map_err(io_error("relaunch", bundle))
 }
 
 #[cfg(test)]

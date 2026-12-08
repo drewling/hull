@@ -1,4 +1,5 @@
 use super::*;
+use hull_core::{ProjectId, SeatId};
 
 fn mount_tool_history<'a>(
     test_cx: &'a mut gpui::TestAppContext,
@@ -584,15 +585,47 @@ fn send_message_row_says_sent_and_never_delivered() {
 }
 
 #[gpui::test]
-fn handoff_row_opens_its_recipient_at_the_handoff(cx: &mut gpui::TestAppContext) {
+fn structured_handoff_row_opens_its_recipient_at_the_handoff(cx: &mut gpui::TestAppContext) {
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    assert_handoff_row_opens_recipient(
+        cx,
+        project,
+        seat,
+        task,
+        text_success(&serde_json::json!({
+            "recipient": "Reviewer",
+            "project": project,
+            "seat": seat,
+            "task": task,
+            "message": "Message accepted for delivery. Do not resend while waiting for a reply.",
+        }).to_string()).unwrap(),
+    );
+}
+
+#[gpui::test]
+fn legacy_handoff_row_opens_its_recipient_at_the_handoff(cx: &mut gpui::TestAppContext) {
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    assert_handoff_row_opens_recipient(
+        cx,
+        project,
+        seat,
+        task,
+        text_success(&format!(
+            "Message accepted for delivery to Reviewer (seat {seat}, task {task}). Do not resend while waiting for a reply."
+        )).unwrap(),
+    );
+}
+
+fn assert_handoff_row_opens_recipient(
+    cx: &mut gpui::TestAppContext,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    outcome: ToolOutcome,
+) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let (project, seat, task) = (
-        hull_core::ProjectId::new(),
-        hull_core::SeatId::new(),
-        TaskId::new(),
-    );
     let id = ToolCallId::new();
     let call = ToolCall::new(
         id,
@@ -609,13 +642,7 @@ fn handoff_row_opens_its_recipient_at_the_handoff(cx: &mut gpui::TestAppContext)
         Message::new(
             MessageId::new(),
             Role::Tool,
-            vec![ContentBlock::ToolResult(ToolResult::new(
-                id,
-                text_success(&format!(
-                    "Message accepted for delivery to Reviewer (seat {seat}, task {task}). Do not resend while waiting for a reply."
-                ))
-                .unwrap(),
-            ))],
+            vec![ContentBlock::ToolResult(ToolResult::new(id, outcome))],
         ),
     ];
     let (_executor, view, window) = mount_tool_history(cx, root.path(), messages);
