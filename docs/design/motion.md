@@ -23,6 +23,7 @@ One token set drives every animation. Tokens live in `vendor/gpui-component/src/
 | `SMOOTH` (panel spring) | critically damped, 350ms | sidebar collapse, panels, programmatic scroll |
 | `duration_fast` / `easing_exit` | 120ms | toast exit |
 | `duration_normal` / `easing_enter` | 180ms, cubic-bezier(0.16, 1, 0.3, 1) | toast enter |
+| `spring_control` on the turn navigator | critically damped, 180ms | hovered position and presence for the transcript turn rail: marks ease to their widths, the preview glides between turns and a sweep retargets to the turn under the pointer; the preview text fades in over `duration_fast`; Reduce Motion updates at once (`turn_navigator_*` tests in `transcript/scroll_tests.rs`, frame `Turn navigator · motion`) |
 | dropdown enter | 150ms ease-out cubic, 8pt slide, fade; no exit by design, macOS menus dismiss near-instantly | select, combobox, date picker |
 | loader | 2s orbit, 4s trail | spinner, voice |
 
