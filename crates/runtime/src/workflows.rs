@@ -310,25 +310,6 @@ pub(super) fn read_work_execution_input(
     project: ProjectId,
     artifact: &ArtifactRef,
 ) -> Result<WorkExecutionInputV1, RuntimeError> {
-    match read_execution_input_json(root, project, artifact)? {
-        ExecutionInputJson::V1(input) => Ok(input),
-        ExecutionInputJson::V2(input) => Ok(WorkExecutionInputV1 {
-            version: 1,
-            messages: input.messages,
-        }),
-    }
-}
-
-enum ExecutionInputJson {
-    V1(WorkExecutionInputV1),
-    V2(WorkExecutionInputV1),
-}
-
-fn read_execution_input_json(
-    root: &Path,
-    project: ProjectId,
-    artifact: &ArtifactRef,
-) -> Result<ExecutionInputJson, RuntimeError> {
     if !artifact_path_belongs_to_project(project, &artifact.path)
         || artifact
             .media_type
@@ -338,27 +319,12 @@ fn read_execution_input_json(
         return Err(RuntimeError::InvalidWorkExecutionInput);
     }
     let bytes = read_artifact_file(root, artifact)?;
-    let value: serde_json::Value =
+    let input: WorkExecutionInputV1 =
         serde_json::from_slice(&bytes).map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
-    match value.get("version").and_then(serde_json::Value::as_u64) {
-        Some(1) => {
-            let input: WorkExecutionInputV1 = serde_json::from_value(value)
-                .map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
-            if input.messages.is_empty() || input.messages.len() > 128 {
-                return Err(RuntimeError::InvalidWorkExecutionInput);
-            }
-            Ok(ExecutionInputJson::V1(input))
-        }
-        Some(2) => {
-            let input: WorkExecutionInputV1 = serde_json::from_value(value)
-                .map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
-            if input.version != 2 || input.messages.is_empty() || input.messages.len() > 128 {
-                return Err(RuntimeError::InvalidWorkExecutionInput);
-            }
-            Ok(ExecutionInputJson::V2(input))
-        }
-        _ => Err(RuntimeError::InvalidWorkExecutionInput),
+    if input.version != 1 || input.messages.is_empty() || input.messages.len() > 128 {
+        return Err(RuntimeError::InvalidWorkExecutionInput);
     }
+    Ok(input)
 }
 
 pub(super) fn open_artifact_file(
