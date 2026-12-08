@@ -1,0 +1,14 @@
+{
+  "1": {
+    "idle_mb": 13.5,
+    "work_peak_mb": 28.3
+  },
+  "5": {
+    "idle_mb": 13.6,
+    "work_peak_mb": 113.4
+  },
+  "20": {
+    "idle_mb": 13.9,
+    "work_peak_mb": 574.8
+  }
+}

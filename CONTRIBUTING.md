@@ -31,6 +31,7 @@ cargo run --release -p hull-app          # the app
 cargo build --release -p hull-cli        # the hull CLI
 scripts/pre-push                         # formatting, whitespace and changed design assets
 cargo nextest run -p hull-<crate>        # focused tests
+scripts/measure-seats --check            # memory and CPU at 1, 5 and 20 seats against the baseline
 ```
 
 Follow [docs/RUST.md](docs/RUST.md) for code and the shared components and `theme.rs` tokens for UI. For UI changes, add a screenshot from a real build to the PR.
