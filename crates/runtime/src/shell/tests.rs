@@ -193,6 +193,117 @@ fn paged_output_retains_utf8_before_the_old_ring_limit() {
     assert!(view.next_offset < handle.output.task.state.lock().unwrap().next_offset);
 }
 
+#[test]
+fn paged_output_survives_rereads_cursor_changes_and_later_appends() {
+    use std::io::{Seek as _, SeekFrom};
+
+    let tasks = ShellTasks::default();
+    let project = ProjectId::new();
+    let owner = owner();
+    let run = RunId::new();
+    let handle = start_task(&tasks, project, owner, run);
+
+    let initial = format!("head|é|界|🦀|{}|tail", "x".repeat(MAX_READ_BYTES + 17));
+    handle.output.append("stdout", initial.as_bytes());
+    {
+        let mut state = handle.output.task.state.lock().unwrap();
+        state.output.seek(SeekFrom::Start(4096)).unwrap();
+    }
+    let first = tasks.read(&handle.id, project, owner, run, 0, 11).unwrap();
+    assert_eq!(first.output, "[stdout] he");
+    assert!(first.has_more);
+    assert!(!first.gap);
+
+    let mut assembled = first.output.clone();
+    let mut offset = first.next_offset;
+    let mut expected = format!("[stdout] {initial}");
+    let budgets = [1, 2, 3, 5, MAX_READ_BYTES];
+    let mut page_index = 0;
+
+    for (stream, text) in [("stderr", "later|λ|🦀"), ("stdout", "end|é|界")] {
+        {
+            let mut state = handle.output.task.state.lock().unwrap();
+            state.output.seek(SeekFrom::Start(4096)).unwrap();
+        }
+        handle.output.append(stream, text.as_bytes());
+        expected.push_str(&format!("[{stream}] {text}"));
+
+        let reread = tasks.read(&handle.id, project, owner, run, 0, 11).unwrap();
+        assert_eq!(reread.output, first.output);
+        assert_eq!(reread.next_offset, first.next_offset);
+        assert!(!reread.gap);
+
+        loop {
+            {
+                let mut state = handle.output.task.state.lock().unwrap();
+                state.output.seek(SeekFrom::Start(8192)).unwrap();
+            }
+            let page = tasks
+                .read(
+                    &handle.id,
+                    project,
+                    owner,
+                    run,
+                    offset,
+                    budgets[page_index % budgets.len()],
+                )
+                .unwrap();
+            page_index += 1;
+            assert!(!page.gap);
+            assert!(!page.output.contains('\u{FFFD}'));
+            assert!(!page.output.is_empty());
+            assert!(page.next_offset > offset);
+
+            assembled.push_str(&page.output);
+            offset = page.next_offset;
+            if !page.has_more {
+                break;
+            }
+        }
+
+        assert_eq!(assembled, expected);
+        let end = tasks
+            .read(&handle.id, project, owner, run, offset, MAX_READ_BYTES)
+            .unwrap();
+        assert!(end.output.is_empty());
+        assert_eq!(end.next_offset, offset);
+        assert!(!end.has_more);
+        assert!(!end.gap);
+    }
+}
+
+#[test]
+fn truncated_retained_output_is_reported_instead_of_a_short_page() {
+    let tasks = ShellTasks::default();
+    let project = ProjectId::new();
+    let owner = owner();
+    let run = RunId::new();
+    let handle = start_task(&tasks, project, owner, run);
+
+    handle.output.append("stdout", b"retained output");
+    let original = tasks
+        .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
+        .unwrap();
+    assert_eq!(original.output, "[stdout] retained output");
+    assert!(!original.has_more);
+    assert!(!original.gap);
+
+    handle
+        .output
+        .task
+        .state
+        .lock()
+        .unwrap()
+        .output
+        .set_len(original.next_offset - 1)
+        .unwrap();
+
+    assert!(matches!(
+        tasks.read(&handle.id, project, owner, run, 0, MAX_READ_BYTES),
+        Err(ShellTaskAccessError::OutputUnavailable)
+    ));
+}
+
 #[tokio::test]
 async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
     use crate::bounded_process::{
@@ -285,7 +396,8 @@ fn failed_output_write_is_reported_instead_of_a_complete_page() {
     let owner = owner();
     let run = RunId::new();
     let handle = start_task(&tasks, project, owner, run);
-    let readonly = std::fs::File::open("/dev/null").unwrap();
+    let retained_file = tempfile::NamedTempFile::new().unwrap();
+    let readonly = std::fs::File::open(retained_file.path()).unwrap();
     handle.output.task.state.lock().unwrap().output = readonly;
     handle.output.append("stdout", b"lost");
     assert!(handle.output.output_failed());

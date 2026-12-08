@@ -1,9 +1,12 @@
 use hull_core::{ProjectId, RunId, SeatId};
 use std::{
     collections::HashMap,
-    os::unix::fs::FileExt,
     sync::{Arc, Mutex},
 };
+#[cfg(windows)]
+use std::io::{Read as _, Write as _};
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
 use tokio::{
     sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore},
     task::JoinHandle,
@@ -31,6 +34,9 @@ struct ShellTaskState {
     exit_code: Option<i32>,
     detail: Option<String>,
     cleanup_complete: Option<bool>,
+    // Private spool: all I/O holds the task state mutex. Windows reads and
+    // writes move its cursor; do not introduce an independent cursor user
+    // or duplicate the file handle outside that mutex.
     output: std::fs::File,
     output_failed: bool,
     pending_output: HashMap<String, Vec<u8>>,
@@ -244,10 +250,17 @@ impl ShellTasks {
         let size = usize::try_from(available.min((MAX_READ_BYTES + 7) as u64))
             .map_err(|_| ShellTaskAccessError::Unavailable)?;
         let mut retained = vec![0; size];
+        #[cfg(unix)]
         state
             .output
             .read_exact_at(&mut retained, buffer_start)
             .map_err(|_| ShellTaskAccessError::OutputUnavailable)?;
+        #[cfg(windows)]
+        if !retained.is_empty() {
+            seek_log_output(&state.output, buffer_start)
+                .and_then(|mut output| output.read_exact(&mut retained))
+                .map_err(|_| ShellTaskAccessError::OutputUnavailable)?;
+        }
         let start_index = utf8_boundary_before(&retained, requested_start_index);
         let limit = max_bytes.min(MAX_READ_BYTES);
         let limit_end = start_index.saturating_add(limit).min(retained.len());
@@ -469,6 +482,16 @@ fn complete_utf8_prefix_len(bytes: &[u8]) -> usize {
     offset
 }
 
+#[cfg(windows)]
+fn seek_log_output(mut output: &std::fs::File, offset: u64) -> std::io::Result<&std::fs::File> {
+    loop {
+        match std::io::Seek::seek(&mut output, std::io::SeekFrom::Start(offset)) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            result => return result.map(|_| output),
+        }
+    }
+}
+
 fn append_output_bytes(state: &mut ShellTaskState, stream: &str, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
@@ -479,12 +502,20 @@ fn append_output_bytes(state: &mut ShellTaskState, stream: &str, bytes: &[u8]) {
     let prefix = format!("[{stream}] ");
     let offset = state.next_offset;
     let body_offset = offset.saturating_add(prefix.len() as u64);
-    if state
+    #[cfg(unix)]
+    let output_failed = state
         .output
         .write_all_at(prefix.as_bytes(), offset)
         .is_err()
-        || state.output.write_all_at(bytes, body_offset).is_err()
-    {
+        || state.output.write_all_at(bytes, body_offset).is_err();
+    #[cfg(windows)]
+    let output_failed = seek_log_output(&state.output, offset)
+        .and_then(|mut output| {
+            output.write_all(prefix.as_bytes())?;
+            output.write_all(bytes)
+        })
+        .is_err();
+    if output_failed {
         state.output_failed = true;
         return;
     }
