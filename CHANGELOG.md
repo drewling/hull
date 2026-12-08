@@ -11,7 +11,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- Handoff cards read their destination from the message Hull recorded, so Open takes you to the right seat and task. Handoffs recorded before this release keep their text but no longer show Open.
+- Handoff cards read their destination from the message Hull recorded, so Open takes you to the right seat and task. Older handoffs saved as plain text keep their message and lose the Open button. Handoffs with a recorded seat and task still open.
 
 ## v0.1.0-alpha.8 (2026-12-08)
 
