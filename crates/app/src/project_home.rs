@@ -28,6 +28,12 @@ pub(crate) enum ProjectHomeSection<T> {
     Failed(ProjectLoadError),
 }
 
+impl<T> From<Result<T, ProjectLoadError>> for ProjectHomeSection<T> {
+    fn from(result: Result<T, ProjectLoadError>) -> Self {
+        result.map_or_else(Self::Failed, Self::Ready)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ProjectHomeSeat {
     pub view: SeatView,

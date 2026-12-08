@@ -64,66 +64,14 @@ impl AppShell {
         failed_read: ProjectSelection,
         cx: &mut Context<Self>,
     ) {
-        let Some(data) = self
-            .runtime_data
-            .as_ref()
-            .filter(|data| data.project() == selection.project())
-            .cloned()
-        else {
-            return;
-        };
-        let Some(home) = self.project_home.as_mut().filter(|home| {
-            self.destination == AppDestination::ProjectHome
-                && home.selection == selection
-                && home.metadata_read == failed_read
-                && matches!(home.metadata, ProjectHomeSection::Failed(_))
-                && matches!(
-                    home.root_recovery_issue,
-                    None | Some(crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable)
-                )
-        }) else {
-            return;
-        };
-        let ProjectHomeSection::Failed(failure) = &home.metadata else {
-            return;
-        };
-        let failure = failure.clone();
-        let read = ProjectSelection::new(selection.project(), CommandId::new());
-        home.metadata_read = read;
-        home.metadata = ProjectHomeSection::Loading;
-        drop(self.project_metadata_task.take());
-        let task = cx.spawn(async move |this, cx| {
-            let result = data.load_project_metadata().await;
-            this.update(cx, |shell, cx| {
-                if shell
-                    .project_metadata_task
-                    .as_ref()
-                    .is_none_or(|(current, _)| *current != read)
-                {
-                    return;
-                }
-                drop(shell.project_metadata_task.take());
-                let Some(home) = shell
-                    .project_home
-                    .as_mut()
-                    .filter(|home| home.selection == selection && home.metadata_read == read)
-                else {
-                    return;
-                };
-                home.metadata = if shell.destination == AppDestination::ProjectHome {
-                    match result {
-                        Ok(project) => ProjectHomeSection::Ready(project),
-                        Err(error) => ProjectHomeSection::Failed(error),
-                    }
-                } else {
-                    ProjectHomeSection::Failed(failure)
-                };
-                cx.notify();
-            })
-            .ok();
-        });
-        self.project_metadata_task = Some((read, task));
-        cx.notify();
+        self.retry_project_section(
+            (selection, failed_read, AppDestination::ProjectHome),
+            |home| (&mut home.metadata_read, &mut home.metadata),
+            |shell| &mut shell.project_metadata_task,
+            |data| async move { data.load_project_metadata().await },
+            |home, result| home.metadata = result.into(),
+            cx,
+        );
     }
 
     pub(super) fn retry_project_seats(
@@ -132,76 +80,17 @@ impl AppShell {
         failed_read: ProjectSelection,
         cx: &mut Context<Self>,
     ) {
-        let Some(data) = self
-            .runtime_data
-            .as_ref()
-            .filter(|data| data.project() == selection.project())
-            .cloned()
-        else {
-            return;
-        };
-        let Some(home) = self.project_home.as_mut().filter(|home| {
-            self.destination == AppDestination::ProjectHome
-                && home.selection == selection
-                && home.seats_read == failed_read
-                && matches!(
-                    home.root_recovery_issue,
-                    None | Some(crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable)
-                )
-        }) else {
-            return;
-        };
-        let ProjectHomeSection::Failed(failure) = &home.seats else {
-            return;
-        };
-        let failure = failure.clone();
-        let read = ProjectSelection::new(selection.project(), CommandId::new());
-        home.seats_read = read;
-        home.seats = ProjectHomeSection::Loading;
-        drop(self.project_seats_task.take());
-        let task = cx.spawn(async move |this, cx| {
-            let result = data.load_project_home_seats().await;
-            this.update(cx, |shell, cx| {
-                shell.finish_project_seats(selection, read, failure, result, cx);
-            })
-            .ok();
-        });
-        self.project_seats_task = Some((read, task));
-        cx.notify();
-    }
-
-    fn finish_project_seats(
-        &mut self,
-        selection: ProjectSelection,
-        read: ProjectSelection,
-        failure: ProjectLoadError,
-        result: Result<(hull_core::SeatViewSnapshot, hull_core::ProjectRoster), ProjectLoadError>,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .project_seats_task
-            .as_ref()
-            .is_none_or(|(current, _)| *current != read)
-        {
-            return;
-        }
-        drop(self.project_seats_task.take());
-        let Some(home) = self.project_home.as_mut().filter(|home| {
-            home.selection == selection
-                && home.seats_read == read
-                && matches!(home.seats, ProjectHomeSection::Loading)
-        }) else {
-            return;
-        };
-        if self.destination != AppDestination::ProjectHome {
-            home.seats = ProjectHomeSection::Failed(failure);
-        } else {
-            match result {
+        self.retry_project_section(
+            (selection, failed_read, AppDestination::ProjectHome),
+            |home| (&mut home.seats_read, &mut home.seats),
+            |shell| &mut shell.project_seats_task,
+            |data| async move { data.load_project_home_seats().await },
+            |home, result| match result {
                 Ok((snapshot, roster)) => home.apply_retried_seats(snapshot, roster),
                 Err(error) => home.seats = ProjectHomeSection::Failed(error),
-            }
-        }
-        cx.notify();
+            },
+            cx,
+        );
     }
 
     pub(super) fn retry_project_mission_tree(
@@ -209,6 +98,32 @@ impl AppShell {
         selection: ProjectSelection,
         failed_read: ProjectSelection,
         destination: AppDestination,
+        cx: &mut Context<Self>,
+    ) {
+        self.retry_project_section(
+            (selection, failed_read, destination),
+            |home| (&mut home.mission_tree_read, &mut home.mission_tree),
+            |shell| &mut shell.project_mission_tree_task,
+            |data| async move { data.load_project_mission_tree().await },
+            |home, result| home.mission_tree = result.into(),
+            cx,
+        );
+    }
+
+    /// Re-reads one failed Project Home section. Each section owns its task, so retrying
+    /// a second section never cancels the first. A result is shown only while the user
+    /// is still on `destination` in the same project; otherwise the earlier error returns.
+    fn retry_project_section<
+        T: 'static,
+        R: 'static,
+        F: Future<Output = Result<R, ProjectLoadError>> + 'static,
+    >(
+        &mut self,
+        (selection, failed_read, destination): (ProjectSelection, ProjectSelection, AppDestination),
+        section: fn(&mut ProjectHomeModel) -> (&mut ProjectSelection, &mut ProjectHomeSection<T>),
+        task: fn(&mut Self) -> &mut Option<(ProjectSelection, Task<()>)>,
+        load: impl FnOnce(RuntimeProjectData) -> F + 'static,
+        apply: fn(&mut ProjectHomeModel, Result<R, ProjectLoadError>),
         cx: &mut Context<Self>,
     ) {
         let Some(data) = self
@@ -222,7 +137,6 @@ impl AppShell {
         let Some(home) = self.project_home.as_mut().filter(|home| {
             self.destination == destination
                 && home.selection == selection
-                && home.mission_tree_read == failed_read
                 && matches!(
                     home.root_recovery_issue,
                     None | Some(crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable)
@@ -230,62 +144,49 @@ impl AppShell {
         }) else {
             return;
         };
-        let ProjectHomeSection::Failed(failure) = &home.mission_tree else {
+        let (read_slot, state) = section(home);
+        let ProjectHomeSection::Failed(failure) = state else {
             return;
         };
+        if *read_slot != failed_read {
+            return;
+        }
         let failure = failure.clone();
         let read = ProjectSelection::new(selection.project(), CommandId::new());
-        home.mission_tree_read = read;
-        home.mission_tree = ProjectHomeSection::Loading;
-        drop(self.project_mission_tree_task.take());
-        let task = cx.spawn(async move |this, cx| {
-            let result = data.load_project_mission_tree().await;
+        *read_slot = read;
+        *state = ProjectHomeSection::Loading;
+        drop(task(self).take());
+        let pending = cx.spawn(async move |this, cx| {
+            let result = load(data).await;
             this.update(cx, |shell, cx| {
-                shell.finish_project_mission_tree(
-                    (selection, read),
-                    destination,
-                    failure,
-                    result,
-                    cx,
-                );
+                if task(shell)
+                    .as_ref()
+                    .is_none_or(|(current, _)| *current != read)
+                {
+                    return;
+                }
+                drop(task(shell).take());
+                let on_destination = shell.destination == destination;
+                let Some(home) = shell.project_home.as_mut() else {
+                    return;
+                };
+                if home.selection != selection {
+                    return;
+                }
+                let (current, state) = section(home);
+                if *current != read || !matches!(state, ProjectHomeSection::Loading) {
+                    return;
+                }
+                if on_destination {
+                    apply(home, result);
+                } else {
+                    *section(home).1 = ProjectHomeSection::Failed(failure);
+                }
+                cx.notify();
             })
             .ok();
         });
-        self.project_mission_tree_task = Some((read, task));
-        cx.notify();
-    }
-
-    fn finish_project_mission_tree(
-        &mut self,
-        (selection, read): (ProjectSelection, ProjectSelection),
-        destination: AppDestination,
-        failure: ProjectLoadError,
-        result: Result<hull_core::ProjectMissionSnapshot, ProjectLoadError>,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .project_mission_tree_task
-            .as_ref()
-            .is_none_or(|(current, _)| *current != read)
-        {
-            return;
-        }
-        drop(self.project_mission_tree_task.take());
-        let Some(home) = self.project_home.as_mut().filter(|home| {
-            home.selection == selection
-                && home.mission_tree_read == read
-                && matches!(home.mission_tree, ProjectHomeSection::Loading)
-        }) else {
-            return;
-        };
-        home.mission_tree = if self.destination == destination {
-            match result {
-                Ok(snapshot) => ProjectHomeSection::Ready(snapshot),
-                Err(error) => ProjectHomeSection::Failed(error),
-            }
-        } else {
-            ProjectHomeSection::Failed(failure)
-        };
+        *task(self) = Some((read, pending));
         cx.notify();
     }
 
