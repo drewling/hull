@@ -517,41 +517,21 @@ fn text_success(text: &str) -> Option<ToolOutcome> {
 #[test]
 fn send_message_row_says_sent_and_never_delivered() {
     let args = serde_json::json!({"to": "Garden lead", "text": "Plant tomatoes"});
-    let queued = team_card(
-        "send_message",
-        args.clone(),
-        text_success("Message accepted for delivery to Garden lead (seat s, task t)."),
-    );
+    let receipt =
+        |recipient: &str| text_success(&serde_json::json!({"recipient": recipient}).to_string());
+    let queued = team_card("send_message", args.clone(), receipt("Garden lead"));
     assert_eq!(queued.title, "Sent to Garden lead");
     assert_eq!(queued.preview.as_deref(), Some("\"Plant tomatoes\""));
     let named_by_result = team_card(
         "send_message",
         serde_json::json!({"project_id": "p", "seat_id": "s", "text": "Say hi"}),
-        text_success("Message accepted for delivery to Greeting Helper (seat s, task t)."),
+        receipt("Greeting Helper"),
     );
     assert_eq!(named_by_result.title, "Sent to Greeting Helper");
-    let delimiter_in_name = team_card(
-        "send_message",
-        serde_json::json!({"project_id": "p", "seat_id": "s", "text": "Say hi"}),
-        text_success(
-            "Message accepted for delivery to Helper (seat captain); reviewer (seat s, task t).",
-        ),
-    );
-    assert_eq!(
-        delimiter_in_name.title,
-        "Sent to Helper (seat captain); reviewer"
-    );
-    let sent = team_card(
-        "send_message",
-        args.clone(),
-        text_success("Message sent to Garden lead."),
-    );
-    assert_eq!(sent.title, "Sent to Garden lead");
-    assert_eq!(sent.preview.as_deref(), Some("\"Plant tomatoes\""));
     let unknown = team_card(
         "send_message",
         args.clone(),
-        text_success("The recipient has not yet accepted for delivery."),
+        text_success("Message accepted for delivery to Garden lead."),
     );
     assert_eq!(unknown.title, "Message to Garden lead");
     assert_eq!(unknown.preview.as_deref(), Some("\"Plant tomatoes\""));
@@ -587,42 +567,17 @@ fn send_message_row_says_sent_and_never_delivered() {
 #[gpui::test]
 fn structured_handoff_row_opens_its_recipient_at_the_handoff(cx: &mut gpui::TestAppContext) {
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
-    assert_handoff_row_opens_recipient(
-        cx,
-        project,
-        seat,
-        task,
-        text_success(&serde_json::json!({
+    let outcome = text_success(
+        &serde_json::json!({
             "recipient": "Reviewer",
             "project": project,
             "seat": seat,
             "task": task,
             "message": "Message accepted for delivery. Do not resend while waiting for a reply.",
-        }).to_string()).unwrap(),
-    );
-}
-
-#[gpui::test]
-fn legacy_handoff_row_opens_its_recipient_at_the_handoff(cx: &mut gpui::TestAppContext) {
-    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
-    assert_handoff_row_opens_recipient(
-        cx,
-        project,
-        seat,
-        task,
-        text_success(&format!(
-            "Message accepted for delivery to Reviewer (seat {seat}, task {task}). Do not resend while waiting for a reply."
-        )).unwrap(),
-    );
-}
-
-fn assert_handoff_row_opens_recipient(
-    cx: &mut gpui::TestAppContext,
-    project: ProjectId,
-    seat: SeatId,
-    task: TaskId,
-    outcome: ToolOutcome,
-) {
+        })
+        .to_string(),
+    )
+    .unwrap();
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
