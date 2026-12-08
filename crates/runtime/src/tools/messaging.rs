@@ -437,29 +437,15 @@ impl Runtime {
     async fn deliver_pending_message(&self, message: PendingMessage) -> Result<(), RuntimeError> {
         let (id, seat, work, from_seat) =
             (message.id, message.seat, message.work, message.from_seat);
-        let pinned = if let Some((project, task)) = work {
-            match self.task_execution_input(project, task).await {
-                Ok(pinned) => match pinned.messages.as_slice() {
-                    [message] if message.id() == id && message.role() == Role::User => {
-                        Some(message.clone())
-                    }
-                    _ => return Err(RuntimeError::InvalidWorkExecutionInput),
-                },
-                // Previously saved pending messages may not have a pin; preserve their delivery.
-                Err(RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Work(
-                    hull_store::WorkErrorKind::ExecutionInputNotFound,
-                )))) => None,
-                Err(error) => return Err(error),
+        let initial_message = if let Some((project, task)) = work {
+            // A missing or invalid saved input fails delivery and leaves the saved data intact.
+            let pinned = self.task_execution_input(project, task).await?;
+            match pinned.messages.as_slice() {
+                [message] if message.id() == id && message.role() == Role::User => message.clone(),
+                _ => return Err(RuntimeError::InvalidWorkExecutionInput),
             }
         } else {
-            None
-        };
-        let initial_message = if let Some(pinned) = pinned {
-            pinned
-        } else {
-            let (sender, label) = self
-                .sender_label(work.map(|(project, _)| project), from_seat)
-                .await?;
+            let (sender, label) = self.sender_label(None, from_seat).await?;
             let mut framed = Message::new(
                 id,
                 Role::User,

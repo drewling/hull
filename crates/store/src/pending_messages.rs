@@ -302,14 +302,11 @@ impl Store {
                     if let Some(display) = &message.display_text {
                         framed = framed.with_display_text(display.clone());
                     }
-                    let with_sender = WorkExecutionInputV1 {
+                    let expected = WorkExecutionInputV1 {
                         version: 1,
-                        messages: vec![framed.clone().with_sender_label(sender)],
+                        messages: vec![framed.with_sender_label(sender)],
                     };
-                    let unlabelled = WorkExecutionInputV1 { version: 1, messages: vec![framed] };
-                    if input.content_hash != ContentHash::sha256(&serde_json::to_vec(&with_sender)?)
-                        && input.content_hash != ContentHash::sha256(&serde_json::to_vec(&unlabelled)?)
-                    {
+                    if input.content_hash != ContentHash::sha256(&serde_json::to_vec(&expected)?) {
                         return Err(StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput));
                     }
                     transaction.execute(
