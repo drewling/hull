@@ -47,6 +47,13 @@ pub(super) async fn codex_search_response(
                     .ok_or(ProviderError::Protocol)?;
                 let item = event.get("item").cloned().ok_or(ProviderError::Protocol)?;
                 output_items.insert(index, item);
+                if serde_json::to_vec(&output_items)
+                    .map_err(|_| ProviderError::Protocol)?
+                    .len()
+                    > crate::adapters::shared::MAX_PROVIDER_RESPONSE_BYTES
+                {
+                    return Err(ProviderError::Protocol);
+                }
             }
             _ => {}
         }
