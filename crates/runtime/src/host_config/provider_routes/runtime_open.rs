@@ -98,6 +98,10 @@ pub async fn open_project_free_host_runtime(
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .map_err(OpenHostRuntimeError::Runtime)?;
+        runtime
+            .normalize_recorded_route_efforts()
+            .await
+            .map_err(OpenHostRuntimeError::Runtime)?;
         Ok(OpenHostRuntime {
             runtime,
             route_settings,
@@ -223,6 +227,10 @@ pub async fn open_host_runtime(
             .catalog_identities = catalog_identities.into_iter().collect();
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
+            .map_err(OpenHostRuntimeError::Runtime)?;
+        runtime
+            .normalize_recorded_route_efforts()
+            .await
             .map_err(OpenHostRuntimeError::Runtime)?;
         runtime
             .set_host_project(project)
