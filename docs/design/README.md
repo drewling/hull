@@ -6,6 +6,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | --- | --- |
 | Product | [Inbox in light mode](previews/inbox-light.png) · [Dark mode](previews/inbox-dark.png) |
 | Project home > Stop team and pods | [Light mode](previews/stop-team-pods-light.png) · [Dark mode](previews/stop-team-pods-dark.png) |
+| Composer > Effort menu | [Light mode](previews/effort-menu-levels-light.png) · [Dark mode](previews/effort-menu-levels-dark.png) |
 | Settings > Tools | [Light mode](previews/settings-tools-light.png) · [Dark mode](previews/settings-tools-dark.png) |
 | Settings > Instructions | [Light mode](previews/settings-instructions-light.png) · [Dark mode](previews/settings-instructions-dark.png) |
 | About and updates | [Light mode](previews/about-updates-light.png) · [Dark mode](previews/about-updates-dark.png) |
