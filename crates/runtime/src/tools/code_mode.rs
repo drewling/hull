@@ -27,7 +27,7 @@ const DESCRIPTION: &str = "Run JavaScript (an async function body; await and ret
 /// one-line signature here.
 pub(crate) fn schema(
     code_only: &[ToolSchema],
-    instructions: &std::collections::BTreeMap<String, Vec<String>>,
+    instructions: &std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
 ) -> ToolSchema {
     let mut description = DESCRIPTION.to_owned();
     if !code_only.is_empty() {
@@ -48,7 +48,11 @@ pub(crate) fn schema(
     // Each server's own usage guidance, such as which arguments every call needs.
     for (text, servers) in instructions {
         let text: String = text.chars().take(4096).collect();
-        let servers = servers.join(", ");
+        let servers = servers
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
         description.push_str(&format!("\n\nFrom MCP {servers}:\n{text}"));
     }
     tool_schema(
@@ -417,7 +421,7 @@ mod tests {
         // A server's own usage guidance reaches the model once, after its tools.
         let instructions = std::collections::BTreeMap::from([(
             "Pass a session.".into(),
-            vec!["a".into(), "b".into()],
+            ["a".into(), "b".into()].into(),
         )]);
         let schema = super::schema(&[tool], &instructions);
         let description = schema.schema["description"].as_str().unwrap();
