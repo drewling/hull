@@ -7,7 +7,7 @@ mod tests;
 use gpui::{Context, Render, Task, Window, div, prelude::*, px};
 use gpui_component::{Disableable as _, tooltip::Tooltip};
 use hull_runtime::{HostMcpRecordedStatus, HostMcpSummary, HostMcpTransport};
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -42,6 +42,10 @@ pub(super) struct McpSettingsView {
     active: bool,
     window: gpui::AnyWindowHandle,
     editor: Option<editor::McpEditor>,
+    /// The server being tested and its task; dropping the task discards a stale result.
+    testing: Option<(String, Task<()>)>,
+    /// Last test line per server name, and whether it is a failure.
+    test_results: HashMap<String, (String, bool)>,
 }
 
 impl McpSettingsView {
@@ -69,6 +73,8 @@ impl McpSettingsView {
             active: false,
             window: window.window_handle(),
             editor: None,
+            testing: None,
+            test_results: HashMap::new(),
         };
         view.set_context(data, runtime_starting, cx);
         view
@@ -94,6 +100,8 @@ impl McpSettingsView {
             self.notice = None;
             self.restart_required = false;
             self.task.take();
+            self.testing = None;
+            self.test_results.clear();
             self.servers = None;
             self.busy = false;
             self.error = None;
@@ -122,6 +130,8 @@ impl McpSettingsView {
         };
         self.read_error = None;
         self.read_dismissed = false;
+        self.testing = None;
+        self.test_results.clear();
         self.sync_read_toast(cx);
         let context = self.context.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
@@ -272,11 +282,21 @@ impl McpSettingsView {
         };
         let name = safe_server_name(Some(&server.name));
         let name_tooltip = name.clone();
-        let status_label = format!("Last recorded: {status} · {transport}");
+        let failed = self.test_results.get(&server.name).is_some_and(|r| r.1);
+        let status_label = self.test_results.get(&server.name).map_or_else(
+            || format!("Last recorded: {status} · {transport}"),
+            |result| result.0.clone(),
+        );
         let status_tooltip = status_label.clone();
         let remove = server.clone();
         let toggle = server.clone();
         let sign_in = server.clone();
+        let test = server.clone();
+        let testing = self
+            .testing
+            .as_ref()
+            .is_some_and(|(n, _)| *n == server.name);
+        let test_context = self.context.clone();
         let sign_in_context = self.context.clone();
         let weak = cx.weak_entity();
         let toggle_context = self.context.clone();
@@ -326,7 +346,11 @@ impl McpSettingsView {
                             })
                             .text_size(px(META_SIZE))
                             .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
-                            .text_color(theme.text_muted)
+                            .text_color(if failed {
+                                theme.status_error
+                            } else {
+                                theme.text_muted
+                            })
                             .child(status_label),
                     ),
             )
@@ -348,6 +372,22 @@ impl McpSettingsView {
                     })),
                 )
             })
+            .child(
+                action_button(
+                    format!("mcp-test-{index}"),
+                    ActionVariant::Default,
+                    ActionSize::Small,
+                )
+                .label(if testing { "Testing…" } else { "Test" })
+                .flex_shrink_0()
+                .accessibility_label(format!("Test {name}"))
+                .disabled(self.busy || self.restart_required || self.testing.is_some())
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if !test_context.is_cancelled() {
+                        view.test_server(test.clone(), cx);
+                    }
+                })),
+            )
             .child(
                 crate::components::toggle(
                     format!("mcp-enabled-{index}"),
@@ -475,10 +515,14 @@ impl Render for McpSettingsView {
     }
 }
 
-fn safe_server_name(name: Option<&str>) -> String {
-    let cleaned = name.unwrap_or_default().chars().filter(|character| {
+fn strip_unsafe(text: &str) -> String {
+    text.chars().filter(|character| {
         !character.is_control() && !matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    }).collect::<String>();
+    }).collect()
+}
+
+fn safe_server_name(name: Option<&str>) -> String {
+    let cleaned = strip_unsafe(name.unwrap_or_default());
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         "Unnamed server".to_owned()
