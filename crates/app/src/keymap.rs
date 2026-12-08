@@ -9,7 +9,15 @@ use std::{
 
 const MAX_KEYMAP_CHORD_CHARS: usize = 64;
 
-gpui::actions!(hull_keymap, [OpenSettings, OpenVoiceSettings, FindInChat]);
+gpui::actions!(
+    hull_keymap,
+    [
+        OpenSettings,
+        OpenVoiceSettings,
+        FindInChat,
+        OpenCommandPalette
+    ]
+);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum ActionId {

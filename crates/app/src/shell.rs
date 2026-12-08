@@ -66,7 +66,7 @@ use helpers::{
     sidebar_is_visible, step_roster_index, step_wide_focus_target, toggle_sidebar_state,
     watch_contrast_preference,
 };
-pub(crate) use widgets::{open_folder_bindings, overlay_bindings};
+pub(crate) use widgets::{OpenFolder, open_folder_bindings, overlay_bindings};
 mod completed_results;
 mod destination_navigation;
 mod destination_persistence;

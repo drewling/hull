@@ -19,6 +19,15 @@ impl AppShell {
             .is_some_and(|palette| palette.read(cx).is_open())
     }
 
+    pub(super) fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette_is_open(cx) {
+            self.close_palette(window, cx);
+        } else {
+            self.open_palette(window, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.remove_toast::<PaletteDraftNotice>(cx);
         self.palette_return_focus = Some(window.focused(cx).unwrap_or_else(|| {

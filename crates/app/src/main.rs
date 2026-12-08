@@ -20,6 +20,7 @@ mod interaction_motion;
 mod keymap;
 mod launch;
 mod list_nav;
+mod menus;
 mod model_catalog;
 mod model_display;
 mod model_picker;
@@ -54,8 +55,8 @@ mod voice_preferences;
 
 use about::AboutWindow;
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, PromptButton, PromptLevel, Styled as _,
-    SystemMenuType, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, point, px, size,
+    App, AppContext, Bounds, KeyBinding, PromptButton, PromptLevel, Styled as _, TitlebarOptions,
+    Window, WindowBounds, WindowOptions, actions, point, px, size,
 };
 use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
@@ -394,18 +395,7 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.on_action(install_cli);
     cx.on_action(quit);
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-    cx.set_menus(vec![Menu {
-        name: "Hull".into(),
-        items: vec![
-            MenuItem::action("About Hull", ShowAbout),
-            MenuItem::action("Check for Updates…", CheckForUpdates),
-            MenuItem::separator(),
-            MenuItem::os_submenu("Services", SystemMenuType::Services),
-            MenuItem::separator(),
-            MenuItem::action("Quit Hull", Quit),
-        ],
-        disabled: false,
-    }]);
+    menus::install(cx);
     cx.on_window_closed(|cx, _window_id| {
         if cx.windows().is_empty() {
             cx.quit();
