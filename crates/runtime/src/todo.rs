@@ -3,7 +3,7 @@ use hull_core::{
     Actor, ContentHash, Message, TodoItem, TodoPlanContent, TodoPlanCursor, TodoPlanPage, ToolCall,
     ToolOutcome, ToolSchema,
 };
-use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
+use hull_store::{ReplaceSeatTodoPlanInput, StoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
