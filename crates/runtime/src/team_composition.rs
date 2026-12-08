@@ -16,6 +16,8 @@ use tokio_util::sync::CancellationToken;
 const PROJECT_SEAT_LOOKUP_LIMIT: usize = 500;
 
 mod reads;
+mod seat_route;
+pub(crate) use seat_route::SEAT_EFFORTS;
 mod task_result;
 mod work_outcome;
 pub(crate) use reads::MissionListTool;
@@ -56,6 +58,9 @@ struct CreateSeatArguments {
     instructions: Option<String>,
     instructions_path: Option<String>,
     pod: Option<PodId>,
+    model: Option<String>,
+    source: Option<String>,
+    effort: Option<String>,
 }
 
 pub(super) async fn create_mission(
@@ -163,7 +168,7 @@ pub(super) async fn create_slice(
 pub(super) async fn create_seat(
     runtime: &Runtime,
     project: ProjectId,
-    actor: SeatId,
+    creator: (Option<ProjectId>, SeatId),
     run: RunId,
     owner: SeatId,
     call: &ToolCall,
@@ -209,6 +214,13 @@ pub(super) async fn create_seat(
         Ok(instructions) => instructions,
         Err(outcome) => return outcome,
     };
+    let initial_model = match runtime
+        .new_seat_route(creator, arguments.model, arguments.source, arguments.effort)
+        .await
+    {
+        Ok(route) => route,
+        Err(outcome) => return outcome,
+    };
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
@@ -248,8 +260,8 @@ pub(super) async fn create_seat(
                         role: "worker".into(),
                         icon: arguments.icon,
                         role_prompt: arguments.role_prompt,
-                        actor: Actor::Seat(actor),
-                        initial_model: None,
+                        actor: Actor::Seat(creator.1),
+                        initial_model,
                     },
                     arguments.pod,
                     &work,
@@ -258,7 +270,7 @@ pub(super) async fn create_seat(
         )
         .await;
     if let Err(error) = created {
-        return crate::tools::tool_error("seat_creation_failed", error.to_string());
+        return team_failure(error, "seat_creation_failed");
     }
 
     success(format!(
@@ -399,6 +411,14 @@ struct RenamePodArguments {
     _project_id: Option<ProjectId>,
     pod: PodId,
     name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveSeatArguments {
+    #[serde(rename = "project_id")]
+    _project_id: Option<ProjectId>,
+    seat: SeatId,
 }
 
 #[derive(Deserialize)]
@@ -588,6 +608,39 @@ pub(super) async fn rename_seat(
     }
 }
 
+pub(super) async fn remove_seat(
+    runtime: &Runtime,
+    project: ProjectId,
+    run: RunId,
+    owner: SeatId,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) = serde_json::from_value::<RemoveSeatArguments>(call.arguments().clone())
+    else {
+        return invalid_arguments();
+    };
+    let seat = arguments.seat;
+    match runtime
+        .store_change_with_team_definition(
+            project,
+            Some(project),
+            None,
+            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
+            move |store| store.remove_seat_for_run_owner(project, seat, run, owner),
+        )
+        .await
+    {
+        Ok(()) => success(format!(
+            "Removed seat {seat}. Its pending work was cancelled and its queued messages were dropped."
+        )),
+        Err(error) => command_failure(error),
+    }
+}
+
 fn invalid_arguments() -> ToolOutcome {
     tool_error("invalid_team_command", "pod command arguments are invalid")
 }
@@ -615,7 +668,31 @@ fn invalid_seat_arguments() -> ToolOutcome {
 }
 
 fn command_failure(error: RuntimeError) -> ToolOutcome {
+    team_failure(error, "team_command_failed")
+}
+
+fn team_failure(error: RuntimeError, fallback: &str) -> ToolOutcome {
     match error {
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
+            hull_store::TeamErrorKind::SeatNameTaken(existing),
+        ))) => tool_error(
+            "seat_name_taken",
+            format!(
+                "seat {existing} already has this name (names ignore case); choose a different name or work with that seat"
+            ),
+        ),
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
+            hull_store::TeamErrorKind::SeatRunning,
+        ))) => tool_error(
+            "seat_running",
+            "the seat is running; wait until it is idle, then remove it",
+        ),
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
+            hull_store::TeamErrorKind::LeadSeatRemoval,
+        ))) => tool_error(
+            "lead_seat_removal",
+            "the project lead and your own seat cannot be removed",
+        ),
         RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
             hull_store::TeamErrorKind::Pod(hull_store::PodErrorKind::InvalidName),
         ))) => tool_error(
@@ -646,7 +723,7 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
             "pod_not_found",
             "the pod was not found in this project; read the project roster and use one of its pod IDs",
         ),
-        error => tool_error("team_command_failed", error.to_string()),
+        error => tool_error(fallback, error.to_string()),
     }
 }
 

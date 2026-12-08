@@ -3,7 +3,7 @@ Job: "What is this project doing and what's stuck?" One scrolling page (max widt
 
 ## Layout
 ```
-Header: name, folder · N seats · {w} working, {i} idle · cost      [Message lead]
+Header: name, folder · N seats · {w} working, {i} idle · cost      [Stop team] [Message lead]
 If older data was moved aside, show its backup name in a persistent inline strip below the header with a keyboard-accessible Dismiss action; never cover the primary action.
 (one muted project notice line, only when something is wrong)
 ACTIVE WORK · n
@@ -27,7 +27,8 @@ Active work rows share a bordered container; each completed result has its own b
 | Completed results | Pages of 5 completed tasks, unaccepted first, with Previous results and More results controls; show title and result summary, plus a focusable Accept button. Accept is an explicit user action; while pending it reads "Accepting…". After success, show "Accepted: {title}" and refresh the page; accepted rows read "Accepted" as muted text, not a button. Failure leaves Accept available and shows "Couldn't accept this result. Try again." |
 | Inbox link | One row "{n} waiting in Inbox" ("1 waiting in Inbox") that opens the Inbox on Waiting on you; shown only when n > 0, never "0 waiting"; unknown count shows nothing. Project home never lists questions; answer them in the Inbox or inline in the thread. |
 | Scoped view | "Back to project", title, "{n} waiting on you", usage line, slices for a mission; Active work filtered to the scope, and the "{n} waiting on you" count links to the Inbox (a mission includes its slices); both empty reads "Nothing running here yet."; failure "Couldn't load this mission" with Retry; removed reads "This mission or slice is no longer available." |
+| Stop team | A secondary button left of Message lead, only while a seat in the project is running. Tooltip "Stop every seat and drop waiting messages (⌘.)". It cancels every run, drops every waiting message and cancels that work's tasks, so no seat starts again and nothing is left waiting to start; while stopping it reads "Stopping…" and is disabled; a failure shows the toast "Couldn't stop the team. Try again." |
 | Long and many | Titles truncate with a tooltip; Active work shows 8 rows then "Show all N" |
 
 ## Keys
-J and K move through selectable rows in page order, Enter on the Inbox link opens the Inbox, Cmd-N opens the lead chat, Esc back to the sidebar. Completed-result Accept buttons are tabbable and activate with Enter or Space. In the scoped view Back is the first Tab stop.
+Cmd-. stops the team while a seat is running (also the palette command "Stop team"). J and K move through selectable rows in page order, Enter on the Inbox link opens the Inbox, Cmd-N opens the lead chat, Esc back to the sidebar. Completed-result Accept buttons are tabbable and activate with Enter or Space. In the scoped view Back is the first Tab stop.

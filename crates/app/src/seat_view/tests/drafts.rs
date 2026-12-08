@@ -986,7 +986,7 @@ fn seat_view_with_route(route: Result<Option<String>, ViewError>) -> RuntimeSeat
     RuntimeSeatView {
         project: hull_core::ProjectId::new(),
         seat,
-        pod: Err(ViewError::Unknown),
+        pod: None,
         display_name: "Seat".into(),
         icon: None,
         execution: ExecutionState::Idle,

@@ -274,7 +274,7 @@ async fn send_get(
     tokio::select! {
         () = cancellation.cancelled() => Err(FetchFailure::cancelled()),
         response = client.get(url.clone())
-            .header(reqwest::header::ACCEPT, "text/html, application/xhtml+xml, text/plain")
+            .header(reqwest::header::ACCEPT, "text/html, application/xhtml+xml, text/plain, application/json;q=0.9, text/*;q=0.8")
             .send() => response.map_err(|_| FetchFailure::request_failed()),
     }
 }
@@ -328,15 +328,19 @@ async fn read_body(
 }
 
 fn is_supported_content_type(content_type: &str) -> bool {
-    matches!(
-        content_type,
-        "text/html" | "application/xhtml+xml" | "text/plain"
-    )
+    is_html(content_type)
+        || content_type.starts_with("text/")
+        || content_type == "application/json"
+        || content_type.ends_with("+json")
+}
+
+fn is_html(content_type: &str) -> bool {
+    matches!(content_type, "text/html" | "application/xhtml+xml")
 }
 
 fn render_content(content_type: &str, body: &[u8]) -> Result<String, FetchFailure> {
     let mut source = String::from_utf8_lossy(body).into_owned();
-    if content_type == "text/plain" {
+    if !is_html(content_type) {
         Ok(source)
     } else {
         normalize_html_doctype(&mut source);
@@ -520,7 +524,7 @@ impl FetchFailure {
     fn unsupported_content_type() -> Self {
         Self {
             code: "unsupported_content_type",
-            message: "The page is not HTML or plain text.".to_owned(),
+            message: "The page is not HTML, text or JSON.".to_owned(),
         }
     }
     fn http_status() -> Self {

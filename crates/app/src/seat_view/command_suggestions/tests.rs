@@ -313,15 +313,10 @@ async fn query_changed_during_busy_discovery_is_retried(cx: &mut gpui::TestAppCo
         )
     });
     replace_draft(window, &view, "/review");
-    for _ in 0..1000 {
-        if window.update(|_, cx| view.read(cx).command_registry.is_some()) {
-            break;
-        }
-        assert!(
-            window.executor().tick(),
-            "waiting for the initial discovery to fail"
-        );
-    }
+    // A busy read now queues briefly before failing, so wait in real time.
+    window
+        .condition(&view, |view, _| view.command_registry.is_some())
+        .await;
     window.update(|_, cx| {
         let view = view.read(cx);
         assert!(

@@ -2,6 +2,28 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.7 (2026-12-07)
+
+### New
+
+- Stop team stops every seat in a project at once and drops the messages waiting for them, so nothing starts again. Use the button on Project home, the project menu or ⌘.
+- The sidebar groups seats by pod, and a new seat slides in gently instead of appearing suddenly.
+- Any seat can remove a seat the team no longer needs.
+
+### Improved
+
+- A seat created by an agent gets a model and effort chosen for its role, or its creator's own, instead of a small default model.
+- Seat names are unique within a project, so messages always reach the right seat.
+- Stopping a seat stops it: its next waiting message no longer starts straight away.
+
+### Fixed
+
+- Agents can make several edits to a file they have read without reading it again after each one.
+- Web fetch reads JSON and other text pages, such as the Hacker News and GitHub APIs.
+- The Inbox count no longer flashes "Unknown" while seats are working.
+- A long seat name no longer shifts its row out of line in the sidebar.
+- A seat chat keeps its history when the team is stopped, instead of showing "Transcript is busy".
+
 ## v0.1.0-alpha.6 (2026-12-07)
 
 ### Fixed

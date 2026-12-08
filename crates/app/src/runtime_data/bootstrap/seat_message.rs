@@ -285,6 +285,15 @@ async fn receive_seat_message(
 ) -> Result<SeatMessageResult, String> {
     const UNCONFIRMED: &str =
         "Couldn't confirm the message. Check the transcript before sending again.";
+    // Stop drops a message still waiting for the seat's turn; it never reached the seat.
+    const STOPPED: &str = "Stopped before this message was sent. Send it again when you're ready.";
+    let unconfirmed = |error: &hull_runtime::RuntimeError| {
+        if matches!(error, hull_runtime::RuntimeError::RunNotActive) {
+            STOPPED.to_owned()
+        } else {
+            UNCONFIRMED.to_owned()
+        }
+    };
     let (project, task, owner, run) = expected;
     tokio::select! {
         receipt = &mut started => match receipt {
@@ -294,13 +303,14 @@ async fn receive_seat_message(
                 }))
             }
             Ok(Ok(_)) => Err("Hull stopped before the run could be observed.".to_owned()),
-            Ok(Err(_)) => Err(UNCONFIRMED.to_owned()),
+            Ok(Err(error)) => Err(unconfirmed(&error)),
             Err(_) => Err("Hull stopped before the run could be observed.".to_owned()),
         },
         result = &mut completion => {
             let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
             let (event, provisional) = match started.try_recv() {
                 Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => (event, provisional),
+                Ok(Err(error)) => return Err(unconfirmed(&error)),
                 _ => return Err(UNCONFIRMED.to_owned()),
             };
             let (sender, completion) = oneshot::channel();
@@ -316,5 +326,31 @@ async fn receive_seat_message(
                 completion,
             }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Stop drops a message still queued for a busy seat. Say so instead of "couldn't confirm",
+    // which sends the user to check a transcript the message never reached.
+    #[tokio::test]
+    async fn a_message_dropped_by_stop_says_it_was_stopped() {
+        let (started_tx, started) = oneshot::channel::<StartedSeatMessage>();
+        let (completion_tx, completion) = oneshot::channel::<SeatMessageCompletion>();
+        drop(started_tx.send(Err(hull_runtime::RuntimeError::RunNotActive)));
+        drop(completion_tx.send(Err(hull_runtime::RuntimeError::RunNotActive)));
+        let result = receive_seat_message(
+            (None, None, hull_core::SeatId::HULL_LEAD, RunId::new()),
+            started,
+            completion,
+            None,
+        )
+        .await;
+        assert_eq!(
+            result.err().as_deref(),
+            Some("Stopped before this message was sent. Send it again when you're ready.")
+        );
     }
 }

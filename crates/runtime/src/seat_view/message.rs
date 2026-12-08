@@ -192,6 +192,94 @@ impl Runtime {
         }
     }
 
+    /// Stops a project's whole team: drops every message waiting for its seats, including saved
+    /// ones that would otherwise be delivered after a relaunch, and cancels every active run.
+    /// Cancelled runs end as Cancelled and nothing starts again until someone sends a new message.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down or a cancellation cannot be persisted.
+    pub async fn stop_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
+        self.stop_project_seats(project, None).await
+    }
+
+    /// Stops one project seat the way [`Runtime::stop_project`] stops a team, so its next waiting
+    /// message does not start in place of the cancelled run.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down or a cancellation cannot be persisted.
+    pub async fn stop_seat(&self, project: ProjectId, seat: SeatId) -> Result<(), RuntimeError> {
+        self.stop_project_seats(project, Some(seat)).await
+    }
+
+    async fn stop_project_seats(
+        &self,
+        project: ProjectId,
+        seat: Option<SeatId>,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let matches = |run_project: Option<ProjectId>, owner: SeatId| {
+            run_project == Some(project) && seat.is_none_or(|seat| seat == owner)
+        };
+        // A run cancelled in one pass may already have sent a message that starts another seat,
+        // so repeat until a pass finds nothing left to stop. Each pass also cancels the tasks of
+        // the runs the previous pass cancelled, so stopped work does not read as waiting to start.
+        let mut stopped_tasks = Vec::new();
+        loop {
+            let tasks = std::mem::take(&mut stopped_tasks);
+            let stopped = self
+                .store_change(Some(project), None, move |store| {
+                    store.stop_pending_seat_work(project, seat, &tasks)
+                })
+                .await?;
+            let mut dropped = Vec::new();
+            let submission = self.inner.seat_submission_gate.lock().await;
+            {
+                let mut queues = self
+                    .inner
+                    .queued_seat_messages
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                for (key, queue) in queues.iter_mut() {
+                    if matches(key.0, key.1) {
+                        dropped.extend(queue.messages.drain(..));
+                        // The queue's worker removes the empty queue once the seat is idle.
+                        queue.changed.notify_one();
+                    }
+                }
+            }
+            let dropped_count = dropped.len();
+            for queued in dropped {
+                stopped_tasks.extend(queued.input.execution.work.map(|(_, task)| task));
+                drop(queued.started.send(Err(RuntimeError::RunNotActive)));
+                drop(queued.completion.send(Err(RuntimeError::RunNotActive)));
+            }
+            let active = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .iter()
+                .filter(|(_, run)| matches(run.project, run.owner))
+                .map(|(id, run)| {
+                    stopped_tasks.extend(run.task);
+                    *id
+                })
+                .collect::<Vec<_>>();
+            drop(submission);
+            for result in
+                futures_util::future::join_all(active.iter().map(|run| self.cancel(*run))).await
+            {
+                match result {
+                    Ok(()) | Err(RuntimeError::RunNotActive) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            if stopped == 0 && dropped_count == 0 && active.is_empty() && stopped_tasks.is_empty() {
+                return Ok(());
+            }
+        }
+    }
+
     async fn deliver_seat_message_inner(
         &self,
         mut input: DeliverSeatMessageInput,
@@ -199,6 +287,7 @@ impl Runtime {
         cancellation: Option<SeatMessageCancellation>,
     ) -> Result<RunHandle, RuntimeError> {
         let operation = self.begin_public_operation()?;
+        let _submission = self.inner.seat_submission_gate.lock().await;
         input.execution.max_output_tokens = None;
         let run = input.execution.run;
         let mut input = Some(input);
@@ -371,6 +460,7 @@ impl Runtime {
                 continue;
             }
 
+            let _submission = self.inner.seat_submission_gate.lock().await;
             let queued = match self.inner.queued_seat_messages.lock() {
                 Ok(mut queues) => {
                     let Some(queue) = queues.get_mut(&key) else {
@@ -388,11 +478,15 @@ impl Runtime {
             let Some(queued) = queued else {
                 return;
             };
-            self.run_queued_seat_message(queued).await;
+            self.run_queued_seat_message(queued, _submission).await;
         }
     }
 
-    pub(super) async fn run_queued_seat_message(&self, queued: crate::QueuedSeatMessage) {
+    pub(super) async fn run_queued_seat_message(
+        &self,
+        queued: crate::QueuedSeatMessage,
+        submission_guard: tokio::sync::MutexGuard<'_, ()>,
+    ) {
         let crate::QueuedSeatMessage {
             input,
             pending_message,
@@ -401,16 +495,25 @@ impl Runtime {
             cancellation_finished,
             provisional_events,
         } = queued;
-        self.run_seat_message(SeatMessageRun {
+        let (submission, mut receipt) = oneshot::channel();
+        let mut run = Box::pin(self.run_seat_message(SeatMessageRun {
             input,
             pending_message,
             started,
             completion,
-            submission: None,
+            submission: Some(submission),
             cancellation_finished,
             provisional_events,
-        })
-        .await;
+        }));
+        tokio::select! {
+            _ = &mut run => {}
+            _ = &mut receipt => {
+                drop(submission_guard);
+                run.await;
+                return;
+            }
+        }
+        drop(submission_guard);
     }
 
     async fn run_seat_message(&self, request: SeatMessageRun) {

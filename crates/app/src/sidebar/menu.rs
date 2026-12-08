@@ -175,6 +175,8 @@ pub(super) struct ProjectMenu {
     pub(super) open: bool,
     pub(super) selected: bool,
     pub(super) host: Option<crate::runtime_data::RuntimeHostData>,
+    /// Some while a seat in this project is running; true once a stop is under way.
+    pub(super) stop_team: Option<bool>,
 }
 
 pub(super) fn project_actions_button(
@@ -243,6 +245,7 @@ pub(super) fn project_actions_menu(
         expected,
         busy,
         host,
+        stop_team,
         ..
     } = menu;
     let active = expected.is_none();
@@ -284,6 +287,12 @@ pub(super) fn project_actions_menu(
                 .ok();
             })
     };
+    let popup = match stop_team {
+        Some(stopping) => popup
+            .item(stop_team_item(id, stopping, weak))
+            .item(PopupMenuItem::separator()),
+        None => popup,
+    };
     popup
         .item(
             item("Routines", |id, _, _, _| SidebarEvent::OpenRoutines(id))
@@ -302,6 +311,33 @@ pub(super) fn project_actions_menu(
                 context_focus,
             },
         ))
+}
+
+/// "Stop team" with its shortcut, first in the menu while a seat in the project is running.
+fn stop_team_item(id: ProjectId, stopping: bool, weak: &WeakEntity<Sidebar>) -> PopupMenuItem {
+    let weak = weak.clone();
+    let label = if stopping { "Stopping…" } else { "Stop team" };
+    PopupMenuItem::element(move |_, cx| {
+        let shortcut = cx
+            .try_global::<crate::keymap::KeymapState>()
+            .and_then(|keymap| keymap.chord(crate::keymap::ActionId::StopTeam))
+            .and_then(|chord| crate::keymap::parse_chord(chord).ok());
+        gpui_component::h_flex()
+            .w_full()
+            .justify_between()
+            .gap(px(spacing::MD))
+            .child(label)
+            .when_some(shortcut, |row, shortcut| {
+                row.child(gpui_component::kbd::Kbd::new(shortcut).appearance(false))
+            })
+    })
+    .accessibility_label(label)
+    .disabled(stopping)
+    .on_click(move |_, _, cx| {
+        // The view or window may already be closed.
+        weak.update(cx, |_, cx| cx.emit(SidebarEvent::StopTeam(id)))
+            .ok();
+    })
 }
 
 fn switcher_button(

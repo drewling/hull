@@ -507,12 +507,7 @@ impl AppShell {
                 .selected_index
                 .and_then(|index| self.snapshot.seats.get(index))
         {
-            let pod = match &seat.pod {
-                Ok(Some(pod)) => crate::view_model::pod_labels(&self.snapshot.seats)
-                    .get(pod)
-                    .cloned(),
-                _ => None,
-            };
+            let pod = seat.pod.as_ref().map(|pod| pod.name.clone());
             content_panel = content_panel.child(detail_header(
                 seat,
                 pod,
@@ -599,6 +594,7 @@ impl AppShell {
                 lead_read_busy: self.lead_read_retry_task.is_some()
                     || self.project_home_task.is_some(),
                 scroll: &self.project_home_scroll,
+                stop_team: self.stop_team_state(),
                 project_id: self
                     .runtime_data
                     .as_ref()

@@ -278,7 +278,12 @@ impl SeatView {
         let data = self.data.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = data.cancel_run(run).await;
+            // Stopping a project seat also drops its waiting messages so it stays stopped. The
+            // Hull lead keeps them: they carry Away answers that only their exact hook may claim.
+            let result = match target.project {
+                Some(project) => data.stop_seat(project, target.seat).await,
+                None => data.cancel_run(run).await,
+            };
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target || this.stop_requested_for != Some((target, run)) {

@@ -6,6 +6,28 @@ use super::{
 use hull_core::{Actor, CreateProjectLeadWorkInput, CreateSeatInput, PodId, RunId};
 use std::path::PathBuf;
 
+/// Rejects a name another project seat already uses, ignoring case and surrounding space, so
+/// teammates can address every seat by name.
+pub(crate) fn ensure_unique_seat_name(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    name: &str,
+    seat: SeatId,
+) -> Result<(), StoreError> {
+    let wanted = name.trim().to_lowercase();
+    let mut statement = transaction.prepare("SELECT id,name FROM seats WHERE project_id=?1")?;
+    let mut rows = statement.query([project.to_string()])?;
+    while let Some(row) = rows.next()? {
+        let existing: SeatId = parse_id(&row.get::<_, String>(0)?)?;
+        if existing != seat && row.get::<_, String>(1)?.trim().to_lowercase() == wanted {
+            return Err(StoreError::Team(crate::TeamErrorKind::SeatNameTaken(
+                existing,
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_seat_identity(
     icon: &Option<String>,
     role_prompt: &Option<String>,
@@ -171,6 +193,7 @@ impl Store {
             }
             crate::work_creation::validate_task_input_artifact(input.project, &work.execution_input)?;
             crate::work_validation::validate_scope_mission_and_slice(&transaction, &work.work.scope)?;
+            ensure_unique_seat_name(&transaction, input.project, &input.name, input.seat)?;
             insert_seat(&transaction, input, pod)?;
             let first = &work.work;
             transaction.execute(

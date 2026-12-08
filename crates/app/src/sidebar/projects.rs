@@ -242,12 +242,14 @@ pub(crate) async fn load_consistent_project_window(
         }
         let changed = loop {
             match changes.try_recv() {
-                Ok(hull_runtime::RuntimeChange::Data { decision: None, .. }) => break true,
+                // Only an unscoped change can add, rename or archive a project. Running seats
+                // send project-scoped changes constantly, and those must not abort this read.
+                Ok(hull_runtime::RuntimeChange::Data {
+                    project: None,
+                    decision: None,
+                }) => break true,
                 Ok(
-                    hull_runtime::RuntimeChange::Data {
-                        decision: Some(_), ..
-                    }
-                    | hull_runtime::RuntimeChange::Run(_),
+                    hull_runtime::RuntimeChange::Data { .. } | hull_runtime::RuntimeChange::Run(_),
                 ) => {}
                 Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => break true,
                 Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break false,

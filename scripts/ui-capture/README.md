@@ -1,6 +1,6 @@
 # UI capture
 
-Use the shared dev app for screenshots of main. For an unmerged branch, build it in your own target (`--features hull-app/offscreen-capture`, plus `cargo build -p hull-runtime --example capture_seed`), sign it with `scripts/sign-dev`, and run `HULL_DEV_TARGET=<your target> scripts/ui-capture/dev.sh shot ...`. Capture uses scratch data, and scratch HOME.
+Run `scripts/ui-capture/dev.sh build` from the branch you want to capture. Local branches share one signed Dev build. If another checkout replaces it, rebuild your branch before taking the shot. For a capture of the main CI build, set `HULL_DEV_TARGET="$HOME/.hull-target-dev"`. Capture uses a private scratch data directory and home directory.
 
 ```sh
 scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/mine scripts/ui-capture/workbench.scn dark 1280x1000

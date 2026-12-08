@@ -113,7 +113,7 @@ fn snapshot(project: ProjectId, usages: Vec<hull_core::UsageTotals>) -> SeatView
             .map(|(index, usage)| SeatView {
                 project,
                 seat: SeatId::new(),
-                pod: Err(ViewError::Unknown),
+                pod: None,
                 display_name: format!("Seat {index}"),
                 icon: None,
                 execution: ExecutionState::Idle,
@@ -227,7 +227,6 @@ fn queued_work_is_waiting_not_idle_and_unknown_pages_do_not_claim_idle() {
     let mut seat = ProjectHomeSeat {
         view: seat,
         role: None,
-        pod: None,
     };
     let mut work = active_work_with_seats(
         project,

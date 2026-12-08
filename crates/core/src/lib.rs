@@ -68,9 +68,9 @@ pub use seat_model::{
     InvalidSeatModelRoute, MAX_SEAT_MODEL_ROUTE_ID_BYTES, SeatModelRoute, SeatModelSelection,
 };
 pub use seat_view::{
-    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatTurnLimit,
-    SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptFragmentCursor, TranscriptJsonFragment,
-    TranscriptMessageBlock, TranscriptPage, TranscriptRecord, ViewError,
+    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatPod, SeatTaskSummary,
+    SeatTurnLimit, SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptFragmentCursor,
+    TranscriptJsonFragment, TranscriptMessageBlock, TranscriptPage, TranscriptRecord, ViewError,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{

@@ -123,10 +123,17 @@ async fn seat_page_outcome(
         .into_iter()
         .map(|seat| serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod}))
         .collect::<Vec<_>>();
+    let (models, models_error) = match runtime.seat_model_options().await {
+        Ok(models) => (models, None),
+        Err(error) => (Vec::new(), Some(error.to_string())),
+    };
     let result = serde_json::json!({
         "seats": seats,
         "truncated": truncated,
-        "next_cursor": page.next_cursor
+        "next_cursor": page.next_cursor,
+        "seat_models": models.into_iter().map(|(model, source)| serde_json::json!({"model": model, "source": source})).collect::<Vec<_>>(),
+        "seat_models_error": models_error,
+        "seat_efforts": super::SEAT_EFFORTS
     });
     ToolOutcome::Success {
         content: vec![ContentBlock::Text {

@@ -65,6 +65,12 @@ impl Store {
                 transaction.commit()?;
                 return Ok(());
             }
+            crate::project_work::roster::ensure_unique_seat_name(
+                &transaction,
+                input.project,
+                &input.name,
+                input.seat,
+            )?;
             let name = input.name;
             transaction.execute(
                 "UPDATE seats SET name=?1 WHERE id=?2",
@@ -206,6 +212,96 @@ impl Store {
             }
             let name = input.name;
             transaction.execute("UPDATE pods SET name=?1 WHERE id=?2", params![name, pod_id])?;
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Removes an idle project seat for any live run owner.
+    ///
+    /// The seat's pending work is cancelled and its pending wakes, queued messages, questions and
+    /// routines go with it, so nothing wakes it again. Runs, transcripts and usage stay as history.
+    ///
+    /// # Errors
+    /// Returns an error if the run owner is invalid, the seat is outside the project, is the
+    /// project lead or the caller, has a running run, or persistence fails.
+    pub fn remove_seat_for_run_owner(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        run: RunId,
+        owner: SeatId,
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_seat_mutation(&transaction, project, Actor::Seat(owner), Some((run, owner)))?;
+            let (project_id, seat_id) = (project.to_string(), seat.to_string());
+            let (member, lead, running): (bool, bool, bool) = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?2 AND project_id=?1),
+                        EXISTS(SELECT 1 FROM projects WHERE id=?1 AND lead_seat_id=?2),
+                        EXISTS(SELECT 1 FROM runs WHERE seat_id=?2 AND state='running')",
+                params![project_id, seat_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            if !member {
+                return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
+            }
+            if lead || seat == owner {
+                return Err(StoreError::Team(crate::TeamErrorKind::LeadSeatRemoval));
+            }
+            if running {
+                return Err(StoreError::Team(crate::TeamErrorKind::SeatRunning));
+            }
+            let routines = {
+                let mut statement = transaction.prepare(
+                    "SELECT routine_id,definition_json FROM routines WHERE project_id=?1 AND deleted_at IS NULL",
+                )?;
+                let rows = statement.query_map([&project_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+                let mut targeted = Vec::new();
+                for row in rows {
+                    let (routine, definition) = row?;
+                    let definition: hull_core::RoutineDefinition =
+                        serde_json::from_str(&definition)?;
+                    if definition.target == seat {
+                        targeted.push(routine);
+                    }
+                }
+                targeted
+            };
+            let now = timestamp_text(Timestamp::now());
+            for routine in routines {
+                transaction.execute(
+                    "UPDATE routines SET deleted_at=?3,updated_at=?3 WHERE project_id=?1 AND routine_id=?2",
+                    params![project_id, routine, now],
+                )?;
+            }
+            transaction.execute(
+                "DELETE FROM wake_intents WHERE (target_seat=?1 AND state='pending')
+                    OR decision_id IN (SELECT decision_id FROM decisions WHERE requester_seat_id=?1)",
+                [&seat_id],
+            )?;
+            // Away briefings expect every activity row's decision or task to still be current, so
+            // the removed seat's questions and dropped work leave the activity log with it.
+            transaction.execute(
+                "DELETE FROM activity WHERE project_id=?1 AND ref_id IN (
+                    SELECT decision_id FROM decisions WHERE requester_seat_id=?2
+                    UNION SELECT id FROM tasks WHERE project_id=?1 AND owner=?2 AND state='pending')",
+                params![project_id, seat_id],
+            )?;
+            transaction.execute("DELETE FROM decisions WHERE requester_seat_id=?1", [&seat_id])?;
+            transaction.execute(
+                "UPDATE tasks SET state='cancelled',revision=revision+1 WHERE project_id=?1 AND owner=?2 AND state='pending'",
+                params![project_id, seat_id],
+            )?;
+            transaction.execute("UPDATE activity SET seat_id=NULL WHERE seat_id=?1", [&seat_id])?;
+            transaction.execute(
+                "DELETE FROM portable_definition_sources WHERE project_id=?1 AND entity_kind='seat' AND entity_id=?2",
+                params![project_id, seat_id],
+            )?;
+            transaction.execute("DELETE FROM seats WHERE id=?1", [&seat_id])?;
             transaction.commit()?;
             Ok(())
         })

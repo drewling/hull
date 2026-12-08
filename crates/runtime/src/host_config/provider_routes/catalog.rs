@@ -2,10 +2,13 @@ use super::route_config::read_route_config;
 use super::{HostProviderConfigError, RouteId, read_routes, write_route_config_atomically};
 use std::path::Path;
 
+/// Finds or adds a route for `model` on `base_id`'s credentials. `effort`, when given, must match
+/// exactly; otherwise any effort is reused and a new route copies the base route's effort.
 pub(crate) fn ensure_catalog_route(
     data_dir: &Path,
     base_id: &RouteId,
     model: &str,
+    effort: Option<&str>,
 ) -> Result<RouteId, HostProviderConfigError> {
     let path = super::host_provider_routes_path(data_dir);
     if std::fs::symlink_metadata(&path)
@@ -34,15 +37,20 @@ pub(crate) fn ensure_catalog_route(
     {
         return Err(HostProviderConfigError::Invalid);
     }
-    if base.model == model {
+    let effort_matches = |route: &hull_providers::RouteEntry| {
+        effort.is_none_or(|effort| route.effort.as_deref() == Some(effort))
+    };
+    if base.model == model && effort_matches(base) {
         return Ok(base_id.clone());
     }
     if let Some(existing) = file.routes.iter().find(|route| {
-        route.model == model && route.credential_route.as_deref() == Some(base_id.as_str())
+        route.model == model
+            && route.credential_route.as_deref() == Some(base_id.as_str())
+            && effort_matches(route)
     }) {
         return Ok(RouteId::from(existing.id.as_str()));
     }
-    let (id, bytes) = append_catalog_route(&original, base_id, model)?;
+    let (id, bytes) = append_catalog_route(&original, base_id, model, effort)?;
     // Recheck before replacement, but an independent writer can still race the rename.
     // This is not a compare-and-swap; the user can retry after a detected change.
     if read_route_config(&path).map_err(HostProviderConfigError::Read)? != original {
@@ -56,6 +64,7 @@ fn append_catalog_route(
     original: &[u8],
     base_id: &RouteId,
     model: &str,
+    effort: Option<&str>,
 ) -> Result<(RouteId, Vec<u8>), HostProviderConfigError> {
     let mut document: serde_json::Value =
         serde_json::from_slice(original).map_err(HostProviderConfigError::InvalidJson)?;
@@ -77,6 +86,9 @@ fn append_catalog_route(
     fields.insert("model".into(), model.into());
     fields.insert("enabled".into(), true.into());
     fields.insert("credential_route".into(), base_id.as_str().into());
+    if let Some(effort) = effort {
+        fields.insert("effort".into(), effort.into());
+    }
     routes.push(route);
     let bytes =
         serde_json::to_vec_pretty(&document).map_err(HostProviderConfigError::InvalidJson)?;
@@ -103,7 +115,7 @@ mod tests {
         let document = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"provider","credential_ref":"synthetic-key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":base}]});
         std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
         let alias_id =
-            ensure_catalog_route(root.path(), &RouteId::from("base"), candidate).unwrap();
+            ensure_catalog_route(root.path(), &RouteId::from("base"), candidate, None).unwrap();
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let alias = saved["routes"]

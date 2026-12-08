@@ -122,6 +122,11 @@ impl Runtime {
             }
             receipts.insert(path.clone(), receipt);
         }
+        let whole_file_reads: std::collections::HashSet<String> = receipts
+            .iter()
+            .filter(|(_, receipt)| receipt.page_range.is_none())
+            .map(|(path, _)| path.clone())
+            .collect();
         let planned = match validate_project_patch(root.clone(), patch.to_owned(), receipts).await {
             Ok(planned) => planned,
             Err(error) => return error,
@@ -135,6 +140,8 @@ impl Runtime {
             crate::project_edit::invalidate_read(self, project, run.owner, run.run, &change.path);
         }
         let planned_count = planned.len();
+        let runtime = self.clone();
+        let (owner, run_id) = (run.owner, run.run);
         let result = self.blocking_call(move || {
             let _mutation = mutation_lock
                 .lock()
@@ -155,7 +162,21 @@ impl Runtime {
                     change.before_hash.as_ref(),
                     change.after,
                 ) {
-                    Ok(_) => applied.push(change.path),
+                    Ok(new_hash) => {
+                        if let Some(hash) = new_hash.filter(|_| whole_file_reads.contains(&change.path)) {
+                            // The agent saw the whole file and wrote this content, so it may patch again.
+                            crate::project_edit::record_read(
+                                &runtime,
+                                (project, owner, run_id, tool_round, change.path.clone()),
+                                crate::project_edit::ReadReceipt {
+                                    hash,
+                                    page_range: None,
+                                    identity: change.target.identity.clone(),
+                                },
+                            );
+                        }
+                        applied.push(change.path);
+                    }
                     Err(ProjectFileWriteError::Conflict) => {
                         return Ok(patch_error(
                             "patch_conflict",

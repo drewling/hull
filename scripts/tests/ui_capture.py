@@ -358,6 +358,10 @@ mkdir -p "$CARGO_TARGET_DIR/release" "$CARGO_TARGET_DIR/debug/examples"
 printf fixture > "$CARGO_TARGET_DIR/release/hull-app"
 printf fixture > "$CARGO_TARGET_DIR/release/hull"
 printf fixture > "$CARGO_TARGET_DIR/debug/examples/capture_seed"
+if [ -f change-head-during-build ]; then
+    rm change-head-during-build
+    git commit --allow-empty --quiet -m "edit during build"
+fi
 """)
     cargo.chmod(0o700)
     codesign = fake_tools / "codesign"
@@ -404,7 +408,8 @@ os.execv({real_git!r}, [{real_git!r}, *arguments])
     def build(checkout, target, overrides=None, *, wait=True):
         command = ["bash", str(checkout / "scripts/ui-capture/dev.sh"), "build"]
         environment = {**os.environ, "PATH": f"{fake_tools}:{os.environ['PATH']}",
-                       "HULL_DEV_TARGET": str(target), **(overrides or {})}
+                       "HULL_DEV_TARGET": str(target), "HULL_DEV_MONOTONIC": "1",
+                       **(overrides or {})}
         if wait:
             result = subprocess.run(command, cwd=checkout, env=environment,
                                     capture_output=True, text=True)
@@ -430,6 +435,38 @@ os.execv({real_git!r}, [{real_git!r}, *arguments])
     assert current != previous
     assert (current / "hull-app.sha").read_text().strip() == newer
     assert previous.is_dir(), f"previous={previous}; target={sorted(path.name for path in target.iterdir())}; current={current}"
+
+    sibling_checkout = root / "sibling-checkout"
+    subprocess.run(
+        ["git", "-C", str(source), "worktree", "add", "--quiet", "-b", "sibling",
+         str(sibling_checkout), older],
+        check=True,
+    )
+    (sibling_checkout / "revision").write_text("sibling\n")
+    subprocess.run(["git", "-C", str(sibling_checkout), "add", "revision"], check=True)
+    subprocess.run(
+        ["git", "-C", str(sibling_checkout), "commit", "--quiet", "-m", "sibling"],
+        check=True,
+    )
+    sibling = subprocess.run(
+        ["git", "-C", str(sibling_checkout), "rev-parse", "--short", "HEAD"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    target = root / ".hull-targets.noindex/dev-branch"
+    branch_env = {"HOME": str(root), "HULL_DEV_TARGET": "", "HULL_DEV_MONOTONIC": ""}
+    build(source, target, branch_env)
+    build(sibling_checkout, target, branch_env)
+    assert (target / "signed" / "hull-app.sha").read_text().strip() == sibling
+    wrong_branch = subprocess.run(
+        [str(build_script), "shot", str(root / "frames"), str(scenario)],
+        env={**os.environ, **branch_env}, capture_output=True, text=True,
+    )
+    assert wrong_branch.returncode != 0 and "Build this checkout" in wrong_branch.stderr
+    (sibling_checkout / "change-head-during-build").touch()
+    changed = build(sibling_checkout, target, branch_env, wait=False)
+    output, error = changed.communicate(timeout=30)
+    assert changed.returncode != 0 and "Checkout changed" in error, output + error
+    assert (target / "signed" / "hull-app.sha").read_text().strip() == sibling
 
     target = root / "unknown-current-sha"
     build(source, target)
@@ -573,11 +610,11 @@ while not ready.with_suffix(".release").exists():
         first_reader_build = build(source, reader_target, wait=False)
         second_reader_build = build(source, reader_target, wait=False)
         deadline = time.monotonic() + 30
-        while (len(list(reader_target.glob(".signed-candidate-*"))) < 2
+        while (len(list(reader_target.glob(".signed-candidate-*"))) < 1
                and first_reader_build.poll() is None and second_reader_build.poll() is None
                and time.monotonic() < deadline):
             time.sleep(0.01)
-        assert len(list(reader_target.glob(".signed-candidate-*"))) == 2
+        assert len(list(reader_target.glob(".signed-candidate-*"))) == 1
         assert first_reader_build.poll() is None and second_reader_build.poll() is None
         assert (reader_target / "signed").resolve() == reader_generation
         assert reader_generation.is_dir(), "G0 was deleted while its capture seed was running"

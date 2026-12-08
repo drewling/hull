@@ -11,6 +11,7 @@ use tempfile::TempDir;
 mod archived_target;
 mod common_catalog;
 mod task_scope;
+mod team_management;
 
 #[tokio::test]
 #[expect(
