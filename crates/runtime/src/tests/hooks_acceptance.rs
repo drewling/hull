@@ -197,7 +197,7 @@ async fn away_nudge_cannot_claim_a_question_during_its_post_hook() {
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
-async fn wait_for_hook_readiness(listener: &tokio::net::TcpListener, message: &str) {
+pub(super) async fn wait_for_hook_readiness(listener: &tokio::net::TcpListener, message: &str) {
     let (mut connection, _) = timeout(Duration::from_secs(30), listener.accept())
         .await
         .expect(message)
