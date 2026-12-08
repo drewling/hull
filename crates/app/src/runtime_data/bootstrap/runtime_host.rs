@@ -220,7 +220,7 @@ impl RuntimeHost {
     }
 
     #[cfg(test)]
-    pub(super) fn shutdown_and_join(&self) {
+    pub(super) fn shutdown_and_join(&mut self) {
         if let Some(stop) = self
             .stop
             .lock()
