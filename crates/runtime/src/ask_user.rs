@@ -9,7 +9,7 @@ use hull_store::{CreateDecisionForRunInput, Store, StoreError};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -62,17 +62,10 @@ struct StrictArtifactRef {
 }
 
 struct AskUserTool {
-    store: Arc<Mutex<Option<Store>>>,
-    store_workers: tokio_util::task::TaskTracker,
-    changes: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
     schema: ToolSchema,
 }
 
-pub(super) fn tool_registration(
-    store: Arc<Mutex<Option<Store>>>,
-    store_workers: tokio_util::task::TaskTracker,
-    changes: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
-) -> Result<ToolRegistration, RuntimeError> {
+pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
         "description": "Ask the user for a decision needed to continue this work. Creates an Inbox question and ends this turn; an answer can resume the work. Provide at least two distinct options and optional inert review references. This does not open a reference, deliver externally, or imply an answer.",
@@ -147,9 +140,6 @@ pub(super) fn tool_registration(
         &serde_json::to_vec(&schema_value).map_err(|_| RuntimeError::InvalidToolRegistration)?,
     );
     Ok(ToolRegistration::new(Arc::new(AskUserTool {
-        store,
-        store_workers,
-        changes,
         schema: ToolSchema {
             name: TOOL_NAME.to_owned(),
             version: 1,
@@ -170,23 +160,7 @@ impl RuntimeTool for AskUserTool {
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
-        let store = match self.store.lock() {
-            Ok(store) if store.is_some() => Some(self.store.clone()),
-            Ok(_) => None,
-            Err(error) => {
-                tracing::warn!(error = %error, "ask-user store mutex is poisoned");
-                None
-            }
-        };
-        let store_workers = self.store_workers.clone();
-        let changes = self.changes.clone();
         Box::pin(async move {
-            let Some(store) = store else {
-                return Ok(tool_error(
-                    "runtime_unavailable",
-                    "The Inbox service is no longer available.",
-                ));
-            };
             if cancellation.is_cancelled() {
                 return Ok(ToolOutcome::Cancelled);
             }
@@ -199,8 +173,7 @@ impl RuntimeTool for AskUserTool {
                 ));
             };
             let Some(run_artifacts) = load_referenced_run_artifacts(
-                store_workers.clone(),
-                store.clone(),
+                &context.runtime,
                 context.run.run,
                 &arguments.references,
             )
@@ -229,41 +202,28 @@ impl RuntimeTool for AskUserTool {
             let run = context.run.run;
             let project = context.run.project();
             let attempt = context.attempt;
-            if cancellation.is_cancelled() {
-                return Ok(ToolOutcome::Cancelled);
-            }
-            // Retain the worker until it exits so shutdown can drain it.
-            let worker_cancellation = cancellation.clone();
-            let result = crate::store_workers::call(&store_workers, store, move |store: Store| {
-                if worker_cancellation.is_cancelled() {
-                    return Err(RuntimeError::Provider(
-                        hull_providers::ProviderError::Cancelled,
-                    ));
-                }
-                let source_task = if project.is_some() {
-                    store
-                        .run_source_task(run, attempt, input.owner)
-                        .map_err(RuntimeError::from_store)?
-                } else {
-                    None
-                };
-                let mut input = input;
-                input.request.origin.task = source_task;
-                store
-                    .create_decision_for_run(input)
-                    .map_err(RuntimeError::from_store)?;
-                drop(changes.send(crate::RuntimeChange::Data {
-                    project,
-                    decision: Some(decision_id),
-                }));
-                Ok(())
-            })
-            .await;
-            if cancellation.is_cancelled() {
-                return Ok(ToolOutcome::Cancelled);
-            }
+            let changes = context.runtime.inner.changes.clone();
+            let result = context
+                .runtime
+                .cancellable_store_call(&cancellation, move |store| {
+                    let source_task = if project.is_some() {
+                        store.run_source_task(run, attempt, input.owner)?
+                    } else {
+                        None
+                    };
+                    let mut input = input;
+                    input.request.origin.task = source_task;
+                    store.create_decision_for_run(input)?;
+                    drop(changes.send(crate::RuntimeChange::Data {
+                        project,
+                        decision: Some(decision_id),
+                    }));
+                    Ok(())
+                })
+                .await;
             match result {
-                Ok(_receipt) => {
+                Ok(None) => Ok(ToolOutcome::Cancelled),
+                Ok(Some(())) => {
                     let text = serde_json::to_string(&json!({
                         "decision_id": decision_id,
                         "outcome": "recorded"
@@ -283,8 +243,7 @@ impl RuntimeTool for AskUserTool {
 }
 
 async fn load_referenced_run_artifacts(
-    store_workers: tokio_util::task::TaskTracker,
-    store: Arc<Mutex<Option<Store>>>,
+    runtime: &crate::Runtime,
     run: hull_core::RunId,
     references: &[ReviewReferenceInput],
 ) -> Option<Vec<ArtifactRef>> {
@@ -294,13 +253,10 @@ async fn load_referenced_run_artifacts(
     {
         return Some(Vec::new());
     }
-    let records = crate::store_workers::call(&store_workers, store, move |store| {
-        store
-            .transcripts_for_run(run)
-            .map_err(RuntimeError::from_store)
-    })
-    .await
-    .ok()?;
+    let records = runtime
+        .store_call(move |store| store.transcripts_for_run(run))
+        .await
+        .ok()?;
     let messages = records
         .into_iter()
         .map(|record| record.message)
