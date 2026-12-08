@@ -24,32 +24,10 @@ pub(super) fn data_directory_creation_error() -> CliError {
 /// # Errors
 /// Returns an error when the data directory, Store, or Runtime cannot be opened.
 pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
-    Box::pin(open_runtime_inner(
-        data_dir,
-        Some(STORE_COORDINATOR_BUSY_MESSAGE),
-    ))
-    .await
+    Box::pin(open_runtime_inner(data_dir)).await
 }
 
-/// Opens the app-compatible Runtime for a work-create command and explains coordinator contention.
-///
-/// # Errors
-/// Returns an error when the data directory, Store, or Runtime cannot be opened. If the app
-/// already owns the Store, reports that work was not started and should be started from the app.
-pub async fn open_runtime_for_work_create(
-    data_dir: &Path,
-) -> Result<(Runtime, ProjectId), CliError> {
-    Box::pin(open_runtime_inner(
-        data_dir,
-        Some("work not started: the app holds this project; start it from the app"),
-    ))
-    .await
-}
-
-async fn open_runtime_inner(
-    data_dir: &Path,
-    coordinator_busy_message: Option<&str>,
-) -> Result<(Runtime, ProjectId), CliError> {
+async fn open_runtime_inner(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
     let runtime_data_dir = data_dir.to_path_buf();
     let setup_data_dir = runtime_data_dir.clone();
     // Dropping this future does not stop an already-started blocking task. Workspace setup may
@@ -85,10 +63,8 @@ async fn open_runtime_inner(
     .await
     {
         Ok(opened) => opened,
-        Err(hull_runtime::OpenHostRuntimeError::CoordinatorBusy { direct: true, .. })
-            if let Some(message) = coordinator_busy_message =>
-        {
-            return Err(CliError(message.to_owned()));
+        Err(hull_runtime::OpenHostRuntimeError::CoordinatorBusy { direct: true, .. }) => {
+            return Err(CliError(STORE_COORDINATOR_BUSY_MESSAGE.to_owned()));
         }
         Err(error) => return Err(CliError(format!("open Hull Runtime: {error}"))),
     };

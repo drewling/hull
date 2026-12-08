@@ -188,8 +188,9 @@ impl Runtime {
                         if !cancellation.is_cancelled()
                             && let Some(nudge) = nudge
                         {
-                            conversation.push(nudge.clone());
-                            todo_nudge = Some(nudge);
+                            // Anchor after the current tail so later tool rows extend the prefix.
+                            let anchor = conversation.last().map(hull_core::Message::id);
+                            todo_nudge = anchor.map(|anchor| (nudge, anchor));
                         }
                     }
                     let call_tools = if call_kind == turn_loop::CallKind::Landing {
@@ -223,7 +224,7 @@ impl Runtime {
                         &prompt_history,
                         &messages,
                         &current_transcript_ids,
-                        todo_nudge.as_ref(),
+                        todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                     );
                     conversation.clone_from(&full_projection);
                     let images = self.load_image_attachments(&conversation).await?;
@@ -345,7 +346,7 @@ impl Runtime {
                                 &compacted_history,
                                 &messages,
                                 &current_transcript_ids,
-                                todo_nudge.as_ref(),
+                                todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                             );
                             let compacted_count = context_compaction::count_request_input(
                                 context_compaction::CountRequest {

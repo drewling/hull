@@ -470,3 +470,29 @@ async fn incomplete_response_emits_typed_incomplete_event() {
         matches!(events.as_slice(), [Ok(ProviderEvent::Usage(usage)), Ok(ProviderEvent::Incomplete)] if usage.input == 5 && usage.output == 3)
     );
 }
+
+#[test]
+fn responses_request_carries_the_conversation_cache_key_only_when_set() {
+    let plain = request(
+        "http://localhost".to_owned(),
+        "openai",
+        vec![text(Role::User, "hi")],
+    );
+    assert!(
+        super::request::request_body(&plain, false)
+            .unwrap()
+            .get("prompt_cache_key")
+            .is_none()
+    );
+
+    for siwc in [false, true] {
+        let keyed = request(
+            "http://localhost".to_owned(),
+            "openai",
+            vec![text(Role::User, "hi")],
+        )
+        .with_cache_key("seat-1");
+        let body = super::request::request_body(&keyed, siwc).unwrap();
+        assert_eq!(body["prompt_cache_key"], "seat-1");
+    }
+}

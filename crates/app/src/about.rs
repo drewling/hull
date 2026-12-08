@@ -1,26 +1,249 @@
+use crate::components::{ActionSize, ActionVariant, action_button, scroll_region_y};
 use crate::theme::ActiveHullTheme as _;
+use crate::transcript::without_control_and_bidi;
+use crate::updater::{Phase, Updater, UpdaterGlobal, display_version};
 use std::sync::Arc;
 
-use crate::theme::{META_SIZE, TITLE_SIZE};
-use gpui::{Context, FontWeight, Image, ImageFormat, Render, Window, div, img, prelude::*, px};
+use crate::theme::{META_SIZE, TITLE_SIZE, spacing};
+use gpui::{
+    Context, Entity, FontWeight, Image, ImageFormat, IntoElement, Render, ScrollHandle,
+    SharedString, Window, div, img, prelude::*, px,
+};
+use gpui_component::Disableable as _;
+
+const NOTES_MAX_HEIGHT: f32 = 112.0;
+const UPDATE_COLUMN_WIDTH: f32 = 340.0;
 
 pub(crate) struct AboutWindow {
     icon: Arc<Image>,
+    updater: Entity<Updater>,
+    notes_scroll: ScrollHandle,
+    /// The last Install hull command result: where it went, or why it failed.
+    cli_install: Option<Result<SharedString, SharedString>>,
+    cli_task: Option<gpui::Task<()>>,
 }
 
 impl AboutWindow {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+        let updater = cx.global::<UpdaterGlobal>().0.clone();
+        cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         Self {
             icon: Arc::new(Image::from_bytes(
                 ImageFormat::Png,
                 include_bytes!("../../../assets/icon/about.png").to_vec(),
             )),
+            updater,
+            notes_scroll: ScrollHandle::new(),
+            cli_install: None,
+            cli_task: None,
         }
     }
+
+    /// Links the `hull` command bundled next to this app into `~/.local/bin`.
+    fn install_cli(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<crate::shell::RuntimeHostGlobal>() else {
+            self.cli_install = Some(Err("Hull is still starting.".into()));
+            cx.notify();
+            return;
+        };
+        let bundled = std::env::current_exe()
+            .ok()
+            .and_then(|app| Some(app.parent()?.join("hull")))
+            .unwrap_or_default();
+        let install = host
+            .0
+            .data()
+            .executor()
+            .spawn(async move { hull_cli::install_cli(&bundled).await });
+        self.cli_install = None;
+        self.cli_task = Some(cx.spawn(async move |this, cx| {
+            let result = match install.await {
+                Ok(Ok(installed)) if installed.on_path => {
+                    Ok("Installed at ~/.local/bin/hull".into())
+                }
+                Ok(Ok(_)) => {
+                    Ok("Installed at ~/.local/bin/hull. Add ~/.local/bin to your PATH.".into())
+                }
+                Ok(Err(error)) => Err(format!("Couldn’t install: {error}").into()),
+                Err(error) => Err(format!("Couldn’t install: {error}").into()),
+            };
+            // The window may already be closed.
+            this.update(cx, |this, cx| {
+                this.cli_task = None;
+                this.cli_install = Some(result);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn render_cli(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let result = self.cli_install.clone().map(|result| match result {
+            Ok(text) => (text, theme.text_muted),
+            Err(text) => (text, theme.status_error),
+        });
+        div()
+            .w(px(UPDATE_COLUMN_WIDTH))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(spacing::XS))
+            .mt(px(spacing::SM))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Command line"),
+                    )
+                    .child(
+                        action_button("install-cli", ActionVariant::Default, ActionSize::Default)
+                            .label(if self.cli_task.is_some() {
+                                "Installing…"
+                            } else {
+                                "Install hull command"
+                            })
+                            .disabled(self.cli_task.is_some())
+                            .on_click(cx.listener(|this, _, _, cx| this.install_cli(cx))),
+                    ),
+            )
+            .children(result.map(|(text, color)| {
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(color)
+                    .text_center()
+                    .child(text)
+            }))
+    }
+
+    fn render_updates(&self, current: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let updater = self.updater.read(cx);
+        let phase = updater.phase();
+        let found = updater.update();
+        let status: Option<(String, gpui::Rgba)> = match (phase, found) {
+            (Phase::Checking, _) => Some(("Checking for updates…".into(), theme.text)),
+            (Phase::UpToDate, _) => Some(("Hull is up to date.".into(), theme.text)),
+            (Phase::Failed, None) => {
+                Some(("Couldn’t check for updates.".into(), theme.status_error))
+            }
+            (Phase::Failed, Some(_)) => Some((
+                format!(
+                    "Couldn’t update. Hull {} is still installed.",
+                    display_version(current)
+                ),
+                theme.status_error,
+            )),
+            (_, Some(found)) => Some((
+                format!("Hull {} is available", display_version(&found.version)),
+                theme.text,
+            )),
+            _ => None,
+        };
+        let (label, enabled) = match phase {
+            Phase::Idle | Phase::UpToDate => ("Check for updates", true),
+            Phase::Checking => ("Check for updates", false),
+            Phase::Available => ("Update and restart", true),
+            Phase::Downloading => ("Downloading…", false),
+            Phase::WaitingForAgents => ("Waiting for agents to finish…", false),
+            Phase::Installing => ("Restarting…", false),
+            Phase::Failed => ("Try again", true),
+        };
+        let updater = self.updater.clone();
+        let variant = if phase == Phase::Available {
+            ActionVariant::Primary
+        } else {
+            ActionVariant::Default
+        };
+        let button = action_button("update-action", variant, ActionSize::Default)
+            .label(label)
+            .disabled(!enabled)
+            .on_click(move |_, _, cx| {
+                updater.update(cx, |updater, cx| {
+                    if updater.update().is_some() {
+                        updater.install(cx);
+                    } else {
+                        updater.check_now(cx);
+                    }
+                });
+            });
+        div()
+            .debug_selector(|| "about-updates".into())
+            .w(px(UPDATE_COLUMN_WIDTH))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(spacing::SM))
+            .mt(px(spacing::SM))
+            .children(status.map(|(text, color)| {
+                div()
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .text_color(color)
+                    .child(text)
+            }))
+            .children(found.filter(|_| phase != Phase::Failed).map(|found| {
+                let lines = plain_notes(&found.notes);
+                let notes = div()
+                    .w_full()
+                    .max_h(px(NOTES_MAX_HEIGHT))
+                    .p(px(spacing::XS))
+                    .flex()
+                    .flex_col()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .children(lines.into_iter().map(|line| div().child(line)));
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        crate::components::outlined_surface(div(), theme)
+                            .w_full()
+                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .child(scroll_region_y("update-notes", &self.notes_scroll, notes)),
+                    )
+                    .children(found.resets_data.then(|| {
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .text_center()
+                            .child(
+                                "This update starts with fresh data. Hull keeps your current data as a backup.",
+                            )
+                    }))
+            }))
+            .child(button)
+    }
+}
+
+/// The release's change list as plain bullets. The install preamble, headings, links line and
+/// data-reset note are dropped; the reset has its own line below the notes.
+fn plain_notes(notes: &str) -> Vec<SharedString> {
+    notes
+        .lines()
+        .map(without_control_and_bidi)
+        .filter_map(|line| {
+            let line = line.trim();
+            let item = line
+                .strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))?;
+            let item = item.trim().replace("**", "");
+            (!item.is_empty()).then(|| SharedString::from(format!("• {item}")))
+        })
+        .collect()
 }
 
 impl Render for AboutWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let release = self.updater.read(cx).current();
         div()
             .size_full()
             .bg(cx.hull_theme().bg)
@@ -47,7 +270,47 @@ impl Render for AboutWindow {
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(cx.hull_theme().text_faint)
-                    .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+                    .child(format!(
+                        "Version {}",
+                        release.map_or(env!("CARGO_PKG_VERSION"), display_version)
+                    )),
             )
+            .children(release.map(|current| self.render_updates(current, cx)))
+            .child(self.render_cli(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+
+    #[test]
+    fn notes_keep_only_the_change_list_without_hidden_characters() {
+        let notes = "Signed, not notarized: read [Using Hull](https://x).\n\n### Fixed\n\n- Faster\u{202e} start\n* **Bold** fix\n\n> [!IMPORTANT]\n> Data resets.\n\n**All changes:** https://x";
+        assert_eq!(plain_notes(notes), ["• Faster start", "• Bold fix"]);
+    }
+
+    fn open_about(release: Option<&'static str>, cx: &mut TestAppContext) -> VisualTestContext {
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            let updater = cx.new(|_| Updater::new(release));
+            cx.set_global(UpdaterGlobal(updater));
+        });
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| cx.new(AboutWindow::new))
+                .expect("About window opens")
+        });
+        let window = VisualTestContext::from_window(window.into(), cx);
+        window.run_until_parked();
+        window
+    }
+
+    #[gpui::test]
+    fn release_builds_offer_update_checks_and_development_builds_do_not(cx: &mut TestAppContext) {
+        let mut release = open_about(Some("v0.1.0-alpha.5"), cx);
+        assert!(release.debug_bounds("about-updates").is_some());
+        let mut development = open_about(None, cx);
+        assert!(development.debug_bounds("about-updates").is_none());
     }
 }

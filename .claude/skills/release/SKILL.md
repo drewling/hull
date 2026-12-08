@@ -18,4 +18,6 @@ The Release workflow is the only thing that publishes to the GitHub Releases pag
    ```
 5. **Check the result.** The workflow fails if the tag is not on main or has no changelog section. If `CURRENT_SCHEMA_VERSION` in `crates/store/src/lib.rs` changed since the last tag, it adds a notice that Hull saves the old data as a backup and starts fresh. During alpha that is how a database change ships: there are no migrations. Open the release, read the notes and confirm that the zip and `SHA256SUMS.txt` are attached. Give the owner the link.
 
+The in-app updater finds `Hull-$TAG-macos-arm64.zip` and `SHA256SUMS.txt` by those exact names, so do not rename them.
+
 Never publish a release by hand with `gh release create`, and never edit or delete an earlier release.

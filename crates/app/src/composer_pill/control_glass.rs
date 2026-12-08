@@ -40,6 +40,19 @@ unsafe extern "C" {
         dark: bool,
     );
     fn hull_control_glass_destroy(glass: *mut c_void);
+    fn hull_control_glass_glow_create(view: *mut c_void) -> *mut c_void;
+    fn hull_control_glass_glow_frame(
+        glow: *mut c_void,
+        view: *mut c_void,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        radius: f32,
+        opacity: f32,
+        rgb: *const f32,
+        middle: f32,
+    );
     fn hull_blur_create(view: *mut c_void) -> *mut c_void;
     fn hull_blur_frame(
         blur: *mut c_void,
@@ -106,6 +119,51 @@ pub(crate) fn backdrop(color: gpui::Rgba) -> impl IntoElement {
                         color.r,
                         color.g,
                         color.b,
+                    );
+                }
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// A three-stop gradient drawn natively under the glass in the parent's bounds, so the glass
+/// frosts it: blue at the top right, `colors[1]` at `middle`, amber at the bottom left.
+pub(crate) fn glow(
+    id: String,
+    radius: f32,
+    colors: [gpui::Rgba; 3],
+    middle: f32,
+    opacity: f32,
+) -> impl IntoElement {
+    let rgb = colors.map(|color| [color.r, color.g, color.b]).concat();
+    canvas(
+        move |bounds, window, cx| {
+            let Some(view) = native_view(window) else {
+                return;
+            };
+            let glow = window.use_keyed_state(id, cx, |_, _| {
+                // SAFETY: The NSView is live on the UI thread; the shim returns an owned view.
+                Glass(NonNull::new(unsafe {
+                    hull_control_glass_glow_create(view.as_ptr())
+                }))
+            });
+            if let Some(glow) = glow.read(cx).0 {
+                // SAFETY: Both NSViews are live on the UI thread and `rgb` holds nine floats.
+                unsafe {
+                    hull_control_glass_glow_frame(
+                        glow.as_ptr(),
+                        view.as_ptr(),
+                        bounds.origin.x.into(),
+                        bounds.origin.y.into(),
+                        bounds.size.width.into(),
+                        bounds.size.height.into(),
+                        radius,
+                        opacity,
+                        rgb.as_ptr(),
+                        middle,
                     );
                 }
             }
@@ -207,6 +265,11 @@ pub(crate) fn entrance_blur(id: String, amount: f32) -> impl IntoElement {
                 Blur(NonNull::new(unsafe { hull_blur_create(view.as_ptr()) }))
             });
             if let Some(blur) = blur.read(cx).0 {
+                // The blur spreads past the surface, so its frame extends by the radius on
+                // every side; otherwise it stops at a hard edge.
+                let outset = gpui::px(ENTRANCE_BLUR_RADIUS);
+                let bounds = bounds.dilate(outset);
+                let corner = gpui_component::ActiveTheme::theme(&*cx).radius_lg + outset;
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
                 unsafe {
                     hull_blur_frame(
@@ -217,7 +280,7 @@ pub(crate) fn entrance_blur(id: String, amount: f32) -> impl IntoElement {
                         bounds.size.width.into(),
                         bounds.size.height.into(),
                         ENTRANCE_BLUR_RADIUS * amount.clamp(0., 1.),
-                        gpui_component::ActiveTheme::theme(&*cx).radius_lg.into(),
+                        corner.into(),
                     );
                 }
             }

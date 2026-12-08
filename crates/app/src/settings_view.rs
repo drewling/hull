@@ -44,6 +44,7 @@ pub(crate) fn tab_bindings() -> [gpui::KeyBinding; 8] {
 pub(crate) const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 
 mod appearance;
+mod instructions;
 mod mcp;
 mod navigation;
 mod pages;
@@ -111,6 +112,7 @@ pub(crate) struct SettingsView {
     #[cfg(feature = "offscreen-capture")]
     captured_siwc_models: bool,
     learned: Option<gpui::Entity<crate::user_model_view::UserModelView>>,
+    instructions: gpui::Entity<instructions::InstructionsView>,
     skills: Option<gpui::Entity<skills::SkillsView>>,
     mcp: gpui::Entity<mcp::McpSettingsView>,
     selected_project: Option<hull_core::ProjectId>,
@@ -196,6 +198,7 @@ impl SettingsView {
             #[cfg(feature = "offscreen-capture")]
             captured_siwc_models: false,
             learned: None,
+            instructions: cx.new(|cx| instructions::InstructionsView::new(window, cx)),
             skills: Some(cx.new(|cx| {
                 let mut view = skills::SkillsView::new(None, None, window, cx);
                 view.scroll = scroll.clone();
@@ -219,6 +222,10 @@ impl SettingsView {
             back_focus: cx.focus_handle().tab_stop(true),
             nav_scroll: gpui::ScrollHandle::new(),
         }
+    }
+
+    pub(crate) fn add_mcp_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mcp.update(cx, |mcp, cx| mcp.open_editor(window, cx));
     }
 
     pub(crate) fn set_appearance(
@@ -257,6 +264,9 @@ impl SettingsView {
             view.set_context(mcp_data, runtime_starting, cx)
         });
         self.provider_profiles.set_data(data.clone(), cx);
+        let instructions_data = data.clone();
+        self.instructions
+            .update(cx, |view, cx| view.set_data(instructions_data, cx));
         #[cfg(feature = "voice")]
         if self.voice_install.is_none()
             && let Some(data) = &data
@@ -398,6 +408,7 @@ impl SettingsView {
                 .into_any_element(),
             SettingsPage::Appearance => self.render_appearance(cx).into_any_element(),
             SettingsPage::Learned => self.render_learned(cx),
+            SettingsPage::Instructions => self.instructions.clone().into_any_element(),
             SettingsPage::Skills => self.skills.as_ref().map_or_else(
                 || {
                     div()

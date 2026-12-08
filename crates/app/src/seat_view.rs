@@ -10,6 +10,7 @@ pub(crate) use file_tree::file_tree_bindings;
 mod file_viewer;
 pub(crate) use command_suggestions::command_footer_bindings;
 mod header;
+mod instructions;
 mod presentation;
 mod provider_recovery;
 mod send;
@@ -109,6 +110,14 @@ struct PendingSentDraft {
 pub(crate) enum SeatViewEvent {
     OpenFolder,
     FileBrowserVisibilityChanged,
+    /// A handoff row asked to open its recipient at the prompt it created.
+    OpenSeat {
+        project: Option<hull_core::ProjectId>,
+        seat: hull_core::SeatId,
+        task: Option<hull_core::TaskId>,
+    },
+    /// Return to the chat whose handoff opened this one.
+    Back,
 }
 
 impl EventEmitter<SeatViewEvent> for SeatView {}
@@ -229,6 +238,11 @@ impl SeatView {
 
     pub(crate) fn target(&self) -> SeatViewTarget {
         self.target
+    }
+
+    pub(crate) fn reveal_prompt(&mut self, task: hull_core::TaskId, cx: &mut Context<Self>) {
+        self.transcript
+            .update(cx, |transcript, cx| transcript.reveal_prompt(task, cx));
     }
 
     pub(crate) fn seat(&self) -> Option<&RuntimeSeatView> {
@@ -424,6 +438,15 @@ impl SeatView {
                     view.context_usage = *usage;
                     cx.notify();
                 }
+                crate::transcript::TranscriptEvent::OpenSeatRequested {
+                    project,
+                    seat,
+                    task,
+                } => cx.emit(SeatViewEvent::OpenSeat {
+                    project: *project,
+                    seat: *seat,
+                    task: *task,
+                }),
                 _ => {}
             },
         );

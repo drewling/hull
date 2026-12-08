@@ -46,6 +46,7 @@ mod test_wait;
 mod theme;
 mod toast_stack;
 mod transcript;
+mod updater;
 mod user_model_view;
 mod view_model;
 mod voice_controls;
@@ -60,8 +61,10 @@ use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
 use shell::AppShell;
 
-actions!(hull_app, [ShowAbout, Quit]);
+actions!(hull_app, [ShowAbout, CheckForUpdates, Quit]);
 
+/// Release tag the release workflow bakes in; a development build has none and never updates.
+const RELEASE_VERSION: Option<&str> = option_env!("HULL_VERSION");
 const MAIN_WINDOW_MIN_WIDTH: f32 = 760.0;
 const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
 const DEFAULT_LOG_FILTER: &str =
@@ -227,6 +230,8 @@ fn main() {
             }
             install_app_commands(cx, launch.data_dir.as_deref());
             cx.set_global(QuitWarningState::default());
+            let updater = cx.new(|_| updater::Updater::new(RELEASE_VERSION));
+            cx.set_global(updater::UpdaterGlobal(updater));
             cx.set_global(voice_preferences::VoicePreferences::load(
                 launch.data_dir.as_deref(),
             ));
@@ -385,12 +390,14 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
         Some("Inbox && detail_open == true && !Input"),
     )]);
     cx.on_action(show_about);
+    cx.on_action(check_for_updates);
     cx.on_action(quit);
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     cx.set_menus(vec![Menu {
         name: "Hull".into(),
         items: vec![
             MenuItem::action("About Hull", ShowAbout),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
@@ -406,8 +413,11 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     .detach();
 }
 
+const ABOUT_WINDOW_SIZE: (f32, f32) = (440.0, 520.0);
+
 fn show_about(_: &ShowAbout, cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(420.), px(360.)), cx);
+    let about_size = size(px(ABOUT_WINDOW_SIZE.0), px(ABOUT_WINDOW_SIZE.1));
+    let bounds = Bounds::centered(None, about_size, cx);
     if let Err(error) = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -415,16 +425,22 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
                 title: Some("About Hull".into()),
                 ..Default::default()
             }),
-            window_min_size: Some(size(px(420.), px(360.))),
+            window_min_size: Some(about_size),
             ..Default::default()
         },
         |window, cx| {
             install_quit_guard(window, cx);
-            cx.new(|_| AboutWindow::new())
+            cx.new(AboutWindow::new)
         },
     ) {
         tracing::error!(%error, "failed to open About Hull window");
     }
+}
+
+fn check_for_updates(_: &CheckForUpdates, cx: &mut App) {
+    show_about(&ShowAbout, cx);
+    let updater = cx.global::<updater::UpdaterGlobal>().0.clone();
+    updater.update(cx, |updater, cx| updater.check_now(cx));
 }
 
 fn quit(_: &Quit, cx: &mut App) {

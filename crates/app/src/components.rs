@@ -15,6 +15,7 @@ pub(crate) const DIALOG_WIDTH: f32 = 420.0;
 pub(crate) const DIALOG_SECONDARY_ACTION_WIDTH: f32 = 68.0;
 /// Shared width for standard dialogs.
 pub(crate) const STANDARD_DIALOG_WIDTH: f32 = 504.0;
+pub(crate) const DIALOG_CONTENT_GAP: f32 = 20.0;
 pub(crate) const FOCUS_REVEAL_INSET: f32 = crate::theme::spacing::XXS;
 
 /// Horizontal inset every dialog uses; the footer separator reaches back over it.

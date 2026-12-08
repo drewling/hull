@@ -23,6 +23,8 @@ mod generation_setup;
 mod hook_runtime;
 mod hooks;
 pub mod host_config;
+mod hull_instructions;
+pub use hull_instructions::HullInstructions;
 mod loop_stop;
 mod manual_compaction;
 mod message_helpers;
@@ -52,7 +54,7 @@ mod project_mcp_config;
 pub use host_mcp_api::{
     HostMcpEdit, HostMcpFieldPresence, HostMcpImportAction, HostMcpImportClassification,
     HostMcpImportDecision, HostMcpImportEntry, HostMcpImportPreview, HostMcpRecordedStatus,
-    HostMcpSummary, HostMcpTransport, McpFieldChange,
+    HostMcpSummary, HostMcpTestFailure, HostMcpTestResult, HostMcpTransport, McpFieldChange,
 };
 mod project_mutation;
 mod project_root;
@@ -103,6 +105,7 @@ mod tool_dispatch;
 mod tool_schema;
 mod transcript_artifacts;
 mod turn_loop;
+pub mod update;
 mod user_profile;
 mod web_fetch;
 mod web_search;
@@ -229,7 +232,7 @@ use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
 const PROVISIONAL_CAPACITY: usize = 128;
-const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
+const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone. For work with several steps, keep a work plan with the todo tool: save it with replace before you start, keep exactly one item in_progress, and mark items completed as you finish them.";
 
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 

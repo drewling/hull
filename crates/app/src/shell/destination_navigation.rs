@@ -1,7 +1,7 @@
 use gpui::{AppContext, Context, Window};
 use hull_core::{ProjectId, Scope};
 
-use crate::routines_view::RoutinesView;
+use crate::{routines_view::RoutinesView, seat_view::SeatViewTarget};
 
 use super::AppShell;
 
@@ -128,7 +128,10 @@ impl AppShell {
             && destination != AppDestination::HullConversation
             && let Some(view) = &self.hull_conversation
         {
-            view.update(cx, |view, cx| view.set_active(false, cx));
+            view.update(cx, |view, cx| {
+                view.set_active(false, cx);
+                view.set_back_to(None, cx);
+            });
         }
         if self.destination != AppDestination::HullConversation
             && destination == AppDestination::HullConversation
@@ -195,9 +198,15 @@ impl AppShell {
                 return;
             }
         };
-        cx.subscribe(&view, |shell, _, event, cx| match event {
+        cx.subscribe_in(&view, window, |shell, _, event, window, cx| match event {
             crate::seat_view::SeatViewEvent::OpenFolder => shell.create_project_from_picker(cx),
             crate::seat_view::SeatViewEvent::FileBrowserVisibilityChanged => {}
+            crate::seat_view::SeatViewEvent::OpenSeat {
+                project,
+                seat,
+                task,
+            } => shell.open_handoff(*project, *seat, *task, window, cx),
+            crate::seat_view::SeatViewEvent::Back => shell.return_from_handoff(window, cx),
         })
         .detach();
         let active = self.destination == AppDestination::HullConversation;
@@ -566,7 +575,7 @@ impl AppShell {
         }
     }
 
-    fn open_requesting_seat(
+    pub(super) fn open_requesting_seat(
         &mut self,
         project: Option<ProjectId>,
         seat: hull_core::SeatId,
@@ -583,6 +592,59 @@ impl AppShell {
             .is_some_and(|host| host.hull_seat_id() == seat)
         {
             self.open_hull_conversation(window, cx);
+        } else if self.handoff_return.as_ref().is_some_and(|handoff| {
+            handoff.opened
+                == SeatViewTarget {
+                    project: None,
+                    seat,
+                }
+        }) && let Some(host) = self.host_runtime_data()
+        {
+            let window_handle = self.window_handle;
+            let destination = self.destination;
+            let runtime = host.runtime.clone();
+            let resolve = host
+                .executor()
+                .spawn(async move { runtime.seat_project(seat).await });
+            cx.spawn(async move |this, cx| {
+                let project = resolve
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result.map_err(|error| error.to_string()));
+                cx.update_window(window_handle, move |_, window, cx| {
+                    this.update(cx, |shell, cx| {
+                        let Some(handoff) = (shell.destination == destination)
+                            .then_some(())
+                            .and(shell.handoff_return.as_mut())
+                            .filter(|handoff| {
+                                handoff.opened
+                                    == SeatViewTarget {
+                                        project: None,
+                                        seat,
+                                    }
+                            })
+                        else {
+                            return;
+                        };
+                        match project {
+                            Ok(Some(project)) => {
+                                handoff.opened.project = Some(project);
+                                shell.open_requesting_seat(Some(project), seat, window, cx);
+                            }
+                            Ok(None) => {
+                                Self::show_seat_notice("Requesting seat unavailable.", window, cx)
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "could not resolve requesting seat");
+                                Self::show_seat_notice("Couldn’t open requesting seat.", window, cx)
+                            }
+                        }
+                    })
+                    .ok();
+                })
+                .ok();
+            })
+            .detach();
         } else {
             Self::show_seat_notice("Requesting seat unavailable.", window, cx);
         }

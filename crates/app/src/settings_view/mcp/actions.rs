@@ -2,7 +2,7 @@ use crate::dialogs::WindowDialogExt as _;
 use crate::theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE};
 use gpui::{AppContext as _, Context, ParentElement as _, Styled as _, Window, div, px};
 use gpui_component::WindowExt as _;
-use hull_runtime::HostMcpSummary;
+use hull_runtime::{HostMcpSummary, HostMcpTestFailure, HostMcpTestResult};
 use tokio_util::sync::CancellationToken;
 
 pub(super) fn prepare_mcp_json(path: &std::path::Path) -> std::io::Result<()> {
@@ -52,6 +52,45 @@ fn registry_changed(result: &Result<(), crate::runtime_data::ProjectCommandError
             hull_runtime::RuntimeError::McpRegistryChanged
         ))
     )
+}
+
+fn test_line(
+    result: &Result<HostMcpTestResult, crate::runtime_data::ProjectCommandError>,
+) -> (String, bool) {
+    use HostMcpTestFailure::{
+        CommandNotFound, CouldNotConnect, InvalidConfig, NeedsSignIn, NoValidTools, TimedOut,
+    };
+    let failure = match result {
+        Ok(HostMcpTestResult::Connected(tools)) => {
+            let names = tools
+                .iter()
+                .map(|tool| super::strip_unsafe(tool))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let count = tools.len();
+            let noun = if count == 1 { "tool" } else { "tools" };
+            return (format!("Connected · {count} {noun}: {names}"), false);
+        }
+        Ok(HostMcpTestResult::Failed(NeedsSignIn)) => "Sign-in expired. Use Sign in.".to_owned(),
+        Ok(HostMcpTestResult::Failed(CommandNotFound(command))) => format!(
+            "Command not found: {}. Install it or fix the command.",
+            super::safe_server_name(Some(command))
+        ),
+        Ok(HostMcpTestResult::Failed(InvalidConfig)) => {
+            "Configuration is invalid. Fix it in mcp.json.".to_owned()
+        }
+        Ok(HostMcpTestResult::Failed(TimedOut)) => {
+            "The server didn’t answer in 20 seconds.".to_owned()
+        }
+        Ok(HostMcpTestResult::Failed(CouldNotConnect)) => {
+            "Couldn’t connect. Check the command or URL.".to_owned()
+        }
+        Ok(HostMcpTestResult::Failed(NoValidTools)) => {
+            "Connected, but the server listed no usable tools.".to_owned()
+        }
+        Err(_) => "Couldn’t test this server.".to_owned(),
+    };
+    (failure, true)
 }
 
 use super::{McpSettingsView, editor::McpEditor, editor_render};
@@ -132,7 +171,11 @@ impl McpSettingsView {
         })
     }
 
-    pub(super) fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::settings_view) fn open_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(cwd) = self
             .data
             .as_ref()
@@ -221,7 +264,7 @@ impl McpSettingsView {
     }
 
     pub(super) fn set_enabled(&mut self, item: HostMcpSummary, cx: &mut Context<Self>) {
-        if self.busy || self.restart_required || !self.current(&item) {
+        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
             return;
         }
         self.run_action(PendingAction::Enable(item), cx);
@@ -233,7 +276,7 @@ impl McpSettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy || self.restart_required || !self.current(&item) {
+        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
             return;
         }
         let context = self.context.clone();
@@ -276,6 +319,7 @@ impl McpSettingsView {
                                             || context.is_cancelled()
                                             || view.busy
                                             || view.restart_required
+                                            || view.testing.is_some()
                                             || !view.current(&item)
                                         {
                                             return false;
@@ -299,7 +343,7 @@ impl McpSettingsView {
         let Some(data) = self.data.clone() else {
             return;
         };
-        if self.busy || self.restart_required || !self.current(&item) {
+        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
             return;
         }
         self.busy = true;
@@ -333,6 +377,36 @@ impl McpSettingsView {
         cx.notify();
     }
 
+    pub(super) fn test_server(&mut self, item: HostMcpSummary, cx: &mut Context<Self>) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
+            return;
+        }
+        self.test_results.remove(&item.name);
+        let name = item.name.clone();
+        let context = self.context.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let result = data
+                .submit_project_command(move |runtime| async move {
+                    runtime.test_host_mcp_server(item.name).await
+                })
+                .await;
+            if context.is_cancelled() {
+                return;
+            }
+            drop(this.update(cx, |view, cx| {
+                if let Some((name, _)) = view.testing.take() {
+                    view.test_results.insert(name, test_line(&result));
+                }
+                cx.notify();
+            }));
+        });
+        self.testing = Some((name, task));
+        cx.notify();
+    }
+
     fn run_action(&mut self, action: PendingAction, cx: &mut Context<Self>) {
         let Some(data) = self.data.clone() else {
             return;
@@ -340,7 +414,7 @@ impl McpSettingsView {
         let item = match &action {
             PendingAction::Enable(item) | PendingAction::Remove(item) => item.clone(),
         };
-        if self.busy || self.restart_required || !self.current(&item) {
+        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
             return;
         }
         self.busy = true;

@@ -1,4 +1,5 @@
 use super::*;
+use hull_core::{ProjectId, SeatId};
 
 fn mount_tool_history<'a>(
     test_cx: &'a mut gpui::TestAppContext,
@@ -580,5 +581,102 @@ fn send_message_row_says_sent_and_never_delivered() {
     assert_eq!(
         failed_without_name.preview.as_deref(),
         Some("Couldn't send: No unique recipient matches `the project lead`. · \"Plant tomatoes\"")
+    );
+}
+
+#[gpui::test]
+fn structured_handoff_row_opens_its_recipient_at_the_handoff(cx: &mut gpui::TestAppContext) {
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    assert_handoff_row_opens_recipient(
+        cx,
+        project,
+        seat,
+        task,
+        text_success(&serde_json::json!({
+            "recipient": "Reviewer",
+            "project": project,
+            "seat": seat,
+            "task": task,
+            "message": "Message accepted for delivery. Do not resend while waiting for a reply.",
+        }).to_string()).unwrap(),
+    );
+}
+
+#[gpui::test]
+fn legacy_handoff_row_opens_its_recipient_at_the_handoff(cx: &mut gpui::TestAppContext) {
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    assert_handoff_row_opens_recipient(
+        cx,
+        project,
+        seat,
+        task,
+        text_success(&format!(
+            "Message accepted for delivery to Reviewer (seat {seat}, task {task}). Do not resend while waiting for a reply."
+        )).unwrap(),
+    );
+}
+
+fn assert_handoff_row_opens_recipient(
+    cx: &mut gpui::TestAppContext,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    outcome: ToolOutcome,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let id = ToolCallId::new();
+    let call = ToolCall::new(
+        id,
+        "send_message",
+        serde_json::json!({"to": "Reviewer", "project_id": project, "text": "Please review the release notes"}),
+    )
+    .unwrap();
+    let messages = vec![
+        Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(call)],
+        ),
+        Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(id, outcome))],
+        ),
+    ];
+    let (_executor, view, window) = mount_tool_history(cx, root.path(), messages);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let events = opened.clone();
+    window.update(|_, cx| {
+        cx.subscribe(
+            &view,
+            move |_, event: &crate::transcript::TranscriptEvent, _| {
+                events.borrow_mut().push(event.clone());
+            },
+        )
+        .detach();
+    });
+    let open = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.visible() && item.label() == Some("Open Reviewer"))
+            .expect("a delivered handoff offers to open its recipient")
+            .bounds()
+    });
+    window.simulate_click(open.center(), gpui::Modifiers::default());
+    assert_eq!(
+        *opened.borrow(),
+        vec![crate::transcript::TranscriptEvent::OpenSeatRequested {
+            project: Some(project),
+            seat,
+            task: Some(task),
+        }]
+    );
+    assert!(
+        view.read_with(window, |view, _| view.expanded_tool_calls.is_empty()),
+        "opening the recipient does not also expand the row"
     );
 }

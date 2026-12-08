@@ -18,8 +18,13 @@ pub(super) async fn prepare_dispatch(
     };
     let mut messages = messages;
     if let Some(nudge) = nudge {
+        // Refresh in place: moving it to the tail would break the cached request prefix.
+        let position = messages
+            .iter()
+            .position(crate::todo_nudge::is_saved_plan_nudge)
+            .unwrap_or(messages.len());
         messages.retain(|message| !crate::todo_nudge::is_saved_plan_nudge(message));
-        messages.push(nudge);
+        messages.insert(position.min(messages.len()), nudge);
     } else if !include_plan {
         messages.retain(|message| !crate::todo_nudge::is_saved_plan_nudge(message));
     }

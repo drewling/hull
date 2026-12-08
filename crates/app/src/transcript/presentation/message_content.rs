@@ -138,7 +138,7 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) copy_was_focused: &'a std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
     pub(super) expanded_message_details: &'a HashSet<TranscriptMessageKey>,
-    pub(super) expanded_tool_calls: &'a HashSet<(TranscriptMessageKey, ToolCallId)>,
+    pub(super) expanded_tool_calls: &'a HashMap<(TranscriptMessageKey, ToolCallId), bool>,
     pub(super) tool_pairs: &'a TranscriptToolPairs,
     pub(super) assistant_name: &'a str,
     pub(super) window: &'a Window,

@@ -1,3 +1,4 @@
+use crate::updater::{Updater, UpdaterEvent, UpdaterGlobal, display_version};
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, FontWeight, InteractiveElement, Keystroke,
     PathPromptOptions, Render, ScrollHandle, Subscription, Task, WeakFocusHandle, Window, div,
@@ -49,6 +50,7 @@ mod palette_events;
 mod rail_focus_tests;
 mod render;
 mod seat_selection;
+use seat_selection::HandoffReturn;
 mod sidebar_events;
 mod startup_error;
 mod stop_team;
@@ -100,7 +102,7 @@ enum ProjectCommandOutcome {
 }
 
 #[derive(Clone)]
-struct RuntimeHostGlobal(Arc<RuntimeHost>);
+pub(crate) struct RuntimeHostGlobal(pub(crate) Arc<RuntimeHost>);
 
 impl gpui::Global for RuntimeHostGlobal {}
 
@@ -177,13 +179,14 @@ pub struct AppShell {
     archive_failed: Option<ProjectId>,
     rename_project: Option<ProjectId>,
     rename_dialog: Option<(gpui::FocusHandle, Rc<()>)>,
-    rename_failure: Option<(Rc<()>, Entity<crate::toast_stack::Notice>)>,
     rename_input: Entity<InputState>,
     _rename_subscription: Subscription,
     project_notice: Option<String>,
     portable_import_notice: Option<std::rc::Rc<PortableImportNotice>>,
     started_seat_to_select: Option<hull_core::SeatId>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
+    /// The chat a handoff was opened from, kept alive so Back restores its scroll and draft.
+    handoff_return: Option<HandoffReturn>,
     runtime_bootstrap_task: Option<Task<()>>,
     selection_epochs: ProjectSelectionEpoch,
     load_in_flight: bool,
@@ -324,7 +327,47 @@ impl AppShell {
         }
         self.request_project_list(cx);
         self.request_project_entry_load(cx);
+        if let Some(updater) = cx
+            .try_global::<UpdaterGlobal>()
+            .map(|global| global.0.clone())
+        {
+            updater.update(cx, |updater, cx| updater.check_at_launch(cx));
+        }
         cx.notify();
+    }
+
+    fn on_updater_event(
+        &mut self,
+        _: &Entity<Updater>,
+        event: &UpdaterEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::toast_stack::ToastWindowExt as _;
+        let UpdaterEvent::Available(version) = event;
+        window.push_toast(
+            crate::toast_stack::Notice::default()
+                .id::<Updater>()
+                .message(format!("Hull {} is available", display_version(version)))
+                .with_dismiss("dismiss-update-available")
+                .action(|_, cx| {
+                    let notification = cx.weak_entity();
+                    crate::components::action_button(
+                        "open-about-from-update",
+                        crate::components::ActionVariant::Default,
+                        crate::components::ActionSize::Default,
+                    )
+                    .label("About Hull")
+                    .flex_shrink_0()
+                    .on_click(move |_, window, cx| {
+                        cx.dispatch_action(&crate::ShowAbout);
+                        notification
+                            .update(cx, |notice, cx| notice.dismiss(window, cx))
+                            .ok();
+                    })
+                }),
+            cx,
+        );
     }
 
     fn install_global_runtime_host(
@@ -392,7 +435,6 @@ impl AppShell {
         let rename_subscription = cx.subscribe(&rename_input, |shell, _, event, cx| match event {
             InputEvent::Change => {
                 shell.project_notice = None;
-                shell.rename_failure = None;
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => {
@@ -411,6 +453,13 @@ impl AppShell {
         let away = cx.new(|_| crate::away::AwayView::default());
         cx.subscribe_in(&away, window, Self::on_away_event).detach();
         cx.observe(&away, |_, _, cx| cx.notify()).detach();
+        if let Some(updater) = cx
+            .try_global::<UpdaterGlobal>()
+            .map(|global| global.0.clone())
+        {
+            cx.subscribe_in(&updater, window, Self::on_updater_event)
+                .detach();
+        }
         let workspace_inbox_count =
             cx.new(|_| crate::decisions_view::WorkspaceInboxCount::default());
         cx.observe(&workspace_inbox_count, |_, _, cx| cx.notify())
@@ -472,13 +521,13 @@ impl AppShell {
             rename_project: None,
             rename_dialog: None,
             rename_input,
-            rename_failure: None,
             _rename_subscription: rename_subscription,
             project_notice: None,
             project_picker_failure: None,
             portable_import_notice: None,
             started_seat_to_select: None,
             seat_view: None,
+            handoff_return: None,
             runtime_bootstrap_task: None,
             selection_epochs: ProjectSelectionEpoch::default(),
             load_in_flight: false,

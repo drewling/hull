@@ -40,6 +40,7 @@ pub(super) fn render_collapsed_success_tool_row(
     name: &str,
     count: Option<&str>,
     expanded: bool,
+    trailing: Option<gpui::AnyElement>,
     cx: &gpui::App,
 ) -> gpui::Div {
     let theme = cx.hull_theme();
@@ -68,6 +69,7 @@ pub(super) fn render_collapsed_success_tool_row(
                 .text_ellipsis()
                 .child(title),
         )
+        .children(trailing)
         .child(
             div().flex_none().child(
                 crate::components::DisclosureChevron::new(

@@ -144,3 +144,44 @@ async fn an_http_server_that_answers_401_is_listed_as_needing_sign_in() {
     assert_eq!(rows[0].status, HostMcpRecordedStatus::NeedsSignIn);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn testing_a_host_server_lists_tools_without_changing_its_status() {
+    use hull_runtime::{HostMcpTestFailure, HostMcpTestResult};
+    let root = tempfile::tempdir().unwrap();
+    let registry = serde_json::json!({"mcpServers": {
+        "fixture": {
+            "command": "python3", "args": [fixture(), "stdio"], "cwd": root.path(),
+            "enabled": false
+        },
+        "missing": {"command": "hull-no-such-program", "cwd": root.path()},
+        "broken": {"type": "http"}
+    }});
+    fs::write(
+        root.path().join("mcp.json"),
+        serde_json::to_vec(&registry).unwrap(),
+    )
+    .unwrap();
+    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+    let before = runtime.host_mcp_servers().await.unwrap();
+    let test = |name: &str| runtime.test_host_mcp_server(name.into());
+    assert_eq!(
+        test("fixture").await.unwrap(),
+        HostMcpTestResult::Connected(vec!["echo".into()])
+    );
+    assert_eq!(
+        test("missing").await.unwrap(),
+        HostMcpTestResult::Failed(HostMcpTestFailure::CommandNotFound(
+            "hull-no-such-program".into()
+        ))
+    );
+    assert_eq!(
+        test("broken").await.unwrap(),
+        HostMcpTestResult::Failed(HostMcpTestFailure::InvalidConfig)
+    );
+    assert_eq!(runtime.host_mcp_servers().await.unwrap(), before);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

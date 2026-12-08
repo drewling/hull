@@ -400,7 +400,8 @@ impl TranscriptView {
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
         self.expanded_message_details.retain(|key| key.run() != run);
-        self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
+        self.expanded_tool_calls
+            .retain(|(key, _), _| key.run() != run);
         self.recalculate_loaded_run_count();
     }
 
@@ -511,6 +512,9 @@ impl TranscriptView {
                             this.older_run_load_state = OlderRunLoadState::Idle;
                             this.recalculate_loaded_run_count();
                         }
+                        if this.error.is_none() {
+                            this.reveal_pending_prompt(cx);
+                        }
                     }
                     Err(error) => this.fail_page_load(run, cursor, transcript_error_copy(&error)),
                 }
@@ -571,7 +575,8 @@ impl TranscriptView {
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
         self.expanded_message_details.retain(|key| key.run() != run);
-        self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
+        self.expanded_tool_calls
+            .retain(|(key, _), _| key.run() != run);
         if let Some(loaded) = self
             .loaded_runs
             .iter_mut()
@@ -605,6 +610,22 @@ impl TranscriptView {
         let cursor = loaded.fragment_cursor.or(loaded.next_cursor);
         if cursor.is_some() {
             self.load_run_page(run, cursor, cx);
+        }
+    }
+
+    pub(super) fn load_next_reveal_page(&mut self, cx: &mut Context<Self>) {
+        let page = self.pageable_run().and_then(|loaded| {
+            loaded
+                .fragment_cursor
+                .or(loaded.next_cursor)
+                .map(|cursor| (loaded.metadata.run, cursor))
+        });
+        if let Some((run, cursor)) = page {
+            self.load_run_page(run, Some(cursor), cx);
+        } else if self.history_load_state == TranscriptHistoryLoadState::Loaded {
+            self.request_older_run(cx);
+        } else {
+            self.load_history(cx);
         }
     }
 

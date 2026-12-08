@@ -342,3 +342,92 @@ async fn open_todo_nudge_cannot_exceed_the_seat_turn_limit() {
     );
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn each_tool_round_request_extends_the_previous_one_while_a_plan_is_open() {
+    use crate::testing::{ScriptedProvider, text_turn, tool_turn};
+    let root = tempfile::tempdir().unwrap();
+    let route_id = RouteId::from("todo-test-route");
+    let provider_id = ProviderId::from("todo-test-provider");
+    let items = vec![TodoItem {
+        id: hull_core::TodoItemId::new(),
+        title: "Keep the cached prefix".into(),
+        status: TodoStatus::InProgress,
+        blocked_reason: None,
+    }];
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "todo-save",
+            TOOL_NAME,
+            json!({"action": "replace", "expected_revision": 0, "items": items}),
+        ),
+        tool_turn("todo-read", TOOL_NAME, json!({"action": "read"})),
+        tool_turn("todo-read-2", TOOL_NAME, json!({"action": "read"})),
+        text_turn("done"),
+    ]));
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route_id.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "fixture-model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "Todo test provider".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_todo_work(&runtime, project, seat, task).await;
+    runtime
+        .generate(
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: route_id,
+                max_output_tokens: Some(32),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Work the plan".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+
+    // Message ids are not sent to providers, so compare what goes on the wire.
+    let wire = |messages: &[Message]| {
+        messages
+            .iter()
+            .map(|message| (message.role(), message.content().to_vec()))
+            .collect::<Vec<_>>()
+    };
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 4);
+        for pair in requests.windows(2) {
+            let (previous, next) = (wire(&pair[0].messages), wire(&pair[1].messages));
+            assert!(
+                next.starts_with(&previous),
+                "a tool round must extend the previous request"
+            );
+            assert_eq!(pair[0].tools, pair[1].tools);
+        }
+        let nudges = requests[3]
+            .messages
+            .iter()
+            .filter(|message| crate::todo_nudge::is_saved_plan_nudge(message))
+            .count();
+        assert_eq!(nudges, 1, "the open plan is still nudged on the last round");
+    });
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}

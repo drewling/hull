@@ -28,7 +28,9 @@ gpui_kit::assets::icon_assets!(
         CornerDownLeft,
         Box,
         Server,
-        Eraser
+        Eraser,
+        ArrowUpRight,
+        ScrollText
     ]
 );
 

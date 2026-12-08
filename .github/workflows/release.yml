@@ -46,8 +46,10 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/hull-release-target
           RUSTC_WRAPPER: ""
           RUSTC_WORKSPACE_WRAPPER: ""
+          # The app reads this to know which release it is; the Cargo version has no -alpha.N.
+          HULL_VERSION: ${{ github.event.inputs.tag }}
         run: |
-          cargo build -j4 --locked --release -p hull-app
+          cargo build -j4 --locked --release -p hull-app -p hull-cli
 
       - name: Sign and package app
         env:
@@ -67,7 +69,8 @@ jobs:
           cp scripts/macos/Info.plist "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $bundle_version" "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $bundle_version" "$app/Contents/Info.plist"
-          cp "$CARGO_TARGET_DIR/release/hull-app" "$app/Contents/MacOS/hull-app"
+          cp "$CARGO_TARGET_DIR/release/hull-app" "$CARGO_TARGET_DIR/release/hull" "$app/Contents/MacOS/"
+          scripts/sign-dev "$app/Contents/MacOS/hull"
           scripts/macos/fetch-cua-driver "$app/Contents/MacOS"
           mkdir -p "$app/Contents/Resources"
           { printf '\n%s\nCua Driver\n' '================================================================================'; cat "$app/Contents/MacOS/cua-driver.LICENSE" "$app/Contents/MacOS/cua-driver.THIRD_PARTY_NOTICES.md"; } >> "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"

@@ -224,6 +224,44 @@ impl AppShell {
                     });
                 }
             }
+            PaletteResultId::Command(PaletteCommandId::SetAppearance(choice)) => {
+                self.close_palette(window, cx);
+                let appearance = choice.window_appearance();
+                self.ui.appearance_override = appearance;
+                self.apply_theme(cx);
+                if let Some(settings) = &self.settings_view {
+                    settings.update(cx, |settings, cx| settings.set_appearance(appearance, cx));
+                }
+                if cx
+                    .global_mut::<crate::voice_preferences::VoicePreferences>()
+                    .set_appearance(appearance)
+                    .is_err()
+                {
+                    Self::show_seat_notice("Couldn’t save appearance.", window, cx);
+                }
+                cx.notify();
+            }
+            PaletteResultId::Command(
+                command @ (PaletteCommandId::CheckForUpdates | PaletteCommandId::InstallCli),
+            ) => {
+                self.close_palette(window, cx);
+                // Both live in the About window, where the result stays visible.
+                if command == PaletteCommandId::CheckForUpdates {
+                    window.dispatch_action(Box::new(crate::CheckForUpdates), cx);
+                } else {
+                    window.dispatch_action(Box::new(crate::ShowAbout), cx);
+                }
+            }
+            PaletteResultId::Command(PaletteCommandId::AddMcpServer) => {
+                self.close_palette(window, cx);
+                self.open_settings(window, cx);
+                if let Some(settings) = self.settings_view.clone() {
+                    settings.update(cx, |settings, cx| {
+                        settings.select_page(crate::settings_view::SettingsPage::Mcp, cx);
+                        settings.add_mcp_server(window, cx);
+                    });
+                }
+            }
             PaletteResultId::Command(PaletteCommandId::OpenAwayBriefing) => {
                 self.close_palette(window, cx);
                 self.open_away_briefing(window, cx);

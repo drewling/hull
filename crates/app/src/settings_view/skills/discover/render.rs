@@ -553,7 +553,6 @@ fn render_repository_row(
         .w_full()
         .items_center()
         .gap(px(spacing::SM))
-        .px(px(spacing::SM))
         .py(px(spacing::SM))
         .border_b_1()
         .border_color(theme.border)
@@ -565,7 +564,12 @@ fn render_repository_row(
                 .flex_col()
                 .gap(px(spacing::XXXS))
                 .child(format!("{}/{}", id.owner, id.repo))
-                .child(div().text_size(px(META_SIZE)).child(scan_status)),
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(scan_status),
+                ),
         )
         .child(
             action_button(

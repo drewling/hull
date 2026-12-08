@@ -50,10 +50,13 @@ impl RenderOnce for DisclosureChevron {
     }
 }
 
-/// Content that grows open from zero height the first time it is mounted, then lays out normally. Mount it only while its section is open.
+/// Content that grows open from zero height the first time it is mounted, then lays out normally.
+/// Mount it while its section is open; to animate it shut, keep it mounted with `open(false)`
+/// until the spring settles.
 #[derive(IntoElement)]
 pub(crate) struct DisclosureReveal {
     id: ElementId,
+    open: bool,
     content: gpui::AnyElement,
 }
 
@@ -61,15 +64,23 @@ impl DisclosureReveal {
     pub(crate) fn new(id: impl Into<ElementId>, content: impl IntoElement) -> Self {
         Self {
             id: id.into(),
+            open: true,
             content: content.into_any_element(),
         }
+    }
+
+    pub(crate) fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
     }
 }
 
 impl RenderOnce for DisclosureReveal {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mounted = window.use_keyed_state((self.id.clone(), "mounted"), cx, |_, _| false);
-        let target = if *mounted.read(cx) {
+        let target = if !self.open {
+            0.0
+        } else if *mounted.read(cx) {
             1.0_f32
         } else {
             mounted.update(cx, |mounted, _| *mounted = true);
@@ -84,7 +95,7 @@ impl RenderOnce for DisclosureReveal {
             cx,
         );
         // Once open the content lays out normally, so it can fill its parent and track later size changes.
-        if progress >= 1.0 {
+        if self.open && progress >= 1.0 {
             return self.content;
         }
         gpui_kit::base::MotionReveal::new(self.id, progress, self.content).into_any_element()

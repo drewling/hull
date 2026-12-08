@@ -377,7 +377,7 @@ impl AppShell {
         }
         self.rename_project = None;
         self.project_notice = None;
-        self.rename_failure = None;
+        self.clear_project_rename_failure(cx);
         cx.notify();
         self.rename_dialog.take().map(|(owner, _)| owner)
     }
@@ -402,7 +402,7 @@ impl AppShell {
             return;
         }
         self.project_notice = None;
-        self.rename_failure = None;
+        self.clear_project_rename_failure(cx);
         self.submit_project_command(
             move |runtime| async move {
                 runtime
@@ -511,7 +511,7 @@ impl AppShell {
                                 shell.runtime_data = Some(host.for_project(renamed, name));
                             }
                             shell.project_notice = None;
-                            shell.rename_failure = None;
+                            shell.clear_project_rename_failure(cx);
                             rename_owner = shell.rename_dialog.take().map(|(owner, _)| owner);
                         }
                         shell.request_project_list(cx);

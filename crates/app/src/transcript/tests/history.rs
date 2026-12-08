@@ -280,6 +280,108 @@ fn send_host_history_with_provider(
 }
 
 #[gpui::test]
+async fn revealing_a_handoff_loads_all_older_runs_through_history_callbacks(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use hull_runtime::{
+        DeliverSeatMessageInput, RouteId, SeatMessageExecution,
+        testing::{ScriptedProvider, text_turn},
+    };
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = executor.block_on(crate::runtime_data::test_support::scripted_host_runtime(
+        root.path(),
+        std::sync::Arc::new(ScriptedProvider::new(vec![
+            text_turn("old"),
+            text_turn("middle"),
+            text_turn("new"),
+        ])),
+    ));
+    let (project, seat, tasks) = (
+        ProjectId::new(),
+        SeatId::new(),
+        [TaskId::new(), TaskId::new(), TaskId::new()],
+    );
+    let snapshot = executor.block_on(async {
+        runtime
+            .create_project(project, "History".into(), root.path().into())
+            .await
+            .unwrap();
+        runtime
+            .create_seat(project, seat, "Reviewer".into(), "reviewer".into())
+            .await
+            .unwrap();
+        for (index, task) in tasks.into_iter().enumerate() {
+            let message = Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: format!("Prompt {index}"),
+                }],
+            );
+            let input = runtime
+                .write_task_execution_input_artifact(project, task, vec![message.clone()])
+                .await
+                .unwrap();
+            runtime
+                .create_task_with_input(project, task, format!("Task {index}"), seat, input)
+                .await
+                .unwrap();
+            let handle = runtime
+                .send_to_seat_with_cancellation(
+                    DeliverSeatMessageInput {
+                        seat,
+                        message,
+                        execution: SeatMessageExecution {
+                            run: RunId::new(),
+                            work: Some((hull_core::Scope::of_project(project), task)),
+                            route: RouteId::from("host-wake-test"),
+                            max_output_tokens: None,
+                        },
+                    },
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            handle.completion.await.unwrap().unwrap();
+        }
+        runtime
+            .seat_view_snapshot(project, 10)
+            .await
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|item| item.seat == seat)
+            .unwrap()
+    });
+    let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "History");
+    let host = data.host_data();
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(host, target, "Reviewer".into(), Some(&snapshot), window, cx)
+    });
+    window
+        .condition(&view, |view, _| view.run_descriptors.len() == 3)
+        .await;
+    window.update(|_, cx| view.update(cx, |view, cx| view.reveal_prompt(tasks[0], cx)));
+    window
+        .condition(&view, |view, _| {
+            view.pending_reveal.is_none()
+                && view.loaded_runs.len() == 3
+                && view
+                    .rows
+                    .iter()
+                    .any(|row| message_text(row.message()) == "Prompt 0")
+        })
+        .await;
+}
+
+#[gpui::test]
 async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
