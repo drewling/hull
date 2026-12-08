@@ -16,7 +16,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#fafaf9">
   <link rel="icon" href="img/favicon.png">
-  <link rel="preload" href="img/inbox.webp" as="image" fetchpriority="high">
+  <link rel="preload" href="img/demo-poster.webp" as="image" fetchpriority="high">
   <link rel="preload" href="fonts/instrument-serif-italic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -49,7 +49,11 @@
 
     <figure class="hero-shot">
       <div class="tilt">
-      <img class="shot" src="img/inbox.webp" width="2560" height="1600" fetchpriority="high" alt="Hull’s Inbox with 11 questions from the team, and a reviewer’s question about whether to merge now or wait for cost data open on the right.">
+      <video class="shot demo" autoplay muted loop playsinline preload="auto" width="1600" height="1000" poster="img/demo-poster.webp" aria-label="Hull’s Inbox: choose an answer to a reviewer’s question, the answer is recorded and the next question opens, then turn on Away.">
+        <source src="img/demo.webm" type="video/webm">
+        <source src="img/demo.mp4" type="video/mp4">
+      </video>
+      <img class="shot still" src="img/demo-poster.webp" width="1600" height="1000" fetchpriority="high" alt="Hull’s Inbox with 11 questions from the team, and a reviewer’s question about whether to merge now or wait for cost data open on the right.">
       </div>
       <div class="cards" aria-hidden="true">
         <div class="card glass c1"><p class="card-meta"><span class="seat" style="--tone:#7044a5"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/></svg></span>Reviewer asks · blocks release</p><p>Merge now, or wait for cost data?</p></div>
