@@ -220,20 +220,20 @@ impl AboutWindow {
     }
 }
 
-/// Release notes as readable plain lines: Markdown markers and the data-note tag are dropped.
+/// The release's change list as plain bullets. The install preamble, headings, links line and
+/// data-reset note are dropped; the reset has its own line below the notes.
 fn plain_notes(notes: &str) -> Vec<SharedString> {
     notes
         .lines()
         .map(without_control_and_bidi)
-        .map(|line| {
-            let line = line.trim().trim_start_matches(['#', '>']).trim().to_owned();
-            match line.strip_prefix(['-', '*']) {
-                Some(item) => format!("• {}", item.trim()),
-                None => line,
-            }
+        .filter_map(|line| {
+            let line = line.trim();
+            let item = line
+                .strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))?;
+            let item = item.trim().replace("**", "");
+            (!item.is_empty()).then(|| SharedString::from(format!("• {item}")))
         })
-        .filter(|line| !line.is_empty() && !line.eq_ignore_ascii_case("[!IMPORTANT]"))
-        .map(SharedString::from)
         .collect()
 }
 
@@ -282,12 +282,9 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext};
 
     #[test]
-    fn notes_read_as_plain_lines_without_markers_or_hidden_characters() {
-        let notes = "## Changes\n- Faster\u{202e} start\n\n> [!IMPORTANT]\n> Data resets.";
-        assert_eq!(
-            plain_notes(notes),
-            ["Changes", "• Faster start", "Data resets."]
-        );
+    fn notes_keep_only_the_change_list_without_hidden_characters() {
+        let notes = "Signed, not notarized: read [Using Hull](https://x).\n\n### Fixed\n\n- Faster\u{202e} start\n* **Bold** fix\n\n> [!IMPORTANT]\n> Data resets.\n\n**All changes:** https://x";
+        assert_eq!(plain_notes(notes), ["• Faster start", "• Bold fix"]);
     }
 
     fn open_about(release: Option<&'static str>, cx: &mut TestAppContext) -> VisualTestContext {

@@ -615,7 +615,13 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
             PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Instructions),
             "Settings: Instructions",
             "Edit the instructions every agent follows",
-            &["settings", "instructions", "system prompt", "prompt", "rules"],
+            &[
+                "settings",
+                "instructions",
+                "system prompt",
+                "prompt",
+                "rules",
+            ],
         ),
         page(
             PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Voice),
