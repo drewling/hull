@@ -193,6 +193,7 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
 
 /// Orders effort levels from least to most, with unknown levels last in the provider's order.
 pub(super) fn ordered_efforts(mut levels: Vec<String>) -> Vec<String> {
+    use std::collections::HashSet;
     const ORDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
     levels.retain(|level| {
         !level.trim().is_empty()
@@ -205,7 +206,8 @@ pub(super) fn ordered_efforts(mut levels: Vec<String>) -> Vec<String> {
             .position(|known| known == level)
             .unwrap_or(ORDER.len())
     });
-    levels.dedup();
+    let mut seen = HashSet::new();
+    levels.retain(|level| seen.insert(level.clone()));
     levels
 }
 

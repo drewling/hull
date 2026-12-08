@@ -250,13 +250,27 @@ impl Runtime {
         if catalog_key(&self.route_registry_snapshot()?, &route_id).as_ref() != Some(&key) {
             return Ok(None);
         }
-        Ok(cached.map(|cached| RouteModels {
-            outcome: RouteModelDiscovery::Complete {
-                models: cached.models,
-            },
-            cached: true,
-            authentication_required: false,
-            refused: false,
+        Ok(cached.map(|mut cached| {
+            for model in &mut cached.models {
+                model.supported_efforts.retain(|effort| {
+                    !effort.trim().is_empty()
+                        && effort.len() <= 512
+                        && !effort.chars().any(|character| {
+                            character.is_control()
+                                || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                        })
+                });
+                model.supported_efforts.sort();
+                model.supported_efforts.dedup();
+            }
+            RouteModels {
+                outcome: RouteModelDiscovery::Complete {
+                    models: cached.models,
+                },
+                cached: true,
+                authentication_required: false,
+                refused: false,
+            }
         }))
     }
 
