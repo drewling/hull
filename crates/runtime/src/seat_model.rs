@@ -436,12 +436,12 @@ impl Runtime {
                 })
         });
         if let Some((source_route, model, effort)) = selected_effort
-            && !self
+            && self
                 .recorded_models(&source_route)
                 .await?
                 .into_iter()
                 .find(|candidate| candidate.id == model)
-                .is_some_and(|candidate| candidate.supported_efforts.contains(&effort))
+                .is_some_and(|candidate| !candidate.supported_efforts.contains(&effort))
             && let Some(data_dir) = self.inner.data_dir.clone()
         {
             let runtime = self.clone();

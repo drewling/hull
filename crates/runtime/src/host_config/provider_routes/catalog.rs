@@ -43,12 +43,31 @@ pub(crate) fn ensure_catalog_route(
     if base_matches && (effort.is_some() || base_effort_is_supported) {
         return Ok(base_id.clone());
     }
-    if let Some(existing) = file.routes.iter().find(|route| {
+    let existing = file.routes.iter().find(|route| {
         route.model == model
             && route.credential_route.as_deref() == Some(base_id.as_str())
             && effort_matches(route)
-    }) {
-        return Ok(RouteId::from(existing.id.as_str()));
+    });
+    if let Some(existing) = existing {
+        let existing_id = RouteId::from(existing.id.as_str());
+        let existing_effort_is_supported = existing
+            .effort
+            .as_deref()
+            .is_none_or(|level| supported_efforts.iter().any(|supported| supported == level));
+        if effort.is_some() || existing_effort_is_supported {
+            return Ok(existing_id);
+        }
+        let fields = editor
+            .routes_mut()?
+            .iter_mut()
+            .find(|route| {
+                route.get("id").and_then(serde_json::Value::as_str) == Some(existing_id.as_str())
+            })
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or(HostProviderConfigError::Invalid)?;
+        fields.remove("effort");
+        editor.save()?;
+        return Ok(existing_id);
     }
     let routes = editor.routes_mut()?;
     if base_matches && effort.is_none() {
@@ -173,5 +192,23 @@ mod tests {
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert!(saved["routes"][0]["effort"].is_null());
+    }
+
+    #[test]
+    fn selecting_a_reused_alias_clears_its_unsupported_effort() {
+        let root = tempfile::tempdir().unwrap();
+        let path = host_provider_routes_path(root.path());
+        let document = serde_json::json!({"default_route":"base","routes":[
+            {"id":"base","provider_id":"provider","credential_ref":"synthetic-key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":"first"},
+            {"id":"alias","provider_id":"alias","credential_route":"base","credential_ref":"synthetic-key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":"second","effort":"xhigh"}
+        ]});
+        std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+
+        let route =
+            ensure_catalog_route(root.path(), &RouteId::from("base"), "second", None, &[]).unwrap();
+        assert_eq!(route, RouteId::from("alias"));
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(saved["routes"][1]["effort"].is_null());
     }
 }
