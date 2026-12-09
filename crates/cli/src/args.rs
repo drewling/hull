@@ -157,6 +157,12 @@ enum WorkCommand {
         #[arg(long)]
         after: Option<String>,
     },
+    /// Wait for work to finish, then show it. Exits nonzero if it fails or is cancelled.
+    Wait {
+        task: String,
+        #[arg(long)]
+        project: Option<String>,
+    },
     /// Show one task.
     Status {
         task: String,
@@ -349,6 +355,7 @@ fn work_request(command: WorkCommand) -> Result<CliCommand, ParseError> {
         WorkCommand::Accept { task, project } => CliCommand::WorkAccept { task, project },
         WorkCommand::List { project, after } => CliCommand::WorkList { project, after },
         WorkCommand::Status { task, project } => CliCommand::WorkStatus { task, project },
+        WorkCommand::Wait { task, project } => CliCommand::WorkWait { task, project },
     })
 }
 

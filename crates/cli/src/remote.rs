@@ -82,7 +82,11 @@ pub async fn execute_in_app(data_dir: &Path, args: &[String]) -> Result<Option<V
     let (read, mut write) = stream.into_split();
     let io_error = |error: std::io::Error| CliError(format!("talk to the Hull app: {error}"));
     write.write_all(&request).await.map_err(io_error)?;
-    write.shutdown().await.map_err(io_error)?;
+    // A waiting client keeps its side open so the app can see it give up (Ctrl-C). Every other
+    // request half-closes, and the app finishes it whether or not the client stays.
+    if !waits(args) {
+        write.shutdown().await.map_err(io_error)?;
+    }
     let mut line = String::new();
     BufReader::new(read)
         .read_line(&mut line)
@@ -171,7 +175,18 @@ async fn handle(
             let _ = result?;
         }
     }
-    let response = match respond(&line, runtime, contexts, data_dir, cancellation.clone()).await {
+    let read = reader.into_inner().into_inner();
+    let response = respond(
+        &line,
+        read,
+        runtime,
+        contexts,
+        data_dir,
+        cancellation.clone(),
+    )
+    .await;
+
+    let response = match response {
         Ok(value) => json!({ "ok": value }),
         Err(error) => json!({ "error": error.to_string() }),
     };
@@ -188,8 +203,16 @@ async fn handle(
     }
 }
 
+fn waits(args: &[String]) -> bool {
+    matches!(
+        parse_args(args).map(|parsed| parsed.command),
+        Ok(CliCommand::WorkWait { .. })
+    )
+}
+
 async fn respond(
     line: &str,
+    mut read: tokio::net::unix::OwnedReadHalf,
     runtime: &Runtime,
     contexts: &ProjectRuntimeContexts,
     data_dir: &Path,
@@ -220,14 +243,27 @@ async fn respond(
     if let Err(error) = runtime.ensure_default_project_lead(project).await {
         tracing::warn!(%error, "lead team management is unavailable for a CLI request");
     }
-    execute_with_cancellation(
+    // Only a wait ends when the client closes its end; any other request runs to completion.
+    let gone = cancellation.child_token();
+    let watcher = matches!(command, CliCommand::WorkWait { .. }).then(|| {
+        let gone = gone.clone();
+        tokio::spawn(async move {
+            let _ = read.read(&mut [0_u8; 1]).await;
+            gone.cancel();
+        })
+    });
+    let result = execute_with_cancellation(
         runtime,
         project,
         &data_dir.join("artifacts"),
         &command,
-        cancellation,
+        gone,
     )
-    .await
+    .await;
+    if let Some(watcher) = watcher {
+        watcher.abort();
+    }
+    result
 }
 
 #[cfg(test)]
