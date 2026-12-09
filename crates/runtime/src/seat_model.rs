@@ -104,15 +104,6 @@ pub struct SeatModelSelectionView {
     pub current_route: SeatModelRouteStatus,
 }
 
-/// A catalog candidate offered for a seat.
-#[derive(Clone, Debug)]
-pub struct CatalogModelRequest {
-    pub project: Option<ProjectId>,
-    pub seat: SeatId,
-    pub source_route: RouteId,
-    pub model: String,
-}
-
 /// Hull's static model catalog for a provider; this is not account entitlement information.
 #[must_use]
 pub fn catalog_models(provider: &str) -> Vec<&'static hull_providers::ModelInfo> {
@@ -281,30 +272,6 @@ impl Runtime {
         // A disk-cache failure must not discard a live provider response.
         drop(self.store_route_models(&route_id, &models).await);
         Ok(models)
-    }
-
-    /// Creates or reuses the catalog route, refreshes configuration, and saves the seat selection.
-    /// A failed selection can leave an unused route, but never automatically repeats a turn.
-    ///
-    /// # Errors
-    /// Returns an error if the base route is unavailable or selection fails.
-    pub async fn request_catalog_model_change(
-        &self,
-        data_dir: &std::path::Path,
-        request: CatalogModelRequest,
-    ) -> Result<SeatModelSelection, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let route = self
-            .ensure_catalog_route_admitted(data_dir, request.source_route, request.model, None)
-            .await?;
-        self.request_seat_model_change_admitted(
-            request.project,
-            request.seat,
-            SeatModelRoute {
-                route_id: route.as_str().to_owned(),
-            },
-        )
-        .await
     }
 
     /// Finds or adds the route for `model` on `source_route`'s credentials and reloads routes.

@@ -329,15 +329,6 @@ async fn open_scripted_catalog_runtime(
     runtime
 }
 
-fn catalog_request(project: ProjectId, seat: SeatId) -> hull_runtime::CatalogModelRequest {
-    hull_runtime::CatalogModelRequest {
-        project: Some(project),
-        seat,
-        source_route: RouteId::from("base"),
-        model: "scripted-model".into(),
-    }
-}
-
 async fn sentinel_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
     let provider_id = ProviderId::from("scripted");
     Runtime::open_with_providers(
@@ -478,26 +469,6 @@ async fn assert_sentinel_selection(runtime: &Runtime, project: ProjectId, seat: 
     );
 }
 
-#[tokio::test]
-async fn signed_out_base_cannot_create_catalog_route() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("provider-routes.json");
-    let original = br#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna","auth":"openai_siwc"}]}"#;
-    std::fs::write(&path, original).unwrap();
-    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![]))).await;
-    runtime.refresh_host_provider_routes(root.path()).unwrap();
-    let (project, seat) = catalog_seat(&runtime, root.path()).await;
-    let request = catalog_request(project, seat);
-    assert!(
-        runtime
-            .request_catalog_model_change(root.path(), request)
-            .await
-            .is_err()
-    );
-    assert_eq!(std::fs::read(path).unwrap(), original);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
 async fn generate_catalog_turn(
     runtime: &Runtime,
     scope: (ProjectId, SeatId, TaskId),
@@ -523,7 +494,7 @@ async fn generate_catalog_turn(
 }
 
 #[tokio::test]
-async fn active_turn_keeps_its_route_when_a_catalog_change_is_saved() {
+async fn active_turn_keeps_its_route_when_a_newly_enabled_model_is_chosen() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("provider-routes.json"), r#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna"}]}"#).unwrap();
     let started = Arc::new(Notify::new());
@@ -547,11 +518,30 @@ async fn active_turn_keeps_its_route_when_a_catalog_change_is_saved() {
         .await
         .unwrap();
     runtime.refresh_host_provider_routes(root.path()).unwrap();
+    runtime
+        .save_provider_models(
+            root.path(),
+            &RouteId::from("base"),
+            &["gpt-6-luna".into(), "scripted-model".into()],
+        )
+        .unwrap();
+    let enabled = runtime
+        .active_host_provider_route_settings()
+        .unwrap()
+        .unwrap()
+        .route_summaries
+        .into_iter()
+        .find(|route| route.model == "scripted-model")
+        .unwrap()
+        .id;
     let saved = runtime
-        .request_catalog_model_change(root.path(), catalog_request(project, seat))
+        .request_seat_model_change(
+            project,
+            seat,
+            SeatModelRoute::new(enabled.as_str()).unwrap(),
+        )
         .await
         .unwrap();
-    assert_ne!(saved.current, Some(SeatModelRoute::new("route-a").unwrap()));
     release.notify_one();
     run.await.unwrap().unwrap();
     let settings = runtime

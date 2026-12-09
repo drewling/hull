@@ -73,20 +73,39 @@ fn duplicate_models_use_safe_route_labels_without_changing_route_targets() {
     assert_eq!(shown[0].heading.as_deref(), Some("OpenAI-compatible"));
     assert_eq!(shown[1].heading, None);
 
-    let discovered = catalog_models([
-        (first.clone(), "shared-model".to_owned()),
-        (second.clone(), "shared-model".to_owned()),
-    ]);
-    let shown = choices(&settings, None, &discovered);
-    assert_eq!(shown.len(), 2);
-    assert_eq!(shown[0].heading.as_deref(), Some("OpenAI-compatible"));
-    assert_eq!(shown[1].heading, None);
-    for (choice, route) in shown.iter().zip([first, second]) {
-        assert!(matches!(
-            &choice.target,
-            Some(ModelChoiceTarget::Catalog { source_route, model })
-                if source_route == &route && model == "shared-model"
-        ));
-    }
     assert_ne!(shown[0].route_label, shown[1].route_label);
+}
+
+#[test]
+fn only_models_enabled_in_settings_are_offered() {
+    let base = RouteId::from("base");
+    let mut unchecked = configured_summary(
+        RouteId::from("unchecked"),
+        "unchecked",
+        Some(base.clone()),
+        "unchecked-model",
+    );
+    unchecked.enabled = false;
+    let settings = HostProviderRouteSettings {
+        route_summaries: vec![
+            configured_summary(base.clone(), "base", None, "checked-model"),
+            unchecked,
+        ],
+        ..HostProviderRouteSettings::default()
+    };
+    let mut discovered = catalog_models([
+        (base.clone(), "checked-model".to_owned()),
+        (base.clone(), "unchecked-model".to_owned()),
+        (base, "never-checked-model".to_owned()),
+    ]);
+    discovered[0].model.display_name = Some("Checked Model".to_owned());
+
+    let shown = choices(&settings, None, &discovered);
+
+    let labels: Vec<_> = shown.iter().map(|choice| choice.label.as_str()).collect();
+    assert_eq!(labels, ["Checked Model"]);
+    assert!(matches!(
+        &shown[0].target,
+        Some(ModelChoiceTarget::Configured(route)) if route.route_id == "base"
+    ));
 }

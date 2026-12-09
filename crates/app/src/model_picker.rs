@@ -395,18 +395,6 @@ async fn save_model_choice(
 ) -> Result<SeatModelSelection, ()> {
     let result = match target {
         ModelChoiceTarget::Configured(target) => data.request_seat_model_change(seat, target).await,
-        ModelChoiceTarget::Catalog {
-            source_route,
-            model,
-        } => {
-            data.request_catalog_model_change(hull_runtime::CatalogModelRequest {
-                project: data.project(),
-                seat,
-                source_route,
-                model,
-            })
-            .await
-        }
         ModelChoiceTarget::OpenSettings | ModelChoiceTarget::Refresh => {
             return Err(());
         }
