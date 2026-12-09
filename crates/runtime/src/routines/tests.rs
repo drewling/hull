@@ -1,44 +1,6 @@
 use super::*;
 use hull_core::{NominalScheduledOccurrenceKey, RoutineRevision, Timestamp};
 
-#[tokio::test]
-async fn stop_during_routine_payload_verification_prevents_store_submission() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-    use tokio::sync::oneshot;
-
-    let cancellation = CancellationToken::new();
-    let (verification_started_tx, verification_started_rx) = oneshot::channel();
-    let (resume_verification_tx, resume_verification_rx) = oneshot::channel();
-    let verification = async move {
-        let _test_result = verification_started_tx.send(());
-        resume_verification_rx.await.unwrap();
-        Ok(())
-    };
-    let submissions = Arc::new(AtomicUsize::new(0));
-    let submit_count = Arc::clone(&submissions);
-    let mut operation = Box::pin(verify_then_submit_if_not_cancelled(
-        &cancellation,
-        verification,
-        move || async move {
-            submit_count.fetch_add(1, Ordering::SeqCst);
-            Ok::<_, RuntimeError>(())
-        },
-    ));
-
-    tokio::select! {
-        started = verification_started_rx => assert!(started.is_ok()),
-        result = &mut operation => panic!("Store submission must remain behind payload verification: {result:?}"),
-    }
-    cancellation.cancel();
-    resume_verification_tx.send(()).unwrap();
-
-    assert_eq!(operation.await.unwrap(), None);
-    assert_eq!(submissions.load(Ordering::SeqCst), 0);
-}
-
 #[test]
 fn missed_ticks_keep_paused_ticks_explicit_without_recording_coalesced_ticks() {
     let routine = RoutineId::new();
@@ -84,25 +46,4 @@ fn missed_ticks_keep_paused_ticks_explicit_without_recording_coalesced_ticks() {
         history[0].key,
         OccurrenceKey::Scheduled(missed[2].due.nominal.clone())
     );
-}
-
-#[test]
-fn interrupted_routine_payload_write_never_publishes_partial_final_artifact() {
-    let root = tempfile::tempdir().unwrap();
-    let destination = root.path().join("routine.json");
-    let complete = br#"{"version":1,"messages":[]}"#;
-
-    let interrupted =
-        publish_routine_input(root.path(), &destination, complete, |temporary, bytes| {
-            temporary.write_all(&bytes[..8])?;
-            Err(std::io::Error::other("simulated interrupted write"))
-        });
-    assert!(interrupted.is_err());
-    assert!(!destination.exists());
-
-    publish_routine_input(root.path(), &destination, complete, |temporary, bytes| {
-        temporary.write_all(bytes)
-    })
-    .unwrap();
-    assert_eq!(fs::read(destination).unwrap(), complete);
 }

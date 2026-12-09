@@ -1,12 +1,12 @@
 //! The runtime scheduler is the desktop app's only wake dispatcher.
 use crate::runtime_data::bootstrap::test_support::scripted_host_runtime;
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, Message, MessageId, ProjectId,
-    ProjectRelativePath, Role, RunState, Scope, SeatId, TaskId, Timestamp, WakeId,
+    ContentBlock, CreateWorkInput, Message, MessageId, ProjectId, Role, RunState, Scope, SeatId,
+    TaskId, Timestamp, WakeId,
 };
 use hull_runtime::{
     HostProviderRouteSettings, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
-    ProjectRuntimeContexts, ProviderError, RouteId, Runtime, RuntimeChange, WorkExecutionInputV1,
+    ProjectRuntimeContexts, ProviderError, RouteId, Runtime, RuntimeChange,
     testing::{ScriptedProvider, answered_host_wake, run_starts, scripted_question, text_turn},
 };
 use std::{path::Path, sync::Arc, time::Duration};
@@ -57,35 +57,14 @@ async fn seed_project_wake(
             outcome: "Done".into(),
             done_condition: "Done".into(),
             owner: seat,
+            input: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "project work".into(),
+                }],
+            )],
         })
-        .await
-        .unwrap();
-    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
-        version: 1,
-        messages: vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "project work".into(),
-            }],
-        )],
-    })
-    .unwrap();
-    let path = ProjectRelativePath::new(format!("{project}/work/input.json")).unwrap();
-    let file = data.join("artifacts").join(path.as_str());
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(file, &bytes).unwrap();
-    runtime
-        .set_work_execution_input(
-            project,
-            task,
-            0,
-            ArtifactRef {
-                path,
-                content_hash: ContentHash::sha256(&bytes),
-                media_type: Some("application/json".into()),
-            },
-        )
         .await
         .unwrap();
     let sql = format!(

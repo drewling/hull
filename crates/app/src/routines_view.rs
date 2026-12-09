@@ -67,16 +67,11 @@ pub(crate) struct RoutinesView {
     seat_names: HashMap<SeatId, (String, Option<String>)>,
     roster_availability: crate::view_model::RosterAvailability,
     load_task: Option<Task<()>>,
-    instruction_load_task: Option<Task<()>>,
-    instruction_failure: Option<Rc<()>>,
-    instruction_loaded: bool,
-    instruction_editable: bool,
     declared_result: Option<DeclaredResultDetail>,
     declared_result_focus: FocusHandle,
     declared_result_task: Option<Task<()>>,
     pending_command: Option<PendingCommand>,
     accepted_runs: HashMap<RoutineId, AcceptedRoutineRun>,
-    pending_author: Option<PendingAuthor>,
     mutation_busy: bool,
     mutation_error: Option<Rc<str>>,
     save_failure: Option<Rc<()>>,
@@ -347,7 +342,6 @@ struct ConflictDraft {
     time: String,
     date: Date,
     instruction: String,
-    instruction_editable: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -357,19 +351,6 @@ enum PendingCommand {
     RunNow(Occurrence),
     Create(CreateRoutineInput),
     Edit(EditRoutineInput),
-}
-
-#[derive(Clone)]
-struct PendingAuthor {
-    editor_intent: Option<Rc<()>>,
-    selection: ProjectSelection,
-    request: CommandId,
-    instruction: String,
-    target: SeatId,
-    title: String,
-    recurrence: Recurrence,
-    editing: Option<RoutineDefinition>,
-    enabled: bool,
 }
 
 impl RoutinesView {
@@ -394,12 +375,11 @@ impl RoutinesView {
     }
 
     fn commands_blocked(&self) -> bool {
-        self.mutation_busy || self.pending_command.is_some() || self.pending_author.is_some()
+        self.mutation_busy || self.pending_command.is_some()
     }
 
     fn editor_save_blocked(&self) -> bool {
         self.mutation_busy
-            || !self.instruction_loaded
             || self.pending_command.as_ref().is_some_and(|command| {
                 !matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_))
             })
@@ -407,8 +387,6 @@ impl RoutinesView {
 
     fn can_submit_command(&self, command: &PendingCommand) -> bool {
         !self.mutation_busy
-            && (self.pending_author.is_none()
-                || matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_)))
             && self
                 .pending_command
                 .as_ref()
@@ -483,16 +461,11 @@ impl RoutinesView {
             seat_names,
             roster_availability,
             load_task: None,
-            instruction_load_task: None,
-            instruction_failure: None,
-            instruction_loaded: true,
-            instruction_editable: true,
             declared_result: None,
             declared_result_focus: cx.focus_handle(),
             declared_result_task: None,
             pending_command: None,
             accepted_runs: HashMap::new(),
-            pending_author: None,
             mutation_busy: false,
             mutation_error: None,
             save_failure: None,
@@ -561,14 +534,11 @@ impl RoutinesView {
                 window.close_owned_dialog(&owner, cx);
             }
             self.editing = None;
-            self.instruction_load_task = None;
-            self.instruction_failure = None;
             self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
             self.list_scroll = gpui::ScrollHandle::new();
             self.state = RoutinesViewState::default();
             self.pending_command = None;
             self.accepted_runs.clear();
-            self.pending_author = None;
             self.confirm_delete = None;
             if let Some((Some(owner), _)) = self.delete_dialog.take() {
                 window.close_owned_dialog(&owner, cx);

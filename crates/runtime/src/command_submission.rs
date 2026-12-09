@@ -1,8 +1,6 @@
-use super::{
-    AnswerDecisionInput, ArtifactRef, ProjectId, Runtime, RuntimeError, TaskId, workflows,
-};
+use super::{AnswerDecisionInput, ProjectId, Runtime, RuntimeError, TaskId};
 use crate::runtime_error::RuntimeStoreFailure;
-use hull_core::SeatId;
+use hull_core::{Message, SeatId};
 use std::{fs, path::PathBuf};
 
 /// Result of applying a project lifecycle change to the displayed state.
@@ -75,7 +73,7 @@ impl Runtime {
         .await
     }
 
-    /// Atomically creates a task and pins its validated execution input.
+    /// Atomically creates a task with the messages its seat starts from.
     ///
     /// # Errors
     /// Returns an error if the input or task cannot be saved.
@@ -85,15 +83,9 @@ impl Runtime {
         task: TaskId,
         title: String,
         owner: SeatId,
-        input: ArtifactRef,
+        input: Vec<Message>,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let artifact_root = self.inner.artifact_root.clone();
-        let artifact = input.clone();
-        self.blocking_call(move || {
-            workflows::read_work_execution_input(&artifact_root, project, &artifact)
-        })
-        .await?;
         self.store_change(Some(project), None, move |store| {
             store.create_task_with_input(hull_store::CreateTaskWithInput {
                 project,
@@ -102,30 +94,6 @@ impl Runtime {
                 owner,
                 input,
             })
-        })
-        .await
-    }
-
-    /// Pins a validated execution input to a work item.
-    ///
-    /// # Errors
-    /// Returns an error if the input, project, or work revision is invalid.
-    pub async fn set_work_execution_input(
-        &self,
-        project: ProjectId,
-        task: TaskId,
-        expected_revision: u64,
-        input: ArtifactRef,
-    ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let artifact_root = self.inner.artifact_root.clone();
-        let artifact = input.clone();
-        self.blocking_call(move || {
-            workflows::read_work_execution_input(&artifact_root, project, &artifact)
-        })
-        .await?;
-        self.store_change(Some(project), None, move |store| {
-            store.set_work_execution_input(project, task, expected_revision, &input)
         })
         .await
     }

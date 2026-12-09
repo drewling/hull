@@ -1,22 +1,15 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-    sync::Arc,
-};
+use std::{path::Path, process::Command, sync::Arc};
 
 use hull_cli::{self as cli};
 use hull_core::CreateWorkInput;
 use hull_core::DecisionInboxFilter;
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, CommandId, ContentBlock, ContentHash,
-    DecisionResponsePayload, DecisionValue, Message, MessageId, ProjectId, ProjectRelativePath,
-    Role, RunId, Scope, SeatId, TaskId, Timestamp, WakeId,
+    Actor, AnswerOrigin, CommandId, ContentBlock, DecisionResponsePayload, DecisionValue, Message,
+    MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, ShutdownMode, WakeDispatchInput, WakeDispatchOutcome,
-    WorkExecutionInputV1,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use hull_store::AnswerDecisionInput;
@@ -130,21 +123,6 @@ fn ask_user_provider() -> Arc<ScriptedProvider> {
         ),
         text_turn("Continued after the user answered."),
     ]))
-}
-
-fn artifact(project: ProjectId, relative: &str, bytes: &[u8]) -> ArtifactRef {
-    ArtifactRef {
-        path: ProjectRelativePath::new(format!("{project}/{relative}")).unwrap(),
-        content_hash: ContentHash::sha256(bytes),
-        media_type: Some("text/plain".into()),
-    }
-}
-
-fn persist_artifact(root: &Path, artifact: &ArtifactRef, bytes: &[u8]) -> PathBuf {
-    let path = root.join(artifact.path.as_str());
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, bytes).unwrap();
-    path
 }
 
 mod ask_user;

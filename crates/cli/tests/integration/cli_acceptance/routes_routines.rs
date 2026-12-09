@@ -438,10 +438,6 @@ async fn create_due_routine(
     instruction: &str,
 ) -> hull_core::RoutineId {
     let runtime = open_test_runtime(data).await;
-    let authored = runtime
-        .author_routine_input(project, instruction.into())
-        .await
-        .unwrap();
     let scheduled_at =
         Timestamp::from_utc(Timestamp::now().as_utc() - jiff::SignedDuration::from_secs(1))
             .unwrap();
@@ -457,7 +453,7 @@ async fn create_due_routine(
                 work: PinnedRoutineWork {
                     outcome: "Local routine verified".into(),
                     done_condition: "A terminal occurrence is recorded".into(),
-                    payload: authored,
+                    instruction: instruction.into(),
                 },
                 recurrence: Recurrence::OneOff { at: scheduled_at },
                 enabled: true,
@@ -715,20 +711,27 @@ async fn killed_project_chat_wake_reopens_interrupted_without_replay() {
                 outcome: "Finish earlier work".into(),
                 done_condition: "Earlier work is finished".into(),
                 owner: chat_seat,
+                input: vec![hull_core::Message::new(
+                    hull_core::MessageId::new(),
+                    hull_core::Role::User,
+                    vec![hull_core::ContentBlock::Text {
+                        text: "Do the requested work.".into(),
+                    }],
+                )],
             })
             .await
             .unwrap();
         let evidence = runtime
-            .write_work_execution_input_artifact(
+            .write_work_evidence_artifact(
                 project,
-                task,
-                vec![Message::new(
+                RunId::new(),
+                &Message::new(
                     MessageId::new(),
                     Role::User,
                     vec![ContentBlock::Text {
                         text: "Earlier evidence".into(),
                     }],
-                )],
+                ),
             )
             .await
             .unwrap();

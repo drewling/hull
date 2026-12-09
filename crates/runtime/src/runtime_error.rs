@@ -261,7 +261,7 @@ pub enum RuntimeError {
     ProjectRootChanged,
     #[error("command is not a project-list mutation")]
     InvalidProjectCommand,
-    #[error("task execution input artifact is invalid or unsupported")]
+    #[error("task input is missing or does not match its message")]
     InvalidWorkExecutionInput,
     #[error("user-model rewrite has no eligible evidence or another rewrite is already active")]
     UserModelRewriteUnavailable,

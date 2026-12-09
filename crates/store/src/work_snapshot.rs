@@ -47,7 +47,7 @@ pub(super) fn load(
     }
     let completion = load_completion(transaction, task, header.revision)?;
     let cancellation = load_cancellation(transaction, task)?;
-    let execution_input = load_execution_input(transaction, project, task)?;
+    let input = load_input(transaction, project, task)?;
 
     Ok(WorkSnapshot {
         task,
@@ -56,7 +56,7 @@ pub(super) fn load(
         accepted_at: header.accepted_at,
         outcome: header.outcome,
         done_condition: header.done_condition,
-        execution_input,
+        input,
         owner: header
             .owner
             .ok_or(StoreError::Work(crate::WorkErrorKind::TaskNotActive))?,
@@ -238,28 +238,17 @@ pub(super) fn load_cancellation(
     .transpose()
 }
 
-fn load_execution_input(
+fn load_input(
     transaction: &Transaction<'_>,
     project: ProjectId,
     task: TaskId,
-) -> Result<Option<hull_core::WorkExecutionInputPin>, StoreError> {
-    let row: Option<(i64, String)> = transaction
-        .query_row(
-            "SELECT execution_input_revision,execution_input_json FROM tasks WHERE id=?1 AND project_id=?2 AND execution_input_json IS NOT NULL",
-            params![task.to_string(), project.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    row.map(|(revision, artifact)| {
-        Ok(hull_core::WorkExecutionInputPin {
-            revision: u64::try_from(revision).map_err(|source| {
-                StoreError::caused(
-                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
-                    source,
-                )
-            })?,
-            artifact: serde_json::from_str(&artifact)?,
-        })
-    })
-    .transpose()
+) -> Result<Option<Vec<hull_core::Message>>, StoreError> {
+    let input: Option<String> = transaction.query_row(
+        "SELECT input_json FROM tasks WHERE id=?1 AND project_id=?2",
+        params![task.to_string(), project.to_string()],
+        |row| row.get(0),
+    )?;
+    input
+        .map(|input| serde_json::from_str(&input).map_err(StoreError::from))
+        .transpose()
 }

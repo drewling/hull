@@ -18,11 +18,8 @@ use task_result_pages::{
 };
 
 impl Store {
-    /// Returns every run after the seat's last clear with its pinned task-input artifact, oldest
-    /// first. Cleared runs stay stored.
-    ///
-    /// The run list and input references come from one SQLite snapshot. Runtime verifies and
-    /// decodes the artifact bytes outside the Store boundary.
+    /// Returns every run after the seat's last clear with its task's saved input, oldest first.
+    /// Cleared runs stay stored.
     ///
     /// # Errors
     /// Returns an error if the project/seat is absent or stored run/input data is malformed.
@@ -36,7 +33,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_seat_scope(&transaction, project, seat)?;
             let mut statement = transaction.prepare(
-                "SELECT r.id,r.task_id,wi.execution_input_json,r.state
+                "SELECT r.id,r.task_id,wi.input_json,r.state
                    FROM runs r JOIN seats s ON s.id=r.seat_id
                    LEFT JOIN tasks wi
                      ON wi.id=r.task_id AND wi.project_id=r.project_id

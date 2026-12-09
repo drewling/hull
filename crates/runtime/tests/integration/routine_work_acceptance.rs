@@ -37,6 +37,8 @@ struct ContextReadyWakeFixture {
     provider: Arc<ScriptedProvider>,
 }
 
+type GatedRuntime = (Runtime, Arc<Notify>, Arc<Notify>, Arc<ScriptedProvider>);
+
 async fn context_ready_runtime_fixture()
 -> Result<ContextReadyRuntimeFixture, Box<dyn std::error::Error>> {
     let directory = TempDir::new()?;
@@ -44,6 +46,22 @@ async fn context_ready_runtime_fixture()
     let project_root = directory.path().join("project");
     fs::create_dir_all(&data_dir)?;
     fs::create_dir_all(&project_root)?;
+    let (runtime, started, release, provider) = open_gated_runtime(&data_dir).await?;
+    Ok(ContextReadyRuntimeFixture {
+        directory,
+        data_dir,
+        project_root,
+        runtime,
+        started,
+        release,
+        provider,
+    })
+}
+
+/// Opens a Runtime whose only provider holds its first turn until released.
+async fn open_gated_runtime(
+    data_dir: &std::path::Path,
+) -> Result<GatedRuntime, Box<dyn std::error::Error>> {
     let provider_id = ProviderId::from("routine-context-provider");
     let route = RouteId::from("routine-context-route");
     let started = Arc::new(Notify::new());
@@ -53,7 +71,7 @@ async fn context_ready_runtime_fixture()
             .with_gate(started.clone(), release.clone()),
     );
     let runtime = Runtime::open_with_providers(
-        &data_dir,
+        data_dir,
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -72,15 +90,7 @@ async fn context_ready_runtime_fixture()
         default_route: Some(route),
         ..HostProviderRouteSettings::default()
     })?;
-    Ok(ContextReadyRuntimeFixture {
-        directory,
-        data_dir,
-        project_root,
-        runtime,
-        started,
-        release,
-        provider,
-    })
+    Ok((runtime, started, release, provider))
 }
 
 async fn context_ready_wake_fixture() -> Result<ContextReadyWakeFixture, Box<dyn std::error::Error>>
@@ -213,9 +223,6 @@ async fn create_one_off(
     seat: SeatId,
     at: Timestamp,
 ) -> Result<RoutineId, Box<dyn std::error::Error>> {
-    let payload = runtime
-        .author_routine_input(project, "Inspect the release plan".into())
-        .await?;
     let id = RoutineId::new();
     runtime
         .create_routine(CreateRoutineInput {
@@ -228,7 +235,7 @@ async fn create_one_off(
                 work: PinnedRoutineWork {
                     outcome: "Release plan reviewed".into(),
                     done_condition: "The plan has been checked".into(),
-                    payload,
+                    instruction: "Inspect the release plan".into(),
                 },
                 recurrence: Recurrence::OneOff { at },
                 enabled: true,
@@ -260,6 +267,51 @@ async fn create_project_and_seat(
     Ok(())
 }
 
+const ORIGINAL_INSTRUCTION: &str = "Inspect the current release plan";
+
+fn texts(messages: &[hull_core::Message]) -> Vec<&str> {
+    messages
+        .iter()
+        .flat_map(|message| message.content())
+        .filter_map(|block| match block {
+            hull_core::ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Saves a new routine revision whose instruction differs from the one its tasks were given.
+async fn edit_routine_instruction(
+    runtime: &Runtime,
+    project: ProjectId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut definition = runtime
+        .list_routines(project, 0, 10)
+        .await?
+        .routines
+        .pop()
+        .expect("the routine exists")
+        .definition;
+    let expected_revision = definition.revision;
+    definition.revision = expected_revision.next().expect("a next revision");
+    definition.work.instruction = "Rewrite the release plan".into();
+    // Not due again during the test, so only the already-created task can run.
+    definition.recurrence = Recurrence::OneOff {
+        at: Timestamp::from_utc(jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24))
+            .expect("a valid time"),
+    };
+    definition.next_due = None;
+    runtime
+        .edit_routine(hull_core::EditRoutineInput {
+            routine: definition.id,
+            expected_revision,
+            scheduled_at: Timestamp::now(),
+            definition,
+        })
+        .await?;
+    Ok(())
+}
+
 async fn admit_routine_task(
     runtime: &Runtime,
     project: ProjectId,
@@ -268,9 +320,6 @@ async fn admit_routine_task(
 ) -> Result<(TaskId, WakeId), Box<dyn std::error::Error>> {
     let routine = RoutineId::new();
     let now = Timestamp::now();
-    let authored = runtime
-        .author_routine_input(project, "Inspect the current release plan".into())
-        .await?;
     runtime
         .create_routine(CreateRoutineInput {
             scheduled_at: now,
@@ -282,7 +331,7 @@ async fn admit_routine_task(
                 work: PinnedRoutineWork {
                     outcome: outcome.into(),
                     done_condition: "The plan has been checked".into(),
-                    payload: authored,
+                    instruction: ORIGINAL_INSTRUCTION.into(),
                 },
                 recurrence: Recurrence::OneOff { at: now },
                 enabled: true,
@@ -333,7 +382,10 @@ async fn assert_reopened_task(
         Some("The plan has been checked")
     );
     assert_eq!(snapshot.state, hull_core::TaskState::Pending);
-    assert!(snapshot.execution_input.is_some());
+    assert_eq!(
+        snapshot.input.as_deref().map(texts),
+        Some(vec![ORIGINAL_INSTRUCTION])
+    );
     let active = runtime.project_active_work_snapshot(project).await?;
     let active_task = active
         .items
@@ -372,11 +424,72 @@ async fn routine_task_identity_and_wake_remain_admitted_through_runtime_reopen()
     let runtime = Runtime::open_local(directory.path()).await?;
     create_project_and_seat(&runtime, &directory, project, seat).await?;
     let (task, wake) = admit_routine_task(&runtime, project, seat, "Release plan reviewed").await?;
+    edit_routine_instruction(&runtime, project).await?;
     runtime.shutdown(ShutdownMode::Drain).await?;
     drop(runtime);
 
     let reopened = Runtime::open_local(directory.path()).await?;
     assert_reopened_task(&reopened, project, seat, task, wake).await?;
     reopened.shutdown(ShutdownMode::Drain).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn queued_routine_task_starts_after_reopen_from_its_original_instruction()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = context_ready_runtime_fixture().await?;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    fixture
+        .runtime
+        .create_project(project, "Queued work".into(), fixture.project_root.clone())
+        .await?;
+    fixture
+        .runtime
+        .create_seat(project, seat, "Routine owner".into(), "implementer".into())
+        .await?;
+    admit_routine_task(&fixture.runtime, project, seat, "Release plan reviewed").await?;
+    edit_routine_instruction(&fixture.runtime, project).await?;
+    fixture.runtime.shutdown(ShutdownMode::Drain).await?;
+    drop(fixture.runtime);
+    assert_eq!(
+        fixture.provider.request_count(),
+        0,
+        "the task was only queued"
+    );
+
+    let (reopened, started, release, provider) = open_gated_runtime(&fixture.data_dir).await?;
+    reopened.start_routine_scheduler(None)?;
+    reopened
+        .register_host_project_context(&fixture.data_dir, project)
+        .await?;
+    tokio::time::timeout(Duration::from_secs(10), started.notified())
+        .await
+        .expect("the queued task starts after reopening");
+    release.notify_one();
+    reopened.shutdown(ShutdownMode::Drain).await?;
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 1, "the queued task starts once");
+        let user_texts: Vec<&str> = requests[0]
+            .messages
+            .iter()
+            .filter(|message| message.role() == hull_core::Role::User)
+            .flat_map(|message| texts(std::slice::from_ref(message)))
+            .collect();
+        assert_eq!(
+            user_texts
+                .iter()
+                .filter(|text| text.contains(ORIGINAL_INSTRUCTION))
+                .count(),
+            1,
+            "the seat receives the task's own instruction once: {user_texts:?}"
+        );
+        assert!(
+            !user_texts
+                .iter()
+                .any(|text| text.contains("Rewrite the release plan")),
+            "a later routine edit does not change a created task"
+        );
+    });
     Ok(())
 }

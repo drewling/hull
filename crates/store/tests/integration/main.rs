@@ -293,7 +293,7 @@ fn pending_messages_keep_chronological_order_across_fractional_precision_and_reo
             display_text: None,
             created_at: hull_core::Timestamp::from_utc(timestamp.parse().unwrap()).unwrap(),
         };
-        store.insert_pending_message(&message, None, None).unwrap();
+        store.insert_pending_message(&message, None).unwrap();
     }
     drop(store);
     let reopened = Store::open(&path).unwrap();

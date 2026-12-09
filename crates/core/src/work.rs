@@ -1,6 +1,6 @@
 use crate::{
-    Actor, ArtifactRef, AttemptId, ProjectId, RunId, Scope, SeatId, TaskId, Timestamp, ViewError,
-    WakeId, WorkExecutionInputPin,
+    Actor, ArtifactRef, AttemptId, Message, ProjectId, RunId, Scope, SeatId, TaskId, Timestamp,
+    ViewError, WakeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +10,7 @@ pub const MAX_DUE_WAKE_PAGE_SIZE: usize = 500;
 /// Number of completed results displayed per Project Home page.
 pub const PROJECT_COMPLETED_WORK_PAGE_SIZE: usize = 5;
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreateWorkInput {
     pub task: TaskId,
     pub scope: Scope,
@@ -18,13 +18,14 @@ pub struct CreateWorkInput {
     pub outcome: String,
     pub done_condition: String,
     pub owner: SeatId,
+    /// The exact messages the owner's seat starts from, saved with the task.
+    pub input: Vec<Message>,
 }
 
 /// A lead-authored task whose intent and initial wake are committed together.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreateProjectLeadWorkInput {
     pub work: CreateWorkInput,
-    pub execution_input: ArtifactRef,
     pub run: RunId,
     pub owner: SeatId,
     pub wake: WakeId,
@@ -245,7 +246,7 @@ pub struct WorkCancellationRecord {
     pub current: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkSnapshot {
     pub task: TaskId,
     pub scope: Scope,
@@ -253,7 +254,8 @@ pub struct WorkSnapshot {
     pub accepted_at: Option<Timestamp>,
     pub outcome: Option<String>,
     pub done_condition: Option<String>,
-    pub execution_input: Option<WorkExecutionInputPin>,
+    /// The messages the owner's seat starts from; tasks created without work intent may have none.
+    pub input: Option<Vec<Message>>,
     pub owner: SeatId,
     pub state: TaskState,
     pub blocked_reason: Option<String>,

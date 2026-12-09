@@ -191,8 +191,7 @@ CREATE TABLE tasks(
     done_condition TEXT,
     source_revision_json TEXT,
     revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
-    execution_input_revision INTEGER CHECK(execution_input_revision IS NULL OR execution_input_revision > 0),
-    execution_input_json TEXT,
+    input_json TEXT,
     evidence_json TEXT NOT NULL DEFAULT '[]',
     outcome_revision INTEGER CHECK(outcome_revision IS NULL OR outcome_revision > 0),
     outcome_source_task_id TEXT REFERENCES tasks(id),
@@ -210,7 +209,7 @@ CREATE TABLE tasks(
     FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id),
     CHECK((outcome IS NULL)=(done_condition IS NULL)),
     CHECK(json_valid(evidence_json)),
-    CHECK((execution_input_revision IS NULL)=(execution_input_json IS NULL)),
+    CHECK(outcome IS NULL OR input_json IS NOT NULL),
     CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL ) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL )),
     CHECK((cancellation_revision IS NULL AND cancellation_source_task_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL ) OR (cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL ))
 );

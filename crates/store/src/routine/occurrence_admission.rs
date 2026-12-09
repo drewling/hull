@@ -30,12 +30,20 @@ fn persist_routine_work(
     let work = &definition.work;
     let scope = &definition.scope;
 
+    // The task keeps its own copy, so a later routine edit leaves this task's instruction intact.
+    let input = crate::work_creation::task_input_json(&[hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text {
+            text: work.instruction.clone(),
+        }],
+    )])?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,execution_input_revision,execution_input_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,?9)",
+        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,input_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         params![task, project, title, target, scope.mission().map(|id| id.to_string()),
             scope.slice().map(|id| id.to_string()), work.outcome, work.done_condition,
-            serde_json::to_string(&work.payload)?],
+            input],
     )?;
     transaction.execute(
         "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
@@ -46,9 +54,7 @@ fn persist_routine_work(
 }
 
 impl Store {
-    /// Creates a `RunNow` occurrence, task, wake, and pinned execution input atomically.
-    ///
-    /// Runtime must verify the authored payload artifact before calling this method.
+    /// Creates a `RunNow` occurrence, task, wake, and the task's copy of the instruction atomically.
     ///
     /// # Errors
     /// Returns an error if validation, caller ID uniqueness, revision checks, or any transactional
@@ -120,7 +126,7 @@ impl Store {
 
     /// Atomically admits one resolved scheduled occurrence and advances its pinned due projection.
     ///
-    /// Runtime resolves civil time and verifies the authored payload before calling this method.
+    /// Runtime resolves civil time before calling this method.
     ///
     /// # Errors
     /// Returns an error if the due/revision CAS is stale, the occurrence is not a resolved scheduled

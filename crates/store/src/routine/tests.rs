@@ -1,8 +1,8 @@
 use super::*;
 use hull_core::{
-    ArtifactRef, CommandId, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
-    Occurrence, OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath,
-    Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, TaskId, WakeId,
+    CommandId, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, Occurrence, OccurrenceId,
+    OccurrenceKey, OccurrenceTiming, ProjectId, Recurrence, RoutineDefinition, RoutineRevision,
+    Scope, SeatId, TaskId, WakeId,
 };
 use std::path::PathBuf;
 
@@ -29,11 +29,6 @@ fn fixture() -> Fixture {
 
     let routine = RoutineId::new();
     let at = Timestamp::now();
-    let payload = ArtifactRef {
-        path: ProjectRelativePath::new(".hull/work-inputs/plan.json").unwrap(),
-        content_hash: ContentHash::sha256(b"authored work input"),
-        media_type: Some("application/json".to_owned()),
-    };
     let scope = Scope::new(project, None, None).unwrap();
     let definition = RoutineDefinition {
         id: routine,
@@ -43,7 +38,7 @@ fn fixture() -> Fixture {
         work: hull_core::PinnedRoutineWork {
             outcome: "routine work completed".to_owned(),
             done_condition: "completion is recorded".to_owned(),
-            payload,
+            instruction: "Do the routine work".to_owned(),
         },
         recurrence: Recurrence::OneOff { at },
         enabled: true,

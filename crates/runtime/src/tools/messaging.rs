@@ -361,8 +361,7 @@ impl Runtime {
             display_text,
             created_at: Timestamp::now(),
         };
-        let work = message_work(&message)?;
-        let input = if let Some((project, task)) = message.work {
+        let work = if let Some((project, _)) = message.work {
             let (sender, label) = self.sender_label(Some(project), from_seat).await?;
             let mut framed = Message::new(
                 message.id,
@@ -375,10 +374,7 @@ impl Runtime {
             if let Some(display) = &message.display_text {
                 framed = framed.with_display_text(display.clone());
             }
-            Some(
-                self.write_task_execution_input_artifact(project, task, vec![framed])
-                    .await?,
-            )
+            message_work(&message, framed)?
         } else {
             None
         };
@@ -388,11 +384,10 @@ impl Runtime {
                 store.insert_pending_message_for_run(
                     &stored,
                     work.as_ref(),
-                    input.as_ref(),
                     (*run, expected_name.as_deref()),
                 )
             } else {
-                store.insert_pending_message(&stored, work.as_ref(), input.as_ref())
+                store.insert_pending_message(&stored, work.as_ref())
             }
         })
         .await
@@ -459,8 +454,8 @@ impl Runtime {
             (message.id, message.seat, message.work, message.from_seat);
         let initial_message = if let Some((project, task)) = work {
             // A missing or invalid saved input fails delivery and leaves the saved data intact.
-            let pinned = self.task_execution_input(project, task).await?;
-            match pinned.messages.as_slice() {
+            let input = self.task_input(project, task).await?;
+            match input.as_slice() {
                 [message] if message.id() == id && message.role() == Role::User => message.clone(),
                 _ => return Err(RuntimeError::InvalidWorkExecutionInput),
             }
@@ -594,9 +589,12 @@ impl Runtime {
     }
 }
 
-/// The task that receives a message, created together with the saved message. The Hull lead
-/// has no tasks.
-fn message_work(message: &PendingMessage) -> Result<Option<CreateWorkInput>, RuntimeError> {
+/// The task that receives a message, created together with the saved message and starting from
+/// its framed text. The Hull lead has no tasks.
+fn message_work(
+    message: &PendingMessage,
+    framed: Message,
+) -> Result<Option<CreateWorkInput>, RuntimeError> {
     let Some((project, task)) = message.work else {
         return Ok(None);
     };
@@ -614,6 +612,7 @@ fn message_work(message: &PendingMessage) -> Result<Option<CreateWorkInput>, Run
         outcome: message.text.clone(),
         done_condition: "The message is handled and any reply it needs has been sent.".into(),
         owner: message.seat,
+        input: vec![framed],
     }))
 }
 

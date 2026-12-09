@@ -1,20 +1,19 @@
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, AttemptId, AwayIntervalId, BlockedWorkContext,
-    BlockedWorkItem, CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionId,
-    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
-    DecisionResponseKind, DecisionResponsePayload, DecisionRevision, DecisionState,
-    DecisionUrgency, Message, MessageId, PresenceMode, ProjectId, ProjectRelativePath, Role, RunId,
-    RunState, Scope, SeatId, SetPresenceInput, TaskId, Timestamp, WakeId,
+    Actor, AnswerOrigin, AttemptId, AwayIntervalId, BlockedWorkContext, BlockedWorkItem, CommandId,
+    ContentBlock, DecisionAnswer, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
+    DecisionRevision, DecisionState, DecisionUrgency, Message, MessageId, PresenceMode, ProjectId,
+    Role, RunId, RunState, Scope, SeatId, SetPresenceInput, TaskId, Timestamp, WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DecisionReadContext, HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
-    WakeDispatchInput, WakeDispatchOutcome, WorkExecutionInputV1,
+    WakeDispatchInput, WakeDispatchOutcome,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::{AnswerDecisionInput, CreateDecisionForRunInput, Store};
-use std::{fs, path::Path, sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::Notify;
 
 const CONTINUATION_OUTPUT: &str = "continued after the automatic answer";
@@ -83,6 +82,13 @@ async fn seed_project_work(
         .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
+    let work_input = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: prompt.into(),
+        }],
+    );
     runtime
         .create_work(CreateWorkInput {
             task,
@@ -91,103 +97,14 @@ async fn seed_project_work(
             outcome: "Resume after a routine choice".into(),
             done_condition: "The continuation run is recorded".into(),
             owner: seat,
+            input: vec![
+                work_input.clone(),
+                Message::new(MessageId::new(), Role::User, work_input.content().to_vec()),
+            ],
         })
         .await
         .unwrap();
-    let work_input = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: prompt.into(),
-        }],
-    );
-    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
-        version: 1,
-        messages: vec![
-            work_input.clone(),
-            Message::new(MessageId::new(), Role::User, work_input.content().to_vec()),
-        ],
-    })
-    .unwrap();
-    let artifact = ArtifactRef {
-        path: ProjectRelativePath::new(format!("{project}/work/input.json")).unwrap(),
-        content_hash: ContentHash::sha256(&bytes),
-        media_type: Some("application/json".into()),
-    };
-    write_artifact(artifact_root, &artifact, &bytes);
-    runtime
-        .set_work_execution_input(project, task, 0, artifact)
-        .await
-        .unwrap();
     work_input
-}
-
-#[tokio::test]
-async fn execution_input_replacement_requires_matching_project() {
-    let root = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(Vec::new()));
-    let runtime = build_runtime(root.path(), &RouteId::from("input-test"), &provider).await;
-    let project = ProjectId::new();
-    let other = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let original_message = seed_project_work(
-        &runtime,
-        &root.path().join("artifacts"),
-        project,
-        seat,
-        task,
-        "Original input",
-    )
-    .await;
-    let original = runtime
-        .work_snapshot(project, task, 1)
-        .await
-        .unwrap()
-        .execution_input
-        .unwrap();
-    let replacement = runtime
-        .write_work_execution_input_artifact(project, task, vec![original_message.clone()])
-        .await
-        .unwrap();
-    let other_root = root.path().join("other");
-    fs::create_dir(&other_root).unwrap();
-    runtime
-        .create_project(other, "Other".into(), other_root)
-        .await
-        .unwrap();
-    let foreign_input = runtime
-        .write_task_execution_input_artifact(other, task, vec![original_message])
-        .await
-        .unwrap();
-    assert!(matches!(
-        runtime
-            .set_work_execution_input(other, task, 1, foreign_input)
-            .await,
-        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
-    ));
-    assert_eq!(
-        runtime
-            .work_snapshot(project, task, 1)
-            .await
-            .unwrap()
-            .execution_input,
-        Some(original)
-    );
-    runtime
-        .set_work_execution_input(project, task, 1, replacement.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        runtime
-            .work_snapshot(project, task, 1)
-            .await
-            .unwrap()
-            .execution_input
-            .unwrap()
-            .artifact,
-        replacement
-    );
 }
 
 fn create_block(
@@ -641,49 +558,4 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
         .shutdown(hull_runtime::ShutdownMode::Drain)
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn version_two_work_input_is_invalid_and_left_on_disk() {
-    let h = Box::pin(harness()).await;
-    let pinned = h
-        .runtime
-        .work_snapshot(h.project, h.task, 1)
-        .await
-        .unwrap()
-        .execution_input;
-    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
-        version: 2,
-        messages: vec![h.work_input.clone()],
-    })
-    .unwrap();
-    let artifact = ArtifactRef {
-        path: ProjectRelativePath::new(format!("{}/work/input-v2.json", h.project)).unwrap(),
-        content_hash: ContentHash::sha256(&bytes),
-        media_type: Some("application/json".into()),
-    };
-    let artifacts = h._root.path().join("artifacts");
-    write_artifact(&artifacts, &artifact, &bytes);
-    assert!(matches!(
-        h.runtime
-            .set_work_execution_input(h.project, h.task, 1, artifact.clone())
-            .await,
-        Err(hull_runtime::RuntimeError::InvalidWorkExecutionInput)
-    ));
-    assert_eq!(
-        h.runtime
-            .work_snapshot(h.project, h.task, 1)
-            .await
-            .unwrap()
-            .execution_input,
-        pinned
-    );
-    assert!(artifacts.join(artifact.path.as_str()).exists());
-    h.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-fn write_artifact(root: &Path, artifact: &ArtifactRef, bytes: &[u8]) {
-    let path = root.join(artifact.path.as_str());
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, bytes).unwrap();
 }

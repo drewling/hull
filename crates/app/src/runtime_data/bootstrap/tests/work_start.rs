@@ -72,7 +72,7 @@ async fn generate_prepared_work(
     let owner = plan.create.owner;
     let delivery = fixture
         .runtime
-        .generate_prepared_work_with_stream(run, work, owner, vec![plan.authored_message])
+        .generate_prepared_work_with_stream(run, work, owner, plan.create.input)
         .expect("the prepared work delivery is registered");
     let hull_runtime::PreparedWorkDelivery {
         admitted: admission,

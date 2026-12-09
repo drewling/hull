@@ -123,7 +123,7 @@ impl Runtime {
                 .await?;
             entries.push((None, records));
         }
-        let history = self.chat_history_messages(Some(project), entries).await?;
+        let history = Self::chat_history_messages(entries);
         if history.is_empty() {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }

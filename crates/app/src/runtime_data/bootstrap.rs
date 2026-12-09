@@ -54,7 +54,6 @@ pub const PROJECT_SEAT_LIMIT: usize = 500;
 pub(crate) struct WorkStartPlan {
     pub create: CreateWorkInput,
     pub explicit_seat: Option<SeatId>,
-    pub authored_message: Message,
     pub run: RunId,
 }
 
@@ -504,9 +503,9 @@ impl RuntimeProjectData {
                     outcome: text,
                     done_condition: "The requested work is complete and verified.".to_owned(),
                     owner: seat.seat,
+                    input: vec![authored_message],
                 },
                 explicit_seat: Some(seat.seat),
-                authored_message,
                 run,
             },
             None,
@@ -612,7 +611,12 @@ impl RuntimeProjectData {
         plan: WorkStartPlan,
         seat_ready: Option<oneshot::Sender<()>>,
     ) -> Result<StartedRun, String> {
-        if plan.create.scope.project() != self.project || plan.authored_message.content().is_empty()
+        if plan.create.scope.project() != self.project
+            || plan
+                .create
+                .input
+                .iter()
+                .all(|message| message.content().is_empty())
         {
             return Err(String::from(
                 "The work request is invalid. Review it and try again.",
@@ -660,16 +664,11 @@ impl RuntimeProjectData {
             .ok_or_else(|| String::from("Hull is shutting down. Reopen the project to retry."))?;
         let runtime_for_work = runtime.clone();
         let create = dispatch_plan.create.clone();
-        let message = dispatch_plan.authored_message.clone();
         execute_work_start_operation(
             &self.executor,
             "The work or its request could not be saved. Retry the same request.",
             "Hull stopped before saving this work.",
-            async move {
-                runtime_for_work
-                    .create_work_with_message(create, message)
-                    .await
-            },
+            async move { runtime_for_work.create_work(create).await },
         )
         .await?;
         self.dispatch_start_run(runtime, dispatch_plan, guard).await
@@ -748,7 +747,7 @@ async fn prepare_start_work_run(
             plan.run,
             (plan.create.scope, plan.create.task),
             plan.create.owner,
-            vec![plan.authored_message],
+            plan.create.input,
         )
         .map_err(|_| not_started.to_owned())?;
     let admitted = hull_runtime::confirm_run_admission(admitted, &mut completion)

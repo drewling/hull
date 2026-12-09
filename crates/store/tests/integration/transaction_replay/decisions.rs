@@ -609,6 +609,13 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
             outcome: "Complete unrelated work".into(),
             done_condition: "The unrelated task is complete".into(),
             owner,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .unwrap();
     let request = run_decision_request(project, owner, foreign_task);

@@ -224,8 +224,6 @@ shot|recording)
     esac
     [[ ${HULL_CAPTURE_SKILL_FOLDERS:-} == 1 ]] && FIXTURES+=(--skill-folders-fixture)
     unset HULL_CAPTURE_SKILL_FOLDERS
-    [[ ${HULL_CAPTURE_ROUTINE_INSTRUCTION_ERROR:-} == 1 ]] && FIXTURES+=(--routine-instruction-error-fixture)
-    [[ ${HULL_CAPTURE_ROUTINE_INSTRUCTION_COMPLEX:-} == 1 ]] && FIXTURES+=(--routine-instruction-complex-fixture)
     [[ ${HULL_CAPTURE_ROUTINE_PAGE_FAILURE:-} == 1 ]] && FIXTURES+=(--routine-page-failure-fixture)
     [[ ${HULL_CAPTURE_ROUTINE_RESULT:-} == 1 ]] && FIXTURES+=(--routine-result-fixture)
     unset HULL_CAPTURE_ROUTINE_RESULT

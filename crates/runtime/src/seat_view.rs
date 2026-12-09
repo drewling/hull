@@ -139,8 +139,7 @@ impl Runtime {
     /// [`Runtime::transcript_content_page`] cursor and paging contract.
     ///
     /// # Errors
-    /// Returns an error if the project/seat is absent or any pinned task-input artifact is missing,
-    /// corrupt, malformed, or outside the project's artifact namespace.
+    /// Returns an error if the project/seat is absent or saved run data is malformed.
     pub async fn seat_transcript_runs(
         &self,
         project: Option<ProjectId>,
@@ -149,43 +148,28 @@ impl Runtime {
         let sources = self
             .store_call(move |store| store.seat_transcript_run_sources(project, seat))
             .await?;
-        let artifact_root = self.inner.artifact_root.clone();
-        self.blocking_call(move || {
-            let mut seen_tasks = std::collections::HashSet::new();
-            let mut runs = Vec::with_capacity(sources.len());
-            for source in sources {
-                let user_messages = if source.task.is_some_and(|task| seen_tasks.insert(task)) {
-                    source
-                        .input
-                        .map(|input| {
-                            crate::workflows::read_work_execution_input(
-                                &artifact_root,
-                                project.ok_or(RuntimeError::InvalidWorkExecutionInput)?,
-                                &input,
-                            )
-                        })
-                        .transpose()?
-                        .map_or_else(Vec::new, |input| {
-                            input
-                                .messages
-                                .into_iter()
-                                .filter(|message| message.role() == Role::User)
-                                .collect()
-                        })
-                } else {
-                    Vec::new()
-                };
-                runs.push(SeatTranscriptRun {
-                    run: source.run,
-                    state: Some(source.state),
-                    task: source.task,
-                    user_messages,
-                });
-            }
-            runs.reverse();
-            Ok(runs)
-        })
-        .await
+        let mut seen_tasks = std::collections::HashSet::new();
+        let mut runs = Vec::with_capacity(sources.len());
+        for source in sources {
+            let user_messages = if source.task.is_some_and(|task| seen_tasks.insert(task)) {
+                source.input.map_or_else(Vec::new, |input| {
+                    input
+                        .into_iter()
+                        .filter(|message| message.role() == Role::User)
+                        .collect()
+                })
+            } else {
+                Vec::new()
+            };
+            runs.push(SeatTranscriptRun {
+                run: source.run,
+                state: Some(source.state),
+                task: source.task,
+                user_messages,
+            });
+        }
+        runs.reverse();
+        Ok(runs)
     }
 }
 

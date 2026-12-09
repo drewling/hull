@@ -1,13 +1,11 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome};
 use hull_core::{
-    ArtifactRef, CreateRoutineInput, MessageId, MissedRunPolicy, NextDue,
-    NominalScheduledOccurrenceKey, PausedRange, PinnedRoutineWork, Recurrence, RoutineDefinition,
-    RoutineId, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineRevision, Scope,
-    SeatId, Timestamp, ValidatedZone,
+    CreateRoutineInput, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PausedRange,
+    PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId, RoutineLastRunState,
+    RoutineListItem, RoutineListPage, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
 };
 use serde::Deserialize;
-use std::future::Future;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Deserialize)]
@@ -255,16 +253,7 @@ pub(crate) async fn create_routine(
     let Ok(scope) = Scope::new(project, None, None) else {
         return invalid_arguments();
     };
-    let call_uuid = call.id().as_uuid();
-    let routine = RoutineId::from_uuid(call_uuid);
-    let message_id = MessageId::from_uuid(call_uuid);
-    let authored = match runtime
-        .author_routine_input_for_tool(project, arguments.instruction.clone(), message_id)
-        .await
-    {
-        Ok(authored) => authored,
-        Err(error) => return super::tool_error("routine_input_failed", error.to_string()),
-    };
+    let routine = RoutineId::from_uuid(call.id().as_uuid());
     let definition = RoutineDefinition {
         id: routine,
         revision: RoutineRevision::FIRST,
@@ -273,7 +262,7 @@ pub(crate) async fn create_routine(
         work: PinnedRoutineWork {
             outcome: arguments.title,
             done_condition: "The routine's requested work is complete and verified.".into(),
-            payload: authored,
+            instruction: arguments.instruction,
         },
         recurrence,
         enabled: true,
@@ -322,66 +311,34 @@ pub(crate) async fn create_own_routine(
     let Ok(scope) = Scope::new(project, None, None) else {
         return invalid_arguments();
     };
-    let call_uuid = call.id().as_uuid();
-    let routine = RoutineId::from_uuid(call_uuid);
-    let message_id = MessageId::from_uuid(call_uuid);
-    let pin = runtime.author_routine_input_for_tool(project, arguments.instruction, message_id);
-    let submit_cancellation = cancellation.clone();
-    pin_then_submit_own_routine(&cancellation, pin, |authored| async move {
-        let definition = RoutineDefinition {
-            id: routine,
-            revision: RoutineRevision::FIRST,
-            scope,
-            target: seat,
-            work: PinnedRoutineWork {
-                outcome: arguments.title,
-                done_condition: "The routine's requested work is complete and verified.".into(),
-                payload: authored,
-            },
-            recurrence: Recurrence::OneOff { at },
-            enabled: true,
-            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-            paused_ranges: Vec::<PausedRange>::new(),
-            next_due: None,
-        };
-        let input = CreateRoutineInput {
-            scheduled_at: Timestamp::now(),
-            definition,
-        };
-        match runtime
-            .create_routine_for_seat(
-                input,
-                context.run.run,
-                context.run.owner,
-                &submit_cancellation,
-            )
-            .await
-        {
-            Ok(Some(())) => confirm_created_routine(runtime, project, routine, Some(seat)).await,
-            Ok(None) => ToolOutcome::Cancelled,
-            Err(error) => super::tool_error("routine_creation_failed", error.to_string()),
-        }
-    })
-    .await
-}
-
-async fn pin_then_submit_own_routine<F, Fut>(
-    cancellation: &CancellationToken,
-    pin: impl Future<Output = Result<ArtifactRef, RuntimeError>>,
-    submit: F,
-) -> ToolOutcome
-where
-    F: FnOnce(ArtifactRef) -> Fut,
-    Fut: Future<Output = ToolOutcome>,
-{
-    let authored = match pin.await {
-        Ok(authored) => authored,
-        Err(error) => return super::tool_error("routine_input_failed", error.to_string()),
+    let routine = RoutineId::from_uuid(call.id().as_uuid());
+    let definition = RoutineDefinition {
+        id: routine,
+        revision: RoutineRevision::FIRST,
+        scope,
+        target: seat,
+        work: PinnedRoutineWork {
+            outcome: arguments.title,
+            done_condition: "The routine's requested work is complete and verified.".into(),
+            instruction: arguments.instruction,
+        },
+        recurrence: Recurrence::OneOff { at },
+        enabled: true,
+        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+        paused_ranges: Vec::<PausedRange>::new(),
+        next_due: None,
     };
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
+    let input = CreateRoutineInput {
+        scheduled_at: Timestamp::now(),
+        definition,
+    };
+    match runtime
+        .create_routine_for_run_owner(input, context.run.run, context.run.owner)
+        .await
+    {
+        Ok(()) => confirm_created_routine(runtime, project, routine, Some(seat)).await,
+        Err(error) => super::tool_error("routine_creation_failed", error.to_string()),
     }
-    submit(authored).await
 }
 
 async fn confirm_created_routine(

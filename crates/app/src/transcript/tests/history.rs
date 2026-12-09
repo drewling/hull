@@ -321,12 +321,14 @@ async fn revealing_a_handoff_loads_all_older_runs_through_history_callbacks(
                     text: format!("Prompt {index}"),
                 }],
             );
-            let input = runtime
-                .write_task_execution_input_artifact(project, task, vec![message.clone()])
-                .await
-                .unwrap();
             runtime
-                .create_task_with_input(project, task, format!("Task {index}"), seat, input)
+                .create_task_with_input(
+                    project,
+                    task,
+                    format!("Task {index}"),
+                    seat,
+                    vec![message.clone()],
+                )
                 .await
                 .unwrap();
             let handle = runtime

@@ -211,6 +211,13 @@ async fn two_seat_project(
             outcome: "Bravo answers Alpha".into(),
             done_condition: "Alpha has the answer".into(),
             owner: alpha,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .await
         .unwrap();
@@ -218,24 +225,16 @@ async fn two_seat_project(
     (runtime, project, alpha, task)
 }
 
-/// Saves the labelled input a project send writes with its task.
-async fn saved_input(
-    runtime: &Runtime,
-    (project, task, id): (ProjectId, TaskId, MessageId),
-    (sender, label, text): (&str, &str, &str),
-) -> hull_core::ArtifactRef {
-    let frame = Message::new(
+/// The labelled input a project send saves with its task.
+fn saved_input(id: MessageId, (sender, label, text): (&str, &str, &str)) -> Message {
+    Message::new(
         id,
         Role::User,
         vec![ContentBlock::Text {
             text: format!("Message from {sender}:\n\n{text}"),
         }],
     )
-    .with_sender_label(label.into());
-    runtime
-        .write_task_execution_input_artifact(project, task, vec![frame])
-        .await
-        .unwrap()
+    .with_sender_label(label.into())
 }
 
 #[tokio::test]
@@ -288,15 +287,13 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         created_at: Timestamp::now(),
     };
     let input = saved_input(
-        &runtime,
-        (project, task, message.id),
+        message.id,
         (
             "Hull (send_message to \"Hull\" to reach it)",
             "Hull",
             "handle once",
         ),
-    )
-    .await;
+    );
     store
         .insert_pending_message(
             &message,
@@ -307,8 +304,8 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
                 outcome: "handle once".into(),
                 done_condition: "Done".into(),
                 owner: seat,
+                input: vec![input.clone()],
             }),
-            Some(&input),
         )
         .unwrap();
     let mut admitted = crate::testing::run_starts(&runtime);
@@ -362,12 +359,7 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
         .seat;
     let task = TaskId::new();
     let id = MessageId::new();
-    let input = saved_input(
-        &runtime,
-        (project, task, id),
-        ("Alpha (a teammate on this project)", "Alpha", "ping"),
-    )
-    .await;
+    let input = saved_input(id, ("Alpha (a teammate on this project)", "Alpha", "ping"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
@@ -389,8 +381,8 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                 outcome: "ping".into(),
                 done_condition: "Replied".into(),
                 owner: bravo,
+                input: vec![input.clone()],
             }),
-            Some(&input),
         )
         .unwrap();
     drop(store);

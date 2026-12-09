@@ -2,7 +2,7 @@
 
 use super::ProjectCommandError;
 use super::{ProjectLoadError, ProjectSelection, RuntimeProjectData};
-use hull_core::{ArtifactRef, CommandId, RoutineDefinition, RoutineId, RoutineRevision};
+use hull_core::{CommandId, RoutineDefinition, RoutineId};
 use hull_core::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, Occurrence, RoutineListItem,
     RoutineListPage, SetRoutinePausedInput,
@@ -17,48 +17,7 @@ pub(crate) struct RoutineListLoadOutcome {
     pub result: Result<RoutineListPage, ProjectLoadError>,
 }
 
-/// Result of creating the immutable artifact pins for a routine's authored instruction.
-pub(crate) struct RoutineArtifactOutcome {
-    pub selection: ProjectSelection,
-    pub request: CommandId,
-    pub result: Result<ArtifactRef, ProjectCommandError>,
-}
-
 impl RuntimeProjectData {
-    /// Creates an immutable work-input artifact for a routine instruction off the UI thread.
-    ///
-    /// # Errors
-    /// Returns an error if Runtime is stopped, the project selection does not match this adapter,
-    /// or the instruction cannot be written as a pinned artifact.
-    pub async fn author_routine_input(
-        &self,
-        selection: ProjectSelection,
-        request: CommandId,
-        instruction: String,
-    ) -> RoutineArtifactOutcome {
-        let result = if selection.project() == self.project {
-            let runtime = self.runtime.clone();
-            self.executor
-                .spawn(async move {
-                    runtime
-                        .author_routine_input(selection.project(), instruction)
-                        .await
-                })
-                .await
-                .map_err(|_| ProjectCommandError::ExecutorStopped)
-                .and_then(|result| result.map_err(ProjectCommandError::Runtime))
-        } else {
-            Err(ProjectCommandError::Runtime(
-                hull_runtime::RuntimeError::InvalidProjectCommand,
-            ))
-        };
-        RoutineArtifactOutcome {
-            selection,
-            request,
-            result,
-        }
-    }
-
     /// Creates a routine using the input supplied by the view model.
     ///
     /// # Errors
@@ -78,17 +37,6 @@ impl RuntimeProjectData {
         } else {
             Err(invalid_routine_project())
         }
-    }
-
-    /// Reads the verified instruction for one routine in this project.
-    pub async fn load_routine_instruction(
-        &self,
-        routine: RoutineId,
-    ) -> Result<(RoutineRevision, Option<String>), ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.run_tracked_read(async move { runtime.routine_instruction(project, routine).await })
-            .await
     }
 
     /// Creates a new immutable routine revision.

@@ -1,7 +1,0 @@
-# Use 1280x800 with HULL_CAPTURE_ROUTINE_INSTRUCTION_COMPLEX=1.
-sleep:2200
-click:1237,247
-sleep:400
-click:1190,278
-sleep:700
-shot routine-instruction-complex

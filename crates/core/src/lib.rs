@@ -105,5 +105,5 @@ pub use workflows::{
     OccurrenceDisposition, OccurrenceError, OccurrenceFailureReason, OccurrenceKey,
     OccurrenceResolution, OccurrenceResolutionError, OccurrenceTiming, PausedRange, PinnedProposal,
     PinnedRoutineWork, Recurrence, ReviewLink, RoutineDefinition, RoutineError, RoutineRevision,
-    SkipReason, ValidatedZone, WorkExecutionInputPin, WorkExecutionInputV1,
+    SkipReason, ValidatedZone,
 };
