@@ -1,3 +1,4 @@
+use crate::adapters::shared::WireToolNames;
 use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
 use hull_core::{ProviderCallId, TokenUsage};
 use reqwest::Response;
@@ -17,7 +18,7 @@ pub(super) struct AnthropicStreamState {
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
     ignored_blocks: HashSet<u32>,
-    tool_names: BTreeMap<String, String>,
+    tool_names: WireToolNames,
     stop_reason: Option<&'static str>,
     stop_seen: bool,
     http_status: u16,
@@ -30,7 +31,7 @@ impl AnthropicStreamState {
     pub(super) fn new(
         response: Response,
         cancellation: CancellationToken,
-        tool_names: BTreeMap<String, String>,
+        tool_names: WireToolNames,
         http_status: u16,
         rate_limits: Vec<ProviderRateLimitWindow>,
         max_output_tokens: u32,

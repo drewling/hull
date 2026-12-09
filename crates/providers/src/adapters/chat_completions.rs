@@ -5,8 +5,8 @@
 use super::{
     CredentialSource,
     shared::{
-        SseResponseStream, checked_response, send_cancellable, tool_result_images,
-        tool_result_text, wire_tool_name, wire_tool_names,
+        SseResponseStream, WireToolNames, checked_response, send_cancellable, tool_description,
+        tool_parameters, tool_result_images, tool_result_text,
     },
 };
 use crate::{
@@ -166,7 +166,7 @@ impl Provider for ChatCompletionsAdapter {
                 return Err(ProviderError::InvalidRequest);
             }
             let client = client?;
-            let tool_names = wire_tool_names(request.tools())?;
+            let tool_names = WireToolNames::new(request.tools())?;
             let body = request_body(&request)?;
             let mut builder = client
                 .post(url)
@@ -221,6 +221,7 @@ fn with_openrouter_attribution(
 }
 
 pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
+    let names = WireToolNames::new(request.tools())?;
     let mut provider_ids = BTreeMap::new();
     let mut messages = Vec::new();
     let mut tool_images = Vec::new();
@@ -272,7 +273,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                         "id": provider_id,
                         "type": "function",
                         "function": {
-                            "name": wire_tool_name(call.name()),
+                            "name": names.wire(call.name()),
                             "arguments": call.arguments().to_string(),
                         },
                     }));
@@ -335,8 +336,9 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                     json!({
                         "type": "function",
                         "function": {
-                            "name": wire_tool_name(&tool.name),
-                            "parameters": tool.schema,
+                            "name": names.wire(&tool.name),
+                            "description": tool_description(tool),
+                            "parameters": tool_parameters(tool),
                         },
                     })
                 })
@@ -356,7 +358,7 @@ struct StreamState {
     events: SseResponseStream,
     cancellation: CancellationToken,
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
-    tool_names: BTreeMap<String, String>,
+    tool_names: WireToolNames,
     tools: BTreeMap<u32, ActiveTool>,
     usage: TokenUsage,
     finish_reason: Option<String>,

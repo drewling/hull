@@ -431,17 +431,17 @@ fn tool_result_reuses_the_native_provider_call_id() {
 }
 
 #[tokio::test]
-async fn openai_tool_wire_names_round_trip_without_aliasing() {
+async fn openai_sends_readable_tool_names_and_descriptions_and_dispatches_them() {
     let body = [
-        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call-dot","name":"hull_612e62"}}),
-        json!({"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"call-dot","name":"hull_612e62","arguments":"{}"}}),
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call-dot","name":"project__create_seat"}}),
+        json!({"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"call-dot","name":"project__create_seat","arguments":"{}"}}),
         json!({"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}),
     ].into_iter().map(|event| sse(&event)).collect::<String>();
     let (endpoint, received, server) = fixture("200 OK", "", &body);
     let schema = |name: &str| ToolSchema {
         name: name.to_owned(),
         version: 1,
-        schema: json!({"type":"object"}),
+        schema: json!({"type":"object","description":"Adds a seat.","properties":{}}),
         schema_hash: ContentHash::sha256(name.as_bytes()),
     };
     let adapter = OpenAiAdapter::new(
@@ -452,25 +452,44 @@ async fn openai_tool_wire_names_round_trip_without_aliasing() {
     let request = ProviderRequest::new(
         route(endpoint, "openai"),
         vec![text(Role::User, "validate names")],
-        vec![schema("a.b"), schema("hull_612e62")],
+        vec![schema("project.create_seat")],
         Some(128),
     );
 
     let events = adapter
         .stream(request, CancellationToken::new())
         .await
-        .expect("distinct names should stream")
+        .expect("readable names should stream")
         .collect::<Vec<_>>()
         .await;
     server.join().expect("fixture joins");
     let request = received.recv().expect("request captured");
-    let sent_tools = &captured_body(&request)["tools"];
-    assert_eq!(sent_tools[0]["name"], "hull_612e62");
-    assert_eq!(sent_tools[1]["name"], "hull_68756c6c5f363132653632");
+    let tool = &captured_body(&request)["tools"][0];
+    assert_eq!(tool["name"], "project__create_seat");
+    assert_eq!(tool["description"], "Adds a seat.");
+    assert!(tool["parameters"].get("description").is_none());
     assert!(events.iter().any(|event| matches!(event,
         Ok(ProviderEvent::ToolCallComplete { name, provider_call_id, .. })
-            if name == "a.b" && provider_call_id.as_str() == "call-dot"
+            if name == "project.create_seat" && provider_call_id.as_str() == "call-dot"
     )));
+}
+
+#[tokio::test]
+async fn openai_tool_name_collisions_stay_distinct_and_dispatch_to_the_called_tool() {
+    let schema = |name: &str| ToolSchema {
+        name: name.to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(name.as_bytes()),
+    };
+    let tools = [schema("a.b"), schema("a__b")];
+    let names = crate::adapters::shared::WireToolNames::new(&tools).expect("distinct names");
+    let dotted = names.wire("a.b");
+    assert_ne!(dotted, "a__b");
+    assert_eq!(names.wire("a__b"), "a__b");
+    assert!(dotted.starts_with("a_b_") && dotted.len() <= 64);
+    assert_eq!(names.get(&dotted).map(String::as_str), Some("a.b"));
+    assert_eq!(names.get("a__b").map(String::as_str), Some("a__b"));
 }
 
 #[tokio::test]
