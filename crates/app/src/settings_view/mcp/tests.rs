@@ -108,50 +108,6 @@ async fn adding_a_basic_server_preserves_existing_configuration(cx: &mut gpui::T
 }
 
 #[gpui::test]
-async fn a_url_server_saves_its_pre_registered_oauth_client(cx: &mut gpui::TestAppContext) {
-    cx.executor().allow_parking();
-    cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("mcp.json"), b"{\"mcpServers\": {}}").unwrap();
-    let mut host =
-        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
-    let data = host.data();
-    let slot = Rc::new(RefCell::new(None));
-    let capture = slot.clone();
-    let (_, window) = cx.add_window_view(move |window, cx| {
-        let view = cx.new(|cx| McpSettingsView::new(Some(data), false, window, cx));
-        *capture.borrow_mut() = Some(view.clone());
-        gpui_kit::base::Root::new(view, window, cx)
-    });
-    let view = slot.borrow().clone().unwrap();
-    window
-        .real_condition(&view, "server list loads", |view, _| view.servers.is_some())
-        .await;
-    click(window, "Add server");
-    click(window, "Server name");
-    window.simulate_input("drive");
-    click(window, "Server type");
-    click(window, "URL");
-    click(window, "Server URL");
-    window.simulate_input("https://drivemcp.example/mcp");
-    click(window, "OAuth client ID");
-    window.simulate_input("client-1");
-    click(window, "OAuth client secret");
-    window.simulate_input("secret-1");
-    click(window, "Confirm add server");
-    window
-        .real_condition(&view, "server saved", |view, _| {
-            !view.busy && view.task.is_none()
-        })
-        .await;
-    let saved: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(root.path().join("mcp.json")).unwrap()).unwrap();
-    assert_eq!(saved["mcpServers"]["drive"]["client_id"], "client-1");
-    assert_eq!(saved["mcpServers"]["drive"]["client_secret"], "secret-1");
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-}
-
-#[gpui::test]
 async fn testing_a_server_shows_an_actionable_result_in_its_row(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);

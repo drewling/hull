@@ -481,10 +481,7 @@ fn browse(url: &str) -> std::io::Result<bool> {
 
 /// Signs in to a fixture authorization server, then connects with the saved tokens and calls a tool.
 /// Returns what the authorization server saw, one JSON entry per line.
-async fn sign_in_and_call(
-    oauth: &[(&str, &str)],
-    client: Option<hull_mcp::OAuthClient>,
-) -> Vec<serde_json::Value> {
+async fn sign_in_and_call(oauth: &[(&str, &str)]) -> Vec<serde_json::Value> {
     let root = temp_root();
     let (oauth_log, call_log) = (root.join("oauth.log"), root.join("calls.jsonl"));
     let auth_log = root.join("auth.log");
@@ -499,7 +496,7 @@ async fn sign_in_and_call(
     let endpoint = format!("http://127.0.0.1:{port}/mcp");
     let auth = root.join("auth");
 
-    hull_mcp::sign_in(&endpoint, &auth, client, browse_in_background)
+    hull_mcp::sign_in(&endpoint, &auth, browse_in_background)
         .await
         .unwrap();
 
@@ -535,22 +532,8 @@ fn browse_in_background(url: &str) -> std::io::Result<bool> {
 }
 
 #[tokio::test]
-async fn a_supplied_client_id_and_secret_are_used_for_sign_in() {
-    let client = hull_mcp::OAuthClient {
-        id: "supplied-client".into(),
-        secret: Some("supplied-secret".into()),
-    };
-
-    let seen = sign_in_and_call(&[], Some(client)).await;
-
-    assert_eq!(seen[0]["authorize"]["client_id"], "supplied-client");
-    assert_eq!(seen[1]["token"]["client_id"], "supplied-client");
-    assert_eq!(seen[1]["token"]["secret_sent"], true);
-}
-
-#[tokio::test]
 async fn a_client_id_metadata_document_identifies_hull_when_the_server_accepts_one() {
-    let seen = sign_in_and_call(&[("MCP_OAUTH_CIMD", "1")], None).await;
+    let seen = sign_in_and_call(&[("MCP_OAUTH_CIMD", "1")]).await;
 
     assert_eq!(
         seen[0]["authorize"]["client_id"],
@@ -560,7 +543,7 @@ async fn a_client_id_metadata_document_identifies_hull_when_the_server_accepts_o
 
 #[tokio::test]
 async fn hull_registers_dynamically_when_the_server_offers_no_other_way() {
-    let seen = sign_in_and_call(&[("MCP_OAUTH_REGISTRATION", "1")], None).await;
+    let seen = sign_in_and_call(&[("MCP_OAUTH_REGISTRATION", "1")]).await;
 
     assert_eq!(seen[0]["register"], "Hull");
     assert_eq!(seen[1]["authorize"]["client_id"], "registered-client");
