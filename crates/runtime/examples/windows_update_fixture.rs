@@ -72,14 +72,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             transaction.stage_signed_release(tag, &key)?;
         }
         Some("stage-handoff") => {
-            let tag = parameters[0].to_str().ok_or("invalid expected release tag")?;
+            let tag = parameters[0]
+                .to_str()
+                .ok_or("invalid expected release tag")?;
             let hash = hull_core::ContentHash::new(parameters[1].to_string_lossy().as_ref())?;
             transaction.stage_fixture_handoff(tag, &hash)?;
         }
         Some("handoff") => {
             make_fixture_stdio_private()?;
             let hash = hull_core::ContentHash::new(parameters[0].to_string_lossy().as_ref())?;
-            let pid = parameters[1].to_str().ok_or("invalid original process id")?.parse()?;
+            let pid = parameters[1]
+                .to_str()
+                .ok_or("invalid original process id")?
+                .parse()?;
             let result = transaction.accept_fixture_handoff(pid, &hash, &parameters[2..])?;
             eprintln!("Windows fixture handoff outcome: {result:?}");
         }

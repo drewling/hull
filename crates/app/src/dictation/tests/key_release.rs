@@ -1,7 +1,7 @@
 use super::*;
 use crate::composer_pill::{Composer, ComposerConfig};
 use crate::keymap::{ActionId, KeymapState};
-use gpui::{prelude::*, Focusable, KeyDownEvent, KeyUpEvent, Keystroke};
+use gpui::{Focusable, KeyDownEvent, KeyUpEvent, Keystroke, prelude::*};
 
 struct ComposerHarness {
     composer: Entity<Composer>,
@@ -259,9 +259,11 @@ fn recording_shows_only_stop_and_escape_discards_audio_without_changing_draft(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let buttons = gpui_kit::base::test_support::snapshots(window);
-        assert!(buttons
-            .iter()
-            .any(|item| item.label() == Some("Stop and transcribe")));
+        assert!(
+            buttons
+                .iter()
+                .any(|item| item.label() == Some("Stop and transcribe"))
+        );
         assert!(!buttons.iter().any(|item| matches!(
             item.label(),
             Some("Dictate" | "Cancel recording" | "Cancel voice capture" | "Recording")

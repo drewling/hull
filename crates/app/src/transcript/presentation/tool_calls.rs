@@ -3,8 +3,8 @@ mod shell;
 
 use super::{
     CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
-    MAX_TOOL_CARD_PREVIEW_CHARS, Message, ToolFileCardDetails, ToolResult, TranscriptMessageKey,
-    TranscriptCopyTarget, TranscriptRenderContext, append_content, bounded_text, div,
+    MAX_TOOL_CARD_PREVIEW_CHARS, Message, ToolFileCardDetails, ToolResult, TranscriptCopyTarget,
+    TranscriptMessageKey, TranscriptRenderContext, append_content, bounded_text, div,
     inbox_question_result_for_tool_result, px, redact_embedded_urls, render_plain_message_row,
     research_result_from_content, visible_tool_error,
 };
@@ -69,7 +69,8 @@ fn render_tool_call_card(
     let file_details = tool_file_card_details(call, result);
     let shell_page = shell::ShellPage::from_result(call, result);
     let shell_status = shell_page.as_ref().map(|page| page.status);
-    let status = shell_status.map_or_else(|| tool_call_status(result, cx).0, shell::ShellStatus::label);
+    let status =
+        shell_status.map_or_else(|| tool_call_status(result, cx).0, shell::ShellStatus::label);
     let id = format!(
         "transcript-tool-call-{}-{}",
         message_key.suffix(),
@@ -245,12 +246,17 @@ fn render_tool_call_card(
         };
         let weak = render_context.weak.clone();
         crate::components::copy_button(
-            format!("transcript-tool-copy-{}-{}", message_key.suffix(), call.id()),
+            format!(
+                "transcript-tool-copy-{}-{}",
+                message_key.suffix(),
+                call.id()
+            ),
             format!("Copy full tool response for {accessible_title}"),
             tool_result_copy_text(result),
             render_context.copied_target == Some(target),
             move |_, cx| {
-                weak.update(cx, |this, cx| this.show_copied(target, cx)).ok();
+                weak.update(cx, |this, cx| this.show_copied(target, cx))
+                    .ok();
             },
             cx,
         )
@@ -436,7 +442,11 @@ fn tool_result_copy_text(result: &ToolResult) -> String {
 }
 
 fn sanitize_tool_output(text: &str) -> String {
-    let clean = text.split('\n').map(super::without_control_and_bidi).collect::<Vec<_>>().join("\n");
+    let clean = text
+        .split('\n')
+        .map(super::without_control_and_bidi)
+        .collect::<Vec<_>>()
+        .join("\n");
     super::credential_redaction::redact_tool_text(&redact_embedded_urls(&clean))
 }
 

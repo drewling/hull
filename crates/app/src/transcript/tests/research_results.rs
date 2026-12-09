@@ -92,13 +92,18 @@ fn fetch_results_keep_previews_bounded_and_hide_raw_content_and_urls() {
     assert_eq!(preview.chars().count(), MAX_FETCH_PREVIEW_CHARS + 1);
     assert!(preview.ends_with('…'));
 
-    let lines = (1..=20).map(|line| format!("Line {line}")).collect::<Vec<_>>().join("\n");
+    let lines = (1..=20)
+        .map(|line| format!("Line {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let many_lines = serde_json::json!({
         "status": "ok", "original_url": "https://example.com", "final_url": "https://example.com",
         "retrieved_at": "2026-11-03T00:00:00Z", "content_type": "text/plain",
         "markdown": lines, "truncated": false,
     });
-    let copied = research_result_from_json(&many_lines.to_string()).unwrap().copy_text();
+    let copied = research_result_from_json(&many_lines.to_string())
+        .unwrap()
+        .copy_text();
     assert!(copied.contains("shortened preview"));
     assert!(copied.ends_with("Line 12"));
     assert!(!copied.contains("Line 13"));

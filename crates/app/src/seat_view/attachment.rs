@@ -159,7 +159,9 @@ impl SeatView {
             let results = match response {
                 Ok(Ok(Some(paths))) if !paths.is_empty() => Some(
                     background
-                        .spawn(async move { paths.iter().map(|path| read_attachment(path)).collect() })
+                        .spawn(
+                            async move { paths.iter().map(|path| read_attachment(path)).collect() },
+                        )
                         .await,
                 ),
                 // Cancellation leaves the selected file and text draft untouched.

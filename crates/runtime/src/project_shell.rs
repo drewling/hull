@@ -347,7 +347,9 @@ impl Runtime {
         );
         let display_text = match (status, exit_code) {
             ("completed", _) => "Shell notification · Background command finished".to_owned(),
-            ("failed", Some(code)) => format!("Shell notification · Background command exited with code {code}"),
+            ("failed", Some(code)) => {
+                format!("Shell notification · Background command exited with code {code}")
+            }
             ("denied", _) => "Shell notification · Background command was denied".to_owned(),
             _ => "Shell notification · Background command failed".to_owned(),
         };

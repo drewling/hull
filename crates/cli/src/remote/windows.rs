@@ -426,7 +426,9 @@ pub(super) async fn execute_in_app(
     })
     .map_err(|error| super::super::json_error(&error))?;
     if request.len() + 1 > MAX_REQUEST_BYTES as usize {
-        return Err(CliError("CLI request exceeds the maximum request size".into()));
+        return Err(CliError(
+            "CLI request exceeds the maximum request size".into(),
+        ));
     }
     request.push(b'\n');
     client

@@ -328,17 +328,21 @@ fn initialize_runtime(
     let user_root = shell_environment.user_root().map(Path::to_owned);
     let open_host = || {
         eprintln!("hull: opening host runtime");
-        tokio.block_on(async {
-            #[cfg(all(windows, feature = "offscreen-capture"))]
-            if let Some(nonce) = std::env::var_os(
-                hull_runtime::update::windows_transaction::health::ACTIVATION_NONCE_ENV,
-            ) {
-                return hull_runtime::open_gated_update_host_runtime(
-                    root, shell_environment, nonce.to_string_lossy().into_owned(),
-                ).await;
-            }
-            open_project_free_host_runtime(root, shell_environment).await
-        })
+        tokio
+            .block_on(async {
+                #[cfg(all(windows, feature = "offscreen-capture"))]
+                if let Some(nonce) = std::env::var_os(
+                    hull_runtime::update::windows_transaction::health::ACTIVATION_NONCE_ENV,
+                ) {
+                    return hull_runtime::open_gated_update_host_runtime(
+                        root,
+                        shell_environment,
+                        nonce.to_string_lossy().into_owned(),
+                    )
+                    .await;
+                }
+                open_project_free_host_runtime(root, shell_environment).await
+            })
             .map_err(|error| {
                 let error = host_runtime_startup_error(error);
                 tracing::error!(issue = ?error.issue, "host Runtime startup failed");

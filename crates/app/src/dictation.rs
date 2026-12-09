@@ -529,9 +529,7 @@ impl Dictation {
         self.recording_deadline = Some(cx.spawn(async move |this, cx| {
             timer.await;
             this.update(cx, |this, cx| {
-                if this.started == Some(started)
-                    && this.speech.read(cx).status().is_capturing()
-                {
+                if this.started == Some(started) && this.speech.read(cx).status().is_capturing() {
                     this.notice = Some(format!(
                         "Stopped at {} seconds. Dictate again to continue.",
                         MAX_RECORDING.as_secs()

@@ -424,9 +424,9 @@ impl TranscriptMessageKey {
 impl TranscriptCopyTarget {
     fn run(self) -> RunId {
         match self {
-            Self::Message(message) | Self::ToolResult { message, .. } | Self::Code { message, .. } => {
-                message.run()
-            }
+            Self::Message(message)
+            | Self::ToolResult { message, .. }
+            | Self::Code { message, .. } => message.run(),
         }
     }
 }

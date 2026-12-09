@@ -336,7 +336,10 @@ async fn seed(
             | CaptureFixture::QueuedMessage
     );
     #[cfg(windows)]
-    let _protected_data_root = if matches!(fixture, CaptureFixture::SkillFolders | CaptureFixture::RoutineRestart) {
+    let _protected_data_root = if matches!(
+        fixture,
+        CaptureFixture::SkillFolders | CaptureFixture::RoutineRestart
+    ) {
         Some(hull_runtime::prepare_data_root(root)?)
     } else {
         None
@@ -415,7 +418,10 @@ async fn seed(
     if fixture == CaptureFixture::RoutineRestart {
         routine::seed_restart(&runtime, root, project).await?;
         runtime.shutdown(ShutdownMode::Drain).await?;
-        return Ok(format!("seeded routine restart scenarios in {}", root.display()));
+        return Ok(format!(
+            "seeded routine restart scenarios in {}",
+            root.display()
+        ));
     }
 
     if fixture == CaptureFixture::RoutinePageFailure {

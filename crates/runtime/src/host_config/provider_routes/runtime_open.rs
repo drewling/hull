@@ -35,7 +35,9 @@ pub async fn open_gated_update_host_runtime(
 ) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
     open_project_free_host_runtime_inner(data_dir, shell_environment, move |store| {
         if store.moved_aside_as().is_some() {
-            return Err(std::io::Error::other("update would replace an unreadable Store"));
+            return Err(std::io::Error::other(
+                "update would replace an unreadable Store",
+            ));
         }
         crate::update::windows_transaction::health::wait_for_activation(&nonce)
     })
@@ -77,7 +79,9 @@ async fn open_project_free_host_runtime_inner(
             let store = Store::open(store_path).map_err(OpenHostRuntimeError::from_store_open)?;
             after_store_open(&store).map_err(|error| {
                 tracing::warn!(%error, "update activation stopped before host startup");
-                OpenHostRuntimeError::DataUnavailable { source: Box::new(error) }
+                OpenHostRuntimeError::DataUnavailable {
+                    source: Box::new(error),
+                }
             })?;
             eprintln!("hull: reading host MCP registry");
             #[cfg(windows)]

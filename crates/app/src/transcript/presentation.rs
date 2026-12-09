@@ -750,7 +750,12 @@ impl TranscriptView {
                         .py(px(crate::theme::spacing::SM))
                         .text_size(px(crate::theme::META_SIZE))
                         .child(div().text_color(theme.text).text_ellipsis().child(text))
-                        .child(div().text_right().text_color(theme.text_muted).child(waiting)),
+                        .child(
+                            div()
+                                .text_right()
+                                .text_color(theme.text_muted)
+                                .child(waiting),
+                        ),
                 ),
         )
     }

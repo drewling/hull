@@ -12,13 +12,13 @@ use super::{
     transcript_message_for_display, transcript_message_without_paired_results,
     transcript_tool_pairs,
 };
+use crate::{runtime_data::RuntimeHostData, seat_view::SeatViewTarget};
 use hull_core::TranscriptMessageBlock;
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCall, ToolCallId,
     ToolOutcome, ToolResult,
 };
 use hull_runtime::SeatTranscriptRun;
-use crate::{runtime_data::RuntimeHostData, seat_view::SeatViewTarget};
 
 type DescriptorGate = (
     tokio::sync::oneshot::Sender<()>,

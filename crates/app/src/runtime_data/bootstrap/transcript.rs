@@ -19,7 +19,9 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         self.tracker
             .wait_and_drain(&self.executor, async move {
-                runtime.pending_seat_notice(target.project, target.seat).await
+                runtime
+                    .pending_seat_notice(target.project, target.seat)
+                    .await
             })
             .await
             .map_err(ProjectLoadError::from)?

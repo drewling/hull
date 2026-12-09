@@ -14,20 +14,36 @@ mod oauth {
     use super::McpError;
     use rmcp::transport::auth::AuthorizationManager;
     use std::{io, path::Path};
-    const CREDENTIAL_STORAGE_UNAVAILABLE: &str = "private MCP credential storage is unavailable on this platform";
-    pub struct OAuthClient { pub id: String, pub secret: Option<String> }
+    const CREDENTIAL_STORAGE_UNAVAILABLE: &str =
+        "private MCP credential storage is unavailable on this platform";
+    pub struct OAuthClient {
+        pub id: String,
+        pub secret: Option<String>,
+    }
     impl std::fmt::Debug for OAuthClient {
         fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.debug_struct("OAuthClient").field("id", &self.id).field("secret", &self.secret.as_ref().map(|_| "[REDACTED]")).finish()
+            formatter
+                .debug_struct("OAuthClient")
+                .field("id", &self.id)
+                .field("secret", &self.secret.as_ref().map(|_| "[REDACTED]"))
+                .finish()
         }
     }
-    pub(crate) async fn stored_manager(_endpoint: &str, auth_directory: &Path) -> Result<Option<AuthorizationManager>, McpError> {
+    pub(crate) async fn stored_manager(
+        _endpoint: &str,
+        auth_directory: &Path,
+    ) -> Result<Option<AuthorizationManager>, McpError> {
         match tokio::fs::symlink_metadata(auth_directory).await {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             _ => Err(McpError::Connection(CREDENTIAL_STORAGE_UNAVAILABLE.into())),
         }
     }
-    pub async fn sign_in(_endpoint: &str, _auth_directory: &Path, _client: Option<OAuthClient>, _open_url: impl FnOnce(&str) -> io::Result<bool> + Send + 'static) -> Result<(), McpError> {
+    pub async fn sign_in(
+        _endpoint: &str,
+        _auth_directory: &Path,
+        _client: Option<OAuthClient>,
+        _open_url: impl FnOnce(&str) -> io::Result<bool> + Send + 'static,
+    ) -> Result<(), McpError> {
         Err(McpError::SignIn(CREDENTIAL_STORAGE_UNAVAILABLE.into()))
     }
 }

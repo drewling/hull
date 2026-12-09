@@ -146,12 +146,21 @@ async fn reopening_voice_rechecks_a_folder_moved_outside_hull(test_cx: &mut gpui
         assert_eq!(view.read(cx).state, InstallState::NotInstalled);
         assert!(view.read(cx).task.is_none());
     });
-    assert!(labels(window).iter().any(|label| label == "Download voice model"));
-    assert_eq!(std::fs::read(retained.join("owned-by-user.txt")).unwrap(), b"keep");
+    assert!(
+        labels(window)
+            .iter()
+            .any(|label| label == "Download voice model")
+    );
+    assert_eq!(
+        std::fs::read(retained.join("owned-by-user.txt")).unwrap(),
+        b"keep"
+    );
 }
 
 #[gpui::test]
-async fn keyboard_cancel_restores_focus_after_the_installer_stops(test_cx: &mut gpui::TestAppContext) {
+async fn keyboard_cancel_restores_focus_after_the_installer_stops(
+    test_cx: &mut gpui::TestAppContext,
+) {
     let root = tempfile::tempdir().unwrap();
     let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
     let token = CancellationToken::new();
@@ -164,9 +173,11 @@ async fn keyboard_cancel_restores_focus_after_the_installer_stops(test_cx: &mut 
         window.draw(cx).clear(cx);
         window.focus_next(cx);
         window.draw(cx).clear(cx);
-        assert!(gpui_kit::base::test_support::snapshots(window).iter().any(|item| {
-            item.label() == Some("Cancel") && item.focused() == Some(true)
-        }));
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| { item.label() == Some("Cancel") && item.focused() == Some(true) })
+        );
     });
     window.simulate_keystrokes("enter");
     window.simulate_event(gpui::KeyUpEvent {
@@ -178,7 +189,9 @@ async fn keyboard_cancel_restores_focus_after_the_installer_stops(test_cx: &mut 
     });
     assert!(!labels(window).iter().any(|label| label == "Cancel"));
     window.update(|window, cx| {
-        view.update(cx, |view, cx| view.finish(&Ok(Err(VoiceError::Cancelled)), cx));
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::Cancelled)), cx)
+        });
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);

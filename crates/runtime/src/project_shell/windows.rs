@@ -53,6 +53,9 @@ mod tests {
             String::from_utf8(output.stdout).unwrap().trim(),
             "résumé & 'quoted'"
         );
-        assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), "fixture stderr");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap().trim(),
+            "fixture stderr"
+        );
     }
 }

@@ -532,7 +532,14 @@ pub(crate) fn launch_browser(url: &str) -> Result<bool, std::io::Error> {
     let url: Vec<u16> = url.encode_utf16().chain([0]).collect();
     // Ask Windows to open the URL with its registered HTTPS handler.
     let result = unsafe {
-        ShellExecuteW(std::ptr::null_mut(), null(), url.as_ptr(), null(), null(), SW_SHOWNORMAL)
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            null(),
+            url.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
     };
     // ShellExecuteW returns a value greater than 32 on success.
     Ok(result as usize > 32)

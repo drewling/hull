@@ -27,8 +27,8 @@ pub mod health;
 mod staging;
 mod supervisor;
 mod windows_launch;
-pub use supervisor::{SupervisedRestart, SupervisorScenario};
 pub use handoff::{FixtureHandoff, WINDOWS_UPDATE_FIXTURE_ENV};
+pub use supervisor::{SupervisedRestart, SupervisorScenario};
 
 const INSTALLED: &str = "installed";
 const STAGED: &str = "staged";

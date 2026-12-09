@@ -23,8 +23,8 @@ pub(crate) use decisions::{AnswerSubmissionError, InboxQuery};
 use hull_core::CreateWorkInput;
 use hull_core::ProjectListPage;
 use hull_core::{
-    AttemptId, Message, ProjectId, RunId, RunState, Scope, SeatId,
-    SeatView as RuntimeSeatView, TaskId,
+    AttemptId, Message, ProjectId, RunId, RunState, Scope, SeatId, SeatView as RuntimeSeatView,
+    TaskId,
 };
 #[cfg(test)]
 use hull_runtime::MAX_ACTIVE_READS;

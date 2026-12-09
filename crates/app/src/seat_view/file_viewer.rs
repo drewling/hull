@@ -350,20 +350,22 @@ impl SeatView {
                                 .flex_shrink_0()
                                 .disabled(matches!(viewer.content, FileContent::Loading))
                                 .tooltip("Reload file")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if this.active
-                                        && this.target == target
-                                        && this.file_viewer.as_ref().is_some_and(|viewer| {
-                                            viewer.path == path
-                                                && !matches!(
-                                                    viewer.content,
-                                                    FileContent::Browse | FileContent::Loading
-                                                )
-                                        })
-                                    {
-                                        this.request_file(path.clone(), window, cx);
-                                    }
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        if this.active
+                                            && this.target == target
+                                            && this.file_viewer.as_ref().is_some_and(|viewer| {
+                                                viewer.path == path
+                                                    && !matches!(
+                                                        viewer.content,
+                                                        FileContent::Browse | FileContent::Loading
+                                                    )
+                                            })
+                                        {
+                                            this.request_file(path.clone(), window, cx);
+                                        }
+                                    },
+                                )),
                             )
                         },
                     )

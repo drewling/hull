@@ -6,8 +6,8 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
     System::{
         Power::{
-            GetSystemPowerStatus, PowerClearRequest, PowerCreateRequest, PowerRequestSystemRequired,
-            PowerSetRequest, SYSTEM_POWER_STATUS,
+            GetSystemPowerStatus, PowerClearRequest, PowerCreateRequest,
+            PowerRequestSystemRequired, PowerSetRequest, SYSTEM_POWER_STATUS,
         },
         Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0},
     },
@@ -21,7 +21,10 @@ struct IdleSleepRequest(HANDLE);
 
 impl IdleSleepRequest {
     fn acquire() -> io::Result<Self> {
-        let mut reason: Vec<u16> = "Hull seats are working".encode_utf16().chain(Some(0)).collect();
+        let mut reason: Vec<u16> = "Hull seats are working"
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
         let context = REASON_CONTEXT {
             Version: 0,
             Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,

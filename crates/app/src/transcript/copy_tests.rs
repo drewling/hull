@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, ToolCall, ToolCallId, ToolOutcome,
-    ToolResult,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, ToolCall, ToolCallId,
+    ToolOutcome, ToolResult,
 };
 use hull_runtime::open_project_free_host_runtime;
 use std::time::Duration;
@@ -208,19 +208,34 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
     });
     let mut expected = result.clone();
     expected["original_url"] = "[URL redacted]".into();
-    expected["markdown"] = markdown.replace("fixture-only", "[credential redacted]").into();
+    expected["markdown"] = markdown
+        .replace("fixture-only", "[credential redacted]")
+        .into();
     let call = ToolCallId::new();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.rows = vec![
-                paired_row(run, 1, Role::Assistant, ContentBlock::ToolCall(
-                    ToolCall::new(call, "web_fetch", serde_json::json!({})).unwrap(),
-                )),
-                paired_row(run, 2, Role::Tool, ContentBlock::ToolResult(
-                    ToolResult::new(call, ToolOutcome::Success {
-                        content: vec![ContentBlock::Text { text: result.to_string() }],
-                    }),
-                )),
+                paired_row(
+                    run,
+                    1,
+                    Role::Assistant,
+                    ContentBlock::ToolCall(
+                        ToolCall::new(call, "web_fetch", serde_json::json!({})).unwrap(),
+                    ),
+                ),
+                paired_row(
+                    run,
+                    2,
+                    Role::Tool,
+                    ContentBlock::ToolResult(ToolResult::new(
+                        call,
+                        ToolOutcome::Success {
+                            content: vec![ContentBlock::Text {
+                                text: result.to_string(),
+                            }],
+                        },
+                    )),
+                ),
             ];
             view.list.reset(view.rows.len());
             cx.notify();
@@ -229,13 +244,22 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
-    let pair_copy_id = Box::leak(format!("transcript-tool-copy-{}-{call}", key.suffix()).into_boxed_str());
-    let copy_button = window.debug_bounds(pair_copy_id).expect("paired result has Copy");
+    let pair_copy_id =
+        Box::leak(format!("transcript-tool-copy-{}-{call}", key.suffix()).into_boxed_str());
+    let copy_button = window
+        .debug_bounds(pair_copy_id)
+        .expect("paired result has Copy");
     window.simulate_click(copy_button.center(), gpui::Modifiers::default());
     window.update(|_, cx| {
         let copy = cx.read_from_clipboard().unwrap().text().unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&copy).unwrap(), expected);
-        assert_eq!(view.read(cx).copied_target, Some(TranscriptCopyTarget::ToolResult { message: key, call }));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&copy).unwrap(),
+            expected
+        );
+        assert_eq!(
+            view.read(cx).copied_target,
+            Some(TranscriptCopyTarget::ToolResult { message: key, call })
+        );
         assert!(view.read(cx).expanded_tool_calls.is_empty());
     });
 }

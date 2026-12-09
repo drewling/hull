@@ -162,7 +162,12 @@ impl SettingsView {
                         .global_mut::<crate::voice_preferences::VoicePreferences>()
                         .set_keep_awake(checked)
                         .err()
-                        .map(|error| (None, format!("Could not save the keep-awake setting. {error}")));
+                        .map(|error| {
+                            (
+                                None,
+                                format!("Could not save the keep-awake setting. {error}"),
+                            )
+                        });
                     cx.notify();
                 })
                 .ok();

@@ -943,16 +943,26 @@ impl SeatView {
                     .update(cx, |view, cx| {
                         let target = view.target;
                         let change = match change {
-                            Some(RuntimeChange::Run(change)) if change.project == target.project
-                                && change.owner == target.seat => Some(change),
-                            Some(RuntimeChange::Data { project, decision: None }) if project == target.project => {
-                                view.transcript.update(cx, |transcript, cx| transcript.refresh_pending_notice(cx));
+                            Some(RuntimeChange::Run(change))
+                                if change.project == target.project
+                                    && change.owner == target.seat =>
+                            {
+                                Some(change)
+                            }
+                            Some(RuntimeChange::Data {
+                                project,
+                                decision: None,
+                            }) if project == target.project => {
+                                view.transcript.update(cx, |transcript, cx| {
+                                    transcript.refresh_pending_notice(cx)
+                                });
                                 return;
                             }
                             None => None,
                             _ => return,
                         };
-                        view.transcript.update(cx, |transcript, cx| transcript.refresh_pending_notice(cx));
+                        view.transcript
+                            .update(cx, |transcript, cx| transcript.refresh_pending_notice(cx));
                         view.refresh_transcript_for(target, cx);
                         view.refresh_run_state(cx);
                         if let Some(change) = change

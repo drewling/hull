@@ -1,6 +1,6 @@
 use super::{
-    ToolFileCardDetails, ToolResult, div, is_failure_or_denied, px, shell::ShellStatus, tool_call_status,
-    visible_tool_call_title,
+    ToolFileCardDetails, ToolResult, div, is_failure_or_denied, px, shell::ShellStatus,
+    tool_call_status, visible_tool_call_title,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;

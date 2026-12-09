@@ -112,7 +112,9 @@ async fn history_error_toast_retry_is_inert_after_seat_deactivation(
 }
 
 #[gpui::test]
-async fn system_messages_in_history_require_explicit_display_text(test_cx: &mut gpui::TestAppContext) {
+async fn system_messages_in_history_require_explicit_display_text(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -211,12 +213,12 @@ async fn system_messages_in_history_require_explicit_display_text(test_cx: &mut 
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !snapshots.iter().any(|item| item
-                .label()
-                .is_some_and(|label| label.contains("Internal system prompt")
-                    || label.contains("Internal notice content")))
-        );
+        assert!(!snapshots.iter().any(|item| {
+            item.label().is_some_and(|label| {
+                label.contains("Internal system prompt")
+                    || label.contains("Internal notice content")
+            })
+        }));
         assert!(
             !view
                 .read(cx)
