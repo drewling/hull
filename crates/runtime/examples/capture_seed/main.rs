@@ -84,6 +84,7 @@ const TRANSCRIPT: &[(Role, &str)] = &[
 const MARKDOWN_QUOTE_MESSAGE: &str = "> The original files stay in the project folder.";
 const BUSY_SEAT_SEND_MESSAGE: &str = "After this run finishes, review the current retry behavior.";
 
+const RELAYED_REPLY: &str = "Message from Reviewer on Hull:\n\nThe release notes are ready.\n\n**Changed:**\n- Tightened the intro\n- Fixed the links in `docs/notes.md`";
 const DELEGATION_REQUEST: &str = "Check the release notes for the alpha build and report any gaps.";
 
 const CODE_BLOCK_MESSAGE: &str = r#"```
@@ -1086,8 +1087,9 @@ fn seed_delegation_run(
             Role::Assistant,
             "Reviewer is checking the release notes now.",
         ),
-        text_message(Role::User, "The release notes are ready for review.")
-            .with_sender_label("Reviewer".to_owned()),
+        text_message(Role::User, RELAYED_REPLY)
+            .with_sender_label("Reviewer".to_owned())
+            .with_display_text(RELAYED_REPLY.to_owned()),
     ];
     for message in &messages {
         store.append_transcript(run, attempt, message)?;
