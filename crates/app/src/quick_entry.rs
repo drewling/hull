@@ -6,12 +6,12 @@ use std::{path::PathBuf, sync::Arc};
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding,
-    PathPromptOptions, Render, SharedString, Subscription, Task, Window,
+    PathPromptOptions, Pixels, Render, SharedString, Subscription, Task, Window,
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, actions, canvas, div,
     prelude::*, px, size,
 };
 use gpui_component::{
-    IndexPath, Sizable as _,
+    ElementExt as _, IndexPath, Sizable as _,
     input::{InputEvent, TextareaState},
     searchable_list::SearchableListItem,
     select::{Select, SelectEvent, SelectState},
@@ -37,7 +37,9 @@ const PANEL_WIDTH: f32 = 600.0;
 /// The panel's height before its first layout; it then fits its content.
 const INITIAL_HEIGHT: f32 = 220.0;
 const PICKER_WIDTH: f32 = 200.0;
-const PICKER_MENU_MAX_HEIGHT: f32 = 160.0;
+/// Space the shared dropdown adds around its list: the gap under the trigger, the window margin,
+/// and the menu's padding and border.
+const PICKER_MENU_CLEARANCE: f32 = 6.0 + 8.0 + 2.0 * (4.0 + 1.0);
 const QUOTE_MAX_HEIGHT: f32 = 120.0;
 
 /// What the Services menu handed over.
@@ -123,8 +125,18 @@ fn open(request: QuickEntryRequest, cx: &mut App) {
 #[derive(Clone, Debug, PartialEq)]
 struct Destination {
     name: SharedString,
-    /// `None` is Hull itself.
+    /// `None` is Hull chat.
     project: Option<ProjectId>,
+}
+
+impl Destination {
+    /// Named apart from projects, one of which may well be called Hull.
+    fn hull_chat() -> Self {
+        Self {
+            name: "Hull chat".into(),
+            project: None,
+        }
+    }
 }
 
 impl SearchableListItem for Destination {
@@ -182,6 +194,8 @@ struct QuickEntry {
     sending: Option<Task<()>>,
     error: Option<String>,
     focus: FocusHandle,
+    /// Where the picker's menu starts, so its height stops at the panel's bottom edge.
+    menu_top: Pixels,
     _subscriptions: [Subscription; 3],
 }
 
@@ -192,12 +206,14 @@ impl QuickEntry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let hull = Destination {
-            name: "Hull".into(),
-            project: None,
-        };
-        let destinations =
-            cx.new(|cx| SelectState::new(vec![hull], Some(IndexPath::default()), window, cx));
+        let destinations = cx.new(|cx| {
+            SelectState::new(
+                vec![Destination::hull_chat()],
+                Some(IndexPath::default()),
+                window,
+                cx,
+            )
+        });
         let editor = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("Message Hull…")
@@ -248,6 +264,7 @@ impl QuickEntry {
             sending: None,
             error: None,
             focus: cx.focus_handle(),
+            menu_top: px(0.),
             _subscriptions: subscriptions,
         };
         entry.load_projects(window, cx);
@@ -270,20 +287,17 @@ impl QuickEntry {
                 .await;
             cx.update_window(window_handle, |_, window, cx| match page {
                 Ok(page) => {
-                    let items = std::iter::once(Destination {
-                        name: "Hull".into(),
-                        project: None,
-                    })
-                    .chain(
-                        page.projects
-                            .into_iter()
-                            .filter(|project| project.archived_at.is_none())
-                            .map(|project| Destination {
-                                name: project.name.into(),
-                                project: Some(project.id),
-                            }),
-                    )
-                    .collect();
+                    let items = std::iter::once(Destination::hull_chat())
+                        .chain(
+                            page.projects
+                                .into_iter()
+                                .filter(|project| project.archived_at.is_none())
+                                .map(|project| Destination {
+                                    name: project.name.into(),
+                                    project: Some(project.id),
+                                }),
+                        )
+                        .collect();
                     destinations.update(cx, |select, cx| {
                         select.set_items(items, window, cx);
                         select.set_selected_index(Some(IndexPath::default()), window, cx);
@@ -446,9 +460,13 @@ impl QuickEntry {
     }
 
     fn sync_composer(&mut self, cx: &mut Context<Self>) {
-        let name = self
-            .destination(cx)
-            .map_or_else(|| "Hull".into(), |destination| destination.name);
+        let name = match self.destination(cx) {
+            Some(Destination {
+                name,
+                project: Some(_),
+            }) => name,
+            _ => "Hull".into(),
+        };
         let status = ComposerStatus {
             input_label: format!("Message {name}"),
             attachments: self.attachments.clone(),
@@ -486,8 +504,11 @@ impl Focusable for QuickEntry {
 }
 
 impl Render for QuickEntry {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
+        // The panel window clips anything past its edge, so the menu scrolls inside it instead.
+        let menu_max_h = (window.viewport_size().height - self.menu_top).max(px(0.));
+        let entity = cx.entity();
         let header = div()
             .flex()
             .items_center()
@@ -498,13 +519,26 @@ impl Render for QuickEntry {
                     .text_color(theme.text_muted)
                     .child("Send to"),
             )
+            // Size the box around the Select: it sizes and aligns its menu to that box.
             .child(
-                Select::new(&self.destinations)
-                    .id("quick-entry-destination")
-                    .accessibility_label("Send to")
-                    .small()
+                div()
                     .w(px(PICKER_WIDTH))
-                    .menu_max_h(px(PICKER_MENU_MAX_HEIGHT)),
+                    .child(
+                        Select::new(&self.destinations)
+                            .id("quick-entry-destination")
+                            .accessibility_label("Send to")
+                            .small()
+                            .menu_max_h(menu_max_h),
+                    )
+                    .on_prepaint(move |bounds, _, cx| {
+                        let top = bounds.bottom() + px(PICKER_MENU_CLEARANCE);
+                        entity.update(cx, |entry, cx| {
+                            if entry.menu_top != top {
+                                entry.menu_top = top;
+                                cx.notify();
+                            }
+                        });
+                    }),
             )
             .child(
                 div()
