@@ -47,7 +47,7 @@ pub(crate) fn schema() -> ToolSchema {
         TOOL_NAME,
         serde_json::json!({
             "type": "object",
-            "description": "List and manage the MCP servers Hull shares with every agent (the same list as Settings > MCP). `list` returns each server's name, transport, enabled flag, connection status and revision; configured values are never shown. `add` saves a new stdio server (command, args, env, optional cwd) or HTTP server (url, headers) and connects it; its tools then become available to every agent through code_mode. `set_enabled` and `remove` need the revision from the latest `list`. Tool arguments are kept in the transcript: stdio servers already inherit the user's login-shell environment, so do not copy secrets into env; ${VAR} references are not expanded and are rejected. An HTTP server whose status is needs_sign_in must be signed in from Settings > MCP.",
+            "description": "List and manage the MCP servers Hull shares with every agent (the same list as Settings > MCP). `list` returns each server's name, transport, enabled flag, connection status and revision; configured values are never shown. `add` saves a new stdio server (command, args, env, optional cwd) or HTTP server (url, headers) and connects it; its tools then become available to every agent through code_mode. `set_enabled` and `remove` need the revision from the latest `list`. Tool arguments are kept in the transcript: stdio servers already inherit the user's login-shell environment, so do not copy secrets into env; ${VAR} references are not expanded and are rejected. Status `tools_listed` means Hull reached the server and read its tool list, not that its tools are authorized: some servers list tools without sign-in, so call one of its tools to confirm access. An HTTP server whose status is needs_sign_in must be signed in from Settings > MCP.",
             "properties": {
                 "action": {"type": "string", "enum": ["list", "add", "set_enabled", "remove"]},
                 "name": text("Server name. Required except for list."),
@@ -178,7 +178,7 @@ fn summary_json(server: &HostMcpSummary) -> serde_json::Value {
         "enabled": server.enabled,
         "status": match server.status {
             HostMcpRecordedStatus::NotObserved => "not_connected",
-            HostMcpRecordedStatus::Registered => "connected",
+            HostMcpRecordedStatus::Registered => "tools_listed",
             HostMcpRecordedStatus::Skipped => "failed",
             HostMcpRecordedStatus::NeedsSignIn => "needs_sign_in",
         },

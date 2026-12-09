@@ -16,6 +16,7 @@ pub(super) fn seat_listing_schema() -> hull_core::ToolSchema {
         "project.list_seats",
         serde_json::json!({
             "type": "object",
+            "description": "List a project's seats (ID, name, role, pod) and the seat_models available for new seats.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "cursor": {
@@ -76,6 +77,7 @@ pub(super) fn rename_seat_schema() -> hull_core::ToolSchema {
         "project.rename_seat",
         serde_json::json!({
             "type": "object",
+            "description": "Rename a seat in a project.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
                 "seat": {"type": "string"},
@@ -108,6 +110,7 @@ pub(super) fn create_slice_schema() -> hull_core::ToolSchema {
         "project.create_slice",
         serde_json::json!({
             "type": "object",
+            "description": "Add a named slice of work to an existing mission.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "mission_id": {"type": "string", "description": "ID of an existing mission in the current project."},
@@ -124,6 +127,7 @@ pub(super) fn create_mission_schema() -> hull_core::ToolSchema {
         "project.create_mission",
         serde_json::json!({
             "type": "object",
+            "description": "Create a mission: a named project goal with an optional done condition.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "name": {"type": "string", "minLength": 1},
@@ -141,6 +145,7 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
         "project.create_seat",
         serde_json::json!({
             "type": "object",
+            "description": "Add a seat to a project's team with a role, model and first instructions.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "name": {"type": "string"},
@@ -484,6 +489,7 @@ pub(crate) fn project_set_seat_pod_schema() -> hull_core::ToolSchema {
         "project.set_seat_pod",
         serde_json::json!({
             "type": "object",
+            "description": "Move a seat into a pod, or pass null to leave it ungrouped.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "seat": {"type": "string"},
@@ -500,6 +506,7 @@ pub(crate) fn project_rename_pod_schema() -> hull_core::ToolSchema {
         "project.rename_pod",
         serde_json::json!({
             "type": "object",
+            "description": "Rename a pod in a project.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "pod": {"type": "string"},
@@ -516,6 +523,7 @@ pub(crate) fn project_list_missions_schema() -> hull_core::ToolSchema {
         "project.list_missions",
         serde_json::json!({
             "type": "object",
+            "description": "List a project's missions and their slices.",
             "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}},
             "required": [],
             "additionalProperties": false
@@ -528,6 +536,7 @@ pub(crate) fn project_update_lead_seat_instructions_schema() -> hull_core::ToolS
         "project.update_lead_seat_instructions",
         serde_json::json!({
             "type": "object",
+            "description": "Replace your own portable seat instruction file.",
             "properties": {
                 "instructions": {"type": "string", "description": "Replacement text for the invoking seat's existing portable instruction file."}
             },
@@ -542,6 +551,7 @@ pub(crate) fn project_set_working_directory_schema() -> hull_core::ToolSchema {
         "project.set_working_directory",
         serde_json::json!({
             "type": "object",
+            "description": "Set the folder your shell and file tools start from, relative to the project root.",
             "properties": {
                 "path": {"type": ["string", "null"], "description": "Project-relative directory. Use null to return to the project root."}
             },
@@ -556,6 +566,7 @@ pub(crate) fn project_create_routine_schema() -> hull_core::ToolSchema {
         "project.create_routine",
         serde_json::json!({
             "type": "object",
+            "description": "Schedule a one-off or repeating instruction for a project target.",
             "properties": {
                 "title": {"type": "string"},
                 "instruction": {"type": "string"},
@@ -598,6 +609,7 @@ pub(crate) fn project_create_own_routine_schema() -> hull_core::ToolSchema {
         "project.create_own_routine",
         serde_json::json!({
             "type": "object",
+            "description": "Schedule a one-off instruction to yourself at a set time.",
             "properties": {
                 "title": {"type": "string"},
                 "instruction": {"type": "string"},
@@ -617,6 +629,7 @@ pub(crate) fn project_list_own_routines_schema() -> hull_core::ToolSchema {
         "project.list_own_routines",
         serde_json::json!({
             "type": "object",
+            "description": "List the routines that target your seat.",
             "properties": {
                 "offset": {
                     "type": "integer",
@@ -634,6 +647,7 @@ pub(crate) fn project_cancel_own_routine_schema() -> hull_core::ToolSchema {
         "project.cancel_own_routine",
         serde_json::json!({
             "type": "object",
+            "description": "Cancel a routine that targets your seat.",
             "properties": {
                 "routine_id": {
                     "type": "string",

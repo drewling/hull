@@ -103,6 +103,7 @@ struct TodoTool {
 pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
+        "description": "Read or replace a seat's ordered work plan.",
         "properties": {
             "action": {"type": "string", "enum": ["read", "replace"]},
             "seat_id": {"type": "string", "description": "Target seat UUID; omit to use your own plan."},
