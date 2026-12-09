@@ -1,8 +1,9 @@
 //! One-shot CLI pipe execution, foreground lifecycle, and output formatting.
 
 use super::{
-    CliError, Path, ProjectId, ROSTER_LIMIT, RunId, Runtime, SeatId, ShutdownMode, json_error,
-    parse_id, send, transcript,
+    CliError, Path, ProjectId, ROSTER_LIMIT, Runtime, SeatId, ShutdownMode, json_error,
+    seat_send::{SeatTurnRequest, send_message},
+    transcript,
 };
 use hull_core::UsageTotals;
 use serde_json::{Value, json};
@@ -83,27 +84,21 @@ pub async fn run_pipe_prompt(
         })
         .await?;
     let before_usage = pipe_seat_usage(runtime, project, seat).await?;
-    let command = super::CliCommand::SeatSend {
-        seat: seat.to_string(),
-        text: prompt.to_owned(),
-        route: None,
-        effort: None,
-        max_output_tokens: None,
-    };
-    let submitted = Box::pin(send(
+    let run = Box::pin(send_message(
         runtime,
         project,
         artifact_root,
-        &command,
+        &SeatTurnRequest {
+            seat,
+            text: prompt,
+            route: None,
+            effort: None,
+            max_output_tokens: None,
+        },
         cancellation,
     ))
-    .await?;
-    let run = parse_id::<RunId>(
-        submitted["run"]
-            .as_str()
-            .ok_or_else(|| CliError("pipe run did not return a run ID".into()))?,
-        "run",
-    )?;
+    .await?
+    .run;
     let (answer, assistant_messages, _) =
         transcript::pipe_assistant_transcript(runtime, project, run).await?;
     let after_usage = pipe_seat_usage(runtime, project, seat).await?;
