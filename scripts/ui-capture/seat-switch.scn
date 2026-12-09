@@ -1,0 +1,15 @@
+# Use 1280x800. Switches between two visible seats and captures the frames right after each click.
+sleep:1500
+click:85,187
+sleep:600
+shot seat-a
+click:85,217
+shot seat-b-0
+sleep:60
+shot seat-b-1
+sleep:600
+shot seat-b-2
+click:85,187
+shot seat-a-0
+sleep:60
+shot seat-a-1

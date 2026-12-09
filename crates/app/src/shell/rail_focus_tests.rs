@@ -544,3 +544,45 @@ async fn with_reduce_motion_a_new_seat_appears_at_full_height(cx: &mut gpui::Tes
     relist_seats(&shell, window, seats.clone(), project);
     assert_eq!(seat_row_height(window, seats.len() - 1), settled);
 }
+
+#[gpui::test]
+async fn clicking_a_seat_leaves_the_roster_where_it_is(cx: &mut gpui::TestAppContext) {
+    let (shell, window, _shell_root, _root, _host) = long_roster_window(cx).await;
+    // Keyboard focus took the list to seat 29; the mouse then takes over.
+    prepare_sidebar(&shell, window, false, 40, Some(29));
+    draw(window);
+    window.update(|window, cx| {
+        let wheel = gpui::ScrollEvent {
+            position: gpui::point(px(100.), px(300.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(14.))),
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::InputEvent::to_platform_input(wheel), cx);
+    });
+    draw(window);
+    let list = window.debug_bounds("sidebar-list").expect("scrolling list");
+    // A seat cut off by the bottom edge is the one a reveal request would move.
+    let (target, row) = (0..41)
+        .find_map(|seat| {
+            let selector: &'static str = Box::leak(format!("sidebar-seat-{seat}").into_boxed_str());
+            let row = window.debug_bounds(selector)?;
+            (row.top() < list.bottom() - px(8.) && row.bottom() > list.bottom())
+                .then_some((seat, row))
+        })
+        .expect("a seat is cut off by the bottom edge");
+    let point = gpui::point(row.center().x, (row.top() + list.bottom()) / 2.);
+    window.simulate_click(point, gpui::Modifiers::default());
+    window.run_until_parked();
+    draw(window);
+    assert_eq!(
+        window.update(|_, cx| shell.read(cx).selected_index),
+        Some(target),
+        "the click selected the seat"
+    );
+    let selector: &'static str = Box::leak(format!("sidebar-seat-{target}").into_boxed_str());
+    assert_eq!(
+        window.debug_bounds(selector).expect("seat row").top(),
+        row.top(),
+        "clicking a seat must not scroll the roster"
+    );
+}
