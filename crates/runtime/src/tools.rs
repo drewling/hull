@@ -76,12 +76,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_list_seats(project));
     tools.push(ToolRegistration::project_list_active_work(project));
     tools.push(ToolRegistration::project_read_task_result(project));
-    tools.extend(project_scoped_tool_registrations(project));
-    tools
-}
-
-pub(crate) fn project_scoped_tool_registrations(project: ProjectId) -> [ToolRegistration; 12] {
-    [
+    tools.extend([
         ToolRegistration::project_cancel_own_routine(project),
         ToolRegistration::project_cancel_work(project),
         ToolRegistration::project_complete_work(project),
@@ -94,7 +89,52 @@ pub(crate) fn project_scoped_tool_registrations(project: ProjectId) -> [ToolRegi
         ToolRegistration::project_set_seat_pod(project),
         ToolRegistration::project_set_working_directory(project),
         ToolRegistration::project_update_lead_seat_instructions(project),
+    ]);
+    tools
+}
+
+/// Project tools a call can aim at another project by naming it with `project_id`. Hull chat
+/// offers them for any project; dispatch runs the target project's own registration.
+pub(crate) fn targetable_tool_schemas() -> [ToolSchema; 11] {
+    [
+        project_shell_schema(),
+        project::project_file_read_schema(),
+        project::project_file_write_schema(),
+        project::project_edit_schema(),
+        project::project_apply_patch_schema(),
+        project::project_claim_file_schema(),
+        project::project_grep_schema(),
+        project::project_glob_schema(),
+        project::project_list_missions_schema(),
+        project::project_rename_pod_schema(),
+        project::project_set_seat_pod_schema(),
     ]
+}
+
+/// Project tools that run only in a project seat's own run. Hull chat is offered them too, so
+/// Hull chat and every seat share one catalog, and there they report that a project is required.
+pub(crate) fn project_run_tool_schemas() -> [ToolSchema; 9] {
+    [
+        project::project_cancel_own_routine_schema(),
+        work_outcome::project_cancel_work_schema(),
+        work_outcome::project_complete_work_schema(),
+        project::project_create_own_routine_schema(),
+        project::project_create_routine_schema(),
+        project::project_list_own_routines_schema(),
+        project::work_outcome::project_read_work_outcome_schema(),
+        project::project_set_working_directory_schema(),
+        project::project_update_lead_seat_instructions_schema(),
+    ]
+}
+
+/// Names an MCP server may not use because a Hull tool owns them in some scope.
+pub(crate) fn reserved_tool_name(name: &str) -> bool {
+    name.starts_with("project.")
+        || matches!(name, "github_skill_install" | "todo")
+        || host::tool_schemas()
+            .iter()
+            .chain(&targetable_tool_schemas())
+            .any(|schema| schema.name == name)
 }
 
 impl crate::Runtime {
@@ -107,36 +147,16 @@ impl crate::Runtime {
                 false
             }
         };
-        let runtime = self.clone();
-        self.blocking_call(move || Ok(runtime.collect_builtin_tool_names(skill_install_enabled)))
-            .await
-    }
-
-    fn collect_builtin_tool_names(&self, skill_install_enabled: bool) -> Vec<String> {
-        let project = ProjectId::new();
-        let path = Path::new(".");
-        let mut names = host::tool_schemas()
+        // Hull chat is offered every built-in tool, including those that need a project.
+        Ok(self
+            .scope_tools(None)?
             .into_iter()
-            .map(|schema| schema.name)
-            .collect::<Vec<_>>();
-        names.extend(
-            host_tool_registrations_with_user_root(project, path, path, None, [None, None])
-                .into_iter()
-                .map(|tool| tool.schema().name.clone()),
-        );
-        names.extend(
-            self.inner
-                .tools
-                .values()
-                .filter(|tool| matches!(tool.schema().name.as_str(), "project.ask_user" | "todo"))
-                .map(|tool| tool.schema().name.clone()),
-        );
-        if skill_install_enabled {
-            names.push(skill_install::schema().name);
-        }
-        names.sort();
-        names.dedup();
-        names
+            .filter(|(name, tool)| {
+                !matches!(tool.backend, ToolBackend::Mcp { .. })
+                    && (skill_install_enabled || name != "github_skill_install")
+            })
+            .map(|(name, _)| name)
+            .collect())
     }
 }
 
@@ -1415,6 +1435,10 @@ pub(crate) enum ToolBackend {
         session: Arc<McpSession>,
         catalog_revision: ContentHash,
     },
+    /// A Hull lead tool that `tools::host` validates and runs itself.
+    Lead,
+    /// A project tool offered in Hull chat that needs a project seat run.
+    ProjectRequired,
 }
 
 const MAX_PROCESS_OUTPUT_BYTES: usize = 64 * 1024;
@@ -1436,6 +1460,23 @@ impl ToolRegistration {
         match &self.backend {
             ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => tool.project_scope(),
             ToolBackend::Mcp { project, .. } => *project,
+            ToolBackend::Lead | ToolBackend::ProjectRequired => None,
+        }
+    }
+
+    pub(crate) fn lead(schema: ToolSchema) -> Self {
+        Self {
+            backend: ToolBackend::Lead,
+            skill_user_root: None,
+            schema,
+        }
+    }
+
+    pub(crate) fn project_required(schema: ToolSchema) -> Self {
+        Self {
+            backend: ToolBackend::ProjectRequired,
+            skill_user_root: None,
+            schema,
         }
     }
 
@@ -1492,37 +1533,7 @@ impl ToolRegistration {
     /// argument restrictions of [`Self::bounded_process`].
     #[must_use]
     pub fn project_shell(project: ProjectId) -> Self {
-        let schema = schema(
-            "shell",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                    "action": {
-                        "type": "string",
-                        "enum": ["run", "start", "read", "cancel"],
-                        "description": "run waits for completion and returns an output page; start returns a task_id immediately and may report queued. If has_more is true, use read with the task_id and after_offset set to next_offset. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends, unless the command was started with wake_on_exit; storage errors mean output is incomplete and the command is not retried."
-                    },
-                    "command": {"type": "string"},
-                    "wake_on_exit": {
-                        "type": "boolean",
-                        "description": "With start only: keep the command running after this run ends and, when it exits, deliver its task_id and exit status to you once as a new message, starting a turn if you are idle. Output stays readable with read for an hour. Stopping the command with cancel cancels the wake. Use it to end your turn instead of polling a long build, or start `sleep N` with it as a timer that wakes you after N seconds."
-                    },
-                    "timeout_seconds": {
-                        "type": "integer",
-                        "description": "Optional positive whole-command deadline in seconds. Omit to run until completion or cancellation. No Hull-defined upper cap; platform timer range applies."
-                    },
-                    "task_id": {
-                        "type": "string",
-                        "description": "Use the task_id returned by run or start with read or cancel, including while its status is queued."
-                    },
-                    "after_offset": {"type": "integer", "description": "Byte cursor from the previous read; omit for the beginning."},
-                    "max_bytes": {"type": "integer", "description": "Maximum output bytes per page, up to 65536 (a UTF-8 character may exceed a tiny page)."}
-                },
-                "required": [],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_shell_schema();
         Self::new(Arc::new(ShellTool { project, schema }))
     }
 
@@ -1659,4 +1670,38 @@ fn schema(name: &str, schema: serde_json::Value) -> ToolSchema {
         schema,
         schema_hash,
     }
+}
+
+pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
+    schema(
+        "shell",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "action": {
+                    "type": "string",
+                    "enum": ["run", "start", "read", "cancel"],
+                    "description": "run waits for completion and returns an output page; start returns a task_id immediately and may report queued. If has_more is true, use read with the task_id and after_offset set to next_offset. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends, unless the command was started with wake_on_exit; storage errors mean output is incomplete and the command is not retried."
+                },
+                "command": {"type": "string"},
+                "wake_on_exit": {
+                    "type": "boolean",
+                    "description": "With start only: keep the command running after this run ends and, when it exits, deliver its task_id and exit status to you once as a new message, starting a turn if you are idle. Output stays readable with read for an hour. Stopping the command with cancel cancels the wake. Use it to end your turn instead of polling a long build, or start `sleep N` with it as a timer that wakes you after N seconds."
+                },
+                "timeout_seconds": {
+                    "type": "integer",
+                    "description": "Optional positive whole-command deadline in seconds. Omit to run until completion or cancellation. No Hull-defined upper cap; platform timer range applies."
+                },
+                "task_id": {
+                    "type": "string",
+                    "description": "Use the task_id returned by run or start with read or cancel, including while its status is queued."
+                },
+                "after_offset": {"type": "integer", "description": "Byte cursor from the previous read; omit for the beginning."},
+                "max_bytes": {"type": "integer", "description": "Maximum output bytes per page, up to 65536 (a UTF-8 character may exceed a tiny page)."}
+            },
+            "required": [],
+            "additionalProperties": false
+        }),
+    )
 }

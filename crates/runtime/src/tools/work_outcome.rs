@@ -10,32 +10,7 @@ impl ToolRegistration {
     /// Registers explicit completion of the active work item with a durable result.
     #[must_use]
     pub fn project_complete_work(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.complete_work",
-            serde_json::json!({
-                "type": "object",
-                "description": "Declare the outcome of this task and close its final active assignment. If you owe a result to the delegating seat, send it with send_message before calling this tool. After successful completion no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
-                "properties": {
-                    "result": {"type": "string", "description": "A nonblank account of what this work produced or established."},
-                    "evidence": {
-                        "type": "array",
-                        "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "path": {"type": "string"},
-                                "content_hash": {"type": "string"},
-                                "media_type": {"type": ["string", "null"]}
-                            },
-                            "required": ["path", "content_hash", "media_type"],
-                            "additionalProperties": false
-                        }
-                    }
-                },
-                "required": ["result"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_complete_work_schema();
         Self::new(std::sync::Arc::new(super::CompleteWorkTool {
             project,
             schema,
@@ -45,32 +20,7 @@ impl ToolRegistration {
     /// Registers a durable cancellation declaration for the whole active work item.
     #[must_use]
     pub fn project_cancel_work(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.cancel_work",
-            serde_json::json!({
-                "type": "object",
-                "description": "Record cancellation of this entire task as its durable work outcome. This does not stop the current run or close an individual assignment.",
-                "properties": {
-                    "reason": {"type": "string", "description": "A nonblank reason the whole task was canceled."},
-                    "evidence": {
-                        "type": "array",
-                        "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "path": {"type": "string"},
-                                "content_hash": {"type": "string"},
-                                "media_type": {"type": ["string", "null"]}
-                            },
-                            "required": ["path", "content_hash", "media_type"],
-                            "additionalProperties": false
-                        }
-                    }
-                },
-                "required": ["reason"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_cancel_work_schema();
         Self::new(std::sync::Arc::new(super::CancelWorkTool {
             project,
             schema,
@@ -384,4 +334,62 @@ fn work_command_failure(error: RuntimeError, kind: WorkOutcomeKind) -> ToolOutco
         }
         _ => kind.failed(),
     }
+}
+
+pub(crate) fn project_complete_work_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.complete_work",
+        serde_json::json!({
+            "type": "object",
+            "description": "Declare the outcome of this task and close its final active assignment. If you owe a result to the delegating seat, send it with send_message before calling this tool. After successful completion no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
+            "properties": {
+                "result": {"type": "string", "description": "A nonblank account of what this work produced or established."},
+                "evidence": {
+                    "type": "array",
+                    "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "content_hash": {"type": "string"},
+                            "media_type": {"type": ["string", "null"]}
+                        },
+                        "required": ["path", "content_hash", "media_type"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["result"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_cancel_work_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.cancel_work",
+        serde_json::json!({
+            "type": "object",
+            "description": "Record cancellation of this entire task as its durable work outcome. This does not stop the current run or close an individual assignment.",
+            "properties": {
+                "reason": {"type": "string", "description": "A nonblank reason the whole task was canceled."},
+                "evidence": {
+                    "type": "array",
+                    "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "content_hash": {"type": "string"},
+                            "media_type": {"type": ["string", "null"]}
+                        },
+                        "required": ["path", "content_hash", "media_type"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["reason"],
+            "additionalProperties": false
+        }),
+    )
 }

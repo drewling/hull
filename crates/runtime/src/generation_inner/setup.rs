@@ -62,62 +62,7 @@ pub(super) async fn prepare(
 pub(super) async fn prepare_tool_schemas(
     runtime: &Runtime,
     project: Option<ProjectId>,
-    dispatch_ready: bool,
 ) -> Result<(Vec<ToolSchema>, Vec<String>), RuntimeError> {
-    let schemas = all_tool_schemas(runtime, project, dispatch_ready).await?;
-    let mut mcp_names = std::collections::HashSet::new();
-    // Keyed by text: servers run by one program share their guidance.
-    // Sorted, because tool registrations come from hash maps and any order change rewrites the
-    // provider's cached prefix.
-    let mut instructions =
-        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
-    let mut note = |tool: &crate::ToolRegistration| {
-        if let crate::ToolBackend::Mcp { session, .. } = &tool.backend {
-            mcp_names.insert(tool.schema().name.clone());
-            if let Some(text) = session.instructions() {
-                instructions
-                    .entry(text.to_owned())
-                    .or_default()
-                    .insert(session.key().server().to_owned());
-            }
-        }
-    };
-    runtime
-        .inner
-        .host_mcp
-        .read()
-        .map_err(|_| RuntimeError::StoreWorkerFailed)?
-        .tools
-        .values()
-        .for_each(&mut note);
-    runtime
-        .inner
-        .tools
-        .iter()
-        .filter(|((scope, _), _)| scope.is_none() || *scope == project)
-        .for_each(|(_, tool)| note(tool));
-    if let (Some(project), Ok(contexts)) = (project, runtime.inner.project_host_contexts.read())
-        && let Some(context) = contexts.get(&project)
-    {
-        context.tools.values().for_each(&mut note);
-    }
-    let (code_only, mut direct): (Vec<_>, Vec<_>) = schemas
-        .into_iter()
-        .partition(|schema| mcp_names.contains(&schema.name));
-    if let Some(code_mode) = direct.iter_mut().find(|schema| schema.name == "code_mode") {
-        *code_mode = crate::tools::code_mode::schema(&code_only, &instructions);
-    }
-    Ok((
-        direct,
-        code_only.into_iter().map(|schema| schema.name).collect(),
-    ))
-}
-
-async fn all_tool_schemas(
-    runtime: &Runtime,
-    project: Option<ProjectId>,
-    dispatch_ready: bool,
-) -> Result<Vec<ToolSchema>, RuntimeError> {
     let github_skill_install_enabled = match runtime.github_skill_agent_install_enabled().await {
         Ok(enabled) => enabled,
         Err(error) => {
@@ -125,112 +70,36 @@ async fn all_tool_schemas(
             false
         }
     };
-    let Some(project) = project else {
-        let mut schemas = crate::tools::host::tool_schemas();
-        schemas.extend(
-            crate::tools::project_scoped_tool_registrations(ProjectId::new())
-                .into_iter()
-                .map(|tool| tool.schema().clone()),
-        );
-        for name in ["project.ask_user", "todo"] {
-            if let Some(tool) = runtime.inner.tools.get(&(None, name.to_owned())) {
-                schemas.push(tool.schema().clone());
+    let mut tools = runtime.scope_tools(project)?;
+    if !github_skill_install_enabled {
+        tools.remove("github_skill_install");
+    }
+    // Keyed by text: servers run by one program share their guidance. Sorted, so the tool list
+    // and the provider's cached prefix stay the same across restarts.
+    let mut instructions =
+        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+    let mut code_only = Vec::new();
+    let mut direct = Vec::new();
+    for tool in tools.into_values() {
+        if let crate::ToolBackend::Mcp { session, .. } = &tool.backend {
+            if let Some(text) = session.instructions() {
+                instructions
+                    .entry(text.to_owned())
+                    .or_default()
+                    .insert(session.key().server().to_owned());
             }
-        }
-        if let Some(tool) = runtime.inner.tools.get(&(None, "skill".to_owned()))
-            && tool.skill_user_root.is_some()
-            && tool.project_scope().is_none()
-        {
-            schemas.push(tool.schema().clone());
-        }
-        let host_mcp = runtime
-            .inner
-            .host_mcp
-            .read()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        schemas.extend(host_mcp.tools.values().map(|tool| tool.schema().clone()));
-        for name in ["web_search", "web_fetch"] {
-            if let Some(tool) = runtime.inner.tools.get(&(None, name.to_owned()))
-                && matches!(tool.backend, crate::ToolBackend::BuiltinWeb(_))
-            {
-                schemas.push(tool.schema().clone());
-            }
-        }
-        if github_skill_install_enabled {
-            schemas.push(crate::tools::skill_install::schema());
-        }
-        schemas.sort_by(|left, right| left.name.cmp(&right.name));
-        return Ok(schemas);
-    };
-    let project_has_skill = runtime
-        .inner
-        .project_host_contexts
-        .read()
-        .is_ok_and(|contexts| {
-            contexts.get(&project).is_some_and(|context| {
-                context
-                    .tools
-                    .get("skill")
-                    .is_some_and(|tool| tool.skill_user_root.is_some())
-            })
-        });
-    let mut tool_schemas = runtime
-        .inner
-        .tools
-        .iter()
-        .filter(|((tool_project, _), _)| tool_project.is_none() || *tool_project == Some(project))
-        .filter(|(_, registration)| !(project_has_skill && registration.skill_user_root.is_some()))
-        .map(|(_, registration)| registration)
-        .map(|registration| registration.schema().clone())
-        .collect::<Vec<_>>();
-    {
-        let host_mcp = runtime
-            .inner
-            .host_mcp
-            .read()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        tool_schemas.extend(host_mcp.tools.values().map(|tool| tool.schema().clone()));
-    }
-    if let Ok(contexts) = runtime.inner.project_host_contexts.read()
-        && let Some(context) = contexts.get(&project)
-    {
-        tool_schemas.extend(
-            context
-                .tools
-                .values()
-                .filter(|registration| {
-                    let crate::ToolBackend::BuiltinWeb(project) = &registration.backend else {
-                        return true;
-                    };
-                    !runtime.inner.tools.get(&(None, registration.schema().name.clone())).is_some_and(|global| {
-                        matches!(&global.backend, crate::ToolBackend::BuiltinWeb(host) if std::sync::Arc::ptr_eq(host, project))
-                    })
-                })
-                .map(|registration| registration.schema().clone()),
-        );
-    }
-    for schema in crate::tools::host::tool_schemas()
-        .into_iter()
-        .filter(|schema| schema.name != "send_message")
-    {
-        if !tool_schemas
-            .iter()
-            .any(|existing| existing.name == schema.name)
-        {
-            tool_schemas.push(schema);
+            code_only.push(tool.schema().clone());
+        } else {
+            direct.push(tool.schema().clone());
         }
     }
-    if github_skill_install_enabled {
-        tool_schemas.push(crate::tools::skill_install::schema());
+    if let Some(code_mode) = direct.iter_mut().find(|schema| schema.name == "code_mode") {
+        *code_mode = crate::tools::code_mode::schema(&code_only, &instructions);
     }
-    if dispatch_ready
-        && !tool_schemas.iter().any(|schema| schema.name == "skill")
-        && let Some(registration) = runtime.project_skill_registration(project).await
-    {
-        tool_schemas.push(registration.schema().clone());
-    }
-    tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
-    Ok(tool_schemas)
+    Ok((
+        direct,
+        code_only.into_iter().map(|schema| schema.name).collect(),
+    ))
 }
 
 #[cfg(test)]
@@ -255,7 +124,7 @@ mod tests {
         let project = ProjectId::new();
 
         for scope in [None, Some(project)] {
-            let (schemas, _) = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
+            let (schemas, _) = prepare_tool_schemas(&runtime, scope).await.unwrap();
             assert!(
                 !schemas
                     .iter()
@@ -268,7 +137,7 @@ mod tests {
             .await
             .unwrap();
         for scope in [None, Some(project)] {
-            let (schemas, _) = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
+            let (schemas, _) = prepare_tool_schemas(&runtime, scope).await.unwrap();
             assert!(
                 schemas
                     .iter()
@@ -281,7 +150,7 @@ mod tests {
             .await
             .unwrap();
         for scope in [None, Some(project)] {
-            let (schemas, _) = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
+            let (schemas, _) = prepare_tool_schemas(&runtime, scope).await.unwrap();
             assert!(
                 !schemas
                     .iter()
@@ -335,7 +204,7 @@ mod tests {
         .await
         .unwrap();
 
-        let (schemas, _) = prepare_tool_schemas(&runtime, None, false).await.unwrap();
+        let (schemas, _) = prepare_tool_schemas(&runtime, None).await.unwrap();
         let code_mode = schemas
             .iter()
             .find(|schema| schema.name == "code_mode")
