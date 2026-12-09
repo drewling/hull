@@ -50,6 +50,7 @@ pub async fn run_pipe_prompt(
     data_dir: &Path,
     artifact_root: &Path,
     prompt: &str,
+    cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<Value, CliError> {
     if super::is_init_request(prompt) {
         return super::init::dispatch(runtime, project, None, prompt).await;
@@ -89,7 +90,14 @@ pub async fn run_pipe_prompt(
         effort: None,
         max_output_tokens: None,
     };
-    let submitted = Box::pin(send(runtime, project, artifact_root, &command)).await?;
+    let submitted = Box::pin(send(
+        runtime,
+        project,
+        artifact_root,
+        &command,
+        cancellation,
+    ))
+    .await?;
     let run = parse_id::<RunId>(
         submitted["run"]
             .as_str()

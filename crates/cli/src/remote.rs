@@ -102,8 +102,8 @@ async fn request_in_app(
     let (read, mut write) = stream.into_split();
     let io_error = |error: std::io::Error| CliError(format!("talk to the Hull app: {error}"));
     write.write_all(&request).await.map_err(io_error)?;
-    // A waiting client keeps its side open so the app can see it give up (Ctrl-C). Every other
-    // request half-closes, and the app finishes it whether or not the client stays.
+    // A waiting or prompting client keeps its side open so the app can see it give up (Ctrl-C).
+    // Every other request half-closes, and the app finishes it whether or not the client stays.
     if !waits(args) {
         write.shutdown().await.map_err(io_error)?;
     }
@@ -226,7 +226,7 @@ async fn handle(
 fn waits(args: &[String]) -> bool {
     matches!(
         parse_args(args).map(|parsed| parsed.command),
-        Ok(CliCommand::WorkWait { .. })
+        Ok(CliCommand::WorkWait { .. } | CliCommand::Pipe { .. })
     )
 }
 
@@ -263,9 +263,12 @@ async fn respond(
     if let Err(error) = runtime.ensure_default_project_lead(project).await {
         tracing::warn!(%error, "lead team management is unavailable for a CLI request");
     }
-    // Only a wait ends when the client closes its end; any other request runs to completion.
+    // A wait or a `hull -p` prompt ends when the client closes its end (Ctrl-C); the prompt's run
+    // is the only thing stopped. Any other request runs to completion.
     let gone = cancellation.child_token();
-    let watcher = matches!(command, CliCommand::WorkWait { .. }).then(|| {
+    let ends_with_client = matches!(command, CliCommand::WorkWait { .. })
+        || matches!(command, CliCommand::Pipe { .. });
+    let watcher = ends_with_client.then(|| {
         let gone = gone.clone();
         tokio::spawn(async move {
             let _ = read.read(&mut [0_u8; 1]).await;
@@ -275,7 +278,7 @@ async fn respond(
     let artifact_root = data_dir.join("artifacts");
     let result = match (&command, &request.prompt) {
         (CliCommand::Pipe { .. }, Some(prompt)) => {
-            run_pipe_prompt(runtime, project, data_dir, &artifact_root, prompt).await
+            run_pipe_prompt(runtime, project, data_dir, &artifact_root, prompt, &gone).await
         }
         _ => execute_with_cancellation(runtime, project, &artifact_root, &command, gone).await,
     };
