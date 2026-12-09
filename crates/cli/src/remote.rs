@@ -268,7 +268,8 @@ async fn respond(
     let watcher = matches!(command, CliCommand::WorkWait { .. }).then(|| {
         let gone = gone.clone();
         tokio::spawn(async move {
-            let _ = read.read(&mut [0_u8; 1]).await;
+            // EOF, stray bytes or an error all mean the client is gone.
+            _ = read.read(&mut [0_u8; 1]).await;
             gone.cancel();
         })
     });
