@@ -17,17 +17,15 @@ use alacritty_terminal::{
 };
 use gpui::{
     Context, FocusHandle, Focusable as _, Hsla, InteractiveElement, IntoElement, KeyBinding,
-    Keystroke, ParentElement, Pixels, Render, Rgba, SharedString, StatefulInteractiveElement, Styled,
-    StyledText, TextRun, Window, div, prelude::*, px,
+    Keystroke, ParentElement, Pixels, Render, Rgba, SharedString, StatefulInteractiveElement,
+    Styled, StyledText, TextRun, Window, div, prelude::*, px,
 };
 use gpui_component::{ActiveTheme as _, Icon, input::Paste};
 use gpui_kit::assets::IconName;
 use tokio::sync::mpsc;
 
 use super::SeatView;
-use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, Theme, spacing,
-};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, Theme, spacing};
 
 type Term = alacritty_terminal::Term<Events>;
 

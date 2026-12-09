@@ -67,9 +67,12 @@ async fn shell_folder(
     window.simulate_keystrokes("cmd-v enter");
     let expected = format!("cwd={}", folder.display());
     window
-        .real_condition_for(view, SHELL_WAIT, "the shell prints its folder", |view, _| {
-            screen(view).join("").contains(&expected)
-        })
+        .real_condition_for(
+            view,
+            SHELL_WAIT,
+            "the shell prints its folder",
+            |view, _| screen(view).join("").contains(&expected),
+        )
         .await;
 }
 
@@ -165,12 +168,8 @@ async fn terminal_opens_a_shell_in_each_seats_folder(test_cx: &mut gpui::TestApp
         project: Some(project),
         seat,
     };
-    let (view, window) = catalog::mount_catalog_view(
-        test_cx,
-        data.clone(),
-        target(seats[0]),
-        seat_view(seats[0]),
-    );
+    let (view, window) =
+        catalog::mount_catalog_view(test_cx, data.clone(), target(seats[0]), seat_view(seats[0]));
 
     window.update(|window, cx| view.update(cx, |view, cx| view.open_terminal(window, cx)));
     shell_folder(window, &view, &folders[0]).await;
