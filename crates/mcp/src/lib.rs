@@ -6,6 +6,7 @@
 //! never retried here. Calls share one connection and run concurrently.
 
 mod oauth;
+mod sse;
 
 pub use oauth::sign_in;
 
@@ -314,16 +315,38 @@ impl McpSession {
             Some(directory) => oauth::stored_manager(&endpoint, directory).await?,
             None => None,
         };
-        match stored {
+        let legacy_headers = config.custom_headers.clone();
+        let streamable = match stored {
             Some(manager) => {
                 let client = AuthClient::new(reqwest::Client::new(), manager);
                 let transport = StreamableHttpClientTransport::with_client(client, config);
-                Self::from_transport(key, transport, cancellation).await
+                Self::from_transport(key.clone(), transport, cancellation.clone()).await
             }
             None => {
                 let transport = StreamableHttpClientTransport::from_config(config);
-                Self::from_transport(key, transport, cancellation).await
+                Self::from_transport(key.clone(), transport, cancellation.clone()).await
             }
+        };
+        let error = match streamable {
+            Ok(session) => return Ok(session),
+            Err(error) if error.needs_sign_in() || matches!(error, McpError::Closed) => {
+                return Err(error);
+            }
+            Err(error) => error,
+        };
+        // Servers from before Streamable HTTP reject the POST handshake and answer a GET with an
+        // event stream instead, so that is the only case where the original failure is replaced.
+        let manager = match auth_directory {
+            Some(directory) => oauth::stored_manager(&endpoint, directory).await?,
+            None => None,
+        };
+        let auth = sse::SseAuth {
+            headers: sse::headers(legacy_headers),
+            manager,
+        };
+        match sse::connect(&endpoint, auth).await {
+            Ok(Some(transport)) => Self::from_transport(key, transport, cancellation).await,
+            Ok(None) | Err(_) => Err(error),
         }
     }
 

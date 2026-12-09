@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import queue
 import socket
 import sys
 import threading
@@ -12,6 +13,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LIFECYCLE = os.environ.get("MCP_LIFECYCLE", "modern")
 REQUEST_PAUSE_ENTERED = False
 RENDEZVOUS = threading.Barrier(2)
+# Legacy HTTP+SSE: replies to POSTs to /messages travel over the one open GET /sse stream.
+SSE = os.environ.get("MCP_TRANSPORT") == "sse"
+SSE_EVENTS = queue.Queue()
 
 
 def dispatch(message):
@@ -130,20 +134,54 @@ def run_stdio():
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def do_POST(self):
+    def reject_unauthorized(self):
         expected_bearer = os.environ.get("MCP_EXPECT_BEARER")
-        if expected_bearer is not None:
-            authorized = self.headers.get("Authorization") == f"Bearer {expected_bearer}"
-            with open(os.environ["MCP_AUTH_LOG"], "a", encoding="utf-8") as log:
-                log.write(("authorized" if authorized else "denied") + "\n")
-            if not authorized:
-                self.send_response(401)
-                self.send_header("WWW-Authenticate", "Bearer")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
+        if expected_bearer is None:
+            return False
+        authorized = self.headers.get("Authorization") == f"Bearer {expected_bearer}"
+        with open(os.environ["MCP_AUTH_LOG"], "a", encoding="utf-8") as log:
+            log.write(("authorized" if authorized else "denied") + "\n")
+        if authorized:
+            return False
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", "Bearer")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
+
+    def refuse(self, status):
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        if not SSE or self.path != "/sse":
+            return self.refuse(405)
+        if self.reject_unauthorized():
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(b"event: endpoint\ndata: /messages?session=1\n\n")
+        self.wfile.flush()
+        while True:
+            reply = SSE_EVENTS.get()
+            self.wfile.write(f"event: message\ndata: {json.dumps(reply)}\n\n".encode())
+            self.wfile.flush()
+
+    def do_POST(self):
+        if SSE and not self.path.startswith("/messages"):
+            return self.refuse(405)
+        if self.reject_unauthorized():
+            return
         length = int(self.headers.get("Content-Length", "0"))
         message = json.loads(self.rfile.read(length))
+        if SSE:
+            reply = dispatch(message)
+            if reply is not None:
+                SSE_EVENTS.put(reply)
+            return self.refuse(202)
         init_log = os.environ.get("MCP_INIT_LOG")
         if init_log and message.get("method") == "initialize":
             with open(init_log, "a", encoding="utf-8") as log:
