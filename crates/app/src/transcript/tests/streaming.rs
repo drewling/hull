@@ -408,7 +408,10 @@ async fn per_run_stream_close_keeps_completion_listener_for_transcript_finalizat
         .send(Ok(hull_core::RunState::Completed))
         .unwrap();
     window.run_until_parked();
-    window.update(|_, cx| assert!(view.read(cx).provisional_text.is_empty()));
+    // The live reply stays until the run's refreshed page lands, then clears.
+    window
+        .condition(&view, |view, _| view.provisional_text.is_empty())
+        .await;
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }

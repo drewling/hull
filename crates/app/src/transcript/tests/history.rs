@@ -2139,3 +2139,96 @@ async fn seat_loading_state_sits_in_the_centered_chat_column(test_cx: &mut gpui:
         "loading state is centered: {column:?} in {window_width:?}"
     );
 }
+
+#[gpui::test]
+async fn refresh_keeps_open_tool_card_scroll_position_and_live_reply(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let provider = ScriptedProvider::new(vec![
+        tool_calls_turn(&[("read-0", "todo", serde_json::json!({"action": "read"}))]),
+        text_turn(&"A long saved reply paragraph.\n\n".repeat(80)),
+    ]);
+    let (_executor, host) =
+        send_host_history_with_provider(root.path(), &[(run, "Look")], provider);
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window
+        .condition(&view, |view, _| {
+            view.rows.len() >= 3
+                && view
+                    .loaded_runs
+                    .iter()
+                    .all(|loaded| loaded.page_load_state == TranscriptPageLoadState::Loaded)
+        })
+        .await;
+    let card = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| {
+                    item.visible()
+                        && item
+                            .label()
+                            .is_some_and(|label| label.contains("details for"))
+                })
+                .map(|item| item.bounds())
+        })
+    };
+    // Scroll up until the tool card is on screen, then open it.
+    let position = window.update(|_, cx| view.read(cx).list.viewport_bounds().center());
+    for _ in 0..40 {
+        if card(window).is_some() {
+            break;
+        }
+        window.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 5.0)),
+            ..Default::default()
+        });
+    }
+    let bounds = card(window).expect("tool card scrolls into view");
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+    assert!(!view.read_with(window, |view, _| view.expanded_tool_calls.is_empty()));
+    let before = card(window).expect("open tool card").top();
+    let offset = window.update(|_, cx| view.read(cx).list.scroll_px_offset_for_scrollbar().y);
+
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.provisional_text = "Live reply".into();
+            view.refresh_committed_response(target, run, cx);
+            assert_eq!(
+                view.provisional_text, "Live reply",
+                "reply stays until saved"
+            );
+        })
+    });
+    window
+        .condition(&view, |view, _| view.provisional_text.is_empty())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !view.read(cx).expanded_tool_calls.is_empty(),
+            "card stays open"
+        );
+        assert_eq!(
+            view.read(cx).list.scroll_px_offset_for_scrollbar().y,
+            offset
+        );
+    });
+    assert_eq!(card(window).expect("tool card").top(), before);
+}
