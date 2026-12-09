@@ -665,7 +665,7 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
         tool_turn(
             "code",
             "code_mode",
-            serde_json::json!({"code": "const echo = await tools.echo({text: 'via code'}); const note = await tools['project.read_file']({path: 'note.txt'}); return JSON.stringify([echo, note]);"}),
+            serde_json::json!({"code": "const echo = await tools.echo({text: 'via code'}); const note = await tools['project.read_file']({path: 'note.txt'}); return JSON.stringify([echo, note, Object.keys(tools)]);"}),
         ),
         text_turn("done"),
     ]));
@@ -708,6 +708,12 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
             .collect::<String>();
         assert!(text.contains("via code"), "{text}");
         assert!(text.contains("project note"), "{text}");
+        // `Object.keys(tools)` lists what code can call, not tools that need a direct call.
+        assert!(text.contains(r#""echo""#), "{text}");
+        assert!(text.contains(r#""project.read_file""#), "{text}");
+        for direct in ["code_mode", "project.ask_user", "project.complete_work"] {
+            assert!(!text.contains(&format!(r#""{direct}""#)), "{text}");
+        }
     });
     assert_eq!(call_log_lines(&calls), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
