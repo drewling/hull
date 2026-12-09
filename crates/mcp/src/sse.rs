@@ -138,7 +138,7 @@ impl Worker for SseWorker {
                     let request = request?;
                     let sent = post(&client, &auth, &post_url, &request.message).await;
                     // The caller learns the outcome; the stream itself stays up.
-                    let _ = request.responder.send(sent);
+                    drop(request.responder.send(sent));
                 }
                 event = events.next() => match event {
                     None => return Err(WorkerQuitReason::TransportClosed),
