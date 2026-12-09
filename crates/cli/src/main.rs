@@ -144,10 +144,7 @@ async fn run(request: cli::CliRequest, args: Vec<String>) -> Result<(), (String,
         return Ok(());
     }
 
-    let value = if matches!(
-        &request.command,
-        CliCommand::SeatTranscript { .. } | CliCommand::WorkWait { .. }
-    ) {
+    let value = if matches!(&request.command, CliCommand::SeatTranscript { .. }) {
         let cancellation = CancellationToken::new();
         let execution = cli::execute_with_cancellation(
             &runtime,
