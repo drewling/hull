@@ -230,7 +230,7 @@ use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
 const PROVISIONAL_CAPACITY: usize = 128;
-const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone. For work with several steps, keep a work plan with the todo tool: save it with replace before you start, keep exactly one item in_progress, and mark items completed as you finish them. When asked how Hull works, or when a Hull feature could help, load the hull-app skill.";
+const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Act on the material you were given first, and after a tool returns keep going until the outcome is verified or a specific decision, permission or missing fact blocks it. Avoid irreversible harm outside the project and think twice before anything that cannot be undone. For work with several steps, keep a work plan with the todo tool: save it with replace before you start, keep exactly one item in_progress, and mark items completed as you finish them. When asked how Hull works, or when a Hull feature could help, load the hull-app skill.";
 
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 
