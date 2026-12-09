@@ -255,7 +255,8 @@ impl Runtime {
                         .ok_or(RuntimeError::InvalidToolArguments)?;
                     call = ToolCall::new(call.id(), call.name(), input)
                         .map_err(|_| RuntimeError::InvalidToolArguments)?
-                        .with_provider_call_id(provider_call_id);
+                        .with_provider_call_id(provider_call_id)
+                        .with_provider_reasoning(call.provider_reasoning().to_vec());
                 }
                 Err(reason) => {
                     let message = hook_failure_detail(handler, &outcome, reason);

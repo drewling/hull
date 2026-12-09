@@ -121,6 +121,7 @@ fn request_input(
                     {
                         return Err(ProviderError::InvalidRequest);
                     }
+                    input.extend(call.provider_reasoning().iter().cloned());
                     input.push(json!({
                         "type": "function_call",
                         "call_id": call_id,

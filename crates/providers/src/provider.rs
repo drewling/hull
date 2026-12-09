@@ -215,6 +215,8 @@ impl ProviderRequest {
 #[non_exhaustive]
 pub enum ProviderEvent {
     TextDelta(String),
+    /// An opaque reasoning item the provider needs back, in order, with the next tool results.
+    ReasoningItem(serde_json::Value),
     ToolCallStarted {
         index: u32,
         provider_call_id: hull_core::ProviderCallId,

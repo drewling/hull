@@ -342,6 +342,13 @@ impl OpenAiStreamState {
         let Some(item) = event.get("item") else {
             return Err(ProviderError::Protocol);
         };
+        if item.get("type").and_then(Value::as_str) == Some("reasoning") {
+            if item.get("encrypted_content").is_some() {
+                self.pending
+                    .push_back(Ok(ProviderEvent::ReasoningItem(item.clone())));
+            }
+            return Ok(());
+        }
         if item.get("type").and_then(Value::as_str) != Some("function_call") {
             return Ok(());
         }

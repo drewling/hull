@@ -29,6 +29,9 @@ pub struct ToolCall {
     arguments: JsonValue,
     #[serde(skip_serializing_if = "Option::is_none")]
     provider_call_id: Option<ProviderCallId>,
+    /// Opaque provider reasoning items sent before this call, replayed in order within the turn.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    provider_reasoning: Vec<JsonValue>,
 }
 
 #[derive(Deserialize)]
@@ -37,6 +40,8 @@ struct ToolCallRepr {
     name: String,
     arguments: JsonValue,
     provider_call_id: Option<ProviderCallId>,
+    #[serde(default)]
+    provider_reasoning: Vec<JsonValue>,
 }
 
 impl<'de> Deserialize<'de> for ToolCall {
@@ -52,6 +57,7 @@ impl<'de> Deserialize<'de> for ToolCall {
         )
         .map_err(serde::de::Error::custom)?;
         call.provider_call_id = representation.provider_call_id;
+        call.provider_reasoning = representation.provider_reasoning;
         Ok(call)
     }
 }
@@ -80,6 +86,7 @@ impl ToolCall {
             name,
             arguments,
             provider_call_id: None,
+            provider_reasoning: Vec::new(),
         })
     }
 
@@ -87,6 +94,13 @@ impl ToolCall {
     #[must_use]
     pub fn with_provider_call_id(mut self, provider_call_id: ProviderCallId) -> Self {
         self.provider_call_id = Some(provider_call_id);
+        self
+    }
+
+    /// Attaches the provider's opaque reasoning items that preceded this call.
+    #[must_use]
+    pub fn with_provider_reasoning(mut self, provider_reasoning: Vec<JsonValue>) -> Self {
+        self.provider_reasoning = provider_reasoning;
         self
     }
 
@@ -108,6 +122,11 @@ impl ToolCall {
     #[must_use]
     pub fn provider_call_id(&self) -> Option<&ProviderCallId> {
         self.provider_call_id.as_ref()
+    }
+
+    #[must_use]
+    pub fn provider_reasoning(&self) -> &[JsonValue] {
+        &self.provider_reasoning
     }
 }
 
