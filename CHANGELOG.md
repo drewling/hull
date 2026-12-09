@@ -4,10 +4,6 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ## v0.1.0-alpha.11 (2026-12-09)
 
-### Changed
-
-- Updating from alpha.10 resets Hull's local history and work data for this alpha. Hull moves the old database beside the new one as `hull.sqlite.v99.bak`; your project files stay where they are.
-
 ### New
 
 - `hull work wait <id>` waits for a task to finish, prints its result including an automatic seat reply, and exits nonzero with the reason if the work failed or was cancelled. Ctrl-C stops waiting and leaves the team working.
