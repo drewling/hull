@@ -206,7 +206,6 @@ pub(crate) struct SeatView {
     composer_notice: Option<String>,
     active: bool,
     unread: bool,
-    away: bool,
 }
 
 impl SeatView {
@@ -642,7 +641,6 @@ impl SeatView {
             composer_notice: None,
             active: true,
             unread: false,
-            away: false,
         };
         #[cfg(feature = "offscreen-capture")]
         if target.project.is_some()
@@ -999,13 +997,6 @@ impl SeatView {
                 .update(cx, |transcript, cx| transcript.hide_question_answers(cx));
         }
         cx.notify();
-    }
-
-    pub(crate) fn set_away(&mut self, away: bool, cx: &mut Context<Self>) {
-        if self.away != away {
-            self.away = away;
-            cx.notify();
-        }
     }
 
     pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -532,19 +532,23 @@ impl AppShell {
                 cx,
             ));
         }
-        if self.destination != AppDestination::HullConversation && self.away.read(cx).is_away() {
-            content_panel = content_panel.child(
+        content_panel = content_panel.child(content);
+        let toasts = crate::toast_stack::ToastLayer::overlay(window, cx);
+        // Away floats over the top of the content so toggling it never moves what is underneath.
+        // A toast takes the same place; the sidebar's Away switch still shows the mode meanwhile.
+        if self.away.read(cx).is_away() && toasts.is_none() {
+            content_panel = content_panel.relative().child(
                 div()
-                    .w_full()
-                    .px(px(spacing::MD))
-                    .pt(px(spacing::MD))
+                    .absolute()
+                    .top(px(spacing::XS))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
                     .child(crate::away::status_badge(cx)),
             );
         }
-        content_panel = content_panel.child(content);
-        main_panel = main_panel
-            .child(content_panel)
-            .children(crate::toast_stack::ToastLayer::overlay(window, cx));
+        main_panel = main_panel.child(content_panel).children(toasts);
         body = body.child(main_panel);
         if layout.narrow && self.ui.roster.sidebar_overlay {
             let sidebar = if self.destination == AppDestination::Settings {
@@ -824,7 +828,7 @@ impl AppShell {
         }
         let composer = composer.clone();
         let compact_height = crate::toast_stack::compact_shelf_viewport_height(window, cx);
-        let content = welcome_column(true, false, compact_height.is_some(), cx)
+        let content = welcome_column(true, compact_height.is_some(), cx)
             .child(composer)
             .when(self.runtime_bootstrap_task.is_some(), |column| {
                 column.child(
