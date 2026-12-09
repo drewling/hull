@@ -5,7 +5,7 @@ use gpui::{Context, Window, div, prelude::*};
 use gpui_kit::TestSupportExt as _;
 use hull_core::RunId;
 
-use crate::runtime_data::{AttachmentContent, PendingAttachment};
+use crate::runtime_data::PendingAttachment;
 
 use super::{MAX_FAILED_DRAFTS, PendingSentDraft, SeatView, SeatViewTarget};
 
@@ -77,26 +77,7 @@ impl SeatView {
         let submitted_run = run;
         let window_handle = self.window_handle;
         self.message_task = Some(cx.spawn(async move |this, cx| {
-            let blocks: Result<Vec<_>, String> = async {
-                let mut blocks = Vec::with_capacity(attachments.len());
-                for attachment in &attachments {
-                    blocks.push(match &attachment.contents {
-                        AttachmentContent::Image { media_type, bytes } => {
-                            hull_core::ContentBlock::Image {
-                                artifact: data
-                                    .write_image_attachment(bytes.clone(), media_type.clone())
-                                    .await?,
-                            }
-                        }
-                        AttachmentContent::File(bytes) => hull_core::ContentBlock::File {
-                            artifact: data.write_file_attachment(bytes.clone()).await?,
-                            name: attachment.display_name.clone(),
-                        },
-                    });
-                }
-                Ok(blocks)
-            }
-            .await;
+            let blocks = data.attachment_blocks(&attachments).await;
             let result = match (blocks, schedule, project_seat) {
                 (Err(error), _, _) => Err(error),
                 (Ok(blocks), true, Some((project, _))) => project

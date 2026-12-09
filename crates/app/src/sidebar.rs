@@ -22,7 +22,6 @@ mod projects;
 mod rail;
 mod rows;
 
-#[cfg(test)]
 pub(crate) use projects::PROJECT_PAGE_SIZE;
 pub(crate) use projects::load_consistent_project_window;
 
