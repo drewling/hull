@@ -10,35 +10,53 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
 REPO = "https://github.com/drewling/hull"
-tags = set(subprocess.run(["git", "tag", "-l", "v*"], cwd=root, capture_output=True, text=True, check=True).stdout.split())
+VERSION = re.compile(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?")
 
 
 def inline(s):
-    s = html.escape(s, quote=False)
+    s = html.escape(s, quote=True)
     s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
     s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", s)
     return re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2">\1</a>', s)
 
 
-releases = []
-for block in re.split(r"^## ", (root / "CHANGELOG.md").read_text(), flags=re.M)[1:]:
-    head, _, body = block.partition("\n")
-    m = re.match(r"(v\S+) \((\d{4}-\d{2}-\d{2})\)", head)
-    if m and (m[1] in tags or "--all" in sys.argv):
-        releases.append((m[1], date.fromisoformat(m[2]), body))
+def release_sections(changelog, tags, include_all=False):
+    releases = []
+    for block in re.split(r"^## ", changelog, flags=re.M)[1:]:
+        head, _, body = block.partition("\n")
+        m = re.fullmatch(r"(v[^ ]+) \((\d{4}-\d{2}-\d{2})\)", head)
+        if m and VERSION.fullmatch(m[1]) and (m[1] in tags or include_all):
+            releases.append((m[1], date.fromisoformat(m[2]), body))
+    return releases
 
-out = []
-for version, when, body in releases:
-    groups = "".join(
-        f"<section><h3>{html.escape(name)}</h3><ul>" + "".join(f"<li>{inline(i)}</li>" for i in re.findall(r"^- (.+)$", items, flags=re.M)) + "</ul></section>"
-        for name, items in re.findall(r"^### ([^\n]+)\n(.*?)(?=^### |\Z)", body, flags=re.M | re.S)
+
+def main():
+    tags = set(
+        subprocess.run(
+            ["git", "tag", "-l", "v*"], cwd=root, capture_output=True, text=True, check=True
+        ).stdout.split()
     )
-    out.append(
-        f'<article class="release" id="{version}"><div class="release-meta"><h2>{version}</h2>'
-        f'<time datetime="{when}">{when.day} {when:%B %Y}</time>'
-        f'<a href="{REPO}/releases/tag/{version}">View on GitHub</a></div><div class="release-notes">{groups}</div></article>'
+    releases = release_sections(
+        (root / "CHANGELOG.md").read_text(), tags, "--all" in sys.argv
     )
 
-page = (root / "scripts/changelog.template.html").read_text().replace("<!--RELEASES-->", "\n".join(out))
-(root / "website/changelog.html").write_text(page)
-print(f"website/changelog.html: {len(releases)} releases")
+    out = []
+    for version, when, body in releases:
+        groups = "".join(
+            f"<section><h3>{html.escape(name)}</h3><ul>" + "".join(f"<li>{inline(i)}</li>" for i in re.findall(r"^- (.+)$", items, flags=re.M)) + "</ul></section>"
+            for name, items in re.findall(r"^### ([^\n]+)\n(.*?)(?=^### |\Z)", body, flags=re.M | re.S)
+        )
+        safe_version = html.escape(version, quote=True)
+        out.append(
+            f'<article class="release" id="{safe_version}"><div class="release-meta"><h2>{safe_version}</h2>'
+            f'<time datetime="{when}">{when.day} {when:%B %Y}</time>'
+            f'<a href="{REPO}/releases/tag/{safe_version}">View on GitHub</a></div><div class="release-notes">{groups}</div></article>'
+        )
+
+    page = (root / "scripts/changelog.template.html").read_text().replace("<!--RELEASES-->", "\n".join(out))
+    (root / "website/changelog.html").write_text(page)
+    print(f"website/changelog.html: {len(releases)} releases")
+
+
+if __name__ == "__main__":
+    main()
