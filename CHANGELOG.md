@@ -2,6 +2,23 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.12 (2026-12-09)
+
+### New
+
+- Attach several files to one message. Pick more than one in Attach or add them one at a time, remove any before sending, and each chat keeps its own set when you switch seats.
+- Seats can start a shell command in the background and get woken when it finishes, and can set a timer the same way. Hull chat can do this in any open project's folder.
+
+### Improved
+
+- The composer's model picker, including its search, offers only the models you enabled in Settings > Providers.
+- Turning Away on or off no longer moves the chat: the badge floats over the content.
+- Hand edits to a project's `.hull/team.toml` are applied when the project opens. Changing a seat's model or the team saves at once instead of rereading the whole file first.
+- Queued work and routine runs start from the exact instructions they were created with, even after Hull reopens or the routine is edited.
+- After Hull has been closed, a routine runs once for its latest missed time within 24 hours and no longer records the times it skipped.
+- Expanding a long task title in Project Home loads all of it in one step.
+- `hull work wait` is gone; `hull work status` shows a task's result. Hull also dropped its unfinished import of a project's `.mcp.json`: it never reads or runs that file, so add servers in Settings.
+
 ## v0.1.0-alpha.11 (2026-12-09)
 
 ### New
