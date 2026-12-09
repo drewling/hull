@@ -1,4 +1,4 @@
-use super::super::evidence_index;
+use super::super::evidence_rows;
 use crate::{ProjectId, StoreError, TaskId};
 use hull_core::{
     ArtifactRef, WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES,
@@ -155,12 +155,12 @@ fn load_header(transaction: &Transaction<'_>, task: TaskId) -> Result<OutcomeHea
         .query_row(
             "SELECT project_id,rowid,outcome_revision,outcome_source_task_id,
                     octet_length(outcome_result),
-                    outcome_source_task_id IS NOT NULL OR outcome_result IS NOT NULL OR outcome_actor_json IS NOT NULL OR outcome_declared_at IS NOT NULL OR outcome_evidence_json IS NOT NULL,
-                    outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL AND outcome_evidence_json IS NOT NULL,
+                    outcome_source_task_id IS NOT NULL OR outcome_result IS NOT NULL OR outcome_actor_json IS NOT NULL OR outcome_declared_at IS NOT NULL,
+                    outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL,
                     cancellation_revision,cancellation_source_task_id,
                     octet_length(cancellation_reason),
-                    cancellation_source_task_id IS NOT NULL OR cancellation_source_run_id IS NOT NULL OR cancellation_source_attempt IS NOT NULL OR cancellation_revision IS NOT NULL OR cancellation_reason IS NOT NULL OR cancellation_actor_json IS NOT NULL OR cancellation_declared_at IS NOT NULL OR cancellation_evidence_json IS NOT NULL,
-                    cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL AND cancellation_evidence_json IS NOT NULL
+                    cancellation_source_task_id IS NOT NULL OR cancellation_source_run_id IS NOT NULL OR cancellation_source_attempt IS NOT NULL OR cancellation_revision IS NOT NULL OR cancellation_reason IS NOT NULL OR cancellation_actor_json IS NOT NULL OR cancellation_declared_at IS NOT NULL,
+                    cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL
              FROM tasks WHERE id=?1",
             params![task.to_string()],
             |row| {
@@ -249,20 +249,18 @@ fn declaration_for(
     task: TaskId,
     page: EvidencePage,
 ) -> Result<Declaration, StoreError> {
-    let (revision, source, text_bytes, complete, columns) = match kind {
+    let (revision, source, text_bytes, complete) = match kind {
         WorkOutcomeKind::Completion => (
             header.completion_revision,
             header.completion_source_task.as_deref(),
             header.completion_text_bytes,
             header.completion_flags.is_complete,
-            ("outcome_evidence_json", "outcome_evidence_index"),
         ),
         WorkOutcomeKind::Cancellation => (
             header.cancellation_revision,
             header.cancellation_source_task.as_deref(),
             header.cancellation_text_bytes,
             header.cancellation_flags.is_complete,
-            ("cancellation_evidence_json", "cancellation_evidence_index"),
         ),
     };
     if !complete {
@@ -289,8 +287,8 @@ fn declaration_for(
         ));
     }
     let text_bytes = nonnegative_count(text_bytes)?;
-    let (evidence, total_evidence) =
-        evidence_index::read_page(transaction, header.row_id, columns, page.offset, page.limit)?;
+    let total_evidence = evidence_rows::count(transaction, task, kind)?;
+    let evidence = evidence_rows::read_page(transaction, task, kind, page.offset, page.limit)?;
     Ok(Declaration {
         row_id: header.row_id,
         kind,

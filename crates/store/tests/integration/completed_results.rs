@@ -5,29 +5,25 @@ use hull_core::{
 };
 use hull_store::{Store, StoreError};
 
-fn replace_indexed_outcome_evidence(
+fn replace_outcome_evidence(
     connection: &rusqlite::Connection,
     task: TaskId,
     items: &[serde_json::Value],
 ) {
-    let mut json = String::from("[");
-    let mut index = Vec::new();
-    for item in items {
-        if json.len() > 1 {
-            json.push(',');
-        }
-        let encoded = item.to_string();
-        index.extend(u32::try_from(json.len()).unwrap().to_le_bytes());
-        index.extend(u32::try_from(encoded.len()).unwrap().to_le_bytes());
-        json.push_str(&encoded);
-    }
-    json.push(']');
     connection
         .execute(
-            "UPDATE tasks SET outcome_evidence_json=?2,outcome_evidence_index=?3 WHERE id=?1",
-            rusqlite::params![task.to_string(), json, index],
+            "DELETE FROM task_outcome_evidence WHERE task_id=?1 AND kind='completion'",
+            [task.to_string()],
         )
         .unwrap();
+    for (ordinal, item) in items.iter().enumerate() {
+        connection
+            .execute(
+                "INSERT INTO task_outcome_evidence(task_id,kind,ordinal,artifact_json) VALUES(?1,'completion',?2,?3)",
+                rusqlite::params![task.to_string(), i64::try_from(ordinal).unwrap(), item.to_string()],
+            )
+            .unwrap();
+    }
 }
 
 #[test]
@@ -151,7 +147,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
     let connection = rusqlite::Connection::open(&database).unwrap();
     let mut many = vec![evidence[0].clone(); 9];
     many[8].path = ProjectRelativePath::new("outputs/ninth.json").unwrap();
-    replace_indexed_outcome_evidence(
+    replace_outcome_evidence(
         &connection,
         task,
         serde_json::json!(many).as_array().unwrap(),
@@ -179,7 +175,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         ))
     ));
     let malformed = serde_json::json!([evidence[0], {"unexpected": true}]);
-    replace_indexed_outcome_evidence(&connection, task, malformed.as_array().unwrap());
+    replace_outcome_evidence(&connection, task, malformed.as_array().unwrap());
     let current = WorkEvidenceArtifactSelection {
         evidence_index: 1,
         outcome_revision: selection.outcome_revision + 1,
