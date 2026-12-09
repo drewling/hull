@@ -40,8 +40,6 @@ pub(super) struct CompletedWorkDetail {
 #[derive(Default)]
 pub(super) struct TitleContinuation {
     pub(super) text: String,
-    pub(super) total_bytes: Option<u64>,
-    pub(super) next: Option<hull_core::ProjectTaskTitleCursor>,
     pub(super) loading: bool,
     pub(super) loaded: bool,
     pub(super) error: Option<Rc<ContinuationError>>,

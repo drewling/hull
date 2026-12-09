@@ -162,29 +162,6 @@ pub struct ProjectCompletedWorkItem {
     pub result_preview_has_more: bool,
 }
 
-/// A revision-bound checkpoint for explicitly fetching a complete task title.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectTaskTitleCursor {
-    pub project: ProjectId,
-    pub task: TaskId,
-    pub task_revision: u64,
-    /// UTF-8 byte offset into the task title.
-    pub byte_offset: u64,
-}
-
-/// One bounded UTF-8-safe page of a task title.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectTaskTitlePage {
-    pub project: ProjectId,
-    pub task: TaskId,
-    pub task_revision: u64,
-    pub byte_offset: u64,
-    pub title: String,
-    pub total_title_bytes: u64,
-    pub has_more: bool,
-    pub next_cursor: Option<ProjectTaskTitleCursor>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkEvidenceRecord {
     pub task: TaskId,

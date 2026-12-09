@@ -1,20 +1,15 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{
-    ProjectId, ProjectTaskTitleCursor, ProjectTaskTitlePage, TaskId, WorkOutcomeCursor,
-    WorkOutcomePage,
-};
+use hull_core::{ProjectId, TaskId, WorkOutcomeCursor, WorkOutcomePage};
 
 impl Runtime {
-    /// Reads a revision-bound title page in the trusted local host's open project.
-    /// The caller supplies the open project, not a project derived from the cursor.
-    pub async fn project_task_title_page(
+    /// Reads a task's complete title in the trusted local host's open project.
+    pub async fn project_task_title(
         &self,
         project: ProjectId,
         task: TaskId,
-        cursor: Option<ProjectTaskTitleCursor>,
-    ) -> Result<ProjectTaskTitlePage, RuntimeError> {
+    ) -> Result<String, RuntimeError> {
         self.store_call(move |store| {
-            store.get_project_task_title_page_for_user(&[project], project, task, cursor)
+            store.get_project_task_title_for_user(&[project], project, task)
         })
         .await
     }
