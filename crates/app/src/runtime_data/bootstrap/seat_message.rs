@@ -85,7 +85,7 @@ impl RuntimeProjectData {
 }
 
 impl super::RuntimeHostData {
-    pub(crate) async fn write_image_attachment(
+    async fn write_image_attachment(
         &self,
         bytes: Vec<u8>,
         media_type: String,
@@ -100,7 +100,7 @@ impl super::RuntimeHostData {
             })
     }
 
-    pub(crate) async fn write_file_attachment(
+    async fn write_file_attachment(
         &self,
         bytes: Vec<u8>,
     ) -> Result<hull_core::ArtifactRef, String> {
@@ -115,6 +115,30 @@ impl super::RuntimeHostData {
                 }
                 _ => "The file could not be attached.".to_owned(),
             })
+    }
+
+    /// Stores composer attachments as artifacts and returns the message blocks that cite them.
+    pub(crate) async fn attachment_blocks(
+        &self,
+        attachments: &[std::sync::Arc<super::PendingAttachment>],
+    ) -> Result<Vec<hull_core::ContentBlock>, String> {
+        let mut blocks = Vec::with_capacity(attachments.len());
+        for attachment in attachments {
+            blocks.push(match &attachment.contents {
+                super::AttachmentContent::Image { media_type, bytes } => {
+                    hull_core::ContentBlock::Image {
+                        artifact: self
+                            .write_image_attachment(bytes.clone(), media_type.clone())
+                            .await?,
+                    }
+                }
+                super::AttachmentContent::File(bytes) => hull_core::ContentBlock::File {
+                    artifact: self.write_file_attachment(bytes.clone()).await?,
+                    name: attachment.display_name.clone(),
+                },
+            });
+        }
+        Ok(blocks)
     }
 
     pub(crate) async fn send_seat_message(

@@ -1,5 +1,6 @@
 fn main() {
     println!("cargo:rerun-if-changed=src/composer_pill/control_glass.m");
+    println!("cargo:rerun-if-changed=src/quick_entry/service.m");
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_windows_icon();
@@ -7,8 +8,9 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         cc::Build::new()
             .file("src/composer_pill/control_glass.m")
+            .file("src/quick_entry/service.m")
             .flag("-fobjc-arc")
-            .compile("hull_control_glass");
+            .compile("hull_appkit");
         println!("cargo:rustc-link-lib=framework=AppKit");
     }
 }

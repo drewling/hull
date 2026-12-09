@@ -34,5 +34,29 @@
 	<string>Hull's computer and browser use control other apps only when an agent you run asks to.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Hull uses the microphone only after you choose to start voice capture. Audio is processed on this Mac.</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Send to Hull</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>sendToHull</string>
+			<key>NSPortName</key>
+			<string>Hull</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+			</array>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

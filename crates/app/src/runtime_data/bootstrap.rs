@@ -359,6 +359,17 @@ impl RuntimeProjectData {
             .await
     }
 
+    /// Sends a message to the project's lead, preparing a lead for a project that has none.
+    pub(crate) async fn send_to_lead(
+        &self,
+        text: String,
+        run: RunId,
+        attachments: Vec<hull_core::ContentBlock>,
+    ) -> Result<SeatMessageResult, String> {
+        let (lead, _) = self.current_lead(None, None).await?;
+        self.send_seat_message(lead, text, run, attachments).await
+    }
+
     pub(crate) async fn send_routine_intent_to_lead(
         &self,
         text: String,
@@ -367,6 +378,38 @@ impl RuntimeProjectData {
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<(SeatId, SeatMessageResult), String> {
+        let (seat, requested_seat) = self.current_lead(requested_seat, expected_lead).await?;
+        let lead = seat.seat;
+        let target_guidance = routine_target_guidance(requested_seat);
+        let instruction = format!(
+            "The user selected Routine intent. Help them define a routine from their request. {target_guidance} \
+             Ask a concise follow-up if the requested instruction is unclear. Never guess missing or ambiguous schedule details. \
+             Ask for the exact local time and IANA time zone for daily or weekly schedules, and the weekdays for weekly schedules. \
+             For one-off schedules, ask for an exact date and time with an explicit UTC offset. \
+             The creation tool supports only one-off, daily, and weekly schedules; explain and clarify rather than approximating any other cadence. \
+             Once the schedule and instruction are clear, use the creation tool. Do not say a routine exists until that tool confirms creation. \
+             After it succeeds, summarize the persisted target, schedule and time zone, and next run from the tool result. \
+             If creation succeeded but its saved details could not be reloaded, say that and do not create another routine."
+        );
+        let display_text = format!("Schedule request: {}", text.trim());
+        let message = user_message(
+            Some(instruction),
+            text.trim().to_owned(),
+            Some(display_text),
+            attachments,
+        );
+        let result = self
+            .send_seat_message_with_instruction_inner(seat, text, message, run)
+            .await?;
+        Ok((lead, result))
+    }
+
+    /// The project's designated lead, and the requested seat's ID and name when one was asked for.
+    async fn current_lead(
+        &self,
+        requested_seat: Option<SeatId>,
+        expected_lead: Option<SeatId>,
+    ) -> Result<(RuntimeSeatView, Option<(SeatId, String)>), String> {
         let project = self.project;
         self.project_runtime_context(project).await?;
         let runtime = self.runtime.clone();
@@ -447,28 +490,7 @@ impl RuntimeProjectData {
                 "The project lead changed. Keep this draft and open the current lead chat.".into(),
             );
         }
-        let target_guidance = routine_target_guidance(requested_seat);
-        let instruction = format!(
-            "The user selected Routine intent. Help them define a routine from their request. {target_guidance} \
-             Ask a concise follow-up if the requested instruction is unclear. Never guess missing or ambiguous schedule details. \
-             Ask for the exact local time and IANA time zone for daily or weekly schedules, and the weekdays for weekly schedules. \
-             For one-off schedules, ask for an exact date and time with an explicit UTC offset. \
-             The creation tool supports only one-off, daily, and weekly schedules; explain and clarify rather than approximating any other cadence. \
-             Once the schedule and instruction are clear, use the creation tool. Do not say a routine exists until that tool confirms creation. \
-             After it succeeds, summarize the persisted target, schedule and time zone, and next run from the tool result. \
-             If creation succeeded but its saved details could not be reloaded, say that and do not create another routine."
-        );
-        let display_text = format!("Schedule request: {}", text.trim());
-        let message = user_message(
-            Some(instruction),
-            text.trim().to_owned(),
-            Some(display_text),
-            attachments,
-        );
-        let result = self
-            .send_seat_message_with_instruction_inner(seat, text, message, run)
-            .await?;
-        Ok((lead, result))
+        Ok((seat, requested_seat))
     }
 
     async fn start_seat_work(

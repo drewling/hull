@@ -331,3 +331,44 @@ async fn assert_persisted_one_off(fixture: &RoutineProofFixture) -> RoutineId {
     assert!(routine.deleted_at.is_none());
     routine.definition.id
 }
+
+#[test]
+fn quick_entry_request_reaches_the_project_lead() {
+    let fixture = RoutineProofFixture::new();
+    fixture.executor.block_on(async {
+        let run = RunId::new();
+        let result = fixture
+            .data
+            .send_to_lead(
+                "Selected text from Mail:\n\n> Invoice 0423 is overdue.\n\nDraft a reply".into(),
+                run,
+                Vec::new(),
+            )
+            .await
+            .expect("quick entry reaches the project lead");
+        let SeatMessageResult::Started(started) = result else {
+            panic!("an idle lead starts on the request at once");
+        };
+        assert_eq!((started.owner, started.run), (fixture.lead, run));
+        tokio::time::timeout(Duration::from_secs(10), started.completion)
+            .await
+            .expect("lead run completes")
+            .expect("lead completion channel")
+            .expect("lead run succeeds");
+        let sent = fixture.provider.requests(|requests| {
+            requests.first().is_some_and(|request| {
+                request.messages.iter().any(|message| {
+                    message.content().iter().any(|block| {
+                        matches!(block, hull_core::ContentBlock::Text { text } if text.contains("> Invoice 0423 is overdue.") && text.contains("Draft a reply"))
+                    })
+                })
+            })
+        });
+        assert!(sent, "the lead's first request carries the quote and the request");
+        fixture
+            .runtime
+            .shutdown(ShutdownMode::Drain)
+            .await
+            .expect("drain quick entry runtime");
+    });
+}
