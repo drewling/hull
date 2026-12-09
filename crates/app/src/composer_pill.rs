@@ -37,10 +37,6 @@ pub(crate) enum ModelChoiceTarget {
     /// Reload the saved selection and ask the connected providers for their models again.
     Refresh,
     Configured(SeatModelRoute),
-    Catalog {
-        source_route: hull_runtime::RouteId,
-        model: String,
-    },
 }
 
 #[derive(Clone, Default, Eq, PartialEq)]
@@ -57,10 +53,7 @@ pub(crate) struct ModelPickerChoice {
 impl ModelPickerChoice {
     /// A row that chooses a model, as opposed to an action such as refresh or manage providers.
     pub(crate) fn is_model(&self) -> bool {
-        matches!(
-            self.target,
-            Some(ModelChoiceTarget::Configured(_) | ModelChoiceTarget::Catalog { .. })
-        )
+        matches!(self.target, Some(ModelChoiceTarget::Configured(_)))
     }
 }
 

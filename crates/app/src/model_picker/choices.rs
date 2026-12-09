@@ -1,4 +1,5 @@
-//! Turns the saved selection, the configured routes and the discovered catalogs into menu rows.
+//! Turns the saved selection and the models enabled in Settings into menu rows, named from the
+//! discovered catalogs.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hull_core::SeatModelRoute;
@@ -59,71 +60,41 @@ pub(super) fn choices(
         }];
     }
     let names = route_display_names(settings);
-    let selected_identity = summaries
-        .iter()
-        .find(|route| is_route(selected, route))
-        .map(|route| identity(route, &route.model));
     let mut groups: BTreeMap<(bool, &'static str), Vec<ModelPickerChoice>> = BTreeMap::new();
     let mut seen = HashSet::new();
-    let mut catalog_rows = Vec::new();
-    for found in discovered {
-        let Some(route) = summaries.iter().find(|route| route.id == found.route_id) else {
-            continue;
-        };
-        let key = identity(route, &found.model.id);
-        let hidden_by_disabled_route = summaries
+    seen.extend(
+        summaries
             .iter()
-            .any(|other| !other.enabled && identity(other, &other.model) == key);
-        if signed_out(route) || hidden_by_disabled_route || !seen.insert(key.clone()) {
-            continue;
-        }
-        catalog_rows.push((
-            route.provider_name,
-            ModelPickerChoice {
-                label: crate::model_display::label(
-                    &found.model.id,
-                    found.model.display_name.as_deref(),
-                ),
-                route_label: names.get(route.id.as_str()).cloned(),
-                selected: Some(&key) == selected_identity.as_ref(),
-                target: Some(ModelChoiceTarget::Catalog {
-                    source_route: route.credential_route.clone().unwrap_or(route.id.clone()),
-                    model: found.model.id.clone(),
-                }),
-                ..Default::default()
-            },
-        ));
-    }
-    let selected_listed = selected_identity
-        .as_ref()
-        .is_some_and(|key| seen.contains(key));
-    seen.extend(selected_identity);
+            .find(|route| is_route(selected, route))
+            .map(|route| identity(route, &route.model)),
+    );
+    // Settings → Providers decides which models are offered: a route exists and is enabled for
+    // each model checked there. The saved model stays listed, even when it is no longer enabled.
     for route in summaries {
         let is_selected = is_route(selected, route);
         let key = identity(route, &route.model);
-        let listed = if is_selected {
-            !selected_listed
-        } else {
-            route.enabled && !signed_out(route) && seen.insert(key)
-        };
-        if listed {
-            groups
-                .entry((signed_out(route), route.provider_name))
-                .or_default()
-                .push(ModelPickerChoice {
-                    label: crate::model_display::label(&route.model, None),
-                    route_label: names.get(route.id.as_str()).cloned(),
-                    selected: is_selected,
-                    disabled: !route.enabled || signed_out(route),
-                    target: Some(ModelChoiceTarget::Configured(SeatModelRoute {
-                        route_id: route.id.as_str().to_owned(),
-                    })),
-                    ..Default::default()
-                });
+        let listed =
+            is_selected || (route.enabled && !signed_out(route) && seen.insert(key.clone()));
+        if !listed {
+            continue;
         }
-    }
-    for (provider, row) in catalog_rows {
-        groups.entry((false, provider)).or_default().push(row);
+        let display_name = discovered
+            .iter()
+            .find(|found| found.route_id.as_str() == key.0 && found.model.id == key.1)
+            .and_then(|found| found.model.display_name.as_deref());
+        groups
+            .entry((signed_out(route), route.provider_name))
+            .or_default()
+            .push(ModelPickerChoice {
+                label: crate::model_display::label(&route.model, display_name),
+                route_label: names.get(route.id.as_str()).cloned(),
+                selected: is_selected,
+                disabled: !route.enabled || signed_out(route),
+                target: Some(ModelChoiceTarget::Configured(SeatModelRoute {
+                    route_id: route.id.as_str().to_owned(),
+                })),
+                ..Default::default()
+            });
     }
     let mut rows = Vec::new();
     for ((_, provider), mut group) in groups {

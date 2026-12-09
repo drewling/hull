@@ -288,10 +288,10 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
         let mut old = next_request();
         started.send(()).unwrap();
         let mut current = next_request();
-        let body = r#"{"data":[{"id":"current-model"}]}"#;
+        let body = r#"{"data":[{"id":"base-model","display_name":"Current name"}]}"#;
         write!(current, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
         released.blocking_recv().unwrap();
-        let body = r#"{"data":[{"id":"obsolete-model"}]}"#;
+        let body = r#"{"data":[{"id":"base-model","display_name":"Obsolete name"}]}"#;
         if let Err(error) = write!(
             old,
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -339,7 +339,7 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
             picker
                 .choices()
                 .iter()
-                .any(|choice| choice.label == crate::model_display::name("current-model"))
+                .any(|choice| choice.label == "Current name")
         })
         .await;
     release.send(()).unwrap();
@@ -347,16 +347,8 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
     window.run_until_parked();
     window.update(|_, cx| {
         let choices = picker.read(cx).choices();
-        assert!(
-            choices
-                .iter()
-                .any(|choice| choice.label == crate::model_display::name("current-model"))
-        );
-        assert!(
-            !choices
-                .iter()
-                .any(|choice| choice.label == crate::model_display::name("obsolete-model"))
-        );
+        assert!(choices.iter().any(|choice| choice.label == "Current name"));
+        assert!(!choices.iter().any(|choice| choice.label == "Obsolete name"));
     });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

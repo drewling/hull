@@ -279,18 +279,20 @@ async fn concurrent_catalog_and_retry_default_writes_preserve_both_changes() {
     let catalog_runtime = runtime.clone();
     let catalog_dir = data_dir.clone();
     let catalog = tokio::spawn(async move {
+        let model = hull_providers::models_for_provider("openai")
+            .nth(1)
+            .unwrap()
+            .id
+            .to_owned();
+        let route = catalog_runtime
+            .ensure_catalog_route_admitted(&catalog_dir, RouteId::from("base"), model, None)
+            .await?;
         catalog_runtime
-            .request_catalog_model_change(
-                &catalog_dir,
-                crate::CatalogModelRequest {
-                    project: Some(project),
-                    seat,
-                    source_route: RouteId::from("base"),
-                    model: hull_providers::models_for_provider("openai")
-                        .nth(1)
-                        .unwrap()
-                        .id
-                        .to_owned(),
+            .request_seat_model_change(
+                project,
+                seat,
+                hull_core::SeatModelRoute {
+                    route_id: route.as_str().to_owned(),
                 },
             )
             .await
