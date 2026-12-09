@@ -564,3 +564,57 @@ async fn a_final_reply_without_a_declared_result_is_not_a_completed_result() {
     assert!(page.items.is_empty(), "{:?}", page.items);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_declared_result_appears_while_other_work_is_still_open() {
+    let data = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "deliver",
+            "project.complete_work",
+            serde_json::json!({"result": "Delivered the report"}),
+        ),
+        text_turn("done"),
+    ]));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        data.path(),
+        provider,
+        vec![ToolRegistration::project_complete_work(project)],
+    );
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    runtime
+        .create_project(project, "Results".into(), data.path().to_path_buf())
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    for id in [task, TaskId::new()] {
+        runtime
+            .create_task(project, id, "work".into(), seat)
+            .await
+            .unwrap();
+    }
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "deliver the report",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let page = runtime
+        .project_completed_work_page(project, 0)
+        .await
+        .unwrap();
+    let [item] = page.items.as_slice() else {
+        panic!("expected one card, got {:?}", page.items)
+    };
+    assert_eq!(item.task, task);
+    assert_eq!(item.result_preview.as_deref(), Some("Delivered the report"));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
