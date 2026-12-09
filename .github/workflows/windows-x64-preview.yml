@@ -26,6 +26,8 @@ jobs:
         run: cargo test --locked -p hull-providers --lib -- --test-threads=1
       - name: Test native Windows runtime paths
         run: cargo test --locked -p hull-runtime --lib -- windows --test-threads=1
+      - name: Test release discovery and signed staging
+        run: cargo test --locked -p hull-runtime --lib -- update::tests --test-threads=1
       - name: Test runtime integration
         run: cargo test --locked -p hull-runtime --test integration -- --test-threads=1
       - name: Test desktop CLI routing
