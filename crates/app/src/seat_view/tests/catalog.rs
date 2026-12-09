@@ -44,7 +44,13 @@ async fn explicit_host_and_project_seats_send_without_a_working_default(
         };
         let crate::runtime_data::SeatMessageResult::Started(started) = data
             .host_data()
-            .send_seat_message(host_target, None, "Host message".into(), host_run, None)
+            .send_seat_message(
+                host_target,
+                None,
+                "Host message".into(),
+                host_run,
+                Vec::new(),
+            )
             .await
             .unwrap()
         else {
@@ -66,7 +72,7 @@ async fn explicit_host_and_project_seats_send_without_a_working_default(
             .unwrap();
         let seat_run = RunId::new();
         let crate::runtime_data::SeatMessageResult::Started(started) = data
-            .send_seat_message(seat_view, "Seat message".into(), seat_run, None)
+            .send_seat_message(seat_view, "Seat message".into(), seat_run, Vec::new())
             .await
             .unwrap()
         else {

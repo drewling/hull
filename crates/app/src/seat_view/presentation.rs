@@ -195,7 +195,7 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let attachment = self
+        let attachments = self
             .data
             .composer_attachments()
             .get(self.target.project, self.target.seat);
@@ -230,11 +230,13 @@ impl SeatView {
                     .flatten()
             });
         let error_action_identity = if let Some((draft, _)) = self.failed_sent_drafts.first() {
-            Some(if self.can_restore_failed_draft(attachment.is_some(), cx) {
-                ComposerErrorAction::Edit(draft.run)
-            } else {
-                ComposerErrorAction::Copy(draft.run)
-            })
+            Some(
+                if self.can_restore_failed_draft(!attachments.is_empty(), cx) {
+                    ComposerErrorAction::Edit(draft.run)
+                } else {
+                    ComposerErrorAction::Copy(draft.run)
+                },
+            )
         } else {
             self.composer_error
                 .as_ref()
@@ -250,10 +252,7 @@ impl SeatView {
             routine_selected: self.schedule_selected,
             show_open_folder,
             glow: self.transcript.read(cx).composer_glow(),
-            attachment_name: attachment
-                .as_ref()
-                .map(|attachment| attachment.display_name.clone()),
-            attachment_identity: attachment.clone(),
+            attachments,
             attachment_busy: self.attachment_task.is_some(),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_provider: picker.and_then(crate::model_picker::ModelPicker::configured_provider),
@@ -335,11 +334,11 @@ impl SeatView {
             ComposerEvent::OpenFolder => cx.emit(super::SeatViewEvent::OpenFolder),
             ComposerEvent::ErrorAction(action) => {
                 let shown_run = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
-                let has_attachment = self
+                let has_attachment = !self
                     .data
                     .composer_attachments()
                     .get(self.target.project, self.target.seat)
-                    .is_some();
+                    .is_empty();
                 match action {
                     ComposerErrorAction::Edit(run)
                         if shown_run == Some(*run)
@@ -418,25 +417,23 @@ impl SeatView {
 
     fn restore_failed_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((failed, _)) = self.failed_sent_drafts.first() {
-            let has_attachment = self
+            let has_attachment = !self
                 .data
                 .composer_attachments()
                 .get(self.target.project, self.target.seat)
-                .is_some();
+                .is_empty();
             if self.can_restore_failed_draft(has_attachment, cx) {
                 let content = failed.content.clone();
                 let text = content.text().to_string();
-                let attachment = failed.attachment.clone();
+                let attachments = failed.attachments.clone();
                 self.latest_submitted_run = None;
                 self.schedule_selected = failed.schedule;
-                if let Some(attachment) = attachment {
-                    self.data.composer_attachments().set(
-                        self.target.project,
-                        self.target.seat,
-                        attachment,
-                        self.schedule_selected,
-                    );
-                }
+                self.data.composer_attachments().add(
+                    self.target.project,
+                    self.target.seat,
+                    attachments,
+                    self.schedule_selected,
+                );
                 self.restoring_draft = Some(text.clone());
                 self.editor
                     .update(cx, |editor, cx| editor.set_value(content, window, cx));

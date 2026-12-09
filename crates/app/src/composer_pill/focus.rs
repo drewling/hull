@@ -106,8 +106,14 @@ impl Composer {
             return Vec::new();
         }
         let mut order = vec![self.editor.read(cx).focus_handle(cx)];
-        if status.attachment_name.is_some() && !status.attachment_busy && !status.sending {
-            order.push(handles.remove_attachment.clone());
+        if !status.attachment_busy && !status.sending {
+            order.extend(
+                handles
+                    .remove_attachments
+                    .iter()
+                    .take(status.attachments.len())
+                    .cloned(),
+            );
         }
         if !status.attachment_busy && !status.sending {
             order.push(handles.attach_file.clone());

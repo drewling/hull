@@ -102,7 +102,7 @@ struct PendingSentDraft {
     target: SeatViewTarget,
     run: RunId,
     content: gpui_component::input::InputContent,
-    attachment: Option<Arc<PendingAttachment>>,
+    attachments: Vec<Arc<PendingAttachment>>,
     schedule: bool,
     previous_failures: Vec<RunId>,
 }
@@ -365,24 +365,26 @@ impl SeatView {
                 .try_global::<crate::offscreen_capture::CaptureScenario>()
                 .is_some_and(|scenario| scenario.failed_image)
         {
-            data.composer_attachments().set(
+            data.composer_attachments().add(
                 target.project,
                 target.seat,
-                std::sync::Arc::new(crate::runtime_data::PendingAttachment {
-                    display_name: if std::env::var("HULL_CAPTURE_FAILED_IMAGE_LONG_NAME")
-                        .is_ok_and(|value| value == "1")
-                    {
-                        "architecture-review-and-release-screenshot.png"
-                    } else {
-                        "capture-image.png"
-                    }
-                    .into(),
-                    contents: crate::runtime_data::AttachmentContent::Image {
-                        media_type: "image/png".into(),
-                        bytes: include_bytes!("../../../scripts/ui-capture/failed-image.png")
-                            .to_vec(),
+                [std::sync::Arc::new(
+                    crate::runtime_data::PendingAttachment {
+                        display_name: if std::env::var("HULL_CAPTURE_FAILED_IMAGE_LONG_NAME")
+                            .is_ok_and(|value| value == "1")
+                        {
+                            "architecture-review-and-release-screenshot.png"
+                        } else {
+                            "capture-image.png"
+                        }
+                        .into(),
+                        contents: crate::runtime_data::AttachmentContent::Image {
+                            media_type: "image/png".into(),
+                            bytes: include_bytes!("../../../scripts/ui-capture/failed-image.png")
+                                .to_vec(),
+                        },
                     },
-                }),
+                )],
                 false,
             );
             cx.update_global::<crate::offscreen_capture::CaptureScenario, _>(|scenario, _| {
@@ -395,15 +397,17 @@ impl SeatView {
                 .try_global::<crate::offscreen_capture::CaptureScenario>()
                 .and_then(|scenario| scenario.attachment_basename)
         {
-            data.composer_attachments().set(
+            data.composer_attachments().add(
                 target.project,
                 target.seat,
-                std::sync::Arc::new(crate::runtime_data::PendingAttachment {
-                    display_name: basename.into(),
-                    contents: crate::runtime_data::AttachmentContent::File(
-                        b"Scratch notes".to_vec(),
-                    ),
-                }),
+                [std::sync::Arc::new(
+                    crate::runtime_data::PendingAttachment {
+                        display_name: basename.into(),
+                        contents: crate::runtime_data::AttachmentContent::File(
+                            b"Scratch notes".to_vec(),
+                        ),
+                    },
+                )],
                 false,
             );
         }
@@ -492,7 +496,7 @@ impl SeatView {
                         .data
                         .composer_attachments()
                         .get(view.target.project, view.target.seat)
-                        .is_none()
+                        .is_empty()
                 {
                     view.schedule_selected = false;
                     let lead = view.project_lead == Some(true);
@@ -654,24 +658,27 @@ impl SeatView {
                 .filter(|root| crate::offscreen_capture::is_marked_scratch(root))
             && let Ok(run) = std::fs::read_to_string(root.join("failed-image-run-id"))
             && let Ok(run) = uuid::Uuid::parse_str(run.trim())
-            && let Some(attachment) = view
+            && !view
                 .data
                 .composer_attachments()
                 .get(target.project, target.seat)
+                .is_empty()
         {
+            let attachments = view
+                .data
+                .composer_attachments()
+                .get(target.project, target.seat);
             let run = RunId::from_uuid(run);
             view.record_pending_sent_draft(
                 target,
                 run,
                 "Review this image.".to_owned(),
-                Some(attachment.clone()),
+                attachments.clone(),
                 cx,
             );
-            view.data.composer_attachments().remove_if_matches(
-                target.project,
-                target.seat,
-                &attachment,
-            );
+            view.data
+                .composer_attachments()
+                .remove(target.project, target.seat, &attachments);
             view.record_failed_sent_draft(
                 run,
                 "The selected model does not support this action. Choose a model that does, then try again.".to_owned(),
