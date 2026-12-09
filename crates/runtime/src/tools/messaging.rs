@@ -204,6 +204,16 @@ pub(crate) async fn send_message(
 /// Starts an automatic reply, whose delivery never sends an automatic reply back.
 const REPLY: &str = "Reply to your message";
 
+/// A finished run whose final answer goes back to the seat whose message started the work.
+pub(crate) struct FinalAnswer {
+    pub run: RunId,
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub seat: SeatId,
+    pub to: SeatId,
+    pub request: String,
+}
+
 /// Names the request an automatic reply answers, so a sender with several outstanding
 /// delegations can tell which one came back.
 fn reply_text(task: TaskId, request: &str, answer: &str) -> String {
@@ -469,10 +479,6 @@ impl Runtime {
             }
             framed
         };
-        // Hull chat answers the user, a reply is never answered automatically, and a seat's own wake has no one to answer.
-        let answer_to = work
-            .filter(|_| !message.text.starts_with(REPLY) && from_seat != seat)
-            .map(|(project, _)| project);
         let run = RunId::new();
         let execution = match work {
             Some((project, task)) => SeatMessageExecution {
@@ -494,25 +500,35 @@ impl Runtime {
         };
         let request = message.text.clone();
         self.wait_for_handoff(input, message).await?;
-        if let Some(project) = answer_to
-            && let Some((_, task)) = work
-        {
-            self.send_final_answer(run, (project, task), seat, from_seat, &request)
-                .await;
+        if let Some((project, task)) = work {
+            self.send_final_answer(FinalAnswer {
+                run,
+                project,
+                task,
+                seat,
+                to: from_seat,
+                request,
+            })
+            .await;
         }
         Ok(())
     }
 
     /// Sends a finished run's final answer to whoever sent the message that started it, so the
     /// sender hears back even when the seat did not call `send_message`.
-    async fn send_final_answer(
-        &self,
-        run: RunId,
-        (project, task): (ProjectId, TaskId),
-        seat: SeatId,
-        to: SeatId,
-        request: &str,
-    ) {
+    pub(crate) async fn send_final_answer(&self, answer: FinalAnswer) {
+        let FinalAnswer {
+            run,
+            project,
+            task,
+            seat,
+            to,
+            request,
+        } = answer;
+        // A reply is never answered automatically, and a seat's own wake has no one to answer.
+        if request.starts_with(REPLY) || to == seat {
+            return;
+        }
         let answer = match self
             .store_call(move |store| store.transcripts_for_run(run))
             .await
@@ -546,7 +562,7 @@ impl Runtime {
                 to: "hull",
                 target,
                 name_project: None,
-                content: (reply_text(task, request, &answer), Some(answer)),
+                content: (reply_text(task, &request, &answer), Some(answer)),
                 run: None,
             })
             .await;

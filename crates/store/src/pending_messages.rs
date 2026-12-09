@@ -295,6 +295,10 @@ impl Store {
                     return Err(StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput));
                 }
                 persist_create_work(&transaction, work)?;
+                transaction.execute(
+                    "UPDATE tasks SET requester_seat=?2 WHERE id=?1",
+                    params![work.task.to_string(), message.from_seat.to_string()],
+                )?;
                 if let Some(input) = input {
                     validate_task_input_artifact(work.scope.project(), input)?;
                     let (text, sender) = framed_pending_text(&transaction, message)?;
@@ -394,6 +398,23 @@ impl Store {
             )?;
             transaction.commit()?;
             Ok(messages + wakes)
+        })
+    }
+
+    /// Reads the seat whose message created a task; None for work nobody messaged in.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or the stored ID is malformed.
+    pub fn task_requester(&self, task: TaskId) -> Result<Option<SeatId>, StoreError> {
+        self.with_connection(|connection| {
+            let seat: Option<Option<String>> = connection
+                .query_row(
+                    "SELECT requester_seat FROM tasks WHERE id = ?1",
+                    [task.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            seat.flatten().as_deref().map(parse_id).transpose()
         })
     }
 

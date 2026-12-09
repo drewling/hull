@@ -275,22 +275,42 @@ async fn garden_with_project(
     hull_provider: Arc<ScriptedProvider>,
     lead_provider: Arc<ScriptedProvider>,
 ) -> Garden {
+    garden_with_extra_route(project, root, hull_provider, lead_provider, None).await
+}
+
+/// Like `garden_with_project`, with a third "extra-route" for a seat that needs its own script.
+async fn garden_with_extra_route(
+    project: ProjectId,
+    root: &std::path::Path,
+    hull_provider: Arc<ScriptedProvider>,
+    lead_provider: Arc<ScriptedProvider>,
+    extra_provider: Option<Arc<ScriptedProvider>>,
+) -> Garden {
     let project_root = root.join("garden");
     std::fs::create_dir_all(&project_root).unwrap();
     let (hull_route, hull_provider_id) = route("hull-route");
     let (lead_route, lead_provider_id) = route("lead-route");
+    let (extra_route, extra_provider_id) = route("extra-route");
     let registration = |id, adapter: Arc<ScriptedProvider>| ProviderRegistration {
         id,
         name: "scripted".into(),
         adapter,
     };
+    let mut routes = vec![hull_route, lead_route];
+    let mut providers = vec![
+        registration(hull_provider_id, hull_provider.clone()),
+        registration(lead_provider_id, lead_provider.clone()),
+    ];
+    let mut configured_routes = vec![RouteId::from("hull-route"), RouteId::from("lead-route")];
+    if let Some(extra) = extra_provider {
+        routes.push(extra_route);
+        providers.push(registration(extra_provider_id, extra));
+        configured_routes.push(RouteId::from("extra-route"));
+    }
     let runtime = Runtime::open_with_tools(
         root,
-        vec![hull_route, lead_route],
-        vec![
-            registration(hull_provider_id, hull_provider.clone()),
-            registration(lead_provider_id, lead_provider.clone()),
-        ],
+        routes,
+        providers,
         vec![
             ToolRegistration::project_send_message(project),
             ToolRegistration::project_complete_work(project),
@@ -303,7 +323,7 @@ async fn garden_with_project(
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("hull-route")),
-            configured_routes: vec![RouteId::from("hull-route"), RouteId::from("lead-route")],
+            configured_routes,
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -420,12 +440,20 @@ async fn project_id_alone_delegates_to_the_designated_lead_even_with_duplicate_n
     });
 }
 
-#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Follow a delegated question and the user's answer through one wake back to Hull."
 )]
-async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull() {
+async fn lead_question_answered(
+    after_answer: Vec<hull_runtime::testing::Turn>,
+) -> (
+    tempfile::TempDir,
+    Runtime,
+    ProjectId,
+    hull_core::TaskId,
+    Arc<ScriptedProvider>,
+    Arc<ScriptedProvider>,
+) {
     use hull_core::{
         Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue, RunState,
         Timestamp, WakeId,
@@ -444,24 +472,13 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         text_turn("Delegated"),
         text_turn("Garden lead reports the tomatoes are planted"),
     ]));
-    let lead_provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "ask",
-            "project.ask_user",
-            serde_json::json!({"question":"Should I plant tomatoes?","options":["Yes", "No"]}),
-        ),
-        tool_turn(
-            "report",
-            "send_message",
-            serde_json::json!({"to":"hull","text":"Tomatoes planted"}),
-        ),
-        tool_turn(
-            "complete",
-            "project.complete_work",
-            serde_json::json!({"result":"Tomatoes planted"}),
-        ),
-        text_turn("Reported to Hull"),
-    ]));
+    let mut lead_script = vec![tool_turn(
+        "ask",
+        "project.ask_user",
+        serde_json::json!({"question":"Should I plant tomatoes?","options":["Yes", "No"]}),
+    )];
+    lead_script.extend(after_answer);
+    let lead_provider = Arc::new(ScriptedProvider::new(lead_script));
     let Garden {
         project,
         lead,
@@ -585,10 +602,34 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     })
     .await
     .unwrap();
-    let completed = runtime
-        .work_snapshot(project, delegated_task.unwrap(), 100)
-        .await
-        .unwrap();
+    (
+        root,
+        runtime,
+        project,
+        delegated_task.unwrap(),
+        hull_provider,
+        lead_provider,
+    )
+}
+
+#[tokio::test]
+async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull() {
+    let (_root, runtime, project, task, hull_provider, lead_provider) =
+        lead_question_answered(vec![
+            tool_turn(
+                "report",
+                "send_message",
+                serde_json::json!({"to":"hull","text":"Tomatoes planted"}),
+            ),
+            tool_turn(
+                "complete",
+                "project.complete_work",
+                serde_json::json!({"result":"Tomatoes planted"}),
+            ),
+            text_turn("Reported to Hull"),
+        ])
+        .await;
+    let completed = runtime.work_snapshot(project, task, 100).await.unwrap();
     assert!(
         completed.completion.is_some(),
         "the lead explicitly completed its delegated work after reporting"
@@ -600,7 +641,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         let context = format!("{:?}", requests[1].messages);
         assert!(context.contains("Plant tomatoes"));
         assert!(context.contains("Yes"));
-        assert!(context.contains("before calling project.complete_work"));
+        assert!(context.contains("still goes back to whoever sent the message"));
         let schema = requests[1].tools.iter().find(|tool| tool.name == "project.complete_work").unwrap().schema.to_string();
         assert!(schema.contains("before calling this tool"));
         assert!(schema.contains("no further tools"));
@@ -615,6 +656,221 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     });
     hull_provider.requests(|requests| {
         assert!(format!("{:?}", requests[2].messages).contains("Tomatoes planted"));
+    });
+}
+
+#[tokio::test]
+async fn lead_final_answer_after_inbox_answer_reaches_hull_once() {
+    let (_root, runtime, _, _, hull_provider, lead_provider) =
+        lead_question_answered(vec![text_turn("Tomatoes planted")]).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(lead_provider.request_count(), 2);
+    assert_eq!(
+        hull_provider.request_count(),
+        3,
+        "one delegation, one report to the user, and no reply to the reply"
+    );
+    hull_provider.requests(|requests| {
+        let context = format!("{:?}", requests[2].messages);
+        assert_eq!(
+            context.matches("Reply to your message").count(),
+            1,
+            "the answer is delivered once"
+        );
+    });
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Follow one seat's request through a question, the user's answer and the reply."
+)]
+async fn seat_question_answered_in_inbox_still_replies_to_the_requesting_seat_once() {
+    use hull_core::{
+        Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue, SeatId,
+        Timestamp, WakeId,
+    };
+    use hull_runtime::{
+        AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, WakeDispatchInput,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let planter_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "ask",
+            "project.ask_user",
+            serde_json::json!({"question":"Should I plant tomatoes?","options":["Yes", "No"]}),
+        ),
+        text_turn("Tomatoes planted"),
+    ]));
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to":"Garden lead","text":"Get the tomatoes planted"}),
+        ),
+        text_turn("Delegated"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to":"Planter","text":"Plant tomatoes"}),
+        ),
+        text_turn("Asked the Planter"),
+        text_turn("Noted the reply"),
+    ]));
+    let Garden {
+        project,
+        lead,
+        runtime,
+        ..
+    } = garden_with_extra_route(
+        ProjectId::new(),
+        root.path(),
+        hull_provider,
+        lead_provider.clone(),
+        Some(planter_provider.clone()),
+    )
+    .await;
+    let planter = SeatId::new();
+    runtime
+        .create_seat(project, planter, "Planter".into(), "worker".into())
+        .await
+        .unwrap();
+    runtime
+        .request_seat_model_change(
+            project,
+            planter,
+            SeatModelRoute::new("extra-route").unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut changes = runtime.subscribe_changes();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
+    runtime
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Get the tomatoes planted".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from("hull-route"),
+                    max_output_tokens: None,
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let asked = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.owner == planter {
+                break event;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let hull_runtime::RuntimeChange::Run(change) = changes.recv().await.unwrap() else {
+                continue;
+            };
+            if change.run == asked.run && change.state == Some(hull_core::RunState::Completed) {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let question = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let inbox = runtime
+                .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+                .await
+                .unwrap();
+            if let Some(decision) = inbox.decisions.into_iter().next() {
+                break decision.request;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(question.origin.requester, planter);
+    let wake = WakeId::new();
+    runtime
+        .answer_decision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: question.id,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: AnswerOrigin::Manual,
+                selected_option: question
+                    .response_options
+                    .iter()
+                    .find(|option| option.label == "Yes")
+                    .unwrap()
+                    .id,
+                payload: DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("Yes".into()),
+                },
+                proposal: None,
+                note: None,
+            },
+            owner: None,
+            continuation_wake: Some(wake),
+        })
+        .await
+        .unwrap();
+    let wakes = runtime
+        .pending_wakes_due(project, Timestamp::now(), 10)
+        .await
+        .unwrap();
+    assert_eq!(wakes.len(), 1);
+    runtime
+        .dispatch_wake(WakeDispatchInput {
+            project: Some(project),
+            wake: wakes[0].clone(),
+            route: Some(RouteId::from("extra-route")),
+            effort: None,
+            max_output_tokens: None,
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if admitted.recv().await.unwrap().owner == lead {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(planter_provider.request_count(), 2);
+    assert_eq!(
+        lead_provider.request_count(),
+        3,
+        "delegation, then the Planter's reply, with no reply to the reply"
+    );
+    lead_provider.requests(|requests| {
+        let reply = format!("{:?}", requests[2].messages);
+        assert_eq!(
+            reply.matches("Reply to your message").count(),
+            1,
+            "one delivery"
+        );
+        assert!(reply.contains("Tomatoes planted"));
     });
 }
 

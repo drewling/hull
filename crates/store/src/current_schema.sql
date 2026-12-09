@@ -181,6 +181,8 @@ CREATE TABLE tasks(
     title TEXT NOT NULL,
     accepted_at TEXT,
     owner TEXT,
+    -- The seat whose message created this task; its final answer goes back to it.
+    requester_seat TEXT,
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
     blocked_reason TEXT,
     mission_id TEXT,
