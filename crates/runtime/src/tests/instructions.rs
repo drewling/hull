@@ -165,3 +165,26 @@ async fn initial_prompts_point_to_the_app_guide_without_carrying_it() {
     );
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
+
+/// Text unique to the on-demand hull-internals guide; the initial prompt must only point to it.
+const INTERNALS_GUIDE_TEXT: &str = "Writes and claims go through one lock";
+
+#[tokio::test]
+async fn initial_prompts_point_to_the_internals_guide_without_carrying_it() {
+    let data = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![durable_answer()]));
+    let runtime = test_runtime_with(data.path(), provider.clone());
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    run_once(&runtime, project, seat).await;
+    let system = last_system_text(&provider);
+    assert!(system.contains("hull-internals") && !system.contains(INTERNALS_GUIDE_TEXT));
+    assert!(crate::tools::host::HULL_LEAD_PROMPT.contains("hull-internals"));
+    assert!(!crate::tools::host::HULL_LEAD_PROMPT.contains(INTERNALS_GUIDE_TEXT));
+    assert!(
+        crate::skills::builtin_skill_body("hull-internals")
+            .unwrap()
+            .contains(INTERNALS_GUIDE_TEXT)
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
