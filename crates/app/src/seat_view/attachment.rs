@@ -2,8 +2,8 @@ use std::{fs::File, io::Read, path::Path, sync::Arc};
 
 use crate::toast_stack::ToastWindowExt as _;
 use gpui::{
-    AppContext, Context, InteractiveElement, IntoElement, ParentElement, PathPromptOptions,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AppContext, ClipboardEntry, ClipboardItem, Context, InteractiveElement, IntoElement,
+    ParentElement, PathPromptOptions, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_kit::TestSupportExt as _;
 
@@ -41,6 +41,11 @@ pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, Attachme
     file.take(5 * 1024 * 1024 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| AttachmentError::ReadFailed)?;
+    classify(safe_basename(path), bytes)
+}
+
+/// An image when the bytes are a PNG or JPEG, otherwise a file; both stop at 5 MiB.
+fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, AttachmentError> {
     let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -62,7 +67,6 @@ pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, Attachme
         }
         AttachmentContent::File(bytes)
     };
-    let display_name = safe_basename(path);
     Ok(PendingAttachment {
         display_name,
         contents,
@@ -168,6 +172,64 @@ impl SeatView {
                         return;
                     }
                     view.finish_attachment_read(results, window, cx);
+                })
+                .ok();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Attaches what a paste carries: raw image data as "Pasted image.png" and copied files by path.
+    pub(super) fn paste_attachments(
+        &mut self,
+        item: &ClipboardItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.active || self.attachment_task.is_some() || self.composer_sending {
+            return;
+        }
+        window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
+        let mut results = Vec::new();
+        let mut paths = Vec::new();
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::Image(image) => {
+                    let result = classify("Pasted image.png".to_owned(), image.bytes.clone());
+                    // A format other than PNG or JPEG would be sent as a file under an image name.
+                    results.push(match result {
+                        Ok(PendingAttachment {
+                            contents: AttachmentContent::File(_),
+                            ..
+                        }) => Err(AttachmentError::ReadFailed),
+                        result => result,
+                    });
+                }
+                ClipboardEntry::ExternalPaths(external) => {
+                    paths.extend_from_slice(external.paths())
+                }
+                ClipboardEntry::String(_) => {}
+            }
+        }
+        let background = cx.background_executor().clone();
+        let window_handle = window.window_handle();
+        let target = self.target;
+        self.attachment_task = Some(cx.spawn(async move |this, cx| {
+            let read = background
+                .spawn(async move {
+                    paths
+                        .iter()
+                        .map(|path| read_attachment(path))
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            results.extend(read);
+            cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |view, cx| {
+                    if view.target == target {
+                        view.finish_attachment_read(results, window, cx);
+                    }
                 })
                 .ok();
             })
