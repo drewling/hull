@@ -454,6 +454,7 @@ impl Provider for OpenAiAdapter {
             let (secret, account) = credentials.resolve_access_token(credential_ref).await?;
             let mut body = request_body(&request, siwc)?;
             body["store"] = json!(false);
+            body["include"] = json!(["reasoning.encrypted_content"]);
             let request = self.responses_request(&client, &secret, account, &body)?;
             let response = super::shared::send_cancellable(request, &cancellation).await?;
             let response = super::shared::checked_response(response, &cancellation, false).await?;

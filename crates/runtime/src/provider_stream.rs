@@ -286,6 +286,7 @@ impl Runtime {
         let mut turn = empty_turn();
         let mut completed = false;
         let mut pending = BTreeMap::<u32, StartedToolCall>::new();
+        let mut reasoning = Vec::new();
         loop {
             let next = tokio::select! {
                 biased;
@@ -338,6 +339,7 @@ impl Runtime {
                     }
                 }
                 Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
+                Some(Ok(ProviderEvent::ReasoningItem(item))) => reasoning.push(item),
                 Some(Ok(ProviderEvent::RateLimitWindow(window))) => {
                     self.observe_rate_limit_window(&route_id, window);
                 }
@@ -443,9 +445,10 @@ impl Runtime {
                             ));
                         }
                     }
-                    let call = match ToolCall::new(ToolCallId::new(), name, arguments)
-                        .map(|call| call.with_provider_call_id(provider_call_id))
-                    {
+                    let call = match ToolCall::new(ToolCallId::new(), name, arguments).map(|call| {
+                        call.with_provider_call_id(provider_call_id)
+                            .with_provider_reasoning(std::mem::take(&mut reasoning))
+                    }) {
                         Ok(call) => call,
                         Err(_invalid_name) => {
                             return Err((

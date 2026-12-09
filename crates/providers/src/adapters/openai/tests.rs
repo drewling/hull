@@ -575,3 +575,88 @@ fn responses_request_carries_the_conversation_cache_key_only_when_set() {
         assert_eq!(body["prompt_cache_key"], "seat-1");
     }
 }
+
+#[tokio::test]
+async fn reasoning_items_are_replayed_in_order_with_the_matching_tool_result() {
+    let reasoning =
+        json!({"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"opaque"});
+    let body = [
+        json!({"type":"response.output_item.done","output_index":0,"item":reasoning}),
+        json!({"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","call_id":"call-1","name":"lookup"}}),
+        json!({"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"call-1","name":"lookup","arguments":"{}"}}),
+        json!({"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}),
+    ].into_iter().map(|event| sse(&event)).collect::<String>();
+    let (endpoint, received, server) = fixture("200 OK", "", &body);
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let tool = ToolSchema {
+        name: "lookup".to_owned(),
+        version: 1,
+        schema: json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(b"lookup"),
+    };
+    let first = ProviderRequest::new(
+        route(endpoint, "openai"),
+        vec![text(Role::User, "go")],
+        vec![tool],
+        Some(128),
+    );
+    let events = adapter
+        .stream(first, CancellationToken::new())
+        .await
+        .expect("first request streams")
+        .collect::<Vec<_>>()
+        .await;
+    server.join().expect("fixture joins");
+    let sent = captured_body(&received.recv().expect("request captured"));
+    assert_eq!(sent["include"], json!(["reasoning.encrypted_content"]));
+    assert_eq!(sent["store"], json!(false));
+
+    // The runtime attaches the items that precede a call to that call; replay it here.
+    let items = events
+        .into_iter()
+        .filter_map(|event| match event {
+            Ok(ProviderEvent::ReasoningItem(item)) => Some(item),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(items, vec![reasoning.clone()]);
+    let id = ToolCallId::new();
+    let call = ToolCall::new(id, "lookup", json!({}))
+        .expect("valid tool call")
+        .with_provider_call_id(ProviderCallId::new("call-1").expect("valid id"))
+        .with_provider_reasoning(items);
+    let result = ToolResult::new(
+        id,
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "found".to_owned(),
+            }],
+        },
+    );
+    let second = request(
+        "http://127.0.0.1:1".to_owned(),
+        "openai",
+        vec![
+            text(Role::User, "go"),
+            Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(call)],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(result)],
+            ),
+        ],
+    );
+    let body = super::request_body(&second, true).expect("valid replay");
+    assert_eq!(body["input"][1], reasoning);
+    assert_eq!(body["input"][2]["type"], "function_call");
+    assert_eq!(body["input"][3]["type"], "function_call_output");
+    assert_eq!(body["input"][3]["call_id"], "call-1");
+}
