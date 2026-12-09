@@ -3646,6 +3646,7 @@ name = "hull-app"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "core-foundation 0.10.1",
  "futures-util",
  "gpui-component",
  "gpui-kit",

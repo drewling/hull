@@ -8,6 +8,8 @@ use std::{
 pub(crate) struct VoicePreferences {
     pub hold_to_talk: bool,
     pub appearance: Option<gpui::WindowAppearance>,
+    /// Hold a plugged-in Mac awake while seats work. Off until the user opts in.
+    pub keep_awake: bool,
     path: PathBuf,
 }
 
@@ -21,8 +23,21 @@ impl VoicePreferences {
         Self {
             hold_to_talk,
             appearance,
+            keep_awake: read_preferences(&path)
+                .ok()
+                .and_then(|preferences| preferences.get("keep_awake")?.as_bool())
+                .unwrap_or(false),
             path,
         }
+    }
+
+    pub(crate) fn set_keep_awake(&mut self, enabled: bool) -> Result<(), String> {
+        update_preferences(&self.path, |preferences| {
+            preferences.insert("keep_awake".to_owned(), enabled.into());
+            Ok(())
+        })?;
+        self.keep_awake = enabled;
+        Ok(())
     }
 
     pub(crate) fn set_appearance(
@@ -323,6 +338,15 @@ mod tests {
         }
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(saved["unrelated"], "keep");
+    }
+
+    #[test]
+    fn keep_awake_is_off_until_chosen_and_reopens_as_saved() {
+        let root = tempfile::tempdir().unwrap();
+        let mut preferences = VoicePreferences::load(Some(root.path()));
+        assert!(!preferences.keep_awake);
+        preferences.set_keep_awake(true).unwrap();
+        assert!(VoicePreferences::load(Some(root.path())).keep_awake);
     }
 
     #[test]
