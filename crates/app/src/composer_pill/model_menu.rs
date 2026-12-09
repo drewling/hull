@@ -340,8 +340,18 @@ impl ModelMenu {
                 row.debug_selector(move || format!("model-choice-row-{index}"))
             })
             .gap(px(spacing::XS))
+            .id(("model-choice-hover", index))
             .when(highlighted && !keyboard, |row| row.bg(theme.hover))
-            .hover(|row| row.bg(theme.hover))
+            // The pointer moves the highlight itself, so the row shown, the row Enter activates
+            // and the row clicked are always the same one, however fast the pointer sweeps.
+            .when(enabled(choice), |row| {
+                row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered && this.selected != index {
+                        this.selected = index;
+                        cx.notify();
+                    }
+                }))
+            })
             .when(self.footer() == Some(index), |row| {
                 row.child(
                     Icon::new(gpui_kit::assets::IconName::Settings2)

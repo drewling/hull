@@ -715,3 +715,56 @@ fn model_rows_span_the_menu_whatever_the_label_length(cx: &mut TestAppContext) {
     assert_eq!(short.size.width, long.size.width);
     assert_eq!(short.origin.x, long.origin.x);
 }
+
+#[gpui::test]
+fn highlighted_row_is_the_row_under_the_pointer_and_the_row_clicked(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let chosen = Rc::new(std::cell::RefCell::new(None));
+    let choices = (0..30)
+        .map(|i| ModelPickerChoice {
+            label: format!("Model {i}"),
+            target: Some(ModelChoiceTarget::Configured(
+                hull_core::SeatModelRoute::new(format!("p:m{i}")).expect("route"),
+            )),
+            selected: i == 2,
+            ..Default::default()
+        })
+        .collect();
+    let handler: ModelChoiceListener = {
+        let chosen = chosen.clone();
+        Rc::new(move |target, _, _| *chosen.borrow_mut() = Some(target.clone()))
+    };
+    let (menu, window) = cx.add_window_view(|window, cx| {
+        super::ModelMenu::new(choices, Some(handler), None, window, cx)
+    });
+    let settle = |window: &mut VisualTestContext| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+    settle(window);
+    let center = |window: &mut VisualTestContext, index: usize| {
+        // The selector lookup wants a 'static name; leaking a few short test strings is harmless.
+        let selector: &'static str =
+            Box::leak(format!("model-choice-row-{index}").into_boxed_str());
+        window.debug_bounds(selector).expect("row").center()
+    };
+    // Sweep down, then reverse and stop on a row the pointer has already passed.
+    for index in [3, 4, 5, 6, 5, 4] {
+        let point = center(window, index);
+        window.simulate_mouse_move(point, None, gpui::Modifiers::default());
+        settle(window);
+    }
+    assert_eq!(window.update(|_, cx| menu.read(cx).selected), 4);
+    let point = center(window, 4);
+    window.simulate_click(point, gpui::Modifiers::default());
+    window.run_until_parked();
+    assert_eq!(
+        *chosen.borrow(),
+        Some(ModelChoiceTarget::Configured(
+            hull_core::SeatModelRoute::new("p:m4").expect("route")
+        ))
+    );
+}

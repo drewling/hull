@@ -1,0 +1,17 @@
+# Use 1280x800 with HULL_CAPTURE_CONFIGURED_MODEL=ready HULL_CAPTURE_MODEL_RESPONSE=large (502 models).
+# Opens the picker, then sweeps the pointer down and back up. Exactly one row is highlighted, the one
+# under the pointer, after every move.
+sleep:1500
+tab
+tab
+enter
+sleep:1500
+hover:540,289
+sleep:300
+shot hover-a
+hover:540,344
+sleep:300
+shot hover-b
+hover:540,289
+sleep:300
+shot hover-c
