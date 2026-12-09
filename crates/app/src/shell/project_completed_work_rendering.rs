@@ -152,8 +152,6 @@ fn render_title(
         .map_or_else(|| item.title.clone(), |detail| detail.text.clone());
     let label = if item.title_truncated && !detail.is_some_and(|detail| detail.loaded) {
         format!("Title preview: {text}")
-    } else if detail.is_some_and(|detail| detail.next.is_some()) {
-        format!("Loaded title text, more is available: {text}")
     } else {
         text.clone()
     };
@@ -207,9 +205,7 @@ fn render_title_action(
     let task_item = item.clone();
     let selection = model.selection;
     let action_context = model.action_context.clone();
-    let cursor = detail.and_then(|detail| detail.next.clone());
     let failure = detail.and_then(|detail| detail.error.clone());
-    let refresh = failure.as_deref() == Some(&ContinuationError::Changed);
     let weak = shell.clone();
     let loading = detail.is_some_and(|detail| detail.loading);
     continuation_button(
@@ -232,7 +228,6 @@ fn render_title_action(
                 .get(&task_item.task)
                 .and_then(|detail| detail.title.as_ref());
             if title_action_label(current) != Some(label)
-                || current.and_then(|detail| detail.next.as_ref()) != cursor.as_ref()
                 || !same_continuation_failure(
                     current.and_then(|detail| detail.error.as_ref()),
                     failure.as_ref(),
@@ -241,11 +236,7 @@ fn render_title_action(
                 return;
             }
             results.focus.focus(window, cx);
-            if refresh {
-                results.refresh(cx);
-            } else {
-                results.load_full_title(&task_item, cx);
-            }
+            results.load_full_title(&task_item, cx);
         })
         .ok();
     })
@@ -263,13 +254,7 @@ fn title_action_label(detail: Option<&TitleContinuation>) -> Option<&'static str
     match detail {
         None => Some("Load full title"),
         Some(detail) if detail.loading => Some("Loading title…"),
-        Some(detail) if detail.error.as_deref() == Some(&ContinuationError::Changed) => {
-            Some("Refresh completed results")
-        }
-        Some(detail) if detail.error.as_deref() == Some(&ContinuationError::Request) => {
-            Some("Retry title page")
-        }
-        Some(detail) if detail.next.is_some() => Some("Load more title"),
+        Some(detail) if detail.error.is_some() => Some("Retry loading title"),
         Some(detail) if detail.loaded => None,
         Some(_) => Some("Load full title"),
     }

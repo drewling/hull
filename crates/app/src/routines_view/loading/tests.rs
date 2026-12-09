@@ -151,7 +151,7 @@ fn routine_outcome_pages_preserve_exact_text_across_explicit_continuation() {
 
 #[test]
 fn revision_conflict_discards_routine_result_pages_but_transient_errors_preserve_them() {
-    let (_, conflict) = crate::runtime_data::test_support::stale_continuation_conflicts();
+    let conflict = crate::runtime_data::test_support::stale_outcome_conflict();
     let (mut detail, request) = partial_declared_result();
     apply_declared_result_page_response(&mut detail, &request, Err(conflict));
     let DeclaredResultLoad::Loaded(Ok(pages)) = &detail.load else {

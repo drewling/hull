@@ -619,32 +619,6 @@ impl ContinuationConflictFixture {
         runtime
     }
 
-    fn stale_title_error(&self) -> super::ProjectLoadError {
-        use hull_core::ProjectTaskTitleCursor;
-
-        let page = self
-            .executor
-            .block_on(
-                self.runtime
-                    .project_task_title_page(self.project, self.task, None),
-            )
-            .unwrap();
-        let cursor = ProjectTaskTitleCursor {
-            project: self.project,
-            task: self.task,
-            task_revision: page.task_revision.saturating_add(1),
-            byte_offset: 0,
-        };
-        match self.executor.block_on(self.runtime.project_task_title_page(
-            self.project,
-            self.task,
-            Some(cursor),
-        )) {
-            Err(error) => super::ProjectLoadError::from(error),
-            Ok(_) => panic!("stale title continuation must conflict"),
-        }
-    }
-
     fn stale_outcome_error(&self) -> super::ProjectLoadError {
         let page = self
             .executor
@@ -669,15 +643,14 @@ impl ContinuationConflictFixture {
     }
 }
 
-pub(crate) fn stale_continuation_conflicts() -> (super::ProjectLoadError, super::ProjectLoadError) {
+pub(crate) fn stale_outcome_conflict() -> super::ProjectLoadError {
     use hull_runtime::ShutdownMode;
 
     let fixture = ContinuationConflictFixture::new();
-    let title_error = fixture.stale_title_error();
     let outcome_error = fixture.stale_outcome_error();
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
-    (title_error, outcome_error)
+    outcome_error
 }

@@ -737,3 +737,59 @@ async fn stopping_a_waking_command_cancels_its_wake() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(provider.request_count(), 3, "no wake turn follows the stop");
 }
+
+#[tokio::test]
+async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seen = Arc::new(Mutex::new(String::new()));
+    let recorded = seen.clone();
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new())
+            .with_input_tokens(1)
+            .with_responder(move |call, messages| match call {
+                0 => tool_turn(
+                    "shell",
+                    "shell",
+                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"sleep 1"}),
+                ),
+                1 => text_turn("I'll check back when the timer ends"),
+                _ => {
+                    *recorded.lock().unwrap() = messages.last().map(message_text).unwrap_or_default();
+                    text_turn("Timer done")
+                }
+            }),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    runtime
+        .send_to_seat_with_cancellation(
+            shell_message(&runtime, RunId::new(), "scripted"),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    assert_eq!(provider.request_count(), 2, "Hull chat is idle");
+    crate::eventually(Duration::from_secs(30), "Hull chat must wake", || {
+        provider.request_count() == 3
+    })
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen.contains("status completed") && seen.contains("exit code 0"),
+        "{seen}"
+    );
+    assert_eq!(provider.request_count(), 3, "the wake arrives once");
+}
