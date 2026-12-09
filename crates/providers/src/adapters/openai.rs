@@ -1,6 +1,8 @@
 use super::{
     AuthError, CredentialSource, OpenAiSiwcSessionManager, Secret,
-    shared::{tool_result_images, tool_result_text, wire_tool_name, wire_tool_names},
+    shared::{
+        WireToolNames, tool_description, tool_parameters, tool_result_images, tool_result_text,
+    },
 };
 use crate::{
     FailureKind, Provider, ProviderError, ProviderFuture, ProviderId, ProviderRequest,
@@ -442,7 +444,7 @@ impl Provider for OpenAiAdapter {
                 return Err(ProviderError::InvalidRequest);
             }
             let client = client?;
-            let tool_names = wire_tool_names(request.tools())?;
+            let tool_names = WireToolNames::new(request.tools())?;
             let credential_ref = request
                 .route()
                 .credential

@@ -22,42 +22,92 @@ use hull_core::{ContentBlock, ToolOutcome, ToolSchema};
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 pub(crate) const MAX_PROVIDER_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_PROVIDER_TOOL_NAME_BYTES: usize = 64;
-const TOOL_NAME_ALIAS_PREFIX: &str = "hull_";
 
 pub(super) fn parse_scope_tokens(scopes: &str) -> Vec<String> {
     scopes.split_ascii_whitespace().map(str::to_owned).collect()
 }
 
-pub(super) fn wire_tool_name(name: &str) -> String {
-    if name.len() <= MAX_PROVIDER_TOOL_NAME_BYTES
-        && !name.starts_with(TOOL_NAME_ALIAS_PREFIX)
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    {
-        return name.to_owned();
-    }
-    let encoded_len = TOOL_NAME_ALIAS_PREFIX.len() + name.len().saturating_mul(2);
-    if encoded_len <= MAX_PROVIDER_TOOL_NAME_BYTES {
-        let mut encoded = String::with_capacity(encoded_len);
-        encoded.push_str(TOOL_NAME_ALIAS_PREFIX);
-        for byte in name.bytes() {
-            push_hex_byte(&mut encoded, byte);
+/// Provider-safe tool names for one request. `.` becomes `__` so `project.create_seat` is sent as
+/// `project__create_seat`; names that cannot stay readable, or would collide, get a hash suffix.
+pub(super) struct WireToolNames {
+    /// Wire name to Hull tool name.
+    by_wire: BTreeMap<String, String>,
+}
+
+impl WireToolNames {
+    pub(super) fn new(tools: &[ToolSchema]) -> Result<Self, ProviderError> {
+        let readable = tools
+            .iter()
+            .map(|tool| (tool.name.as_str(), readable_wire_name(&tool.name)))
+            .collect::<Vec<_>>();
+        let mut by_wire = BTreeMap::new();
+        for (name, wire) in &readable {
+            let collides = readable
+                .iter()
+                .any(|(other, other_wire)| other != name && other_wire == wire);
+            let wire = if collides && wire != name {
+                hashed_wire_name(name)
+            } else {
+                wire.clone()
+            };
+            if by_wire.insert(wire, (*name).to_owned()).is_some() {
+                return Err(ProviderError::InvalidRequest);
+            }
         }
-        return encoded;
+        Ok(Self { by_wire })
     }
 
-    // Long aliases resolve through wire_tool_names, which rejects any per-request collision.
-    let digest = Sha256::digest(name.as_bytes());
-    let mut alias = String::with_capacity(MAX_PROVIDER_TOOL_NAME_BYTES);
-    alias.push_str(TOOL_NAME_ALIAS_PREFIX);
-    for byte in digest
-        .iter()
-        .take((MAX_PROVIDER_TOOL_NAME_BYTES - TOOL_NAME_ALIAS_PREFIX.len()) / 2)
-    {
-        push_hex_byte(&mut alias, *byte);
+    /// The Hull tool name behind a name the provider called.
+    pub(super) fn get(&self, wire: &str) -> Option<&String> {
+        self.by_wire.get(wire)
     }
-    alias
+
+    /// The name to send for a Hull tool, including one no longer in the request's tool list.
+    pub(super) fn wire(&self, name: &str) -> String {
+        self.by_wire
+            .iter()
+            .find_map(|(wire, original)| (original == name).then(|| wire.clone()))
+            .unwrap_or_else(|| readable_wire_name(name))
+    }
+}
+
+fn readable_wire_name(name: &str) -> String {
+    let valid = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-');
+    if name.len() <= MAX_PROVIDER_TOOL_NAME_BYTES && name.bytes().all(valid) {
+        return name.to_owned();
+    }
+    let dotted = !name.contains("__")
+        && name.bytes().all(|byte| valid(byte) || byte == b'.')
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && !name.contains("..");
+    let readable = name.replace('.', "__");
+    if dotted && readable.len() <= MAX_PROVIDER_TOOL_NAME_BYTES {
+        readable
+    } else {
+        hashed_wire_name(name)
+    }
+}
+
+fn hashed_wire_name(name: &str) -> String {
+    const HASH_HEX_BYTES: usize = 4;
+    let mut readable = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    readable.truncate(MAX_PROVIDER_TOOL_NAME_BYTES - 1 - HASH_HEX_BYTES * 2);
+    let digest = Sha256::digest(name.as_bytes());
+    for byte in &digest[..HASH_HEX_BYTES] {
+        push_hex_byte(&mut readable, *byte);
+    }
+    readable.insert(readable.len() - HASH_HEX_BYTES * 2, '_');
+    readable
 }
 
 fn push_hex_byte(output: &mut String, byte: u8) {
@@ -66,19 +116,18 @@ fn push_hex_byte(output: &mut String, byte: u8) {
     output.push(char::from(HEX[usize::from(byte & 0x0f)]));
 }
 
-pub(super) fn wire_tool_names(
-    tools: &[ToolSchema],
-) -> Result<BTreeMap<String, String>, ProviderError> {
-    let mut names = BTreeMap::new();
-    for tool in tools {
-        if names
-            .insert(wire_tool_name(&tool.name), tool.name.clone())
-            .is_some()
-        {
-            return Err(ProviderError::InvalidRequest);
-        }
+/// The tool's own description, lifted out of its schema for the provider's description field.
+pub(super) fn tool_description(tool: &ToolSchema) -> Option<&str> {
+    tool.schema.get("description").and_then(Value::as_str)
+}
+
+/// The input schema without the description that moved to the provider's description field.
+pub(super) fn tool_parameters(tool: &ToolSchema) -> Value {
+    let mut schema = tool.schema.clone();
+    if let Some(object) = schema.as_object_mut() {
+        object.remove("description");
     }
-    Ok(names)
+    schema
 }
 
 /// Images a successful tool returned, such as a screenshot, for the model to see.

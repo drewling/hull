@@ -1,4 +1,4 @@
-use crate::adapters::shared::wire_tool_name;
+use crate::adapters::shared::WireToolNames;
 use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
 use hull_core::{ProviderCallId, TokenUsage};
 use reqwest::Response;
@@ -76,7 +76,7 @@ pub(super) struct OpenAiStreamState {
     cancellation: CancellationToken,
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
-    tool_names: BTreeMap<String, String>,
+    tool_names: WireToolNames,
     seen_call_ids: BTreeSet<ProviderCallId>,
     usage: TokenUsage,
     done: bool,
@@ -87,7 +87,7 @@ impl OpenAiStreamState {
     pub(super) fn new(
         response: Response,
         cancellation: CancellationToken,
-        tool_names: BTreeMap<String, String>,
+        tool_names: WireToolNames,
         rate_limits: Vec<ProviderRateLimitWindow>,
     ) -> Self {
         let http_status = response.status().as_u16();
@@ -349,7 +349,8 @@ impl OpenAiStreamState {
             return Err(ProviderError::Protocol);
         };
         if item.get("call_id").and_then(Value::as_str) != Some(tool.call_id.as_str())
-            || item.get("name").and_then(Value::as_str) != Some(wire_tool_name(&tool.name).as_str())
+            || item.get("name").and_then(Value::as_str)
+                != Some(self.tool_names.wire(&tool.name).as_str())
         {
             return Err(ProviderError::Protocol);
         }
